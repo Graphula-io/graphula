@@ -1,0 +1,154 @@
+{
+  "schema": "graphula/v1",
+  "id": "craneq-parity-2024",
+  "title": "CraneQ Parity Fixture (2024 IRC § 1015 Dual-Basis Gift & § 63 Standard Deduction)",
+  "description": "Synthetic formula graph aligned with craneq-io/engine PropertyBasis.lean and Section63.lean semantics, including determined, unresolved, and outsideScope outcomes.",
+  "domain": "us-federal-tax-parity",
+  "params": [
+    { "name": "proceeds", "unit": "usd", "min": "0", "max": "200", "default": "90" },
+    { "name": "carryover_basis", "unit": "usd", "default": "100" },
+    { "name": "gift_fmv", "unit": "usd", "default": "80" },
+    { "name": "purchase_cost", "unit": "usd", "default": "100" },
+    { "name": "capital_additions", "unit": "usd", "default": "0" },
+    { "name": "additional_deduction", "unit": "usd", "default": "0" }
+  ],
+  "circumstances": [
+    {
+      "name": "basis_mode",
+      "values": ["ordinary_purchase", "outright_gift", "unclassified", "special_treatment"],
+      "default": "outright_gift"
+    },
+    {
+      "name": "deduction_case",
+      "values": ["ordinary", "special_treatment"],
+      "default": "ordinary"
+    },
+    {
+      "name": "filing_category",
+      "values": ["joint_return", "qualifying_surviving_spouse", "head_of_household", "other"],
+      "default": "other"
+    }
+  ],
+  "nodes": [
+    {
+      "id": "gain_basis",
+      "description": "Adjusted gain basis under § 1011 / § 1012 / § 1015 / § 1016",
+      "citations": ["26 USC 1011(a)", "26 USC 1012(a)", "26 USC 1015(a)", "26 USC 1016(a)(1)"],
+      "expr": {
+        "op": "when",
+        "label": "basis_scope",
+        "cond": { "op": "circumstance_eq", "name": "basis_mode", "value": "special_treatment" },
+        "then": { "op": "outside_scope", "boundary": "special basis or adjustment rule" },
+        "else": {
+          "op": "when",
+          "label": "basis_classified",
+          "cond": { "op": "circumstance_eq", "name": "basis_mode", "value": "unclassified" },
+          "then": { "op": "unresolved", "missing": "basis treatment" },
+          "else": {
+            "op": "when",
+            "label": "basis_acquisition",
+            "cond": { "op": "circumstance_eq", "name": "basis_mode", "value": "ordinary_purchase" },
+            "then": {
+              "op": "add",
+              "lhs": { "op": "param", "name": "purchase_cost" },
+              "rhs": { "op": "param", "name": "capital_additions" }
+            },
+            "else": { "op": "param", "name": "carryover_basis" }
+          }
+        }
+      }
+    },
+    {
+      "id": "loss_basis",
+      "description": "Adjusted loss basis under § 1015(a) (min of carryover basis and gift-date FMV for outright gifts)",
+      "citations": ["26 USC 1011(a)", "26 USC 1015(a)"],
+      "expr": {
+        "op": "when",
+        "label": "loss_basis_mode",
+        "cond": { "op": "circumstance_eq", "name": "basis_mode", "value": "outright_gift" },
+        "then": {
+          "op": "min",
+          "args": [
+            { "op": "ref", "node": "gain_basis" },
+            { "op": "param", "name": "gift_fmv" }
+          ]
+        },
+        "else": { "op": "ref", "node": "gain_basis" }
+      }
+    },
+    {
+      "id": "realized_gain_loss",
+      "description": "Realized gain or loss; for dual-basis gifts, proceeds between loss_basis and gain_basis yield zero",
+      "citations": ["26 USC 1001(a)", "26 USC 1015(a)"],
+      "expr": {
+        "op": "when",
+        "label": "gift_gain_zone",
+        "cond": {
+          "op": "cmp",
+          "cmp": ">",
+          "lhs": { "op": "param", "name": "proceeds" },
+          "rhs": { "op": "ref", "node": "gain_basis" }
+        },
+        "then": {
+          "op": "sub",
+          "lhs": { "op": "param", "name": "proceeds" },
+          "rhs": { "op": "ref", "node": "gain_basis" }
+        },
+        "else": {
+          "op": "when",
+          "label": "gift_loss_zone",
+          "cond": {
+            "op": "cmp",
+            "cmp": "<",
+            "lhs": { "op": "param", "name": "proceeds" },
+            "rhs": { "op": "ref", "node": "loss_basis" }
+          },
+          "then": {
+            "op": "sub",
+            "lhs": { "op": "param", "name": "proceeds" },
+            "rhs": { "op": "ref", "node": "loss_basis" }
+          },
+          "else": { "op": "const", "value": "0" }
+        }
+      }
+    },
+    {
+      "id": "basic_standard_deduction_2024",
+      "description": "Calendar-year 2024 basic standard deduction under § 63(c)(2) and Rev. Proc. 2023-34",
+      "citations": ["26 USC 63(c)(2)", "Rev. Proc. 2023-34 s.3.15"],
+      "expr": {
+        "op": "when",
+        "label": "deduction_scope",
+        "cond": { "op": "circumstance_eq", "name": "deduction_case", "value": "special_treatment" },
+        "then": { "op": "outside_scope", "boundary": "election, limitation, or special treatment" },
+        "else": {
+          "op": "when",
+          "label": "deduction_joint_or_qss",
+          "cond": {
+            "op": "circumstance_in",
+            "name": "filing_category",
+            "values": ["joint_return", "qualifying_surviving_spouse"]
+          },
+          "then": { "op": "const", "value": "29200" },
+          "else": {
+            "op": "when",
+            "label": "deduction_hoh",
+            "cond": { "op": "circumstance_eq", "name": "filing_category", "value": "head_of_household" },
+            "then": { "op": "const", "value": "21900" },
+            "else": { "op": "const", "value": "14600" }
+          }
+        }
+      }
+    },
+    {
+      "id": "standard_deduction_2024",
+      "description": "Calendar-year 2024 total standard deduction (basic + additional under § 63(c)(1))",
+      "citations": ["26 USC 63(c)(1)", "26 USC 63(c)(3)"],
+      "expr": {
+        "op": "add",
+        "lhs": { "op": "ref", "node": "basic_standard_deduction_2024" },
+        "rhs": { "op": "param", "name": "additional_deduction" }
+      }
+    }
+  ]
+}
