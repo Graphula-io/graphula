@@ -1,0 +1,18 @@
+# Agent Routing — Graphula
+
+This repository is governed by the following authorities. Read them before changing code or documentation:
+
+- **Overall architecture and constraints:** [docs/DESIGN.md](docs/DESIGN.md)
+- **Delivery ledger (authoritative milestone status):** [docs/PHASES.md](docs/PHASES.md)
+- **Baseline parity record:** [docs/setup-review.md](docs/setup-review.md)
+- **Language-neutral IR contract:** [spec/graphula-v1.md](spec/graphula-v1.md)
+- **Local commit gate (proof of record):** `sh hack/ci.sh`
+- **Acceptance manifest:** [hack/acceptance/phases.json](hack/acceptance/phases.json)
+
+## Rules
+
+1. Keep `crates/graphula-ir`, `crates/graphula-core`, and `crates/graphula-cli` domain-agnostic; domain packs belong under `fixtures/` (or future pack crates), never hardcoded into core discretization passes.
+2. Preserve exact arithmetic (`Rational` over `i128`) in all discretization and adaptation passes; never introduce IEEE-754 floating-point comparisons on thresholds.
+3. Run `sh hack/ci.sh` before claiming green. Do not add `.github/workflows/`.
+4. Use Conventional Commits with `git commit -s` (DCO). Never add co-author or attribution trailers.
+5. Keep all examples and fixtures strictly synthetic; no real names, emails, taxpayer data, or private workspace paths.
