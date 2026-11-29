@@ -1,0 +1,13 @@
+[package]
+name = "graphula-cli"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[[bin]]
+name = "graphula"
+path = "src/main.rs"
+
+[dependencies]
+graphula-ir = { path = "../graphula-ir" }
+graphula-core = { path = "../graphula-core" }
