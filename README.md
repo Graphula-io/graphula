@@ -1,0 +1,73 @@
+# Graphula
+
+**Graphula** (*graph + formula*) is a standalone **discretization modality for formulaic graph adaptation**.
+
+Instead of evaluating a piecewise rule graph at one point at a time or brute-forcing dense numeric grids, Graphula uses the structure of the formula graph itself to **partition continuous and categorical circumstance spaces into exact discrete regimes**, then **adapts the graph per regime** — pruning inactive rules, collapsing active branches into cell-local closed forms, computing exact marginal slopes and boundary cliff jumps, and tracking rule-level provenance across scenario transitions.
+
+The methodology and core engine are **domain-agnostic** (applicable to taxes, personal finance, benefits cliffs, SaaS/cloud pricing tiers, equity vesting, actuarial schedules, and tariffs). Its first reference domain pack is **U.S. federal individual taxes and personal finance**, including a parity fixture aligned with [`craneq-io/engine`](https://github.com/craneq-io/engine).
+
+> **Maturity:** Pre-release (`M0` on `main`, no tagged release yet). 1D exact structural discretization, circumstance stratification, per-cell affine adaptation, cliff/kink detection, and counterfactual scenario diffing work today. Multi-dimensional polytope discretization (`M1`), external oracle verification (`M1`), lever optimization (`M2`), and WebAssembly packaging (`M2`) are planned. See [ROADMAP.md](ROADMAP.md) and [docs/user/limitations.md](docs/user/limitations.md).
+
+## What Graphula produces
+
+Given a `graphula/v1` formula graph, one command extracts the exact regime atlas instead of sampling thousands of points:
+
+```sh
+cargo run -p graphula-cli -- atlas fixtures/us-tax-2024.json \
+  --axis salary --min 0 --max 400000 \
+  --circumstance filing_status=single \
+  --param pretax_401k=0 \
+  --output total_tax --output roth_ira_limit --output net_cash
+```
+
+Every resulting regime carries:
+- Its exact rational interval (with open/closed endpoint semantics)
+- Each requested output's collapsed affine formula (`slope * x + intercept`), exact marginal rate (`slope`), and boundary values
+- The adapted active rule subgraph (active branch IDs and statutory/domain citations)
+- Exact boundary transitions classified as **kinks** (marginal slope jumps) or **cliffs** (discontinuous value jumps)
+
+## CLI commands
+
+| Command | What it does |
+|---|---|
+| `graphula validate <graph.json>` | Validate schema version, acyclic DAG ordering, references, and exact rational literals |
+| `graphula eval <graph.json> ...` | Evaluate one state with active regime bounds, marginal slope, active branches, and citations |
+| `graphula atlas <graph.json> ...` | Exact 1D structural discretization across `[min, max]` for a circumstance stratum |
+| `graphula cliffs <graph.json> ...` | List every kink and cliff boundary (with value jumps, slope jumps, and rule diffs), plus proximity from an optional `--at <value>` |
+| `graphula diff <graph.json> ...` | Compare two scenarios (parameter and/or circumstance changes) with exact output deltas and active-rule diffs |
+| `graphula version` | Print Graphula version and supported IR schema (`graphula/v1`) |
+
+All analysis commands accept `--json` for machine-readable output.
+
+## Quick start
+
+Requires Rust (`rustc` / `cargo`, zero external crate dependencies — builds completely offline):
+
+```sh
+cargo build --workspace
+sh hack/ci.sh
+```
+
+See [docs/user/quickstart.md](docs/user/quickstart.md) for worked examples on both `fixtures/craneq-parity.json` and `fixtures/us-tax-2024.json`.
+
+## Repository map
+
+| Path | Responsibility |
+|---|---|
+| [spec/graphula-v1.md](spec/graphula-v1.md) | Language-neutral `graphula/v1` Formula Graph IR and Adapted Scenario Graph contract |
+| `crates/graphula-ir/` | Zero-dependency exact `i128` rational arithmetic, 3-valued `Outcome`, IR types, validator, JSON codec |
+| `crates/graphula-core/` | Structural 1D piecewise-affine discretizer, graph adaptation, boundary/cliff analyzer, scenario diff |
+| `crates/graphula-cli/` | `graphula` CLI binary (`validate`, `eval`, `atlas`, `cliffs`, `diff`, `version`) |
+| `fixtures/` | Synthetic reference graphs (`craneq-parity.json`, `us-tax-2024.json`) |
+| [docs/DESIGN.md](docs/DESIGN.md) | Authoritative engineering design (sections §1–§10) |
+| [docs/PHASES.md](docs/PHASES.md) | Authoritative delivery ledger (`phases/v1`) |
+| [docs/setup-review.md](docs/setup-review.md) | Setup parity comparison record |
+| [docs/user/](docs/user/README.md) | User documentation, quickstart, concepts, and limitations |
+| [hack/ci.sh](hack/ci.sh) | Single local commit gate (format, tests, manifest check, M0 acceptance, DCO check) |
+
+## Contributing & governance
+
+- Read [CONTRIBUTING.md](CONTRIBUTING.md) before opening a pull request.
+- All commits require a [DCO](DCO) sign-off (`git commit -s`) and Conventional Commit formatting.
+- Maintainers and decision rules live in [MAINTAINERS.md](MAINTAINERS.md) and [GOVERNANCE.md](GOVERNANCE.md).
+- Licensed under [Apache-2.0](LICENSE).
