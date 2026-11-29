@@ -1,0 +1,24 @@
+{
+  "_comment": "Machine-readable milestone gate manifest matching method.programs v1.1 (k3sm baseline). Completed automated gates (skeleton: false, manual: false) MUST pass under hack/ci.sh. Unfinished non-manual skeleton gates (skeleton: true, manual: false) carry the GRAPHULA-SKELETON sentinel and MUST fail cleanly until implemented.",
+  "M0": {
+    "gate": "hack/acceptance/m0.sh",
+    "tier": "e2e",
+    "requires": ["rust-toolchain"],
+    "manual": false,
+    "skeleton": false
+  },
+  "M1": {
+    "gate": "hack/acceptance/m1.sh",
+    "tier": "e2e",
+    "requires": ["rust-toolchain"],
+    "manual": false,
+    "skeleton": true
+  },
+  "M2": {
+    "gate": "hack/acceptance/m2.sh",
+    "tier": "e2e",
+    "requires": ["rust-toolchain", "wasm32-target"],
+    "manual": false,
+    "skeleton": true
+  }
+}
