@@ -5,8 +5,8 @@ pub mod rational;
 
 pub use json::{parse_json, JsonError, JsonValue};
 pub use model::{
-    BracketTier, CircumstanceDef, CmpOp, Condition, Expr, FormulaGraph, IrError, NodeDef, ParamDef,
-    SCHEMA_V1,
+    BracketTier, CircumstanceDef, CmpOp, Condition, Expr, FormulaGraph, IrError, MatchCase,
+    NodeDef, ParamDef, ValueType, SCHEMA_V1, WITNESS_SCHEMA_V1,
 };
 pub use outcome::Outcome;
 pub use rational::{Rational, RationalError};
@@ -85,5 +85,62 @@ mod tests {
             "got: {}",
             err2
         );
+    }
+
+    #[test]
+    fn static_type_checker_validates_sym_set_and_rejects_mismatches() {
+        let valid_typed = r#"{
+            "schema": "graphula/v1",
+            "id": "typed-ok",
+            "title": "Typed OK",
+            "params": [{"name": "score", "min": "0", "max": "100", "default": "50"}],
+            "nodes": [
+                {
+                    "id": "flags",
+                    "expr": {
+                        "op": "set_union",
+                        "args": [
+                            {"op": "tags", "values": ["base"]},
+                            {
+                                "op": "tag_if",
+                                "label": "hi",
+                                "cond": {"op": "cmp", "cmp": ">=", "lhs": {"op": "param", "name": "score"}, "rhs": {"op": "const", "value": "70"}},
+                                "tag": "high"
+                            }
+                        ]
+                    }
+                },
+                {
+                    "id": "verdict",
+                    "expr": {
+                        "op": "first_match",
+                        "label": "policy",
+                        "cases": [
+                            {
+                                "name": "escalate",
+                                "cond": {"op": "has_tag", "expr": {"op": "ref", "node": "flags"}, "tag": "high"},
+                                "then": {"op": "sym", "value": "block"}
+                            }
+                        ],
+                        "default": {"op": "sym", "value": "allow"}
+                    }
+                }
+            ]
+        }"#;
+        let g = FormulaGraph::from_json_str(valid_typed).unwrap();
+        assert_eq!(g.node_def("flags").unwrap().value_type, ValueType::Set);
+        assert_eq!(g.node_def("verdict").unwrap().value_type, ValueType::Sym);
+
+        let mixed = r#"{
+            "schema": "graphula/v1",
+            "id": "typed-bad",
+            "title": "Typed Bad",
+            "nodes": [
+                {"id": "s", "expr": {"op": "sym", "value": "block"}},
+                {"id": "bad", "expr": {"op": "add", "lhs": {"op": "ref", "node": "s"}, "rhs": {"op": "const", "value": "1"}}}
+            ]
+        }"#;
+        let err = FormulaGraph::from_json_str(mixed).unwrap_err();
+        assert!(err.to_string().contains("type mismatch"), "got: {}", err);
     }
 }

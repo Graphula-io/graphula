@@ -307,6 +307,44 @@ pub fn escape_json_string(s: &str) -> String {
 }
 
 impl JsonValue {
+    pub fn to_compact_string(&self) -> String {
+        let mut buf = String::new();
+        self.write_compact(&mut buf);
+        buf
+    }
+
+    fn write_compact(&self, out: &mut String) {
+        match self {
+            JsonValue::Null => out.push_str("null"),
+            JsonValue::Bool(b) => out.push_str(if *b { "true" } else { "false" }),
+            JsonValue::Int(n) => out.push_str(&n.to_string()),
+            JsonValue::Float(s) => out.push_str(s),
+            JsonValue::Str(s) => out.push_str(&escape_json_string(s)),
+            JsonValue::Array(items) => {
+                out.push('[');
+                for (idx, item) in items.iter().enumerate() {
+                    if idx > 0 {
+                        out.push(',');
+                    }
+                    item.write_compact(out);
+                }
+                out.push(']');
+            }
+            JsonValue::Object(map) => {
+                out.push('{');
+                for (idx, (k, v)) in map.iter().enumerate() {
+                    if idx > 0 {
+                        out.push(',');
+                    }
+                    out.push_str(&escape_json_string(k));
+                    out.push(':');
+                    v.write_compact(out);
+                }
+                out.push('}');
+            }
+        }
+    }
+
     pub fn to_pretty_string(&self) -> String {
         let mut buf = String::new();
         self.write_pretty(&mut buf, 0);

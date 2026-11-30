@@ -5,6 +5,7 @@ use crate::json::{parse_json, JsonError, JsonValue};
 use crate::rational::{Rational, RationalError};
 
 pub const SCHEMA_V1: &str = "graphula/v1";
+pub const WITNESS_SCHEMA_V1: &str = "graphula.witness/v1";
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum IrError {
@@ -36,6 +37,35 @@ impl From<JsonError> for IrError {
 impl From<RationalError> for IrError {
     fn from(e: RationalError) -> Self {
         IrError::Rational(e)
+    }
+}
+
+/// Static value type of a FormulaGraph expression or node.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ValueType {
+    Num,
+    Sym,
+    Set,
+    /// Polymorphic epistemic/scope leaf (`unresolved`, `outside_scope`).
+    Any,
+}
+
+impl ValueType {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            ValueType::Num => "num",
+            ValueType::Sym => "sym",
+            ValueType::Set => "set",
+            ValueType::Any => "any",
+        }
+    }
+
+    pub fn unify(self, other: ValueType) -> Option<ValueType> {
+        match (self, other) {
+            (ValueType::Any, x) | (x, ValueType::Any) => Some(x),
+            (a, b) if a == b => Some(a),
+            _ => None,
+        }
     }
 }
 
@@ -72,11 +102,30 @@ pub struct BracketTier {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
+pub struct MatchCase {
+    pub name: String,
+    pub cond: Condition,
+    pub then_expr: Expr,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Condition {
     Cmp {
         op: CmpOp,
         lhs: Box<Expr>,
         rhs: Box<Expr>,
+    },
+    SymEq {
+        expr: Box<Expr>,
+        value: String,
+    },
+    SymIn {
+        expr: Box<Expr>,
+        values: Vec<String>,
+    },
+    HasTag {
+        expr: Box<Expr>,
+        tag: String,
     },
     CircumstanceEq {
         name: String,
@@ -96,6 +145,8 @@ pub enum Condition {
 pub enum Expr {
     Const(Rational),
     Param(String),
+    Sym(String),
+    Tags(BTreeSet<String>),
     Ref(String),
     Add(Box<Expr>, Box<Expr>),
     Sub(Box<Expr>, Box<Expr>),
@@ -111,11 +162,23 @@ pub enum Expr {
         min: Rational,
         max: Rational,
     },
+    TagIf {
+        label: Option<String>,
+        cond: Condition,
+        tag: String,
+    },
+    SetUnion(Vec<Expr>),
+    SetDiff(Box<Expr>, Box<Expr>),
     When {
         label: Option<String>,
         cond: Condition,
         then_expr: Box<Expr>,
         else_expr: Box<Expr>,
+    },
+    FirstMatch {
+        label: Option<String>,
+        cases: Vec<MatchCase>,
+        default_expr: Box<Expr>,
     },
     Brackets {
         label: Option<String>,
@@ -139,6 +202,7 @@ pub struct NodeDef {
     pub description: Option<String>,
     pub citations: Vec<String>,
     pub expr: Expr,
+    pub value_type: ValueType,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -254,6 +318,33 @@ fn parse_condition(val: &JsonValue, ctx: &str) -> Result<Condition, IrError> {
             )?);
             Ok(Condition::Cmp { op: cmp, lhs, rhs })
         }
+        "sym_eq" => Ok(Condition::SymEq {
+            expr: Box::new(parse_expr(
+                get_req(obj, "expr", ctx)?,
+                &format!("{}.expr", ctx),
+            )?),
+            value: expect_string(get_req(obj, "value", ctx)?, &format!("{}.value", ctx))?
+                .to_string(),
+        }),
+        "sym_in" => {
+            let expr = Box::new(parse_expr(
+                get_req(obj, "expr", ctx)?,
+                &format!("{}.expr", ctx),
+            )?);
+            let arr = expect_array(get_req(obj, "values", ctx)?, &format!("{}.values", ctx))?;
+            let mut values = Vec::with_capacity(arr.len());
+            for (i, item) in arr.iter().enumerate() {
+                values.push(expect_string(item, &format!("{}.values[{}]", ctx, i))?.to_string());
+            }
+            Ok(Condition::SymIn { expr, values })
+        }
+        "has_tag" => Ok(Condition::HasTag {
+            expr: Box::new(parse_expr(
+                get_req(obj, "expr", ctx)?,
+                &format!("{}.expr", ctx),
+            )?),
+            tag: expect_string(get_req(obj, "tag", ctx)?, &format!("{}.tag", ctx))?.to_string(),
+        }),
         "circumstance_eq" => Ok(Condition::CircumstanceEq {
             name: expect_string(get_req(obj, "name", ctx)?, &format!("{}.name", ctx))?.to_string(),
             value: expect_string(get_req(obj, "value", ctx)?, &format!("{}.value", ctx))?
@@ -322,6 +413,17 @@ fn parse_expr(val: &JsonValue, ctx: &str) -> Result<Expr, IrError> {
         "param" => Ok(Expr::Param(
             expect_string(get_req(obj, "name", ctx)?, &format!("{}.name", ctx))?.to_string(),
         )),
+        "sym" => Ok(Expr::Sym(
+            expect_string(get_req(obj, "value", ctx)?, &format!("{}.value", ctx))?.to_string(),
+        )),
+        "tags" => {
+            let arr = expect_array(get_req(obj, "values", ctx)?, &format!("{}.values", ctx))?;
+            let mut set = BTreeSet::new();
+            for (i, item) in arr.iter().enumerate() {
+                set.insert(expect_string(item, &format!("{}.values[{}]", ctx, i))?.to_string());
+            }
+            Ok(Expr::Tags(set))
+        }
         "ref" => Ok(Expr::Ref(
             expect_string(get_req(obj, "node", ctx)?, &format!("{}.node", ctx))?.to_string(),
         )),
@@ -398,6 +500,35 @@ fn parse_expr(val: &JsonValue, ctx: &str) -> Result<Expr, IrError> {
                 max,
             })
         }
+        "tag_if" => Ok(Expr::TagIf {
+            label: get_opt_string(obj, "label", ctx)?,
+            cond: parse_condition(get_req(obj, "cond", ctx)?, &format!("{}.cond", ctx))?,
+            tag: expect_string(get_req(obj, "tag", ctx)?, &format!("{}.tag", ctx))?.to_string(),
+        }),
+        "set_union" => {
+            let arr = expect_array(get_req(obj, "args", ctx)?, &format!("{}.args", ctx))?;
+            if arr.is_empty() {
+                return Err(IrError::Schema(format!(
+                    "'set_union' requires >= 1 argument in {}",
+                    ctx
+                )));
+            }
+            let mut out = Vec::with_capacity(arr.len());
+            for (i, item) in arr.iter().enumerate() {
+                out.push(parse_expr(item, &format!("{}.args[{}]", ctx, i))?);
+            }
+            Ok(Expr::SetUnion(out))
+        }
+        "set_diff" => Ok(Expr::SetDiff(
+            Box::new(parse_expr(
+                get_req(obj, "lhs", ctx)?,
+                &format!("{}.lhs", ctx),
+            )?),
+            Box::new(parse_expr(
+                get_req(obj, "rhs", ctx)?,
+                &format!("{}.rhs", ctx),
+            )?),
+        )),
         "when" => Ok(Expr::When {
             label: get_opt_string(obj, "label", ctx)?,
             cond: parse_condition(get_req(obj, "cond", ctx)?, &format!("{}.cond", ctx))?,
@@ -410,6 +541,41 @@ fn parse_expr(val: &JsonValue, ctx: &str) -> Result<Expr, IrError> {
                 &format!("{}.else", ctx),
             )?),
         }),
+        "first_match" => {
+            let label = get_opt_string(obj, "label", ctx)?;
+            let arr = expect_array(get_req(obj, "cases", ctx)?, &format!("{}.cases", ctx))?;
+            if arr.is_empty() {
+                return Err(IrError::Validation(format!(
+                    "first_match requires >= 1 case in {}",
+                    ctx
+                )));
+            }
+            let mut cases = Vec::with_capacity(arr.len());
+            for (i, item) in arr.iter().enumerate() {
+                let cctx = format!("{}.cases[{}]", ctx, i);
+                let cobj = expect_object(item, &cctx)?;
+                let name = expect_string(get_req(cobj, "name", &cctx)?, &format!("{}.name", cctx))?
+                    .to_string();
+                let cond =
+                    parse_condition(get_req(cobj, "cond", &cctx)?, &format!("{}.cond", cctx))?;
+                let then_expr =
+                    parse_expr(get_req(cobj, "then", &cctx)?, &format!("{}.then", cctx))?;
+                cases.push(MatchCase {
+                    name,
+                    cond,
+                    then_expr,
+                });
+            }
+            let default_expr = Box::new(parse_expr(
+                get_req(obj, "default", ctx)?,
+                &format!("{}.default", ctx),
+            )?);
+            Ok(Expr::FirstMatch {
+                label,
+                cases,
+                default_expr,
+            })
+        }
         "brackets" => {
             let label = get_opt_string(obj, "label", ctx)?;
             let input = Box::new(parse_expr(
@@ -561,10 +727,11 @@ impl FormulaGraph {
                 description: ndesc,
                 citations,
                 expr,
+                value_type: ValueType::Any,
             });
         }
 
-        let graph = FormulaGraph {
+        let mut graph = FormulaGraph {
             schema,
             id,
             title,
@@ -578,7 +745,7 @@ impl FormulaGraph {
         Ok(graph)
     }
 
-    pub fn validate(&self) -> Result<(), IrError> {
+    pub fn validate(&mut self) -> Result<(), IrError> {
         if self.id.trim().is_empty() {
             return Err(IrError::Validation(
                 "graph id must not be empty".to_string(),
@@ -641,23 +808,24 @@ impl FormulaGraph {
             ));
         }
 
-        // Enforce strict topological ordering (no forward references or cycles).
-        let mut defined_nodes = BTreeSet::new();
-        for node in &self.nodes {
-            if defined_nodes.contains(&node.id) {
+        // Enforce strict topological ordering (no forward refs or cycles) and static type safety.
+        let mut defined_nodes: BTreeMap<String, ValueType> = BTreeMap::new();
+        for node in &mut self.nodes {
+            if defined_nodes.contains_key(&node.id) {
                 return Err(IrError::Validation(format!(
                     "duplicate node id '{}'",
                     node.id
                 )));
             }
-            validate_expr(
+            let inferred = validate_expr(
                 &node.expr,
                 &node.id,
                 &param_names,
                 &circ_map,
                 &defined_nodes,
             )?;
-            defined_nodes.insert(node.id.clone());
+            node.value_type = inferred;
+            defined_nodes.insert(node.id.clone(), inferred);
         }
         Ok(())
     }
@@ -675,17 +843,46 @@ impl FormulaGraph {
     }
 }
 
+fn require_type(
+    got: ValueType,
+    expected: ValueType,
+    node_id: &str,
+    ctx: &str,
+) -> Result<(), IrError> {
+    if got.unify(expected).is_some() {
+        Ok(())
+    } else {
+        Err(IrError::Validation(format!(
+            "type mismatch in node '{}' ({}): expected {}, got {}",
+            node_id,
+            ctx,
+            expected.as_str(),
+            got.as_str()
+        )))
+    }
+}
+
 fn validate_condition(
     cond: &Condition,
     node_id: &str,
     params: &BTreeSet<String>,
     circs: &BTreeMap<String, BTreeSet<String>>,
-    defined_nodes: &BTreeSet<String>,
+    defined_nodes: &BTreeMap<String, ValueType>,
 ) -> Result<(), IrError> {
     match cond {
         Condition::Cmp { lhs, rhs, .. } => {
-            validate_expr(lhs, node_id, params, circs, defined_nodes)?;
-            validate_expr(rhs, node_id, params, circs, defined_nodes)
+            let lt = validate_expr(lhs, node_id, params, circs, defined_nodes)?;
+            let rt = validate_expr(rhs, node_id, params, circs, defined_nodes)?;
+            require_type(lt, ValueType::Num, node_id, "cmp.lhs")?;
+            require_type(rt, ValueType::Num, node_id, "cmp.rhs")
+        }
+        Condition::SymEq { expr, .. } | Condition::SymIn { expr, .. } => {
+            let et = validate_expr(expr, node_id, params, circs, defined_nodes)?;
+            require_type(et, ValueType::Sym, node_id, "sym predicate")
+        }
+        Condition::HasTag { expr, .. } => {
+            let et = validate_expr(expr, node_id, params, circs, defined_nodes)?;
+            require_type(et, ValueType::Set, node_id, "has_tag")
         }
         Condition::CircumstanceEq { name, value } => {
             let vals = circs.get(name).ok_or_else(|| {
@@ -743,10 +940,13 @@ fn validate_expr(
     node_id: &str,
     params: &BTreeSet<String>,
     circs: &BTreeMap<String, BTreeSet<String>>,
-    defined_nodes: &BTreeSet<String>,
-) -> Result<(), IrError> {
+    defined_nodes: &BTreeMap<String, ValueType>,
+) -> Result<ValueType, IrError> {
     match expr {
-        Expr::Const(_) | Expr::Unresolved(_) | Expr::OutsideScope(_) => Ok(()),
+        Expr::Const(_) => Ok(ValueType::Num),
+        Expr::Sym(_) => Ok(ValueType::Sym),
+        Expr::Tags(_) => Ok(ValueType::Set),
+        Expr::Unresolved(_) | Expr::OutsideScope(_) => Ok(ValueType::Any),
         Expr::Param(name) => {
             if !params.contains(name) {
                 return Err(IrError::Validation(format!(
@@ -754,29 +954,50 @@ fn validate_expr(
                     node_id, name
                 )));
             }
-            Ok(())
+            Ok(ValueType::Num)
         }
-        Expr::Ref(target) => {
-            if !defined_nodes.contains(target) {
-                return Err(IrError::Validation(format!(
-                    "node '{}' references '{}' which is undefined or not topologically earlier (cycles forbidden)",
-                    node_id, target
-                )));
-            }
-            Ok(())
-        }
+        Expr::Ref(target) => defined_nodes.get(target).copied().ok_or_else(|| {
+            IrError::Validation(format!(
+                "node '{}' references '{}' which is undefined or not topologically earlier (cycles forbidden)",
+                node_id, target
+            ))
+        }),
         Expr::Add(a, b) | Expr::Sub(a, b) | Expr::Mul(a, b) => {
-            validate_expr(a, node_id, params, circs, defined_nodes)?;
-            validate_expr(b, node_id, params, circs, defined_nodes)
+            let ta = validate_expr(a, node_id, params, circs, defined_nodes)?;
+            let tb = validate_expr(b, node_id, params, circs, defined_nodes)?;
+            require_type(ta, ValueType::Num, node_id, "numeric binary op lhs")?;
+            require_type(tb, ValueType::Num, node_id, "numeric binary op rhs")?;
+            Ok(ValueType::Num)
         }
         Expr::Scale { expr, .. } | Expr::Clamp { expr, .. } => {
-            validate_expr(expr, node_id, params, circs, defined_nodes)
+            let t = validate_expr(expr, node_id, params, circs, defined_nodes)?;
+            require_type(t, ValueType::Num, node_id, "scale/clamp")?;
+            Ok(ValueType::Num)
         }
         Expr::Min(args) | Expr::Max(args) => {
             for a in args {
-                validate_expr(a, node_id, params, circs, defined_nodes)?;
+                let t = validate_expr(a, node_id, params, circs, defined_nodes)?;
+                require_type(t, ValueType::Num, node_id, "min/max arg")?;
             }
-            Ok(())
+            Ok(ValueType::Num)
+        }
+        Expr::TagIf { cond, .. } => {
+            validate_condition(cond, node_id, params, circs, defined_nodes)?;
+            Ok(ValueType::Set)
+        }
+        Expr::SetUnion(args) => {
+            for a in args {
+                let t = validate_expr(a, node_id, params, circs, defined_nodes)?;
+                require_type(t, ValueType::Set, node_id, "set_union arg")?;
+            }
+            Ok(ValueType::Set)
+        }
+        Expr::SetDiff(a, b) => {
+            let ta = validate_expr(a, node_id, params, circs, defined_nodes)?;
+            let tb = validate_expr(b, node_id, params, circs, defined_nodes)?;
+            require_type(ta, ValueType::Set, node_id, "set_diff lhs")?;
+            require_type(tb, ValueType::Set, node_id, "set_diff rhs")?;
+            Ok(ValueType::Set)
         }
         Expr::When {
             cond,
@@ -785,11 +1006,41 @@ fn validate_expr(
             ..
         } => {
             validate_condition(cond, node_id, params, circs, defined_nodes)?;
-            validate_expr(then_expr, node_id, params, circs, defined_nodes)?;
-            validate_expr(else_expr, node_id, params, circs, defined_nodes)
+            let tt = validate_expr(then_expr, node_id, params, circs, defined_nodes)?;
+            let et = validate_expr(else_expr, node_id, params, circs, defined_nodes)?;
+            tt.unify(et).ok_or_else(|| {
+                IrError::Validation(format!(
+                    "type mismatch in node '{}' when branches: then is {}, else is {}",
+                    node_id,
+                    tt.as_str(),
+                    et.as_str()
+                ))
+            })
+        }
+        Expr::FirstMatch {
+            cases,
+            default_expr,
+            ..
+        } => {
+            let mut unified = validate_expr(default_expr, node_id, params, circs, defined_nodes)?;
+            for c in cases {
+                validate_condition(&c.cond, node_id, params, circs, defined_nodes)?;
+                let ct = validate_expr(&c.then_expr, node_id, params, circs, defined_nodes)?;
+                unified = unified.unify(ct).ok_or_else(|| {
+                    IrError::Validation(format!(
+                        "type mismatch in node '{}' first_match case '{}': got {}, expected {}",
+                        node_id,
+                        c.name,
+                        ct.as_str(),
+                        unified.as_str()
+                    ))
+                })?;
+            }
+            Ok(unified)
         }
         Expr::Brackets { input, tiers, .. } => {
-            validate_expr(input, node_id, params, circs, defined_nodes)?;
+            let it = validate_expr(input, node_id, params, circs, defined_nodes)?;
+            require_type(it, ValueType::Num, node_id, "brackets input")?;
             let mut prev = Rational::ZERO;
             for (idx, t) in tiers.iter().enumerate() {
                 match t.up_to {
@@ -812,11 +1063,14 @@ fn validate_expr(
                     }
                 }
             }
-            Ok(())
+            Ok(ValueType::Num)
         }
         Expr::LinearPhaseout { base, metric, .. } => {
-            validate_expr(base, node_id, params, circs, defined_nodes)?;
-            validate_expr(metric, node_id, params, circs, defined_nodes)
+            let bt = validate_expr(base, node_id, params, circs, defined_nodes)?;
+            let mt = validate_expr(metric, node_id, params, circs, defined_nodes)?;
+            require_type(bt, ValueType::Num, node_id, "linear_phaseout base")?;
+            require_type(mt, ValueType::Num, node_id, "linear_phaseout metric")?;
+            Ok(ValueType::Num)
         }
     }
 }
