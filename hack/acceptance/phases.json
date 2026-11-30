@@ -10,9 +10,9 @@
   "M1": {
     "gate": "hack/acceptance/m1.sh",
     "tier": "e2e",
-    "requires": ["rust-toolchain"],
+    "requires": ["rust-toolchain", "python3"],
     "manual": false,
-    "skeleton": true
+    "skeleton": false
   },
   "M2": {
     "gate": "hack/acceptance/m2.sh",
