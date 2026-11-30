@@ -4,18 +4,27 @@ use std::fs;
 use std::process;
 
 use graphula_core::{
-    analyze_cliffs, diff_scenarios, discretize_1d, eval_point, Affine, Atlas, Boundary,
-    CliffReport, Interval, PointEval, ScenarioDiff, StateInput,
+    analyze_cliffs, diff_scenarios, discretize_1d, discretize_2d, eval_point, probe_oracle_1d,
+    verify_against_oracle, Atlas, Atlas2D, Boundary, CellFormula, CellFormula2D, CliffReport,
+    Interval, Point2D, PointEval, ProbeReport, ProbedModel, ScalarValue, ScenarioDiff, StateInput,
+    VerifyReport, DEFAULT_MAX_CELLS_2D,
 };
-use graphula_ir::{FormulaGraph, JsonValue, Outcome, Rational, SCHEMA_V1};
+use graphula_ir::{FormulaGraph, JsonValue, Outcome, Rational, SCHEMA_V1, WITNESS_SCHEMA_V1};
 
 const VERSION: &str = env!("CARGO_PKG_VERSION");
 
 fn main() {
     let args: Vec<String> = env::args().skip(1).collect();
-    if let Err(err) = run(&args) {
-        eprintln!("error: {}", err);
-        process::exit(1);
+    match run(&args) {
+        Ok(code) => {
+            if code != 0 {
+                process::exit(code);
+            }
+        }
+        Err(err) => {
+            eprintln!("error: {}", err);
+            process::exit(1);
+        }
     }
 }
 
@@ -27,26 +36,38 @@ fn usage() -> &'static str {
                 [--axis name [--min lo] [--max hi]] [--output id]... [--json]
   graphula atlas <graph.json> --axis name [--min lo] [--max hi]
                  [--circumstance k=v]... [--param k=v|missing]... [--output id]... [--json]
+  graphula atlas2d <graph.json> --axis-x name [--min-x lo] [--max-x hi]
+                   --axis-y name [--min-y lo] [--max-y hi] [--max-cells N]
+                   [--circumstance k=v]... [--param k=v|missing]... [--output id]... [--json]
   graphula cliffs <graph.json> --axis name [--min lo] [--max hi] [--at val]
                   [--circumstance k=v]... [--param k=v|missing]... [--output id]... [--json]
   graphula diff <graph.json> [--axis name [--min lo] [--max hi]]
                 [--a-circumstance k=v]... [--a-param k=v|missing]...
                 [--b-circumstance k=v]... [--b-param k=v|missing]...
-                [--output id]... [--json]"
+                [--output id]... [--json]
+  graphula verify <graph.json> --oracle <cmd> --rule <rule_id> --axis name [--min lo] [--max hi]
+                  --output <node> [--unit usd] [--context k=v]...
+                  [--circumstance k=v]... [--param k=v|missing]... [--json]
+  graphula probe --oracle <cmd> --rule <rule_id> --axis name --min lo --max hi
+                 [--max-depth 8] [--min-span 1] [--unit usd] [--context k=v]...
+                 [--circumstance k=v]... [--param k=v|missing]... [--json]"
 }
 
-fn run(args: &[String]) -> Result<(), String> {
+fn run(args: &[String]) -> Result<i32, String> {
     if args.is_empty() || args[0] == "-h" || args[0] == "--help" {
         println!("{}", usage());
-        return Ok(());
+        return Ok(0);
     }
     match args[0].as_str() {
-        "version" => cmd_version(&args[1..]),
-        "validate" => cmd_validate(&args[1..]),
-        "eval" => cmd_eval(&args[1..]),
-        "atlas" => cmd_atlas(&args[1..]),
-        "cliffs" => cmd_cliffs(&args[1..]),
-        "diff" => cmd_diff(&args[1..]),
+        "version" => cmd_version(&args[1..]).map(|()| 0),
+        "validate" => cmd_validate(&args[1..]).map(|()| 0),
+        "eval" => cmd_eval(&args[1..]).map(|()| 0),
+        "atlas" => cmd_atlas(&args[1..]).map(|()| 0),
+        "atlas2d" => cmd_atlas2d(&args[1..]).map(|()| 0),
+        "cliffs" => cmd_cliffs(&args[1..]).map(|()| 0),
+        "diff" => cmd_diff(&args[1..]).map(|()| 0),
+        "verify" => cmd_verify(&args[1..]),
+        "probe" => cmd_probe(&args[1..]).map(|()| 0),
         other => Err(format!("unknown subcommand '{}'\n\n{}", other, usage())),
     }
 }
@@ -106,9 +127,16 @@ fn cmd_version(args: &[String]) -> Result<(), String> {
         let mut obj = BTreeMap::new();
         obj.insert("version".to_string(), JsonValue::Str(VERSION.to_string()));
         obj.insert("schema".to_string(), JsonValue::Str(SCHEMA_V1.to_string()));
+        obj.insert(
+            "witness_schema".to_string(),
+            JsonValue::Str(WITNESS_SCHEMA_V1.to_string()),
+        );
         println!("{}", JsonValue::Object(obj).to_pretty_string());
     } else {
-        println!("graphula {} (schema {})", VERSION, SCHEMA_V1);
+        println!(
+            "graphula {} (schema {}, witness {})",
+            VERSION, SCHEMA_V1, WITNESS_SCHEMA_V1
+        );
     }
     Ok(())
 }
@@ -286,6 +314,93 @@ fn cmd_atlas(args: &[String]) -> Result<(), String> {
     Ok(())
 }
 
+fn cmd_atlas2d(args: &[String]) -> Result<(), String> {
+    let mut path: Option<String> = None;
+    let mut state = StateInput::default();
+    let mut axis_x: Option<String> = None;
+    let mut min_x: Option<Rational> = None;
+    let mut max_x: Option<Rational> = None;
+    let mut axis_y: Option<String> = None;
+    let mut min_y: Option<Rational> = None;
+    let mut max_y: Option<Rational> = None;
+    let mut max_cells = DEFAULT_MAX_CELLS_2D;
+    let mut outputs: Vec<String> = Vec::new();
+    let mut json = false;
+
+    let mut i = 0;
+    while i < args.len() {
+        match args[i].as_str() {
+            "--circumstance" | "-c" => {
+                let (k, v) = parse_kv(next_arg(args, &mut i, "--circumstance")?, "--circumstance")?;
+                state.circumstances.insert(k, v);
+            }
+            "--param" | "-p" => {
+                let (k, v) = parse_kv(next_arg(args, &mut i, "--param")?, "--param")?;
+                state.params.insert(k, parse_param_val(&v)?);
+            }
+            "--axis-x" => axis_x = Some(next_arg(args, &mut i, "--axis-x")?.to_string()),
+            "--min-x" => {
+                min_x = Some(
+                    Rational::parse_exact(next_arg(args, &mut i, "--min-x")?)
+                        .map_err(|e| e.to_string())?,
+                )
+            }
+            "--max-x" => {
+                max_x = Some(
+                    Rational::parse_exact(next_arg(args, &mut i, "--max-x")?)
+                        .map_err(|e| e.to_string())?,
+                )
+            }
+            "--axis-y" => axis_y = Some(next_arg(args, &mut i, "--axis-y")?.to_string()),
+            "--min-y" => {
+                min_y = Some(
+                    Rational::parse_exact(next_arg(args, &mut i, "--min-y")?)
+                        .map_err(|e| e.to_string())?,
+                )
+            }
+            "--max-y" => {
+                max_y = Some(
+                    Rational::parse_exact(next_arg(args, &mut i, "--max-y")?)
+                        .map_err(|e| e.to_string())?,
+                )
+            }
+            "--max-cells" => {
+                max_cells = next_arg(args, &mut i, "--max-cells")?
+                    .parse::<usize>()
+                    .map_err(|_| "--max-cells expects a positive integer".to_string())?;
+            }
+            "--output" | "-o" => outputs.push(next_arg(args, &mut i, "--output")?.to_string()),
+            "--json" => json = true,
+            a if a.starts_with('-') => return Err(format!("unknown flag '{}'", a)),
+            a => {
+                if path.is_none() {
+                    path = Some(a.to_string());
+                } else {
+                    return Err(format!("unexpected positional argument '{}'", a));
+                }
+            }
+        }
+        i += 1;
+    }
+
+    let path = path.ok_or_else(|| "atlas2d requires <graph.json>".to_string())?;
+    let ax = axis_x.ok_or_else(|| "atlas2d requires --axis-x <param>".to_string())?;
+    let ay = axis_y.ok_or_else(|| "atlas2d requires --axis-y <param>".to_string())?;
+    let graph = load_graph(&path)?;
+    let (x_lo, x_hi) = resolve_axis_bounds(&graph, &ax, min_x, max_x)?;
+    let (y_lo, y_hi) = resolve_axis_bounds(&graph, &ay, min_y, max_y)?;
+    let atlas = discretize_2d(
+        &graph, &ax, x_lo, x_hi, &ay, y_lo, y_hi, &state, &outputs, max_cells,
+    )
+    .map_err(|e| e.to_string())?;
+    if json {
+        println!("{}", atlas2d_to_json(&atlas).to_pretty_string());
+    } else {
+        print_atlas2d(&atlas);
+    }
+    Ok(())
+}
+
 fn cmd_cliffs(args: &[String]) -> Result<(), String> {
     let mut path: Option<String> = None;
     let mut state = StateInput::default();
@@ -435,10 +550,192 @@ fn cmd_diff(args: &[String]) -> Result<(), String> {
     Ok(())
 }
 
+fn cmd_verify(args: &[String]) -> Result<i32, String> {
+    let mut path: Option<String> = None;
+    let mut oracle_cmd: Option<String> = None;
+    let mut rule: Option<String> = None;
+    let mut axis: Option<String> = None;
+    let mut min_val: Option<Rational> = None;
+    let mut max_val: Option<Rational> = None;
+    let mut output: Option<String> = None;
+    let mut unit = "usd".to_string();
+    let mut context = BTreeMap::new();
+    let mut state = StateInput::default();
+    let mut json = false;
+
+    let mut i = 0;
+    while i < args.len() {
+        match args[i].as_str() {
+            "--oracle" => oracle_cmd = Some(next_arg(args, &mut i, "--oracle")?.to_string()),
+            "--rule" => rule = Some(next_arg(args, &mut i, "--rule")?.to_string()),
+            "--axis" => axis = Some(next_arg(args, &mut i, "--axis")?.to_string()),
+            "--min" => {
+                min_val = Some(
+                    Rational::parse_exact(next_arg(args, &mut i, "--min")?)
+                        .map_err(|e| e.to_string())?,
+                )
+            }
+            "--max" => {
+                max_val = Some(
+                    Rational::parse_exact(next_arg(args, &mut i, "--max")?)
+                        .map_err(|e| e.to_string())?,
+                )
+            }
+            "--output" | "-o" => output = Some(next_arg(args, &mut i, "--output")?.to_string()),
+            "--unit" => unit = next_arg(args, &mut i, "--unit")?.to_string(),
+            "--context" => {
+                let (k, v) = parse_kv(next_arg(args, &mut i, "--context")?, "--context")?;
+                context.insert(k, v);
+            }
+            "--circumstance" | "-c" => {
+                let (k, v) = parse_kv(next_arg(args, &mut i, "--circumstance")?, "--circumstance")?;
+                state.circumstances.insert(k, v);
+            }
+            "--param" | "-p" => {
+                let (k, v) = parse_kv(next_arg(args, &mut i, "--param")?, "--param")?;
+                state.params.insert(k, parse_param_val(&v)?);
+            }
+            "--json" => json = true,
+            a if a.starts_with('-') => return Err(format!("unknown flag '{}'", a)),
+            a => {
+                if path.is_none() {
+                    path = Some(a.to_string());
+                } else {
+                    return Err(format!("unexpected positional argument '{}'", a));
+                }
+            }
+        }
+        i += 1;
+    }
+
+    let path = path.ok_or_else(|| "verify requires <graph.json>".to_string())?;
+    let oracle_cmd = oracle_cmd.ok_or_else(|| "verify requires --oracle <cmd>".to_string())?;
+    let rule = rule.ok_or_else(|| "verify requires --rule <rule_id>".to_string())?;
+    let axis = axis.ok_or_else(|| "verify requires --axis <param>".to_string())?;
+    let output = output.ok_or_else(|| "verify requires --output <node>".to_string())?;
+    let graph = load_graph(&path)?;
+    let (lo, hi) = resolve_axis_bounds(&graph, &axis, min_val, max_val)?;
+    let report = verify_against_oracle(
+        &graph,
+        &oracle_cmd,
+        &rule,
+        &axis,
+        lo,
+        hi,
+        &state,
+        &output,
+        &unit,
+        &context,
+    )
+    .map_err(|e| e.to_string())?;
+
+    if json {
+        println!("{}", verify_report_to_json(&report).to_pretty_string());
+    } else {
+        print_verify_report(&report);
+    }
+    Ok(if report.mismatches.is_empty() { 0 } else { 1 })
+}
+
+fn cmd_probe(args: &[String]) -> Result<(), String> {
+    let mut oracle_cmd: Option<String> = None;
+    let mut rule: Option<String> = None;
+    let mut axis: Option<String> = None;
+    let mut min_val: Option<Rational> = None;
+    let mut max_val: Option<Rational> = None;
+    let mut max_depth: usize = 8;
+    let mut min_span: Rational = Rational::ONE;
+    let mut unit = "usd".to_string();
+    let mut context = BTreeMap::new();
+    let mut circumstances = BTreeMap::new();
+    let mut fixed_params = BTreeMap::new();
+    let mut json = false;
+
+    let mut i = 0;
+    while i < args.len() {
+        match args[i].as_str() {
+            "--oracle" => oracle_cmd = Some(next_arg(args, &mut i, "--oracle")?.to_string()),
+            "--rule" => rule = Some(next_arg(args, &mut i, "--rule")?.to_string()),
+            "--axis" => axis = Some(next_arg(args, &mut i, "--axis")?.to_string()),
+            "--min" => {
+                min_val = Some(
+                    Rational::parse_exact(next_arg(args, &mut i, "--min")?)
+                        .map_err(|e| e.to_string())?,
+                )
+            }
+            "--max" => {
+                max_val = Some(
+                    Rational::parse_exact(next_arg(args, &mut i, "--max")?)
+                        .map_err(|e| e.to_string())?,
+                )
+            }
+            "--max-depth" => {
+                max_depth = next_arg(args, &mut i, "--max-depth")?
+                    .parse::<usize>()
+                    .map_err(|_| "--max-depth expects an integer".to_string())?;
+            }
+            "--min-span" => {
+                min_span = Rational::parse_exact(next_arg(args, &mut i, "--min-span")?)
+                    .map_err(|e| e.to_string())?;
+            }
+            "--unit" => unit = next_arg(args, &mut i, "--unit")?.to_string(),
+            "--context" => {
+                let (k, v) = parse_kv(next_arg(args, &mut i, "--context")?, "--context")?;
+                context.insert(k, v);
+            }
+            "--circumstance" | "-c" => {
+                let (k, v) = parse_kv(next_arg(args, &mut i, "--circumstance")?, "--circumstance")?;
+                circumstances.insert(k, v);
+            }
+            "--param" | "-p" => {
+                let (k, v) = parse_kv(next_arg(args, &mut i, "--param")?, "--param")?;
+                fixed_params.insert(k, parse_param_val(&v)?);
+            }
+            "--json" => json = true,
+            a => return Err(format!("unexpected argument '{}'", a)),
+        }
+        i += 1;
+    }
+
+    let oracle_cmd = oracle_cmd.ok_or_else(|| "probe requires --oracle <cmd>".to_string())?;
+    let rule = rule.ok_or_else(|| "probe requires --rule <rule_id>".to_string())?;
+    let axis = axis.ok_or_else(|| "probe requires --axis <param>".to_string())?;
+    let lo = min_val.ok_or_else(|| "probe requires --min <lo>".to_string())?;
+    let hi = max_val.ok_or_else(|| "probe requires --max <hi>".to_string())?;
+
+    let report = probe_oracle_1d(
+        &oracle_cmd,
+        &rule,
+        &axis,
+        lo,
+        hi,
+        &circumstances,
+        &fixed_params,
+        &unit,
+        &context,
+        max_depth,
+        min_span,
+    )
+    .map_err(|e| e.to_string())?;
+    if json {
+        println!("{}", probe_report_to_json(&report).to_pretty_string());
+    } else {
+        print_probe_report(&report);
+    }
+    Ok(())
+}
+
 // --- JSON serialization helpers ---
 
 fn set_to_json(set: &BTreeSet<String>) -> JsonValue {
     JsonValue::Array(set.iter().map(|s| JsonValue::Str(s.clone())).collect())
+}
+
+fn point2d_to_json(p: Point2D) -> JsonValue {
+    let mut obj = BTreeMap::new();
+    obj.insert("x".to_string(), JsonValue::Str(p.x.to_exact_string()));
+    obj.insert("y".to_string(), JsonValue::Str(p.y.to_exact_string()));
+    JsonValue::Object(obj)
 }
 
 fn interval_to_json(i: Interval) -> JsonValue {
@@ -451,15 +748,32 @@ fn interval_to_json(i: Interval) -> JsonValue {
     JsonValue::Object(obj)
 }
 
-fn outcome_rational_to_json(o: &Outcome<Rational>) -> JsonValue {
+fn outcome_scalar_to_json(o: &Outcome<ScalarValue>) -> JsonValue {
     let mut obj = BTreeMap::new();
     match o {
-        Outcome::Determined(r) => {
+        Outcome::Determined(ScalarValue::Num(r)) => {
             obj.insert(
                 "status".to_string(),
                 JsonValue::Str("determined".to_string()),
             );
+            obj.insert("type".to_string(), JsonValue::Str("num".to_string()));
             obj.insert("value".to_string(), JsonValue::Str(r.to_exact_string()));
+        }
+        Outcome::Determined(ScalarValue::Sym(s)) => {
+            obj.insert(
+                "status".to_string(),
+                JsonValue::Str("determined".to_string()),
+            );
+            obj.insert("type".to_string(), JsonValue::Str("sym".to_string()));
+            obj.insert("sym".to_string(), JsonValue::Str(s.clone()));
+        }
+        Outcome::Determined(ScalarValue::Set(set)) => {
+            obj.insert(
+                "status".to_string(),
+                JsonValue::Str("determined".to_string()),
+            );
+            obj.insert("type".to_string(), JsonValue::Str("set".to_string()));
+            obj.insert("tags".to_string(), set_to_json(set));
         }
         Outcome::Unresolved(m) => {
             obj.insert(
@@ -479,14 +793,15 @@ fn outcome_rational_to_json(o: &Outcome<Rational>) -> JsonValue {
     JsonValue::Object(obj)
 }
 
-fn outcome_affine_to_json(o: &Outcome<Affine>, axis: &str) -> JsonValue {
+fn outcome_formula_to_json(o: &Outcome<CellFormula>, axis: &str) -> JsonValue {
     let mut obj = BTreeMap::new();
     match o {
-        Outcome::Determined(aff) => {
+        Outcome::Determined(CellFormula::Num(aff)) => {
             obj.insert(
                 "status".to_string(),
                 JsonValue::Str("determined".to_string()),
             );
+            obj.insert("type".to_string(), JsonValue::Str("num".to_string()));
             obj.insert(
                 "slope".to_string(),
                 JsonValue::Str(aff.slope.to_exact_string()),
@@ -500,6 +815,22 @@ fn outcome_affine_to_json(o: &Outcome<Affine>, axis: &str) -> JsonValue {
                 JsonValue::Str(aff.to_formula_string(axis)),
             );
         }
+        Outcome::Determined(CellFormula::Sym(s)) => {
+            obj.insert(
+                "status".to_string(),
+                JsonValue::Str("determined".to_string()),
+            );
+            obj.insert("type".to_string(), JsonValue::Str("sym".to_string()));
+            obj.insert("sym".to_string(), JsonValue::Str(s.clone()));
+        }
+        Outcome::Determined(CellFormula::Set(set)) => {
+            obj.insert(
+                "status".to_string(),
+                JsonValue::Str("determined".to_string()),
+            );
+            obj.insert("type".to_string(), JsonValue::Str("set".to_string()));
+            obj.insert("tags".to_string(), set_to_json(set));
+        }
         Outcome::Unresolved(m) => {
             obj.insert(
                 "status".to_string(),
@@ -516,6 +847,94 @@ fn outcome_affine_to_json(o: &Outcome<Affine>, axis: &str) -> JsonValue {
         }
     }
     JsonValue::Object(obj)
+}
+
+fn outcome_formula2d_to_json(o: &Outcome<CellFormula2D>, ax: &str, ay: &str) -> JsonValue {
+    let mut obj = BTreeMap::new();
+    match o {
+        Outcome::Determined(CellFormula2D::Num(aff)) => {
+            obj.insert(
+                "status".to_string(),
+                JsonValue::Str("determined".to_string()),
+            );
+            obj.insert("type".to_string(), JsonValue::Str("num".to_string()));
+            obj.insert(
+                "slope_x".to_string(),
+                JsonValue::Str(aff.ax.to_exact_string()),
+            );
+            obj.insert(
+                "slope_y".to_string(),
+                JsonValue::Str(aff.ay.to_exact_string()),
+            );
+            obj.insert(
+                "intercept".to_string(),
+                JsonValue::Str(aff.c.to_exact_string()),
+            );
+            obj.insert(
+                "expr".to_string(),
+                JsonValue::Str(aff.to_formula_string(ax, ay)),
+            );
+        }
+        Outcome::Determined(CellFormula2D::Sym(s)) => {
+            obj.insert(
+                "status".to_string(),
+                JsonValue::Str("determined".to_string()),
+            );
+            obj.insert("type".to_string(), JsonValue::Str("sym".to_string()));
+            obj.insert("sym".to_string(), JsonValue::Str(s.clone()));
+        }
+        Outcome::Determined(CellFormula2D::Set(set)) => {
+            obj.insert(
+                "status".to_string(),
+                JsonValue::Str("determined".to_string()),
+            );
+            obj.insert("type".to_string(), JsonValue::Str("set".to_string()));
+            obj.insert("tags".to_string(), set_to_json(set));
+        }
+        Outcome::Unresolved(m) => {
+            obj.insert(
+                "status".to_string(),
+                JsonValue::Str("unresolved".to_string()),
+            );
+            obj.insert("missing".to_string(), JsonValue::Str(m.clone()));
+        }
+        Outcome::OutsideScope(b) => {
+            obj.insert(
+                "status".to_string(),
+                JsonValue::Str("outsideScope".to_string()),
+            );
+            obj.insert("boundary".to_string(), JsonValue::Str(b.clone()));
+        }
+    }
+    JsonValue::Object(obj)
+}
+
+fn label_flips_to_json(flips: &BTreeMap<String, (String, String)>) -> JsonValue {
+    JsonValue::Object(
+        flips
+            .iter()
+            .map(|(k, (from, to))| {
+                let mut m = BTreeMap::new();
+                m.insert("from".to_string(), JsonValue::Str(from.clone()));
+                m.insert("to".to_string(), JsonValue::Str(to.clone()));
+                (k.clone(), JsonValue::Object(m))
+            })
+            .collect(),
+    )
+}
+
+fn tag_flips_to_json(flips: &BTreeMap<String, (BTreeSet<String>, BTreeSet<String>)>) -> JsonValue {
+    JsonValue::Object(
+        flips
+            .iter()
+            .map(|(k, (added, removed))| {
+                let mut m = BTreeMap::new();
+                m.insert("added".to_string(), set_to_json(added));
+                m.insert("removed".to_string(), set_to_json(removed));
+                (k.clone(), JsonValue::Object(m))
+            })
+            .collect(),
+    )
 }
 
 fn boundary_to_json(b: &Boundary) -> JsonValue {
@@ -533,18 +952,29 @@ fn boundary_to_json(b: &Boundary) -> JsonValue {
         "kind".to_string(),
         JsonValue::Str(b.kind.as_str().to_string()),
     );
-    let vj = b
-        .value_jumps
-        .iter()
-        .map(|(k, v)| (k.clone(), JsonValue::Str(v.to_exact_string())))
-        .collect();
-    let sj = b
-        .slope_jumps
-        .iter()
-        .map(|(k, v)| (k.clone(), JsonValue::Str(v.to_exact_string())))
-        .collect();
-    obj.insert("value_jumps".to_string(), JsonValue::Object(vj));
-    obj.insert("slope_jumps".to_string(), JsonValue::Object(sj));
+    obj.insert(
+        "value_jumps".to_string(),
+        JsonValue::Object(
+            b.value_jumps
+                .iter()
+                .map(|(k, v)| (k.clone(), JsonValue::Str(v.to_exact_string())))
+                .collect(),
+        ),
+    );
+    obj.insert(
+        "slope_jumps".to_string(),
+        JsonValue::Object(
+            b.slope_jumps
+                .iter()
+                .map(|(k, v)| (k.clone(), JsonValue::Str(v.to_exact_string())))
+                .collect(),
+        ),
+    );
+    obj.insert(
+        "label_flips".to_string(),
+        label_flips_to_json(&b.label_flips),
+    );
+    obj.insert("tag_flips".to_string(), tag_flips_to_json(&b.tag_flips));
     obj.insert(
         "activated_branches".to_string(),
         set_to_json(&b.activated_branches),
@@ -608,10 +1038,10 @@ fn atlas_to_json(a: &Atlas) -> JsonValue {
                 let mut oobj = BTreeMap::new();
                 oobj.insert(
                     "formula".to_string(),
-                    outcome_affine_to_json(&ro.formula, &a.axis),
+                    outcome_formula_to_json(&ro.formula, &a.axis),
                 );
-                oobj.insert("at_lo".to_string(), outcome_rational_to_json(&ro.at_lo));
-                oobj.insert("at_hi".to_string(), outcome_rational_to_json(&ro.at_hi));
+                oobj.insert("at_lo".to_string(), outcome_scalar_to_json(&ro.at_lo));
+                oobj.insert("at_hi".to_string(), outcome_scalar_to_json(&ro.at_hi));
                 oobj.insert(
                     "marginal_slope".to_string(),
                     match ro.marginal_slope {
@@ -635,6 +1065,124 @@ fn atlas_to_json(a: &Atlas) -> JsonValue {
         "boundaries".to_string(),
         JsonValue::Array(a.boundaries.iter().map(boundary_to_json).collect()),
     );
+    JsonValue::Object(root)
+}
+
+fn atlas2d_to_json(a: &Atlas2D) -> JsonValue {
+    let mut root = BTreeMap::new();
+    root.insert("schema".to_string(), JsonValue::Str(SCHEMA_V1.to_string()));
+    root.insert("graph_id".to_string(), JsonValue::Str(a.graph_id.clone()));
+    root.insert("axis_x".to_string(), JsonValue::Str(a.axis_x.clone()));
+    root.insert("axis_y".to_string(), JsonValue::Str(a.axis_y.clone()));
+    root.insert(
+        "total_area".to_string(),
+        JsonValue::Str(a.total_area.to_exact_string()),
+    );
+    root.insert(
+        "circumstances".to_string(),
+        JsonValue::Object(
+            a.circumstances
+                .iter()
+                .map(|(k, v)| (k.clone(), JsonValue::Str(v.clone())))
+                .collect(),
+        ),
+    );
+    let regimes = a
+        .regimes
+        .iter()
+        .map(|r| {
+            let mut robj = BTreeMap::new();
+            robj.insert("index".to_string(), JsonValue::Int(r.index as i128));
+            robj.insert(
+                "vertices".to_string(),
+                JsonValue::Array(
+                    r.polygon
+                        .vertices
+                        .iter()
+                        .copied()
+                        .map(point2d_to_json)
+                        .collect(),
+                ),
+            );
+            robj.insert("area".to_string(), JsonValue::Str(r.area.to_exact_string()));
+            robj.insert(
+                "area_fraction".to_string(),
+                JsonValue::Str(r.area_fraction.to_exact_string()),
+            );
+            robj.insert("witness".to_string(), point2d_to_json(r.witness));
+            let mut outs = BTreeMap::new();
+            for (oid, ro) in &r.outputs {
+                let mut oobj = BTreeMap::new();
+                oobj.insert(
+                    "formula".to_string(),
+                    outcome_formula2d_to_json(&ro.formula, &a.axis_x, &a.axis_y),
+                );
+                oobj.insert(
+                    "at_witness".to_string(),
+                    outcome_scalar_to_json(&ro.at_witness),
+                );
+                outs.insert(oid.clone(), JsonValue::Object(oobj));
+            }
+            robj.insert("outputs".to_string(), JsonValue::Object(outs));
+            robj.insert(
+                "active_branches".to_string(),
+                set_to_json(&r.active_branches),
+            );
+            robj.insert("citations".to_string(), set_to_json(&r.citations));
+            JsonValue::Object(robj)
+        })
+        .collect();
+    root.insert("regimes".to_string(), JsonValue::Array(regimes));
+    let adjacencies = a
+        .adjacencies
+        .iter()
+        .map(|adj| {
+            let mut m = BTreeMap::new();
+            m.insert(
+                "left_regime".to_string(),
+                JsonValue::Int(adj.left_regime as i128),
+            );
+            m.insert(
+                "right_regime".to_string(),
+                JsonValue::Int(adj.right_regime as i128),
+            );
+            m.insert(
+                "edge".to_string(),
+                JsonValue::Array(vec![
+                    point2d_to_json(adj.edge.0),
+                    point2d_to_json(adj.edge.1),
+                ]),
+            );
+            m.insert(
+                "kind".to_string(),
+                JsonValue::Str(adj.kind.as_str().to_string()),
+            );
+            m.insert(
+                "label_flips".to_string(),
+                label_flips_to_json(&adj.label_flips),
+            );
+            m.insert("tag_flips".to_string(), tag_flips_to_json(&adj.tag_flips));
+            m.insert(
+                "value_jumps".to_string(),
+                JsonValue::Object(
+                    adj.value_jumps
+                        .iter()
+                        .map(|(k, v)| (k.clone(), JsonValue::Str(v.to_exact_string())))
+                        .collect(),
+                ),
+            );
+            m.insert(
+                "activated_branches".to_string(),
+                set_to_json(&adj.activated_branches),
+            );
+            m.insert(
+                "deactivated_branches".to_string(),
+                set_to_json(&adj.deactivated_branches),
+            );
+            JsonValue::Object(m)
+        })
+        .collect();
+    root.insert("adjacencies".to_string(), JsonValue::Array(adjacencies));
     JsonValue::Object(root)
 }
 
@@ -673,7 +1221,7 @@ fn point_eval_to_json(p: &PointEval) -> JsonValue {
         JsonValue::Object(
             p.outputs
                 .iter()
-                .map(|(k, v)| (k.clone(), outcome_rational_to_json(v)))
+                .map(|(k, v)| (k.clone(), outcome_scalar_to_json(v)))
                 .collect(),
         ),
     );
@@ -787,6 +1335,11 @@ fn scenario_diff_to_json(d: &ScenarioDiff) -> JsonValue {
         ),
     );
     obj.insert(
+        "label_changes".to_string(),
+        label_flips_to_json(&d.label_changes),
+    );
+    obj.insert("tag_changes".to_string(), tag_flips_to_json(&d.tag_changes));
+    obj.insert(
         "slope_deltas".to_string(),
         JsonValue::Object(
             d.slope_deltas
@@ -814,7 +1367,118 @@ fn scenario_diff_to_json(d: &ScenarioDiff) -> JsonValue {
     JsonValue::Object(obj)
 }
 
-// --- Human-readable output formatters ---
+fn verify_report_to_json(r: &VerifyReport) -> JsonValue {
+    let mut obj = BTreeMap::new();
+    obj.insert(
+        "schema".to_string(),
+        JsonValue::Str(WITNESS_SCHEMA_V1.to_string()),
+    );
+    obj.insert("graph_id".to_string(), JsonValue::Str(r.graph_id.clone()));
+    obj.insert("rule".to_string(), JsonValue::Str(r.rule.clone()));
+    obj.insert("output".to_string(), JsonValue::Str(r.output.clone()));
+    obj.insert(
+        "total_witnesses".to_string(),
+        JsonValue::Int(r.total_witnesses as i128),
+    );
+    obj.insert("passed".to_string(), JsonValue::Int(r.passed as i128));
+    obj.insert("ok".to_string(), JsonValue::Bool(r.mismatches.is_empty()));
+    let mismatches = r
+        .mismatches
+        .iter()
+        .map(|m| {
+            let mut mm = BTreeMap::new();
+            mm.insert(
+                "witness_id".to_string(),
+                JsonValue::Str(m.witness_id.clone()),
+            );
+            mm.insert("label".to_string(), JsonValue::Str(m.label.clone()));
+            mm.insert("expected".to_string(), outcome_scalar_to_json(&m.expected));
+            mm.insert("actual".to_string(), outcome_scalar_to_json(&m.actual));
+            JsonValue::Object(mm)
+        })
+        .collect();
+    obj.insert("mismatches".to_string(), JsonValue::Array(mismatches));
+    JsonValue::Object(obj)
+}
+
+fn probe_report_to_json(r: &ProbeReport) -> JsonValue {
+    let mut obj = BTreeMap::new();
+    obj.insert(
+        "schema".to_string(),
+        JsonValue::Str(WITNESS_SCHEMA_V1.to_string()),
+    );
+    obj.insert("rule".to_string(), JsonValue::Str(r.rule.clone()));
+    obj.insert("axis".to_string(), JsonValue::Str(r.axis.clone()));
+    obj.insert(
+        "total_oracle_queries".to_string(),
+        JsonValue::Int(r.total_oracle_queries as i128),
+    );
+    obj.insert(
+        "discovered_boundaries".to_string(),
+        JsonValue::Array(
+            r.discovered_boundaries
+                .iter()
+                .map(|b| JsonValue::Str(b.to_exact_string()))
+                .collect(),
+        ),
+    );
+    let regimes = r
+        .regimes
+        .iter()
+        .map(|reg| {
+            let mut m = BTreeMap::new();
+            m.insert("index".to_string(), JsonValue::Int(reg.index as i128));
+            m.insert("interval".to_string(), interval_to_json(reg.interval));
+            match &reg.model {
+                ProbedModel::Affine(aff) => {
+                    m.insert("kind".to_string(), JsonValue::Str("affine".to_string()));
+                    m.insert(
+                        "expr".to_string(),
+                        JsonValue::Str(aff.to_formula_string(&r.axis)),
+                    );
+                    m.insert(
+                        "slope".to_string(),
+                        JsonValue::Str(aff.slope.to_exact_string()),
+                    );
+                    m.insert(
+                        "intercept".to_string(),
+                        JsonValue::Str(aff.intercept.to_exact_string()),
+                    );
+                }
+                ProbedModel::Sym(s) => {
+                    m.insert("kind".to_string(), JsonValue::Str("sym".to_string()));
+                    m.insert("sym".to_string(), JsonValue::Str(s.clone()));
+                }
+                ProbedModel::Set(set) => {
+                    m.insert("kind".to_string(), JsonValue::Str("set".to_string()));
+                    m.insert("tags".to_string(), set_to_json(set));
+                }
+                ProbedModel::Unresolved(miss) => {
+                    m.insert("kind".to_string(), JsonValue::Str("unresolved".to_string()));
+                    m.insert("missing".to_string(), JsonValue::Str(miss.clone()));
+                }
+                ProbedModel::OutsideScope(b) => {
+                    m.insert(
+                        "kind".to_string(),
+                        JsonValue::Str("outsideScope".to_string()),
+                    );
+                    m.insert("boundary".to_string(), JsonValue::Str(b.clone()));
+                }
+                ProbedModel::UnresolvedSplit => {
+                    m.insert(
+                        "kind".to_string(),
+                        JsonValue::Str("transition_bracket".to_string()),
+                    );
+                }
+            }
+            JsonValue::Object(m)
+        })
+        .collect();
+    obj.insert("regimes".to_string(), JsonValue::Array(regimes));
+    JsonValue::Object(obj)
+}
+
+// --- Human-readable printers ---
 
 fn print_point_eval(p: &PointEval) {
     println!("Graph: {}", p.graph_id);
@@ -870,9 +1534,9 @@ fn print_atlas(a: &Atlas) {
         println!("Regime #{}: {}", r.index, r.interval);
         for (oid, ro) in &r.outputs {
             match &ro.formula {
-                Outcome::Determined(aff) => {
+                Outcome::Determined(CellFormula::Num(aff)) => {
                     println!(
-                        "  {:20} = {:32}  slope={:<10} [lo: {}, hi: {}]",
+                        "  {:22} = {:32}  slope={:<10} [lo: {}, hi: {}]",
                         oid,
                         aff.to_formula_string(&a.axis),
                         aff.slope,
@@ -880,8 +1544,11 @@ fn print_atlas(a: &Atlas) {
                         ro.at_hi
                     );
                 }
+                Outcome::Determined(other) => {
+                    println!("  {:22} = {}", oid, other.to_formula_string(&a.axis));
+                }
                 other => {
-                    println!("  {:20} = {}", oid, other);
+                    println!("  {:22} = {}", oid, other);
                 }
             }
         }
@@ -898,27 +1565,88 @@ fn print_atlas(a: &Atlas) {
     }
 }
 
+fn print_atlas2d(a: &Atlas2D) {
+    println!(
+        "Graphula 2D Regime Atlas — {} ({} in [{}, {}] x {} in [{}, {}])",
+        a.graph_id, a.axis_x, a.x_lo, a.x_hi, a.axis_y, a.y_lo, a.y_hi
+    );
+    println!(
+        "Regimes: {} | Adjacencies: {} | Total Area: {}\n",
+        a.regimes.len(),
+        a.adjacencies.len(),
+        a.total_area
+    );
+    for r in &a.regimes {
+        let pct = r
+            .area_fraction
+            .checked_mul(Rational::from_int(100))
+            .map(|p| p.to_fixed_decimal(2))
+            .unwrap_or_else(|_| r.area_fraction.to_exact_string());
+        println!(
+            "Regime #{} ({} vertices, area={} [{}%], witness={})",
+            r.index,
+            r.polygon.vertices.len(),
+            r.area,
+            pct,
+            r.witness
+        );
+        for (oid, ro) in &r.outputs {
+            match &ro.formula {
+                Outcome::Determined(f) => {
+                    println!(
+                        "  {:22} = {}  (at witness: {})",
+                        oid,
+                        f.to_formula_string(&a.axis_x, &a.axis_y),
+                        ro.at_witness
+                    );
+                }
+                other => println!("  {:22} = {}", oid, other.status_tag()),
+            }
+        }
+    }
+    if !a.adjacencies.is_empty() {
+        println!("\nAdjacencies ({}):", a.adjacencies.len());
+        for adj in &a.adjacencies {
+            println!(
+                "  R{} <-> R{}  [{:<13}] edge {} -- {}",
+                adj.left_regime,
+                adj.right_regime,
+                adj.kind.as_str(),
+                adj.edge.0,
+                adj.edge.1
+            );
+        }
+    }
+}
+
 fn print_boundary_line(b: &Boundary) {
     let mut notes = Vec::new();
     for (k, v) in &b.value_jumps {
         notes.push(format!("Δ{}={}", k, v));
     }
+    for (k, (from, to)) in &b.label_flips {
+        notes.push(format!("{}: {} -> {}", k, from, to));
+    }
+    for (k, (added, removed)) in &b.tag_flips {
+        let mut parts = Vec::new();
+        for t in added {
+            parts.push(format!("+{}", t));
+        }
+        for t in removed {
+            parts.push(format!("-{}", t));
+        }
+        notes.push(format!("{}[{}]", k, parts.join(" ")));
+    }
     for (k, s) in &b.slope_jumps {
         notes.push(format!("Δslope({})={}", k, s));
     }
-    let act: Vec<String> = b
-        .activated_branches
-        .iter()
-        .map(|s| format!("+{}", s))
-        .collect();
-    let deact: Vec<String> = b
-        .deactivated_branches
-        .iter()
-        .map(|s| format!("-{}", s))
-        .collect();
     let mut diff = Vec::new();
-    diff.extend(act);
-    diff.extend(deact);
+    for s in &b.activated_branches {
+        diff.push(format!("+{}", s));
+    }
+    for s in &b.deactivated_branches {
+        diff.push(format!("-{}", s));
+    }
     println!(
         "  @ {:>10}  [{:<13}] R{} -> R{}  {}  {}",
         b.at,
@@ -976,35 +1704,42 @@ fn print_cliff_report(r: &CliffReport) {
 
 fn print_scenario_diff(d: &ScenarioDiff) {
     println!("Graphula Scenario Diff — {}", d.graph_id);
-    println!("Outputs (Scenario A -> Scenario B | Delta):");
+    println!("Outputs (Scenario A -> Scenario B):");
     for (oid, va) in &d.a.outputs {
         let vb = &d.b.outputs[oid];
-        let exact_delta = match d.output_deltas.get(oid).and_then(|x| *x) {
-            Some(r) => {
-                if r.is_positive() {
-                    format!("+{}", r)
-                } else {
-                    r.to_exact_string()
-                }
+        if let Some(Some(r)) = d.output_deltas.get(oid) {
+            let delta = if r.is_positive() {
+                format!("+{}", r)
+            } else {
+                r.to_exact_string()
+            };
+            let slope_str = d
+                .slope_deltas
+                .get(oid)
+                .map(|sd| {
+                    let s = if sd.is_positive() {
+                        format!("+{}", sd)
+                    } else {
+                        sd.to_exact_string()
+                    };
+                    format!("  (Δmarginal slope: {})", s)
+                })
+                .unwrap_or_default();
+            println!("  {:22}: {} -> {}  [Δ {}]{}", oid, va, vb, delta, slope_str);
+        } else if let Some((from, to)) = d.label_changes.get(oid) {
+            println!("  {:22}: \"{}\" -> \"{}\"  [LABEL FLIP]", oid, from, to);
+        } else if let Some((added, removed)) = d.tag_changes.get(oid) {
+            let mut parts = Vec::new();
+            for t in added {
+                parts.push(format!("+{}", t));
             }
-            None => "n/a".to_string(),
-        };
-        let slope_str = d
-            .slope_deltas
-            .get(oid)
-            .map(|sd| {
-                let s = if sd.is_positive() {
-                    format!("+{}", sd)
-                } else {
-                    sd.to_exact_string()
-                };
-                format!("  (Δmarginal slope: {})", s)
-            })
-            .unwrap_or_default();
-        println!(
-            "  {:20}: {} -> {}  [Δ {}]{}",
-            oid, va, vb, exact_delta, slope_str
-        );
+            for t in removed {
+                parts.push(format!("-{}", t));
+            }
+            println!("  {:22}: {} -> {}  [{}]", oid, va, vb, parts.join(" "));
+        } else {
+            println!("  {:22}: {} -> {}  [unchanged]", oid, va, vb);
+        }
     }
     if !d.activated_branches.is_empty() {
         let list: Vec<&str> = d.activated_branches.iter().map(|s| s.as_str()).collect();
@@ -1013,5 +1748,57 @@ fn print_scenario_diff(d: &ScenarioDiff) {
     if !d.deactivated_branches.is_empty() {
         let list: Vec<&str> = d.deactivated_branches.iter().map(|s| s.as_str()).collect();
         println!("Deactivated branches: -{}", list.join(", -"));
+    }
+}
+
+fn print_verify_report(r: &VerifyReport) {
+    println!(
+        "Graphula Oracle Verification — {} vs rule '{}' (output: {})",
+        r.graph_id, r.rule, r.output
+    );
+    println!(
+        "Witnesses: {}/{} passed ({})",
+        r.passed,
+        r.total_witnesses,
+        if r.mismatches.is_empty() {
+            "PASS"
+        } else {
+            "FAIL"
+        }
+    );
+    for m in &r.mismatches {
+        println!(
+            "  MISMATCH [{}] {}: expected {}, oracle returned {}",
+            m.witness_id, m.label, m.expected, m.actual
+        );
+    }
+}
+
+fn print_probe_report(r: &ProbeReport) {
+    println!(
+        "Graphula Adaptive Oracle Probe — rule '{}' (axis: {} in [{}, {}])",
+        r.rule, r.axis, r.lo, r.hi
+    );
+    println!(
+        "Oracle queries: {} | Discovered regimes: {} | Boundaries: {}\n",
+        r.total_oracle_queries,
+        r.regimes.len(),
+        r.discovered_boundaries.len()
+    );
+    for reg in &r.regimes {
+        let desc = match &reg.model {
+            ProbedModel::Affine(aff) => {
+                format!("{}  (slope={})", aff.to_formula_string(&r.axis), aff.slope)
+            }
+            ProbedModel::Sym(s) => format!("\"{}\"", s),
+            ProbedModel::Set(set) => {
+                let items: Vec<&str> = set.iter().map(|x| x.as_str()).collect();
+                format!("{{{}}}", items.join(", "))
+            }
+            ProbedModel::Unresolved(m) => format!("unresolved({})", m),
+            ProbedModel::OutsideScope(b) => format!("outsideScope({})", b),
+            ProbedModel::UnresolvedSplit => "transition_bracket".to_string(),
+        };
+        println!("  Regime #{}: {}  =>  {}", reg.index, reg.interval, desc);
     }
 }
