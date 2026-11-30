@@ -1,0 +1,198 @@
+{
+  "schema": "graphula/v1",
+  "id": "derived-categorization-synthetic",
+  "title": "Clean-Room Formulaic Artifact Categorization (Derived Rules)",
+  "description": "Domain-agnostic synthetic policy categorization graph replacing opaque LLM prompt heuristics with exact numerical scoring, multi-label derived tags, priority first_match overrides with cone-of-influence pruning, and 3-valued epistemic/scope gating.",
+  "domain": "policy-categorization-synthetic",
+  "params": [
+    { "name": "anomaly_score", "unit": "points", "min": "0", "max": "100", "default": "50" },
+    { "name": "trust_score", "unit": "points", "min": "0", "max": "100", "default": "20" },
+    { "name": "entity_age_days", "unit": "days", "min": "0", "max": "365", "default": "30" }
+  ],
+  "circumstances": [
+    {
+      "name": "protocol_supported",
+      "values": ["true", "false"],
+      "default": "true"
+    },
+    {
+      "name": "override_policy",
+      "values": ["none", "allowlist", "blocklist"],
+      "default": "none"
+    },
+    {
+      "name": "has_credential_prompt",
+      "values": ["false", "true"],
+      "default": "false"
+    },
+    {
+      "name": "verified_publisher",
+      "values": ["false", "true"],
+      "default": "false"
+    }
+  ],
+  "nodes": [
+    {
+      "id": "age_penalty",
+      "description": "Penalty applied to newly observed entities under 14 days old",
+      "citations": ["policy.age/v1#newly-observed"],
+      "expr": {
+        "op": "when",
+        "label": "protocol_gate",
+        "cond": { "op": "circumstance_eq", "name": "protocol_supported", "value": "false" },
+        "then": { "op": "outside_scope", "boundary": "unsupported protocol" },
+        "else": {
+          "op": "when",
+          "label": "new_entity_penalty",
+          "cond": {
+            "op": "cmp",
+            "cmp": "<",
+            "lhs": { "op": "param", "name": "entity_age_days" },
+            "rhs": { "op": "const", "value": "14" }
+          },
+          "then": { "op": "const", "value": "15" },
+          "else": { "op": "const", "value": "0" }
+        }
+      }
+    },
+    {
+      "id": "prompt_bonus",
+      "description": "Risk additive when a credential input surface is detected",
+      "citations": ["policy.surface/v1#credential-prompt"],
+      "expr": {
+        "op": "when",
+        "label": "credential_surface_bonus",
+        "cond": { "op": "circumstance_eq", "name": "has_credential_prompt", "value": "true" },
+        "then": { "op": "const", "value": "10" },
+        "else": { "op": "const", "value": "0" }
+      }
+    },
+    {
+      "id": "composite_risk",
+      "description": "Clamped [0, 100] linear risk index combining anomaly, trust, age, and surface signals",
+      "citations": ["policy.scoring/v1#composite-risk"],
+      "expr": {
+        "op": "clamp",
+        "expr": {
+          "op": "add",
+          "lhs": {
+            "op": "sub",
+            "lhs": { "op": "scale", "factor": "0.65", "expr": { "op": "param", "name": "anomaly_score" } },
+            "rhs": { "op": "scale", "factor": "0.35", "expr": { "op": "param", "name": "trust_score" } }
+          },
+          "rhs": {
+            "op": "add",
+            "lhs": { "op": "ref", "node": "age_penalty" },
+            "rhs": { "op": "ref", "node": "prompt_bonus" }
+          }
+        },
+        "min": "0",
+        "max": "100"
+      }
+    },
+    {
+      "id": "derived_tags",
+      "description": "Multi-label derived policy tags assembled from exact signal predicates",
+      "citations": ["policy.tags/v1"],
+      "expr": {
+        "op": "when",
+        "label": "tags_protocol_gate",
+        "cond": { "op": "circumstance_eq", "name": "protocol_supported", "value": "false" },
+        "then": { "op": "outside_scope", "boundary": "unsupported protocol" },
+        "else": {
+          "op": "set_union",
+          "args": [
+            {
+              "op": "tag_if",
+              "label": "tag_newly_observed",
+              "cond": {
+                "op": "cmp",
+                "cmp": "<",
+                "lhs": { "op": "param", "name": "entity_age_days" },
+                "rhs": { "op": "const", "value": "14" }
+              },
+              "tag": "newly_observed"
+            },
+            {
+              "op": "tag_if",
+              "label": "tag_credential_surface",
+              "cond": { "op": "circumstance_eq", "name": "has_credential_prompt", "value": "true" },
+              "tag": "credential_surface"
+            },
+            {
+              "op": "tag_if",
+              "label": "tag_high_anomaly",
+              "cond": {
+                "op": "cmp",
+                "cmp": ">=",
+                "lhs": { "op": "param", "name": "anomaly_score" },
+                "rhs": { "op": "const", "value": "70" }
+              },
+              "tag": "high_anomaly"
+            },
+            {
+              "op": "tag_if",
+              "label": "tag_verified_source",
+              "cond": { "op": "circumstance_eq", "name": "verified_publisher", "value": "true" },
+              "tag": "verified_source"
+            },
+            {
+              "op": "tag_if",
+              "label": "tag_escalation",
+              "cond": {
+                "op": "and",
+                "args": [
+                  { "op": "circumstance_eq", "name": "has_credential_prompt", "value": "true" },
+                  { "op": "cmp", "cmp": ">=", "lhs": { "op": "ref", "node": "composite_risk" }, "rhs": { "op": "const", "value": "55" } }
+                ]
+              },
+              "tag": "escalation_required"
+            }
+          ]
+        }
+      }
+    },
+    {
+      "id": "verdict",
+      "description": "Ordered priority verdict derived from overrides, derived tags, and composite risk",
+      "citations": ["policy.verdict/v1#priority-chain"],
+      "expr": {
+        "op": "first_match",
+        "label": "verdict_policy",
+        "cases": [
+          {
+            "name": "unsupported_protocol",
+            "cond": { "op": "circumstance_eq", "name": "protocol_supported", "value": "false" },
+            "then": { "op": "outside_scope", "boundary": "unsupported protocol" }
+          },
+          {
+            "name": "blocklist_override",
+            "cond": { "op": "circumstance_eq", "name": "override_policy", "value": "blocklist" },
+            "then": { "op": "sym", "value": "block" }
+          },
+          {
+            "name": "allowlist_override",
+            "cond": { "op": "circumstance_eq", "name": "override_policy", "value": "allowlist" },
+            "then": { "op": "sym", "value": "allow" }
+          },
+          {
+            "name": "credential_escalation",
+            "cond": { "op": "has_tag", "expr": { "op": "ref", "node": "derived_tags" }, "tag": "escalation_required" },
+            "then": { "op": "sym", "value": "block" }
+          },
+          {
+            "name": "high_risk_block",
+            "cond": { "op": "cmp", "cmp": ">=", "lhs": { "op": "ref", "node": "composite_risk" }, "rhs": { "op": "const", "value": "65" } },
+            "then": { "op": "sym", "value": "block" }
+          },
+          {
+            "name": "elevated_risk_review",
+            "cond": { "op": "cmp", "cmp": ">=", "lhs": { "op": "ref", "node": "composite_risk" }, "rhs": { "op": "const", "value": "35" } },
+            "then": { "op": "sym", "value": "review" }
+          }
+        ],
+        "default": { "op": "sym", "value": "allow" }
+      }
+    }
+  ]
+}

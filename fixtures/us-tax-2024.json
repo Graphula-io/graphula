@@ -322,6 +322,85 @@
         "lhs": { "op": "ref", "node": "agi" },
         "rhs": { "op": "ref", "node": "total_tax" }
       }
+    },
+    {
+      "id": "roth_eligibility_tier",
+      "description": "Derived symbolic direct Roth IRA contribution tier",
+      "citations": ["26 USC 408A(c)(3) (synthetic 2024)"],
+      "expr": {
+        "op": "first_match",
+        "label": "roth_tier",
+        "cases": [
+          {
+            "name": "full",
+            "cond": {
+              "op": "cmp",
+              "cmp": "==",
+              "lhs": { "op": "ref", "node": "roth_ira_limit" },
+              "rhs": { "op": "const", "value": "7000" }
+            },
+            "then": { "op": "sym", "value": "full" }
+          },
+          {
+            "name": "ineligible",
+            "cond": {
+              "op": "cmp",
+              "cmp": "==",
+              "lhs": { "op": "ref", "node": "roth_ira_limit" },
+              "rhs": { "op": "const", "value": "0" }
+            },
+            "then": { "op": "sym", "value": "ineligible" }
+          }
+        ],
+        "default": { "op": "sym", "value": "phaseout" }
+      }
+    },
+    {
+      "id": "required_forms",
+      "description": "Derived set of federal tax forms triggered by active income and credit rules",
+      "citations": ["IRS Form 1040", "Form 8959", "Schedule 8812", "Form 8880"],
+      "expr": {
+        "op": "set_union",
+        "args": [
+          { "op": "tags", "values": ["Form1040"] },
+          {
+            "op": "tag_if",
+            "label": "form_8959_trigger",
+            "cond": {
+              "op": "or",
+              "args": [
+                {
+                  "op": "and",
+                  "args": [
+                    { "op": "circumstance_eq", "name": "filing_status", "value": "single" },
+                    { "op": "cmp", "cmp": ">", "lhs": { "op": "param", "name": "salary" }, "rhs": { "op": "const", "value": "200000" } }
+                  ]
+                },
+                {
+                  "op": "and",
+                  "args": [
+                    { "op": "circumstance_eq", "name": "filing_status", "value": "married_joint" },
+                    { "op": "cmp", "cmp": ">", "lhs": { "op": "param", "name": "salary" }, "rhs": { "op": "const", "value": "250000" } }
+                  ]
+                }
+              ]
+            },
+            "tag": "Form8959"
+          },
+          {
+            "op": "tag_if",
+            "label": "schedule_8812_trigger",
+            "cond": { "op": "cmp", "cmp": ">", "lhs": { "op": "ref", "node": "child_tax_credit" }, "rhs": { "op": "const", "value": "0" } },
+            "tag": "Schedule8812"
+          },
+          {
+            "op": "tag_if",
+            "label": "form_8880_trigger",
+            "cond": { "op": "cmp", "cmp": ">", "lhs": { "op": "ref", "node": "savers_credit_cliff" }, "rhs": { "op": "const", "value": "0" } },
+            "tag": "Form8880"
+          }
+        ]
+      }
     }
   ]
 }
