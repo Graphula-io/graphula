@@ -355,4 +355,160 @@ mod tests {
             assert_eq!(pt.outputs["verdict"], r.outputs["verdict"].at_witness);
         }
     }
+
+    #[test]
+    fn poly2d_non_affine_bilinear_and_cell_limit_fail_closed() {
+        // 1. Bilinear x * y must fail closed with NonAffineSweep in 2D.
+        let bilinear = r#"{
+            "schema": "graphula/v1",
+            "id": "bilinear-2d",
+            "title": "Bilinear",
+            "params": [
+                {"name": "x", "min": "0", "max": "10", "default": "1"},
+                {"name": "y", "min": "0", "max": "10", "default": "1"}
+            ],
+            "nodes": [{
+                "id": "xy",
+                "expr": {"op": "mul", "lhs": {"op": "param", "name": "x"}, "rhs": {"op": "param", "name": "y"}}
+            }]
+        }"#;
+        let g_bi = FormulaGraph::from_json_str(bilinear).unwrap();
+        let err = discretize_2d(
+            &g_bi,
+            "x",
+            Rational::from_int(0),
+            Rational::from_int(10),
+            "y",
+            Rational::from_int(0),
+            Rational::from_int(10),
+            &StateInput::default(),
+            &["xy".to_string()],
+            DEFAULT_MAX_CELLS_2D,
+        )
+        .unwrap_err();
+        assert!(matches!(err, CoreError::NonAffineSweep(_)));
+
+        // 2. Exceeding --max-cells must fail closed with CellLimitExceeded instead of OOMing.
+        let grid = r#"{
+            "schema": "graphula/v1",
+            "id": "grid-limit",
+            "title": "Grid Limit",
+            "params": [
+                {"name": "x", "min": "0", "max": "100", "default": "10"},
+                {"name": "y", "min": "0", "max": "100", "default": "10"}
+            ],
+            "nodes": [
+                {
+                    "id": "bx",
+                    "expr": {
+                        "op": "brackets",
+                        "label": "bx",
+                        "input": {"op": "param", "name": "x"},
+                        "tiers": [
+                            {"up_to": "20", "rate": "0.1"},
+                            {"up_to": "40", "rate": "0.2"},
+                            {"up_to": "60", "rate": "0.3"},
+                            {"up_to": null, "rate": "0.4"}
+                        ]
+                    }
+                },
+                {
+                    "id": "by",
+                    "expr": {
+                        "op": "brackets",
+                        "label": "by",
+                        "input": {"op": "param", "name": "y"},
+                        "tiers": [
+                            {"up_to": "20", "rate": "0.1"},
+                            {"up_to": "40", "rate": "0.2"},
+                            {"up_to": "60", "rate": "0.3"},
+                            {"up_to": null, "rate": "0.4"}
+                        ]
+                    }
+                },
+                {"id": "sum", "expr": {"op": "add", "lhs": {"op": "ref", "node": "bx"}, "rhs": {"op": "ref", "node": "by"}}}
+            ]
+        }"#;
+        let g_grid = FormulaGraph::from_json_str(grid).unwrap();
+        // 4 x 4 = 16 cells; capping at max_cells = 8 must fail closed.
+        let err_lim = discretize_2d(
+            &g_grid,
+            "x",
+            Rational::from_int(0),
+            Rational::from_int(100),
+            "y",
+            Rational::from_int(0),
+            Rational::from_int(100),
+            &StateInput::default(),
+            &["sum".to_string()],
+            8,
+        )
+        .unwrap_err();
+        assert!(matches!(err_lim, CoreError::CellLimitExceeded(8)));
+    }
+
+    #[test]
+    fn poly2d_prime_slope_chained_hyperplanes_stress_i128() {
+        // Stress spike for DESIGN.md Assumption A1:
+        // 8 distinct prime-ratio diagonal hyperplanes intersecting on [0, 1000] x [0, 1000].
+        let json = r#"{
+            "schema": "graphula/v1",
+            "id": "prime-hyperplanes",
+            "title": "Prime Slope 2D Stress Spike",
+            "params": [
+                {"name": "x", "min": "0", "max": "1000", "default": "500"},
+                {"name": "y", "min": "0", "max": "1000", "default": "500"}
+            ],
+            "nodes": [
+                {"id": "t1", "expr": {"op": "tag_if", "label": "p1", "cond": {"op": "cmp", "cmp": ">=", "lhs": {"op": "add", "lhs": {"op": "scale", "factor": "3/7", "expr": {"op": "param", "name": "x"}}, "rhs": {"op": "scale", "factor": "5/11", "expr": {"op": "param", "name": "y"}}}, "rhs": {"op": "const", "value": "401"}}, "tag": "t1"}},
+                {"id": "t2", "expr": {"op": "tag_if", "label": "p2", "cond": {"op": "cmp", "cmp": ">=", "lhs": {"op": "sub", "lhs": {"op": "scale", "factor": "13/17", "expr": {"op": "param", "name": "x"}}, "rhs": {"op": "scale", "factor": "7/19", "expr": {"op": "param", "name": "y"}}}, "rhs": {"op": "const", "value": "197"}}, "tag": "t2"}},
+                {"id": "t3", "expr": {"op": "tag_if", "label": "p3", "cond": {"op": "cmp", "cmp": ">=", "lhs": {"op": "add", "lhs": {"op": "scale", "factor": "11/23", "expr": {"op": "param", "name": "x"}}, "rhs": {"op": "scale", "factor": "17/29", "expr": {"op": "param", "name": "y"}}}, "rhs": {"op": "const", "value": "521"}}, "tag": "t3"}},
+                {"id": "t4", "expr": {"op": "tag_if", "label": "p4", "cond": {"op": "cmp", "cmp": ">=", "lhs": {"op": "sub", "lhs": {"op": "scale", "factor": "19/31", "expr": {"op": "param", "name": "x"}}, "rhs": {"op": "scale", "factor": "23/37", "expr": {"op": "param", "name": "y"}}}, "rhs": {"op": "const", "value": "-53"}}, "tag": "t4"}},
+                {"id": "t5", "expr": {"op": "tag_if", "label": "p5", "cond": {"op": "cmp", "cmp": ">=", "lhs": {"op": "add", "lhs": {"op": "scale", "factor": "29/41", "expr": {"op": "param", "name": "x"}}, "rhs": {"op": "scale", "factor": "31/43", "expr": {"op": "param", "name": "y"}}}, "rhs": {"op": "const", "value": "683"}}, "tag": "t5"}},
+                {"id": "t6", "expr": {"op": "tag_if", "label": "p6", "cond": {"op": "cmp", "cmp": ">=", "lhs": {"op": "sub", "lhs": {"op": "scale", "factor": "37/47", "expr": {"op": "param", "name": "x"}}, "rhs": {"op": "scale", "factor": "41/53", "expr": {"op": "param", "name": "y"}}}, "rhs": {"op": "const", "value": "13"}}, "tag": "t6"}},
+                {"id": "t7", "expr": {"op": "tag_if", "label": "p7", "cond": {"op": "cmp", "cmp": ">=", "lhs": {"op": "add", "lhs": {"op": "scale", "factor": "43/59", "expr": {"op": "param", "name": "x"}}, "rhs": {"op": "scale", "factor": "47/61", "expr": {"op": "param", "name": "y"}}}, "rhs": {"op": "const", "value": "751"}}, "tag": "t7"}},
+                {"id": "t8", "expr": {"op": "tag_if", "label": "p8", "cond": {"op": "cmp", "cmp": ">=", "lhs": {"op": "sub", "lhs": {"op": "scale", "factor": "53/67", "expr": {"op": "param", "name": "x"}}, "rhs": {"op": "scale", "factor": "59/71", "expr": {"op": "param", "name": "y"}}}, "rhs": {"op": "const", "value": "-101"}}, "tag": "t8"}},
+                {"id": "all_tags", "expr": {"op": "set_union", "args": [
+                    {"op": "ref", "node": "t1"}, {"op": "ref", "node": "t2"},
+                    {"op": "ref", "node": "t3"}, {"op": "ref", "node": "t4"},
+                    {"op": "ref", "node": "t5"}, {"op": "ref", "node": "t6"},
+                    {"op": "ref", "node": "t7"}, {"op": "ref", "node": "t8"}
+                ]}}
+            ]
+        }"#;
+        let g = FormulaGraph::from_json_str(json).unwrap();
+        let res = discretize_2d(
+            &g,
+            "x",
+            Rational::from_int(0),
+            Rational::from_int(1000),
+            "y",
+            Rational::from_int(0),
+            Rational::from_int(1000),
+            &StateInput::default(),
+            &["all_tags".to_string()],
+            DEFAULT_MAX_CELLS_2D,
+        );
+        let atlas = res.expect("8-hyperplane 2D prime-slope arrangement fits i128 per cell");
+        assert_eq!(atlas.regimes.len(), 30);
+        assert_eq!(atlas.adjacencies.len(), 50);
+        let max_den = atlas
+            .regimes
+            .iter()
+            .flat_map(|r| {
+                r.polygon
+                    .vertices
+                    .iter()
+                    .flat_map(|v| [v.x.den(), v.y.den()])
+            })
+            .max()
+            .unwrap_or(1);
+        assert_eq!(max_den, 1_909_809);
+        // Summing all 30 coprime cell areas demonstrates checked i128 LCM overflow (no silent wrap).
+        let sum_area = atlas
+            .regimes
+            .iter()
+            .try_fold(Rational::ZERO, |acc, r| acc.checked_add(r.area));
+        assert_eq!(sum_area, Err(graphula_ir::RationalError::Overflow));
+    }
 }
