@@ -64,4 +64,42 @@ cargo run -p graphula-cli -- diff fixtures/us-tax-2024.json \
   --output total_tax --output roth_ira_limit --output net_cash
 ```
 
+## 6. Run 2D exact convex-polygon discretization (taxes & categorization)
+
+Taxes (`salary × pretax_401k`):
+
+```sh
+cargo run -p graphula-cli -- atlas2d fixtures/us-tax-2024.json \
+  --axis-x salary --min-x 120000 --max-x 220000 \
+  --axis-y pretax_401k --min-y 0 --max-y 23000 \
+  --circumstance filing_status=single --circumstance qualifying_children=0 \
+  --output total_tax --output roth_eligibility_tier --output required_forms
+```
+
+Clean-room derived-rule categorization (`anomaly_score × trust_score`):
+
+```sh
+cargo run -p graphula-cli -- atlas2d fixtures/derived-categorization.json \
+  --axis-x anomaly_score --min-x 0 --max-x 100 \
+  --axis-y trust_score --min-y 0 --max-y 100 \
+  --output verdict --output derived_tags
+```
+
+## 7. Verify against (or adaptively probe) an external oracle
+
+```sh
+cargo run -p graphula-cli -- verify fixtures/craneq-parity.json \
+  --oracle "python3 hack/acceptance/craneq_oracle_stub.py" \
+  --rule us.irc.property_basis.realized2024 \
+  --axis proceeds --min 0 --max 200 \
+  --circumstance basis_mode=outright_gift --param carryover_basis=100 --param gift_fmv=80 \
+  --output realized_gain_loss
+
+cargo run -p graphula-cli -- probe \
+  --oracle "python3 hack/acceptance/craneq_oracle_stub.py" \
+  --rule us.irc.property_basis.realized2024 \
+  --axis proceeds --min 0 --max 200 \
+  --circumstance basis_mode=outright_gift --param carryover_basis=100 --param gift_fmv=80
+```
+
 Add `--json` to any command for canonical JSON output.

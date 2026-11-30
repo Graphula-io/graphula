@@ -79,10 +79,11 @@ Assumptions explicitly flagged for upcoming M1 spikes:
   3. **Canonical ordering:** Segments are strictly ordered by increasing endpoint coordinate.
   4. **Exact coalescence:** Adjacent segments merge only when both their `Outcome<Affine>` formulas and active branch provenance sets are identical.
 
-Planned subsystem specs (under `docs/design/`):
-- `docs/design/m1-polyhedral-discretization.md` (⬜ M1.1)
-- `docs/design/m1-oracle-modality.md` (⬜ M1.2)
-- `docs/design/m2-lever-optimization.md` (⬜ M2.1)
+Subsystem specifications under `docs/design/`:
+- [docs/design/m1-typed-values-and-rules.md](design/m1-typed-values-and-rules.md) (✅ M1.0 verified)
+- [docs/design/m1-polyhedral-discretization.md](design/m1-polyhedral-discretization.md) (✅ M1.1 verified)
+- [docs/design/m1-oracle-modality.md](design/m1-oracle-modality.md) (✅ M1.2 verified against synthetic oracle; live compiled `craneq-io/engine` binary awaiting CraneQ's first native queue build)
+- `docs/design/m2-lever-optimization.md` (⬜ M2.1 planned)
 
 ## 6. Repositories
 

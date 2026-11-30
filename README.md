@@ -4,9 +4,9 @@
 
 Instead of evaluating a piecewise rule graph at one point at a time or brute-forcing dense numeric grids, Graphula uses the structure of the formula graph itself to **partition continuous and categorical circumstance spaces into exact discrete regimes**, then **adapts the graph per regime** — pruning inactive rules, collapsing active branches into cell-local closed forms, computing exact marginal slopes and boundary cliff jumps, and tracking rule-level provenance across scenario transitions.
 
-The methodology and core engine are **domain-agnostic** (applicable to taxes, personal finance, benefits cliffs, SaaS/cloud pricing tiers, equity vesting, actuarial schedules, and tariffs). Its first reference domain pack is **U.S. federal individual taxes and personal finance**, including a parity fixture aligned with [`craneq-io/engine`](https://github.com/craneq-io/engine).
+The methodology and core engine are **domain-agnostic** — a single engine handles both **numeric piecewise systems** (taxes, personal finance, pricing tiers, tariffs) and **formula-driven categorization** (replacing opaque prompt heuristics with deterministic derived rules, multi-label tag sets, priority `first_match` overrides, and exact category flip margins). Two reference domain packs ship in `fixtures/`: **U.S. federal taxes & personal finance** (including a parity fixture aligned with [`craneq-io/engine`](https://github.com/craneq-io/engine)) and **clean-room derived-rule categorization**.
 
-> **Maturity:** Pre-release (`M0` on `main`, no tagged release yet). 1D exact structural discretization, circumstance stratification, per-cell affine adaptation, cliff/kink detection, and counterfactual scenario diffing work today. Multi-dimensional polytope discretization (`M1`), external oracle verification (`M1`), lever optimization (`M2`), and WebAssembly packaging (`M2`) are planned. See [ROADMAP.md](ROADMAP.md) and [docs/user/limitations.md](docs/user/limitations.md).
+> **Maturity:** Pre-release (`M0` and `M1` verified locally on `main`, no tagged release yet). 1D exact discretization, exact 2D convex-polygon discretization (`atlas2d`), typed `Num`/`Sym`/`Set` outputs, `first_match` cone-of-influence pruning, cliff/kink/`label_flip` boundary detection, scenario diffing, differential oracle verification (`verify`), and adaptive black-box probing (`probe`) work today. Per-regime lever optimization and WebAssembly/FFI packaging (`M2`) are planned. See [ROADMAP.md](ROADMAP.md) and [docs/user/limitations.md](docs/user/limitations.md).
 
 ## What Graphula produces
 
@@ -30,12 +30,15 @@ Every resulting regime carries:
 
 | Command | What it does |
 |---|---|
-| `graphula validate <graph.json>` | Validate schema version, acyclic DAG ordering, references, and exact rational literals |
+| `graphula validate <graph.json>` | Validate schema version, acyclic DAG ordering, static value types (`Num`/`Sym`/`Set`), and exact rationals |
 | `graphula eval <graph.json> ...` | Evaluate one state with active regime bounds, marginal slope, active branches, and citations |
 | `graphula atlas <graph.json> ...` | Exact 1D structural discretization across `[min, max]` for a circumstance stratum |
-| `graphula cliffs <graph.json> ...` | List every kink and cliff boundary (with value jumps, slope jumps, and rule diffs), plus proximity from an optional `--at <value>` |
-| `graphula diff <graph.json> ...` | Compare two scenarios (parameter and/or circumstance changes) with exact output deltas and active-rule diffs |
-| `graphula version` | Print Graphula version and supported IR schema (`graphula/v1`) |
+| `graphula atlas2d <graph.json> ...` | Exact 2D convex-polygon discretization across `[x_min, x_max] × [y_min, y_max]` with exact areas, centroid witnesses, and adjacency graph |
+| `graphula cliffs <graph.json> ...` | List every kink, cliff, and `label_flip` boundary (with value jumps, slope jumps, tag/label flips, and rule diffs), plus proximity from `--at <value>` |
+| `graphula diff <graph.json> ...` | Compare two scenarios (parameter and/or circumstance changes) with exact numeric deltas, label/tag flips, and active-rule diffs |
+| `graphula verify <graph.json> --oracle ...` | Differentially verify discretized witness points against any external `graphula.witness/v1` oracle process |
+| `graphula probe --oracle ...` | Adaptively bisect a black-box external oracle across `[min, max]` to discover regimes and exact boundaries automatically |
+| `graphula version` | Print Graphula version and supported IR / witness schemas |
 
 All analysis commands accept `--json` for machine-readable output.
 

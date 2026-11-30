@@ -5,9 +5,9 @@ All notable changes to Graphula are recorded in this file. Graphula is currently
 ## Unreleased
 
 ### Added
-- `spec/graphula-v1.md`: language-neutral `graphula/v1` Formula Graph IR and Adapted Scenario Graph schema.
-- `crates/graphula-ir`: zero-dependency exact `i128` rational arithmetic, 3-valued `Outcome` (`determined`, `unresolved`, `outsideScope`), Formula Graph IR types, validator, and strict JSON parser/emitter.
-- `crates/graphula-core`: 1D exact structural discretization (`Pwa` piecewise-affine solver), circumstance stratification, per-cell formulaic graph adaptation (pruning, affine collapse, marginal slope, boundary cliff/kink detection), and query API (`eval`, `atlas`, `cliffs`, `diff`).
-- `crates/graphula-cli`: `graphula` CLI supporting `validate`, `eval`, `atlas`, `cliffs`, `diff`, and `version` with human-readable and `--json` output.
-- `fixtures/craneq-parity.json` and `fixtures/us-tax-2024.json`: synthetic federal tax & financial demonstration graphs.
-- `hack/ci.sh` and `hack/acceptance/`: local commit gate, acceptance manifest (`phases.json`), real M0 proving script (`m0.sh`), and explicitly unmet M1/M2 skeleton gates.
+- `spec/graphula-v1.md` and `spec/graphula-witness-v1.md`: language-neutral Formula Graph IR (typed `Num`, `Sym`, `Set` values and priority `first_match` chains) and decoupled JSONL differential witness protocol.
+- `crates/graphula-ir`: zero-dependency exact `i128` rational arithmetic, 3-valued `Outcome` (`determined`, `unresolved`, `outsideScope`), static `ValueType` DAG validator, and strict JSON/JSONL codec.
+- `crates/graphula-core`: exact 1D piecewise-affine/symbolic/tag-set discretizer with cone-of-influence pruning, exact 2D convex-polygon (`poly2d`) discretizer with shared-edge adjacency graphs, cliff/kink/`label_flip` boundary analyzer, counterfactual scenario diff, differential oracle verifier, and adaptive black-box oracle prober.
+- `crates/graphula-cli`: `graphula` CLI supporting `validate`, `eval`, `atlas`, `atlas2d`, `cliffs`, `diff`, `verify`, `probe`, and `version` with human-readable and `--json` output.
+- `fixtures/craneq-parity.json`, `fixtures/us-tax-2024.json`, and `fixtures/derived-categorization.json`: synthetic federal tax/finance and clean-room derived-rule categorization packs.
+- `hack/ci.sh` and `hack/acceptance/`: local commit gate, acceptance manifest (`phases.json`), real M0 and M1 proving scripts (`m0.sh`, `m1.sh`, `craneq_oracle_stub.py`), and explicitly unmet M2 skeleton gate.

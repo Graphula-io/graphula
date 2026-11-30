@@ -12,11 +12,14 @@ No tagged release yet. Implemented and verified locally on `main` via `sh hack/c
 - **1D Structural Exact Discretization & Graph Adaptation (`graphula-core`):** exact piecewise-affine partitioning (`Pwa`) with open/closed interval semantics, dead-branch pruning, cell-local affine collapse (`slope * x + intercept`), exact marginal slopes, boundary classification (kink vs. cliff with exact jump magnitudes), and cross-stratum scenario diffing.
 - **CLI & Synthetic Tax/Finance Fixtures (`graphula-cli`, `fixtures/`):** `validate`, `eval`, `atlas`, `cliffs`, `diff`, `version` with human tables and `--json`; proven on `fixtures/craneq-parity.json` (aligned with `craneq-io/engine`'s § 1015 dual-basis gift and § 63 standard deduction rules) and `fixtures/us-tax-2024.json` (2024 federal salary/tax scenario model).
 
-## v0.2 — Multi-Dimensional Discretization & External Oracle Bridge (M1 — planned)
+## v0.2 — Typed Derived Rules, Exact 2D Polytopes & Adaptive Oracle Bridge (M1 — verified locally on `main`, pre-release)
 
-- **2D / Multi-D polyhedral & box discretization:** joint parameter spaces (e.g., `salary × capital_gains` or `salary × pretax_401k`) with exact half-space splitting and regime adjacency graphs.
-- **Adaptive Oracle Modality:** black-box / external-verifier bisection and differential verification harness that probes an external rule engine (starting with a compiled `craneq-io/engine` Lean binary) to discover and verify regime boundaries automatically.
-- **Non-tax second domain pack:** prove domain-agnostic reuse with a second standalone pack (e.g., cloud/API tiered pricing or benefits cliff schedule).
+Implemented and verified locally on `main` via `sh hack/ci.sh`:
+
+- **Typed node outputs & derived rule operators (`graphula-ir`, `graphula-core`):** static type discipline for `Num`, `Sym`, and `Set` nodes; `sym`, `tags`, `tag_if`, `set_union`, `set_diff`, `first_match` priority chains with cone-of-influence pruning, `sym_eq`/`sym_in`/`has_tag` predicates, and `label_flip` boundary reporting.
+- **Exact 2D convex-polygon discretization (`graphula atlas2d`):** Sutherland-Hodgman rational half-space splitting over `[x_min, x_max] × [y_min, y_max]`, exact area conservation, centroid witnesses, and shared-edge regime adjacency graphs.
+- **Decoupled oracle modality (`spec/graphula-witness-v1.md`, `graphula verify`, `graphula probe`):** batch JSONL differential verification and black-box adaptive bisection, proven against a synthetic CraneQ reference oracle stub (awaiting live compiled `craneq-io/engine` queue build).
+- **Dual reference domain packs:** upgraded `fixtures/us-tax-2024.json` (adding derived `roth_eligibility_tier` and `required_forms`) alongside clean-room `fixtures/derived-categorization.json` proving zero domain coupling in core crates.
 
 ## v0.3 — Lever Optimization, Temporal Transitions & Interactive WebAssembly Explorer (M2 — planned)
 

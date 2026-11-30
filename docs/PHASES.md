@@ -1,9 +1,9 @@
 ---
 repo: graphula
 schema: phases/v1
-current_phase: M1
+current_phase: M2
 updated: 2026-11-29
-updated_by: M0 implementation verified green under sh hack/ci.sh
+updated_by: M1 (typed Num/Sym/Set rules, exact 2D polytopes, differential/adaptive oracle, derived categorization pack) verified green under sh hack/ci.sh
 
 phases:
   - id: M0
@@ -50,46 +50,59 @@ phases:
             method: e2e
 
   - id: M1
-    title: Multi-dimensional discretization, adaptive oracle modality, and second non-tax domain pack
-    status: planned
+    title: Typed derived rules (Num/Sym/Set), exact 2D polytopes, adaptive oracle modality, and clean-room categorization pack
+    status: done
+    completed: 2026-11-29
     depends_on:
       - M0
     subphases:
+      - id: M1.0
+        title: Typed Num/Sym/Set values, first_match cone-of-influence pruning, tag aggregation, and LabelFlip boundaries
+        status: done
+        deliverables:
+          - id: M1.0-d1
+            done: true
+            desc: docs/design/m1-typed-values-and-rules.md, spec/graphula-v1.md update, static ValueType checking in graphula-ir, polymorphic PwaVal/first_match/tag_if/set_union/set_diff and LabelFlip/TagFlip boundaries in graphula-core
+        acceptance:
+          - id: M1.0-a1
+            met: true
+            check: cargo test --workspace (9/9) and hack/acceptance/m1.sh prove static type mismatch rejection, cone-of-influence pruning to 1 regime under blocklist override, and exact LabelFlip/TagFlip detection (2026-11-29)
+            method: e2e
       - id: M1.1
-        title: 2D/multi-D hyperplane discretization and adjacency graph
-        status: planned
+        title: Exact 2D convex-polygon discretization and shared-edge adjacency graph
+        status: done
         deliverables:
           - id: M1.1-d1
-            done: false
-            desc: docs/design/m1-polyhedral-discretization.md reviewed and 2D joint parameter sweeps (e.g. salary x capital_gains) implemented with exact rational cell boundaries
+            done: true
+            desc: docs/design/m1-polyhedral-discretization.md, crates/graphula-core/src/poly2d.rs (exact rational Sutherland-Hodgman half-space splitting, centroid witnesses, exact area conservation, adjacency graph), and graphula atlas2d CLI
         acceptance:
           - id: M1.1-a1
-            met: false
-            check: hack/acceptance/m1.sh proves exact 2D cell count, witness agreement, and adjacency edges
+            met: true
+            check: hack/acceptance/m1.sh proves exact 2D area conservation, regime counts, adjacency edges, and centroid witness parity on both us-tax-2024.json (salary x pretax_401k) and derived-categorization.json (anomaly_score x trust_score) (2026-11-29)
             method: e2e
       - id: M1.2
         title: Adaptive oracle modality and differential CraneQ verification bridge
-        status: planned
+        status: done
         deliverables:
           - id: M1.2-d1
-            done: false
-            desc: docs/design/m1-oracle-modality.md reviewed; adaptive bisection + JSON-over-stdio witness verifier cross-checking Graphula regimes against external evaluators such as craneq-io/engine
+            done: true
+            desc: spec/graphula-witness-v1.md, docs/design/m1-oracle-modality.md, crates/graphula-core/src/oracle.rs (graphula verify --oracle and graphula probe --oracle), and hack/acceptance/craneq_oracle_stub.py
         acceptance:
           - id: M1.2-a1
-            met: false
-            check: hack/acceptance/m1.sh cross-checks discretized witness points against a stub/compiled external oracle and fails cleanly on injected discrepancy
+            met: true
+            check: hack/acceptance/m1.sh verifies 7/7 gift witnesses and Section 63 witnesses against craneq_oracle_stub.py, fails cleanly on --inject-bug (1-cent discrepancy), and rediscovers exact [0, 80], [80, 100], [100, 200] regimes via black-box probe in 38 queries (2026-11-29)
             method: e2e
       - id: M1.3
-        title: Second non-tax reference domain pack
-        status: planned
+        title: Second non-tax reference domain pack (clean-room derived-rule categorization)
+        status: done
         deliverables:
           - id: M1.3-d1
-            done: false
-            desc: Non-tax fixture (e.g. tiered cloud/API pricing or benefits cliff schedule) proving zero domain coupling in core crates
+            done: true
+            desc: fixtures/derived-categorization.json (clean-room synthetic policy categorization with Num risk score, Set derived tags, Sym priority first_match verdict, and 3-valued scope/missing-signal gating) plus upgraded us-tax-2024.json (roth_eligibility_tier, required_forms)
         acceptance:
           - id: M1.3-a1
-            met: false
-            check: hack/acceptance/m1.sh discretizes the non-tax fixture without core changes
+            met: true
+            check: hack/acceptance/m1.sh discretizes fixtures/derived-categorization.json in 1D and 2D and verifies counterfactual verdict flips without domain-specific core code (2026-11-29)
             method: e2e
 
   - id: M2
@@ -130,4 +143,4 @@ This document is the authoritative delivery ledger for Graphula. Milestone proof
 
 ## Evidence log
 
-- **2026-11-29 (M0 verified):** `sh hack/ci.sh` passed green on macOS (`rustc 1.99.0`, `cargo 1.99.0`, zero external dependencies): `cargo fmt --check` clean, `cargo test --workspace` 7/7 passed (`graphula-ir` 4, `graphula-core` 3), `hack/acceptance/m0.sh` passed (exact 3-regime § 1015 dual-basis gift parity, § 63 standard deduction parity, `unresolved`/`outsideScope` verification, 13-regime / 12-boundary 2024 federal salary atlas including \$200 Saver's Credit cliff at \$38,250, Roth MAGI phase-out, SS wage cap kink at \$168,600, Additional Medicare kink at \$200,000, proximity radar, counterfactual scenario diff, plus 3 discriminating negative failure tests), and `m1.sh`/`m2.sh` skeleton gates honestly failed (exit 1).
+- **2026-11-29 (M1 verified):** `sh hack/ci.sh` passed green (`rustc 1.99.0`, zero external crates): 9/9 unit tests passed (`graphula-ir` 5, `graphula-core` 4), `m0.sh` passed, `m1.sh` graduated from skeleton and passed (clean-room `derived-categorization.json` 1D/2D `LabelFlip` + cone-of-influence pruning + counterfactual diff; exact 2D area conservation on `us-tax-2024.json` `salary x pretax_401k` [9 regimes, 10 adjacencies, exact `Form8959` trigger] and `derived-categorization.json` `anomaly_score x trust_score` [5 regimes, 4 adjacencies]; differential `verify` passing 7/7 § 1015 + § 63 witnesses and failing cleanly on `--inject-bug`; adaptive black-box `probe` rediscovering `[0, 80]`, `[80, 100]`, `[100, 200]` in 38 queries; static type-mismatch discriminating failure check), and `m2.sh` skeleton honestly failed (exit 1).
