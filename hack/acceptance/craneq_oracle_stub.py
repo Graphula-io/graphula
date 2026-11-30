@@ -80,7 +80,7 @@ def eval_property_basis(req, inject_bug: bool):
         res = Fraction(0)
 
     if inject_bug and proceeds > gain_b:
-        res += Fraction(1, 100)  # 1-cent discrepancy on gain side
+        res += Fraction(1)  # 1-cent discrepancy on gain side (usd_cents)
 
     return {"status": "determined", "value": format_exact(res)}
 
@@ -106,6 +106,7 @@ def eval_section63(req, inject_bug: bool):
 
 def main():
     inject_bug = "--inject-bug" in sys.argv[1:]
+    inject_unit_bug = "--inject-unit-bug" in sys.argv[1:]
     for raw in sys.stdin:
         line = raw.strip()
         if not line:
@@ -113,18 +114,23 @@ def main():
         req = json.loads(line)
         rule = req["rule"]
         if rule == "us.irc.property_basis.realized2024":
+            expected_unit = "usd_cents"
             outcome = eval_property_basis(req, inject_bug)
             citations = ["26 USC 1001(a)", "26 USC 1015(a)"]
         elif rule == "us.irc.section63.standard2024":
+            expected_unit = "usd"
             outcome = eval_section63(req, inject_bug)
             citations = ["26 USC 63(c)(1)", "Rev. Proc. 2023-34 s.3.15"]
         else:
+            expected_unit = req.get("unit", "usd")
             outcome = {"status": "outsideScope", "boundary": f"unknown rule {rule}"}
             citations = []
+        resp_unit = "usd" if (inject_unit_bug and expected_unit == "usd_cents") else expected_unit
         resp = {
             "schema": "graphula.witness/v1",
             "id": req["id"],
             "rule": rule,
+            "unit": resp_unit,
             "outcome": outcome,
             "source_revision": "synthetic-stub",
             "citations": citations,

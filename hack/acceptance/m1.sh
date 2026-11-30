@@ -48,18 +48,20 @@ CAT_2D="$("$BIN" atlas2d fixtures/derived-categorization.json \
   --axis-y trust_score --min-y 0 --max-y 100 \
   --output verdict --output derived_tags --json)"
 
-echo "[m1] 4. prove differential oracle verification and black-box adaptive probing"
+echo "[m1] 4. prove differential oracle verification and black-box adaptive probing (explicit usd_cents vs usd unit parity)"
 VERIFY_GIFT="$("$BIN" verify fixtures/craneq-parity.json \
   --oracle "$ORACLE" \
   --rule us.irc.property_basis.realized2024 \
-  --axis proceeds --min 0 --max 200 \
+  --unit usd_cents \
+  --axis proceeds --min 0 --max 20000 \
   --circumstance basis_mode=outright_gift \
-  --param carryover_basis=100 --param gift_fmv=80 \
+  --param carryover_basis=10000 --param gift_fmv=8000 \
   --output realized_gain_loss --json)"
 
 VERIFY_SEC63="$("$BIN" verify fixtures/craneq-parity.json \
   --oracle "$ORACLE" \
   --rule us.irc.section63.standard2024 \
+  --unit usd \
   --axis additional_deduction --min 0 --max 5000 \
   --circumstance deduction_case=ordinary --circumstance filing_category=joint_return \
   --output standard_deduction_2024 --json)"
@@ -67,10 +69,11 @@ VERIFY_SEC63="$("$BIN" verify fixtures/craneq-parity.json \
 PROBE_GIFT="$("$BIN" probe \
   --oracle "$ORACLE" \
   --rule us.irc.property_basis.realized2024 \
-  --axis proceeds --min 0 --max 200 \
+  --unit usd_cents \
+  --axis proceeds --min 0 --max 20000 \
   --circumstance basis_mode=outright_gift \
-  --param carryover_basis=100 --param gift_fmv=80 \
-  --max-depth 8 --min-span 1 --json)"
+  --param carryover_basis=10000 --param gift_fmv=8000 \
+  --max-depth 12 --min-span 10 --json)"
 
 python3 - "$CAT_ATLAS" "$CAT_PRUNED" "$CAT_DIFF" "$TAX_2D" "$CAT_2D" "$VERIFY_GIFT" "$VERIFY_SEC63" "$PROBE_GIFT" <<'PY'
 from fractions import Fraction
@@ -114,22 +117,35 @@ assert len(cat_2d["adjacencies"]) >= 4
 assert verify_gift["ok"] is True and verify_gift["total_witnesses"] == 7, verify_gift
 assert verify_sec63["ok"] is True and verify_sec63["total_witnesses"] >= 3, verify_sec63
 
-# 4. Adaptive black-box probe rediscovers exact [0, 80], [80, 100], [100, 200]
-assert probe_gift["discovered_boundaries"] == ["80", "100"], probe_gift
-assert [r["expr"] for r in probe_gift["regimes"]] == ["proceeds - 80", "0", "proceeds - 100"], probe_gift
+# 4. Adaptive black-box probe rediscovers exact [0, 8000], [8000, 10000], [10000, 20000] in usd_cents
+assert probe_gift["discovered_boundaries"] == ["8000", "10000"], probe_gift
+assert [r["expr"] for r in probe_gift["regimes"]] == ["proceeds - 8000", "0", "proceeds - 10000"], probe_gift
 
 print("[m1] all typed-categorization, 2D polytope, differential verify, and adaptive probe assertions passed")
 PY
 
-echo "[m1] 5. discriminating failure checks (injected 1-cent oracle bug and static type mismatch must fail)"
+echo "[m1] 5. discriminating failure checks (injected 1-cent bug, unit mismatch, and static type mismatch must fail)"
 if "$BIN" verify fixtures/craneq-parity.json \
   --oracle "$ORACLE --inject-bug" \
   --rule us.irc.property_basis.realized2024 \
-  --axis proceeds --min 0 --max 200 \
+  --unit usd_cents \
+  --axis proceeds --min 0 --max 20000 \
   --circumstance basis_mode=outright_gift \
-  --param carryover_basis=100 --param gift_fmv=80 \
+  --param carryover_basis=10000 --param gift_fmv=8000 \
   --output realized_gain_loss >/dev/null 2>&1; then
   echo "FAIL: injected 1-cent oracle bug was unexpectedly accepted" >&2
+  exit 1
+fi
+
+if "$BIN" verify fixtures/craneq-parity.json \
+  --oracle "$ORACLE --inject-unit-bug" \
+  --rule us.irc.property_basis.realized2024 \
+  --unit usd_cents \
+  --axis proceeds --min 0 --max 20000 \
+  --circumstance basis_mode=outright_gift \
+  --param carryover_basis=10000 --param gift_fmv=8000 \
+  --output realized_gain_loss >/dev/null 2>&1; then
+  echo "FAIL: mismatched unit (usd vs usd_cents) was unexpectedly accepted" >&2
   exit 1
 fi
 

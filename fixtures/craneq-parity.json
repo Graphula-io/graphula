@@ -2,14 +2,14 @@
   "schema": "graphula/v1",
   "id": "craneq-parity-2024",
   "title": "CraneQ Parity Fixture (2024 IRC § 1015 Dual-Basis Gift & § 63 Standard Deduction)",
-  "description": "Synthetic formula graph aligned with craneq-io/engine PropertyBasis.lean and Section63.lean semantics, including determined, unresolved, and outsideScope outcomes.",
+  "description": "Synthetic formula graph aligned with craneq-io/engine PropertyBasis.lean (usd_cents) and Section63.lean (whole-dollar usd) semantics with zero implicit unit conversion, including determined, unresolved, and outsideScope outcomes.",
   "domain": "us-federal-tax-parity",
   "params": [
-    { "name": "proceeds", "unit": "usd", "min": "0", "max": "200", "default": "90" },
-    { "name": "carryover_basis", "unit": "usd", "default": "100" },
-    { "name": "gift_fmv", "unit": "usd", "default": "80" },
-    { "name": "purchase_cost", "unit": "usd", "default": "100" },
-    { "name": "capital_additions", "unit": "usd", "default": "0" },
+    { "name": "proceeds", "unit": "usd_cents", "min": "0", "max": "20000", "default": "9000" },
+    { "name": "carryover_basis", "unit": "usd_cents", "default": "10000" },
+    { "name": "gift_fmv", "unit": "usd_cents", "default": "8000" },
+    { "name": "purchase_cost", "unit": "usd_cents", "default": "10000" },
+    { "name": "capital_additions", "unit": "usd_cents", "default": "0" },
     { "name": "additional_deduction", "unit": "usd", "default": "0" }
   ],
   "circumstances": [

@@ -16,21 +16,21 @@ echo "[m0] 1. validate fixtures"
 "$BIN" validate fixtures/craneq-parity.json >/dev/null
 "$BIN" validate fixtures/us-tax-2024.json >/dev/null
 
-echo "[m0] 2. prove CraneQ § 1015 dual-basis gift & § 63 parity"
+echo "[m0] 2. prove CraneQ § 1015 dual-basis gift (usd_cents) & § 63 (usd) parity"
 PARITY_ATLAS="$("$BIN" atlas fixtures/craneq-parity.json \
-  --axis proceeds --min 0 --max 200 \
+  --axis proceeds --min 0 --max 20000 \
   --circumstance basis_mode=outright_gift \
-  --param carryover_basis=100 --param gift_fmv=80 \
+  --param carryover_basis=10000 --param gift_fmv=8000 \
   --output realized_gain_loss --json)"
 
 PARITY_UNRES="$("$BIN" eval fixtures/craneq-parity.json \
   --circumstance basis_mode=outright_gift \
-  --param carryover_basis=missing --param gift_fmv=80 --param proceeds=90 \
+  --param carryover_basis=missing --param gift_fmv=8000 --param proceeds=9000 \
   --output realized_gain_loss --json)"
 
 PARITY_SCOPE="$("$BIN" eval fixtures/craneq-parity.json \
   --circumstance basis_mode=special_treatment \
-  --param proceeds=90 \
+  --param proceeds=9000 \
   --output realized_gain_loss --json)"
 
 PARITY_SEC63="$("$BIN" eval fixtures/craneq-parity.json \
@@ -74,12 +74,12 @@ tax_atlas = json.loads(sys.argv[5])
 tax_cliffs = json.loads(sys.argv[6])
 tax_diff = json.loads(sys.argv[7])
 
-# 1. Exact 3-regime dual-basis gift parity
+# 1. Exact 3-regime dual-basis gift parity in usd_cents (matching PropertyBasis.lean)
 notations = [r["interval"]["notation"] for r in parity_atlas["regimes"]]
-assert notations == ["[0, 80)", "[80, 100]", "(100, 200]"], f"unexpected gift regimes: {notations}"
-assert parity_atlas["regimes"][0]["outputs"]["realized_gain_loss"]["formula"]["expr"] == "proceeds - 80"
+assert notations == ["[0, 8000)", "[8000, 10000]", "(10000, 20000]"], f"unexpected gift regimes: {notations}"
+assert parity_atlas["regimes"][0]["outputs"]["realized_gain_loss"]["formula"]["expr"] == "proceeds - 8000"
 assert parity_atlas["regimes"][1]["outputs"]["realized_gain_loss"]["formula"]["expr"] == "0"
-assert parity_atlas["regimes"][2]["outputs"]["realized_gain_loss"]["formula"]["expr"] == "proceeds - 100"
+assert parity_atlas["regimes"][2]["outputs"]["realized_gain_loss"]["formula"]["expr"] == "proceeds - 10000"
 
 # 2. 3-valued epistemic/scope outcomes
 assert parity_unres["outputs"]["realized_gain_loss"]["status"] == "unresolved"
