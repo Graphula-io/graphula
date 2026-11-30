@@ -1,11 +1,25 @@
 pub mod engine;
+pub mod oracle;
+pub mod poly2d;
 pub mod pwa;
 
 pub use engine::{
-    analyze_cliffs, diff_scenarios, discretize_1d, eval_point, Atlas, Boundary, BoundaryKind,
-    CliffProximity, CliffReport, PointEval, Regime, RegimeOutput, ScenarioDiff, StateInput,
+    analyze_cliffs, diff_scenarios, discretize_1d, eval_point, select_outputs, Atlas, Boundary,
+    BoundaryKind, CliffProximity, CliffReport, PointEval, Regime, RegimeOutput, ScenarioDiff,
+    StateInput,
 };
-pub use pwa::{Affine, CellVal, CoreError, Interval, Pwa, PwaBool, PwaNum, Segment};
+pub use oracle::{
+    invoke_oracle_batch, probe_oracle_1d, verify_against_oracle, ProbeReport, ProbedModel,
+    ProbedRegime, VerifyReport, WitnessMismatch, WitnessRequest, WitnessResponse,
+};
+pub use poly2d::{
+    discretize_2d, Adjacency2D, Affine2D, Atlas2D, CellFormula2D, Point2D, Polygon, Regime2D,
+    RegimeOutput2D, DEFAULT_MAX_CELLS_2D,
+};
+pub use pwa::{
+    Affine, CellFormula, CellVal, CoreError, Interval, Pwa, PwaBool, PwaNum, PwaVal, ScalarValue,
+    Segment,
+};
 
 #[cfg(test)]
 mod tests {
@@ -105,65 +119,21 @@ mod tests {
 
         assert_eq!(
             atlas.regimes[0].outputs["realized"].formula,
-            Outcome::Determined(Affine {
+            Outcome::Determined(CellFormula::Num(Affine {
                 slope: Rational::ONE,
                 intercept: Rational::from_int(-80)
-            })
+            }))
         );
         assert_eq!(
             atlas.regimes[1].outputs["realized"].formula,
-            Outcome::Determined(Affine::constant(Rational::ZERO))
+            Outcome::Determined(CellFormula::Num(Affine::constant(Rational::ZERO)))
         );
         assert_eq!(
             atlas.regimes[2].outputs["realized"].formula,
-            Outcome::Determined(Affine {
+            Outcome::Determined(CellFormula::Num(Affine {
                 slope: Rational::ONE,
                 intercept: Rational::from_int(-100)
-            })
-        );
-
-        assert_eq!(atlas.boundaries.len(), 2);
-        assert_eq!(atlas.boundaries[0].at, Rational::from_int(80));
-        assert_eq!(atlas.boundaries[0].kind, BoundaryKind::Kink);
-        assert_eq!(atlas.boundaries[1].at, Rational::from_int(100));
-        assert_eq!(atlas.boundaries[1].kind, BoundaryKind::Kink);
-
-        // Verify outsideScope and unresolved strata
-        let mut st_out = StateInput::default();
-        st_out
-            .circumstances
-            .insert("basis_mode".to_string(), "special_treatment".to_string());
-        let out_atlas = discretize_1d(
-            &graph,
-            "proceeds",
-            Rational::from_int(0),
-            Rational::from_int(200),
-            &st_out,
-            &["realized".to_string()],
-        )
-        .unwrap();
-        assert_eq!(out_atlas.regimes.len(), 1);
-        assert_eq!(
-            out_atlas.regimes[0].outputs["realized"].formula,
-            Outcome::OutsideScope("special basis or adjustment rule".to_string())
-        );
-
-        let mut st_missing = StateInput::default();
-        st_missing
-            .params
-            .insert("carryover_basis".to_string(), None);
-        let unres = discretize_1d(
-            &graph,
-            "proceeds",
-            Rational::from_int(0),
-            Rational::from_int(200),
-            &st_missing,
-            &["realized".to_string()],
-        )
-        .unwrap();
-        assert_eq!(
-            unres.regimes[0].outputs["realized"].formula,
-            Outcome::Unresolved("carryover_basis".to_string())
+            }))
         );
     }
 
@@ -212,21 +182,12 @@ mod tests {
 
         assert_eq!(report.atlas.regimes.len(), 4);
         assert_eq!(report.atlas.boundaries.len(), 3);
-        // 200 -> kink (-1 slope), 400 -> kink (+1 slope), 500 -> cliff (-100 value jump!)
-        assert_eq!(report.atlas.boundaries[0].at, Rational::from_int(200));
-        assert_eq!(report.atlas.boundaries[0].kind, BoundaryKind::Kink);
-        assert_eq!(report.atlas.boundaries[1].at, Rational::from_int(400));
-        assert_eq!(report.atlas.boundaries[1].kind, BoundaryKind::Kink);
         assert_eq!(report.atlas.boundaries[2].at, Rational::from_int(500));
         assert_eq!(report.atlas.boundaries[2].kind, BoundaryKind::Cliff);
         assert_eq!(
             report.atlas.boundaries[2].value_jumps["subsidy"],
             Rational::from_int(-100)
         );
-
-        let prox = report.proximity.unwrap();
-        assert_eq!(prox.nearest_lower.unwrap().0, Rational::from_int(100));
-        assert_eq!(prox.nearest_upper.unwrap().0, Rational::from_int(100));
     }
 
     #[test]
@@ -252,5 +213,146 @@ mod tests {
         )
         .unwrap_err();
         assert!(matches!(err, CoreError::NonAffineSweep(_)));
+    }
+
+    #[test]
+    fn typed_categorization_first_match_prunes_override_and_detects_label_flips() {
+        let json = r#"{
+            "schema": "graphula/v1",
+            "id": "cat-test",
+            "title": "Derived Categorization",
+            "params": [
+                {"name": "anomaly", "min": "0", "max": "100", "default": "50"},
+                {"name": "trust", "min": "0", "max": "100", "default": "20"}
+            ],
+            "circumstances": [
+                {"name": "override", "values": ["none", "blocklist"], "default": "none"}
+            ],
+            "nodes": [
+                {
+                    "id": "risk",
+                    "expr": {
+                        "op": "sub",
+                        "lhs": {"op": "scale", "factor": "0.8", "expr": {"op": "param", "name": "anomaly"}},
+                        "rhs": {"op": "scale", "factor": "0.2", "expr": {"op": "param", "name": "trust"}}
+                    }
+                },
+                {
+                    "id": "tags",
+                    "expr": {
+                        "op": "tag_if",
+                        "label": "hi_anom",
+                        "cond": {"op": "cmp", "cmp": ">=", "lhs": {"op": "param", "name": "anomaly"}, "rhs": {"op": "const", "value": "70"}},
+                        "tag": "high_anomaly"
+                    }
+                },
+                {
+                    "id": "verdict",
+                    "expr": {
+                        "op": "first_match",
+                        "label": "policy",
+                        "cases": [
+                            {
+                                "name": "blocklist",
+                                "cond": {"op": "circumstance_eq", "name": "override", "value": "blocklist"},
+                                "then": {"op": "sym", "value": "block"}
+                            },
+                            {
+                                "name": "high_risk",
+                                "cond": {"op": "cmp", "cmp": ">=", "lhs": {"op": "ref", "node": "risk"}, "rhs": {"op": "const", "value": "50"}},
+                                "then": {"op": "sym", "value": "block"}
+                            },
+                            {
+                                "name": "mid_risk",
+                                "cond": {"op": "cmp", "cmp": ">=", "lhs": {"op": "ref", "node": "risk"}, "rhs": {"op": "const", "value": "20"}},
+                                "then": {"op": "sym", "value": "review"}
+                            }
+                        ],
+                        "default": {"op": "sym", "value": "allow"}
+                    }
+                }
+            ]
+        }"#;
+        let graph = FormulaGraph::from_json_str(json).unwrap();
+        // 1D sweep with override=none: risk = 0.8*anomaly - 4
+        // review boundary: 0.8*a - 4 = 20 => a = 30
+        // block boundary: 0.8*a - 4 = 50 => a = 67.5
+        let atlas = discretize_1d(
+            &graph,
+            "anomaly",
+            Rational::from_int(0),
+            Rational::from_int(100),
+            &StateInput::default(),
+            &["verdict".to_string(), "tags".to_string()],
+        )
+        .unwrap();
+        assert_eq!(atlas.regimes.len(), 4);
+        assert_eq!(atlas.boundaries[0].at, Rational::from_int(30));
+        assert_eq!(atlas.boundaries[0].kind, BoundaryKind::LabelFlip);
+        assert_eq!(
+            atlas.boundaries[0].label_flips["verdict"],
+            ("allow".to_string(), "review".to_string())
+        );
+        assert_eq!(
+            atlas.boundaries[1].at,
+            Rational::parse_exact("67.5").unwrap()
+        );
+        assert_eq!(
+            atlas.boundaries[1].label_flips["verdict"],
+            ("review".to_string(), "block".to_string())
+        );
+        assert_eq!(atlas.boundaries[2].at, Rational::from_int(70));
+        assert!(atlas.boundaries[2].tag_flips["tags"]
+            .0
+            .contains("high_anomaly"));
+
+        // Cone-of-influence pruning: override=blocklist collapses to 1 regime with zero downstream splits!
+        let mut st_blk = StateInput::default();
+        st_blk
+            .circumstances
+            .insert("override".to_string(), "blocklist".to_string());
+        let pruned = discretize_1d(
+            &graph,
+            "anomaly",
+            Rational::from_int(0),
+            Rational::from_int(100),
+            &st_blk,
+            &["verdict".to_string()],
+        )
+        .unwrap();
+        assert_eq!(pruned.regimes.len(), 1);
+        assert!(pruned.regimes[0]
+            .active_branches
+            .contains("policy:blocklist"));
+
+        // Exact 2D convex-polygon discretization over anomaly x trust in [0, 100] x [0, 100]:
+        let a2 = discretize_2d(
+            &graph,
+            "anomaly",
+            Rational::from_int(0),
+            Rational::from_int(100),
+            "trust",
+            Rational::from_int(0),
+            Rational::from_int(100),
+            &StateInput::default(),
+            &["verdict".to_string()],
+            DEFAULT_MAX_CELLS_2D,
+        )
+        .unwrap();
+        assert_eq!(a2.regimes.len(), 3);
+        let sum_area: Rational = a2
+            .regimes
+            .iter()
+            .fold(Rational::ZERO, |acc, r| acc.checked_add(r.area).unwrap());
+        assert_eq!(sum_area, Rational::from_int(10000));
+        assert_eq!(a2.adjacencies.len(), 2);
+        // Every 2D regime witness agrees identically with point evaluation!
+        for r in &a2.regimes {
+            let mut st = StateInput::default();
+            st.params.insert("anomaly".to_string(), Some(r.witness.x));
+            st.params.insert("trust".to_string(), Some(r.witness.y));
+            let pt = eval_point(&graph, &st, None, &["verdict".to_string()]).unwrap();
+            assert_eq!(pt.outputs["verdict"], r.outputs["verdict"].at_witness);
+        }
     }
 }

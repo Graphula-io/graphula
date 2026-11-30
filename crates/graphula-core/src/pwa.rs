@@ -9,6 +9,9 @@ pub enum CoreError {
     NonAffineSweep(String),
     InvalidRange(String),
     InvalidInput(String),
+    TypeMismatch(String),
+    CellLimitExceeded(usize),
+    Oracle(String),
     Internal(String),
 }
 
@@ -19,6 +22,11 @@ impl fmt::Display for CoreError {
             CoreError::NonAffineSweep(s) => write!(f, "non-affine sweep expression: {}", s),
             CoreError::InvalidRange(s) => write!(f, "invalid sweep range: {}", s),
             CoreError::InvalidInput(s) => write!(f, "invalid input: {}", s),
+            CoreError::TypeMismatch(s) => write!(f, "runtime type mismatch: {}", s),
+            CoreError::CellLimitExceeded(max) => {
+                write!(f, "discretization exceeded maximum cell limit ({})", max)
+            }
+            CoreError::Oracle(s) => write!(f, "oracle error: {}", s),
             CoreError::Internal(s) => write!(f, "internal engine error: {}", s),
         }
     }
@@ -29,6 +37,27 @@ impl std::error::Error for CoreError {}
 impl From<RationalError> for CoreError {
     fn from(e: RationalError) -> Self {
         CoreError::Rational(e)
+    }
+}
+
+/// Concrete typed value produced at a single point.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ScalarValue {
+    Num(Rational),
+    Sym(String),
+    Set(BTreeSet<String>),
+}
+
+impl fmt::Display for ScalarValue {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            ScalarValue::Num(r) => write!(f, "{}", r),
+            ScalarValue::Sym(s) => write!(f, "\"{}\"", s),
+            ScalarValue::Set(set) => {
+                let items: Vec<&str> = set.iter().map(|s| s.as_str()).collect();
+                write!(f, "{{{}}}", items.join(", "))
+            }
+        }
     }
 }
 
@@ -116,7 +145,7 @@ impl fmt::Display for Interval {
     }
 }
 
-/// Exact affine function `slope * x + intercept` over rationals.
+/// Exact 1D affine function `slope * x + intercept` over rationals.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Affine {
     pub slope: Rational,
@@ -171,7 +200,7 @@ impl Affine {
             self.checked_scale(rhs.intercept)
         } else {
             Err(CoreError::NonAffineSweep(
-                "multiplying two expressions that both depend on the active sweep axis is not supported in M0"
+                "multiplying two expressions that both depend on the active sweep axis is not supported"
                     .to_string(),
             ))
         }
@@ -209,6 +238,41 @@ impl fmt::Display for Affine {
     }
 }
 
+/// Typed cell formula carried in 1D regime partitions.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum CellFormula {
+    Num(Affine),
+    Sym(String),
+    Set(BTreeSet<String>),
+}
+
+impl CellFormula {
+    pub fn eval_at(&self, x: Rational) -> Result<ScalarValue, CoreError> {
+        match self {
+            CellFormula::Num(aff) => Ok(ScalarValue::Num(aff.eval(x)?)),
+            CellFormula::Sym(s) => Ok(ScalarValue::Sym(s.clone())),
+            CellFormula::Set(set) => Ok(ScalarValue::Set(set.clone())),
+        }
+    }
+
+    pub fn to_formula_string(&self, var: &str) -> String {
+        match self {
+            CellFormula::Num(aff) => aff.to_formula_string(var),
+            CellFormula::Sym(s) => format!("\"{}\"", s),
+            CellFormula::Set(set) => {
+                let items: Vec<&str> = set.iter().map(|s| s.as_str()).collect();
+                format!("{{{}}}", items.join(", "))
+            }
+        }
+    }
+}
+
+impl fmt::Display for CellFormula {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "{}", self.to_formula_string("x"))
+    }
+}
+
 /// Payload carried by every regime segment: outcome + adapted active branch/citation provenance.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct CellVal<T> {
@@ -236,11 +300,6 @@ impl<T> CellVal<T> {
             branches,
             citations,
         }
-    }
-
-    pub fn merge_provenance(&mut self, branches: &BTreeSet<String>, citations: &BTreeSet<String>) {
-        self.branches.extend(branches.iter().cloned());
-        self.citations.extend(citations.iter().cloned());
     }
 }
 
@@ -311,8 +370,7 @@ impl<T: Clone + Eq> Pwa<T> {
     }
 }
 
-/// Builds the elementary covering atoms `[t0,t0], (t0,t1), [t1,t1], ..., [tk,tk]` from a set of
-/// split points across `[lo, hi]`.
+/// Builds elementary covering atoms `[t0,t0], (t0,t1), [t1,t1], ..., [tk,tk]` across `[lo, hi]`.
 pub fn build_atoms(points: BTreeSet<Rational>, lo: Rational, hi: Rational) -> Vec<Interval> {
     let mut pts: Vec<Rational> = points
         .into_iter()
@@ -375,14 +433,64 @@ where
 }
 
 pub type PwaNum = Pwa<CellVal<Affine>>;
+pub type PwaVal = Pwa<CellVal<CellFormula>>;
 pub type PwaBool = Pwa<CellVal<bool>>;
 
-fn merge_meta<T>(a: &CellVal<T>, b: &CellVal<T>) -> (BTreeSet<String>, BTreeSet<String>) {
+fn merge_meta<A, B>(a: &CellVal<A>, b: &CellVal<B>) -> (BTreeSet<String>, BTreeSet<String>) {
     let mut branches = a.branches.clone();
     branches.extend(b.branches.iter().cloned());
     let mut citations = a.citations.clone();
     citations.extend(b.citations.iter().cloned());
     (branches, citations)
+}
+
+pub fn pwa_num_to_val(p: PwaNum) -> PwaVal {
+    Pwa {
+        lo: p.lo,
+        hi: p.hi,
+        segments: p
+            .segments
+            .into_iter()
+            .map(|s| Segment {
+                interval: s.interval,
+                value: CellVal::with_provenance(
+                    s.value.outcome.map(CellFormula::Num),
+                    s.value.branches,
+                    s.value.citations,
+                ),
+            })
+            .collect(),
+    }
+}
+
+pub fn pwa_val_as_num(p: &PwaVal) -> Result<PwaNum, CoreError> {
+    let mut segments = Vec::with_capacity(p.segments.len());
+    for s in &p.segments {
+        let outcome = match &s.value.outcome {
+            Outcome::Determined(CellFormula::Num(aff)) => Outcome::Determined(*aff),
+            Outcome::Determined(other) => {
+                return Err(CoreError::TypeMismatch(format!(
+                    "expected numeric formula, got {}",
+                    other
+                )))
+            }
+            Outcome::Unresolved(m) => Outcome::Unresolved(m.clone()),
+            Outcome::OutsideScope(b) => Outcome::OutsideScope(b.clone()),
+        };
+        segments.push(Segment {
+            interval: s.interval,
+            value: CellVal::with_provenance(
+                outcome,
+                s.value.branches.clone(),
+                s.value.citations.clone(),
+            ),
+        });
+    }
+    Ok(Pwa {
+        lo: p.lo,
+        hi: p.hi,
+        segments,
+    })
 }
 
 pub fn pwa_add(a: &PwaNum, b: &PwaNum) -> Result<PwaNum, CoreError> {
@@ -449,7 +557,6 @@ pub fn pwa_mul(a: &PwaNum, b: &PwaNum) -> Result<PwaNum, CoreError> {
     })
 }
 
-/// Exact `min` or `max` over two piecewise-affine functions, splitting at exact linear intersections.
 pub fn pwa_minmax(a: &PwaNum, b: &PwaNum, is_min: bool) -> Result<PwaNum, CoreError> {
     combine_pwa(a, b, |atom, va, vb| {
         let (branches, citations) = merge_meta(va, vb);
@@ -465,19 +572,15 @@ pub fn pwa_minmax(a: &PwaNum, b: &PwaNum, is_min: bool) -> Result<PwaNum, CoreEr
                             xa > xb
                         }
                     } else if atom.lo == a.lo {
-                        // At the left domain edge, match the right-side winner so [lo, lo] coalesces.
                         if is_min {
                             fa.slope <= fb.slope
                         } else {
                             fa.slope >= fb.slope
                         }
+                    } else if is_min {
+                        fa.slope >= fb.slope
                     } else {
-                        // Elsewhere, match the left-side winner so [r, r] coalesces with (..., r).
-                        if is_min {
-                            fa.slope >= fb.slope
-                        } else {
-                            fa.slope <= fb.slope
-                        }
+                        fa.slope <= fb.slope
                     };
                     let chosen = if pick_a { *fa } else { *fb };
                     return Ok(vec![Segment {
@@ -510,8 +613,6 @@ pub fn pwa_minmax(a: &PwaNum, b: &PwaNum, is_min: bool) -> Result<PwaNum, CoreEr
                         };
                         let left_f = if left_a { *fa } else { *fb };
                         let right_f = if right_a { *fa } else { *fb };
-                        // At the intersection point both equal; match left segment so coalesce
-                        // avoids creating a spurious point regime.
                         return Ok(vec![
                             Segment {
                                 interval: left_int,
@@ -653,6 +754,153 @@ pub fn pwa_cmp(lhs: &PwaNum, op: CmpOp, rhs: &PwaNum) -> Result<PwaBool, CoreErr
     })
 }
 
+pub fn pwa_sym_pred<F>(expr: &PwaVal, mut pred: F) -> Result<PwaBool, CoreError>
+where
+    F: FnMut(&str) -> bool,
+{
+    let mut segments = Vec::with_capacity(expr.segments.len());
+    for s in &expr.segments {
+        let outcome = match &s.value.outcome {
+            Outcome::Determined(CellFormula::Sym(sym)) => Outcome::Determined(pred(sym)),
+            Outcome::Determined(other) => {
+                return Err(CoreError::TypeMismatch(format!(
+                    "expected sym formula, got {}",
+                    other
+                )))
+            }
+            Outcome::Unresolved(m) => Outcome::Unresolved(m.clone()),
+            Outcome::OutsideScope(b) => Outcome::OutsideScope(b.clone()),
+        };
+        segments.push(Segment {
+            interval: s.interval,
+            value: CellVal::with_provenance(
+                outcome,
+                s.value.branches.clone(),
+                s.value.citations.clone(),
+            ),
+        });
+    }
+    Ok(Pwa {
+        lo: expr.lo,
+        hi: expr.hi,
+        segments,
+    }
+    .coalesce())
+}
+
+pub fn pwa_has_tag(expr: &PwaVal, tag: &str) -> Result<PwaBool, CoreError> {
+    let mut segments = Vec::with_capacity(expr.segments.len());
+    for s in &expr.segments {
+        let outcome = match &s.value.outcome {
+            Outcome::Determined(CellFormula::Set(set)) => Outcome::Determined(set.contains(tag)),
+            Outcome::Determined(other) => {
+                return Err(CoreError::TypeMismatch(format!(
+                    "expected set formula for has_tag, got {}",
+                    other
+                )))
+            }
+            Outcome::Unresolved(m) => Outcome::Unresolved(m.clone()),
+            Outcome::OutsideScope(b) => Outcome::OutsideScope(b.clone()),
+        };
+        segments.push(Segment {
+            interval: s.interval,
+            value: CellVal::with_provenance(
+                outcome,
+                s.value.branches.clone(),
+                s.value.citations.clone(),
+            ),
+        });
+    }
+    Ok(Pwa {
+        lo: expr.lo,
+        hi: expr.hi,
+        segments,
+    }
+    .coalesce())
+}
+
+pub fn pwa_set_union(a: &PwaVal, b: &PwaVal) -> Result<PwaVal, CoreError> {
+    combine_pwa(a, b, |atom, va, vb| {
+        let (branches, citations) = merge_meta(va, vb);
+        let outcome = Outcome::combine(va.outcome.clone(), vb.outcome.clone(), |x, y| {
+            match (x, y) {
+                (CellFormula::Set(mut sa), CellFormula::Set(sb)) => {
+                    sa.extend(sb);
+                    Ok(CellFormula::Set(sa))
+                }
+                (lx, ly) => Err(CoreError::TypeMismatch(format!(
+                    "set_union expects set operands, got {} and {}",
+                    lx, ly
+                ))),
+            }
+        })?;
+        Ok(vec![Segment {
+            interval: atom,
+            value: CellVal::with_provenance(outcome, branches, citations),
+        }])
+    })
+}
+
+pub fn pwa_set_diff(a: &PwaVal, b: &PwaVal) -> Result<PwaVal, CoreError> {
+    combine_pwa(a, b, |atom, va, vb| {
+        let (branches, citations) = merge_meta(va, vb);
+        let outcome = Outcome::combine(va.outcome.clone(), vb.outcome.clone(), |x, y| {
+            match (x, y) {
+                (CellFormula::Set(sa), CellFormula::Set(sb)) => {
+                    let diff: BTreeSet<String> = sa.difference(&sb).cloned().collect();
+                    Ok(CellFormula::Set(diff))
+                }
+                (lx, ly) => Err(CoreError::TypeMismatch(format!(
+                    "set_diff expects set operands, got {} and {}",
+                    lx, ly
+                ))),
+            }
+        })?;
+        Ok(vec![Segment {
+            interval: atom,
+            value: CellVal::with_provenance(outcome, branches, citations),
+        }])
+    })
+}
+
+pub fn pwa_tag_if(cond: &PwaBool, label: Option<&str>, tag: &str) -> PwaVal {
+    let segments = cond
+        .segments
+        .iter()
+        .map(|s| {
+            let mut branches = s.value.branches.clone();
+            let outcome = match &s.value.outcome {
+                Outcome::Determined(true) => {
+                    if let Some(lbl) = label {
+                        branches.insert(format!("{}:on", lbl));
+                    }
+                    let mut set = BTreeSet::new();
+                    set.insert(tag.to_string());
+                    Outcome::Determined(CellFormula::Set(set))
+                }
+                Outcome::Determined(false) => {
+                    if let Some(lbl) = label {
+                        branches.insert(format!("{}:off", lbl));
+                    }
+                    Outcome::Determined(CellFormula::Set(BTreeSet::new()))
+                }
+                Outcome::Unresolved(m) => Outcome::Unresolved(m.clone()),
+                Outcome::OutsideScope(b) => Outcome::OutsideScope(b.clone()),
+            };
+            Segment {
+                interval: s.interval,
+                value: CellVal::with_provenance(outcome, branches, s.value.citations.clone()),
+            }
+        })
+        .collect();
+    Pwa {
+        lo: cond.lo,
+        hi: cond.hi,
+        segments,
+    }
+    .coalesce()
+}
+
 pub fn pwa_bool_and(a: &PwaBool, b: &PwaBool) -> Result<PwaBool, CoreError> {
     combine_pwa(a, b, |atom, va, vb| {
         let (branches, citations) = merge_meta(va, vb);
@@ -700,16 +948,31 @@ pub fn pwa_bool_not(a: &PwaBool) -> PwaBool {
     .coalesce()
 }
 
-pub fn pwa_when(
+pub fn pwa_when_val(
     cond: &PwaBool,
-    label: Option<&str>,
-    then_pwa: &PwaNum,
-    else_pwa: &PwaNum,
-) -> Result<PwaNum, CoreError> {
-    let mut pts = collect_split_points_two(cond, then_pwa);
-    for s in &else_pwa.segments {
+    then_tag: Option<String>,
+    else_tag: Option<String>,
+    then_pwa: Option<&PwaVal>,
+    else_pwa: Option<&PwaVal>,
+) -> Result<PwaVal, CoreError> {
+    let mut pts = BTreeSet::new();
+    pts.insert(cond.lo);
+    pts.insert(cond.hi);
+    for s in &cond.segments {
         pts.insert(s.interval.lo);
         pts.insert(s.interval.hi);
+    }
+    if let Some(tp) = then_pwa {
+        for s in &tp.segments {
+            pts.insert(s.interval.lo);
+            pts.insert(s.interval.hi);
+        }
+    }
+    if let Some(ep) = else_pwa {
+        for s in &ep.segments {
+            pts.insert(s.interval.lo);
+            pts.insert(s.interval.hi);
+        }
     }
     let atoms = build_atoms(pts, cond.lo, cond.hi);
     let mut segments = Vec::with_capacity(atoms.len());
@@ -717,22 +980,26 @@ pub fn pwa_when(
         let vc = cond.lookup_atom(atom)?;
         let cell = match &vc.outcome {
             Outcome::Determined(true) => {
-                let vt = then_pwa.lookup_atom(atom)?;
+                let vt = then_pwa
+                    .ok_or_else(|| CoreError::Internal("missing then branch".to_string()))?
+                    .lookup_atom(atom)?;
                 let mut branches = vc.branches.clone();
                 branches.extend(vt.branches.iter().cloned());
-                if let Some(lbl) = label {
-                    branches.insert(format!("{}:then", lbl));
+                if let Some(t) = &then_tag {
+                    branches.insert(t.clone());
                 }
                 let mut citations = vc.citations.clone();
                 citations.extend(vt.citations.iter().cloned());
                 CellVal::with_provenance(vt.outcome.clone(), branches, citations)
             }
             Outcome::Determined(false) => {
-                let ve = else_pwa.lookup_atom(atom)?;
+                let ve = else_pwa
+                    .ok_or_else(|| CoreError::Internal("missing else branch".to_string()))?
+                    .lookup_atom(atom)?;
                 let mut branches = vc.branches.clone();
                 branches.extend(ve.branches.iter().cloned());
-                if let Some(lbl) = label {
-                    branches.insert(format!("{}:else", lbl));
+                if let Some(t) = &else_tag {
+                    branches.insert(t.clone());
                 }
                 let mut citations = vc.citations.clone();
                 citations.extend(ve.citations.iter().cloned());
@@ -762,13 +1029,11 @@ pub fn pwa_when(
     .coalesce())
 }
 
-/// Evaluates progressive marginal brackets on `input`, splitting cleanly at `0` and every tier cap.
 pub fn pwa_brackets(
     label: Option<&str>,
     input: &PwaNum,
     tiers: &[(Option<Rational>, Rational, Option<String>)],
 ) -> Result<PwaNum, CoreError> {
-    // Precompute cumulative base tax at each tier start.
     let mut tier_starts: Vec<(Rational, Option<Rational>, Rational, Rational, String)> = Vec::new();
     let mut prev_cap = Rational::ZERO;
     let mut accum_tax = Rational::ZERO;
@@ -795,7 +1060,6 @@ pub fn pwa_brackets(
     for seg in &input.segments {
         match &seg.value.outcome {
             Outcome::Determined(aff) => {
-                // Collect internal split points where `aff(x) == threshold`.
                 let mut split_pts = BTreeSet::new();
                 split_pts.insert(seg.interval.lo);
                 split_pts.insert(seg.interval.hi);
@@ -831,7 +1095,6 @@ pub fn pwa_brackets(
                         }
                         Affine::constant(Rational::ZERO)
                     } else {
-                        // Find the tier containing u_val (lower < u_val <= upper; or tier 0 when u_val == 0 on a sloped crossing).
                         let mut matched = None;
                         for (idx, (t_lo, t_hi, rate, base_tax, tname)) in
                             tier_starts.iter().enumerate()
@@ -853,12 +1116,10 @@ pub fn pwa_brackets(
                             if let Some(lbl) = label {
                                 branches.insert(format!("{}:{}", lbl, tname));
                             }
-                            // tax(x) = base_tax + rate * (aff(x) - t_lo)
                             let excess = aff.checked_sub(Affine::constant(t_lo))?;
                             let marg = excess.checked_scale(rate)?;
                             marg.checked_add(Affine::constant(base_tax))?
                         } else {
-                            // Above top finite tier cap: tax saturates at cumulative accum_tax.
                             if let Some(lbl) = label {
                                 branches.insert(format!("{}:capped", lbl));
                             }
@@ -896,7 +1157,6 @@ pub fn pwa_brackets(
     .coalesce())
 }
 
-/// Evaluates a linear phase-out of `base` as `metric` crosses `[start, end]`.
 pub fn pwa_linear_phaseout(
     label: Option<&str>,
     base: &PwaNum,
@@ -949,7 +1209,6 @@ pub fn pwa_linear_phaseout(
                         if let Some(lbl) = label {
                             branches.insert(format!("{}:phaseout", lbl));
                         }
-                        // base * (end - metric) / (end - start)
                         let rem = Affine::constant(end).checked_sub(*f_metric)?;
                         let frac = rem.checked_scale(Rational::ONE.checked_div(width)?)?;
                         f_base.checked_mul_affine(frac)?
@@ -978,12 +1237,11 @@ pub fn pwa_linear_phaseout(
     })
 }
 
-/// Refines a set of named output `PwaNum` maps onto a single unified regime partition.
 pub fn refine_outputs(
     lo: Rational,
     hi: Rational,
-    outputs: &BTreeMap<String, PwaNum>,
-) -> Result<Vec<(Interval, BTreeMap<String, CellVal<Affine>>)>, CoreError> {
+    outputs: &BTreeMap<String, PwaVal>,
+) -> Result<Vec<(Interval, BTreeMap<String, CellVal<CellFormula>>)>, CoreError> {
     let mut pts = BTreeSet::new();
     pts.insert(lo);
     pts.insert(hi);
@@ -994,7 +1252,7 @@ pub fn refine_outputs(
         }
     }
     let atoms = build_atoms(pts, lo, hi);
-    let mut raw: Vec<(Interval, BTreeMap<String, CellVal<Affine>>)> =
+    let mut raw: Vec<(Interval, BTreeMap<String, CellVal<CellFormula>>)> =
         Vec::with_capacity(atoms.len());
     for atom in atoms {
         let mut cell_map = BTreeMap::new();
@@ -1003,8 +1261,7 @@ pub fn refine_outputs(
         }
         raw.push((atom, cell_map));
     }
-    // Coalesce adjacent regimes whose entire output map + provenance matches.
-    let mut merged: Vec<(Interval, BTreeMap<String, CellVal<Affine>>)> = Vec::new();
+    let mut merged: Vec<(Interval, BTreeMap<String, CellVal<CellFormula>>)> = Vec::new();
     for (intv, map) in raw {
         if let Some((prev_intv, prev_map)) = merged.last_mut() {
             if *prev_map == map && prev_intv.hi == intv.lo && (prev_intv.hi_inc || intv.lo_inc) {

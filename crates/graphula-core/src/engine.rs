@@ -3,9 +3,10 @@ use std::collections::{BTreeMap, BTreeSet};
 use graphula_ir::{Condition, Expr, FormulaGraph, Outcome, Rational};
 
 use crate::pwa::{
-    pwa_add, pwa_bool_and, pwa_bool_not, pwa_bool_or, pwa_brackets, pwa_cmp, pwa_linear_phaseout,
-    pwa_minmax, pwa_mul, pwa_scale, pwa_sub, pwa_when, refine_outputs, Affine, CellVal, CoreError,
-    Interval, Pwa, PwaBool, PwaNum,
+    pwa_add, pwa_bool_and, pwa_bool_not, pwa_bool_or, pwa_brackets, pwa_cmp, pwa_has_tag,
+    pwa_linear_phaseout, pwa_minmax, pwa_mul, pwa_num_to_val, pwa_scale, pwa_set_diff,
+    pwa_set_union, pwa_sub, pwa_sym_pred, pwa_tag_if, pwa_val_as_num, pwa_when_val, refine_outputs,
+    Affine, CellFormula, CellVal, CoreError, Interval, Pwa, PwaBool, PwaVal, ScalarValue,
 };
 
 #[derive(Debug, Clone, Default)]
@@ -50,14 +51,14 @@ impl StateInput {
         Ok(resolved)
     }
 
-    pub fn resolve_params(
+    pub fn resolve_params_excluding(
         &self,
         graph: &FormulaGraph,
-        sweep_axis: Option<&str>,
+        excluded: &[&str],
     ) -> Result<BTreeMap<String, Option<Rational>>, CoreError> {
         let mut resolved = BTreeMap::new();
         for p in &graph.params {
-            if sweep_axis == Some(p.name.as_str()) {
+            if excluded.contains(&p.name.as_str()) {
                 continue;
             }
             if let Some(val) = self.params.get(&p.name) {
@@ -77,9 +78,9 @@ impl StateInput {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct RegimeOutput {
-    pub formula: Outcome<Affine>,
-    pub at_lo: Outcome<Rational>,
-    pub at_hi: Outcome<Rational>,
+    pub formula: Outcome<CellFormula>,
+    pub at_lo: Outcome<ScalarValue>,
+    pub at_hi: Outcome<ScalarValue>,
     pub marginal_slope: Option<Rational>,
 }
 
@@ -96,6 +97,7 @@ pub struct Regime {
 pub enum BoundaryKind {
     StatusChange,
     Cliff,
+    LabelFlip,
     Kink,
     RuleChange,
 }
@@ -105,6 +107,7 @@ impl BoundaryKind {
         match self {
             BoundaryKind::StatusChange => "status_change",
             BoundaryKind::Cliff => "cliff",
+            BoundaryKind::LabelFlip => "label_flip",
             BoundaryKind::Kink => "kink",
             BoundaryKind::RuleChange => "rule_change",
         }
@@ -119,6 +122,8 @@ pub struct Boundary {
     pub kind: BoundaryKind,
     pub value_jumps: BTreeMap<String, Rational>,
     pub slope_jumps: BTreeMap<String, Rational>,
+    pub label_flips: BTreeMap<String, (String, String)>,
+    pub tag_flips: BTreeMap<String, (BTreeSet<String>, BTreeSet<String>)>,
     pub activated_branches: BTreeSet<String>,
     pub deactivated_branches: BTreeSet<String>,
 }
@@ -140,7 +145,7 @@ pub struct PointEval {
     pub graph_id: String,
     pub circumstances: BTreeMap<String, String>,
     pub params: BTreeMap<String, Option<Rational>>,
-    pub outputs: BTreeMap<String, Outcome<Rational>>,
+    pub outputs: BTreeMap<String, Outcome<ScalarValue>>,
     pub active_branches: BTreeSet<String>,
     pub citations: BTreeSet<String>,
     pub regime_interval: Option<Interval>,
@@ -168,6 +173,8 @@ pub struct ScenarioDiff {
     pub a: PointEval,
     pub b: PointEval,
     pub output_deltas: BTreeMap<String, Option<Rational>>,
+    pub label_changes: BTreeMap<String, (String, String)>,
+    pub tag_changes: BTreeMap<String, (BTreeSet<String>, BTreeSet<String>)>,
     pub slope_deltas: BTreeMap<String, Rational>,
     pub activated_branches: BTreeSet<String>,
     pub deactivated_branches: BTreeSet<String>,
@@ -181,16 +188,40 @@ struct EvalCtx<'a> {
     hi: Rational,
     circumstances: &'a BTreeMap<String, String>,
     fixed_params: &'a BTreeMap<String, Option<Rational>>,
-    node_values: BTreeMap<String, PwaNum>,
+    node_values: BTreeMap<String, PwaVal>,
+}
+
+fn has_true(b: &PwaBool) -> bool {
+    b.segments
+        .iter()
+        .any(|s| matches!(s.value.outcome, Outcome::Determined(true)))
+}
+
+fn has_false(b: &PwaBool) -> bool {
+    b.segments
+        .iter()
+        .any(|s| matches!(s.value.outcome, Outcome::Determined(false)))
 }
 
 impl<'a> EvalCtx<'a> {
     fn eval_cond(&self, cond: &Condition) -> Result<PwaBool, CoreError> {
         match cond {
             Condition::Cmp { op, lhs, rhs } => {
-                let l = self.eval_expr(lhs)?;
-                let r = self.eval_expr(rhs)?;
+                let l = pwa_val_as_num(&self.eval_expr(lhs)?)?;
+                let r = pwa_val_as_num(&self.eval_expr(rhs)?)?;
                 pwa_cmp(&l, *op, &r)
+            }
+            Condition::SymEq { expr, value } => {
+                let v = self.eval_expr(expr)?;
+                pwa_sym_pred(&v, |s| s == value)
+            }
+            Condition::SymIn { expr, values } => {
+                let v = self.eval_expr(expr)?;
+                pwa_sym_pred(&v, |s| values.iter().any(|x| x == s))
+            }
+            Condition::HasTag { expr, tag } => {
+                let v = self.eval_expr(expr)?;
+                pwa_has_tag(&v, tag)
             }
             Condition::CircumstanceEq { name, value } => {
                 let actual = self.circumstances.get(name).ok_or_else(|| {
@@ -223,6 +254,9 @@ impl<'a> EvalCtx<'a> {
             Condition::And(args) => {
                 let mut acc = self.eval_cond(&args[0])?;
                 for c in &args[1..] {
+                    if !has_true(&acc) {
+                        break;
+                    }
                     let next = self.eval_cond(c)?;
                     acc = pwa_bool_and(&acc, &next)?;
                 }
@@ -231,6 +265,9 @@ impl<'a> EvalCtx<'a> {
             Condition::Or(args) => {
                 let mut acc = self.eval_cond(&args[0])?;
                 for c in &args[1..] {
+                    if !has_false(&acc) {
+                        break;
+                    }
                     let next = self.eval_cond(c)?;
                     acc = pwa_bool_or(&acc, &next)?;
                 }
@@ -240,26 +277,38 @@ impl<'a> EvalCtx<'a> {
         }
     }
 
-    fn eval_expr(&self, expr: &Expr) -> Result<PwaNum, CoreError> {
+    fn eval_expr(&self, expr: &Expr) -> Result<PwaVal, CoreError> {
         match expr {
             Expr::Const(r) => Pwa::constant_over(
                 self.lo,
                 self.hi,
-                CellVal::new(Outcome::Determined(Affine::constant(*r))),
+                CellVal::new(Outcome::Determined(CellFormula::Num(Affine::constant(*r)))),
+            ),
+            Expr::Sym(s) => Pwa::constant_over(
+                self.lo,
+                self.hi,
+                CellVal::new(Outcome::Determined(CellFormula::Sym(s.clone()))),
+            ),
+            Expr::Tags(set) => Pwa::constant_over(
+                self.lo,
+                self.hi,
+                CellVal::new(Outcome::Determined(CellFormula::Set(set.clone()))),
             ),
             Expr::Param(name) => {
                 if name == self.axis {
                     Pwa::constant_over(
                         self.lo,
                         self.hi,
-                        CellVal::new(Outcome::Determined(Affine::identity())),
+                        CellVal::new(Outcome::Determined(CellFormula::Num(Affine::identity()))),
                     )
                 } else {
                     match self.fixed_params.get(name).copied().flatten() {
                         Some(v) => Pwa::constant_over(
                             self.lo,
                             self.hi,
-                            CellVal::new(Outcome::Determined(Affine::constant(v))),
+                            CellVal::new(Outcome::Determined(CellFormula::Num(Affine::constant(
+                                v,
+                            )))),
                         ),
                         None => Pwa::constant_over(
                             self.lo,
@@ -272,26 +321,43 @@ impl<'a> EvalCtx<'a> {
             Expr::Ref(node_id) => self.node_values.get(node_id).cloned().ok_or_else(|| {
                 CoreError::Internal(format!("node '{}' evaluated before definition", node_id))
             }),
-            Expr::Add(a, b) => pwa_add(&self.eval_expr(a)?, &self.eval_expr(b)?),
-            Expr::Sub(a, b) => pwa_sub(&self.eval_expr(a)?, &self.eval_expr(b)?),
-            Expr::Scale { factor, expr } => pwa_scale(*factor, &self.eval_expr(expr)?),
-            Expr::Mul(a, b) => pwa_mul(&self.eval_expr(a)?, &self.eval_expr(b)?),
+            Expr::Add(a, b) => {
+                let la = pwa_val_as_num(&self.eval_expr(a)?)?;
+                let rb = pwa_val_as_num(&self.eval_expr(b)?)?;
+                Ok(pwa_num_to_val(pwa_add(&la, &rb)?))
+            }
+            Expr::Sub(a, b) => {
+                let la = pwa_val_as_num(&self.eval_expr(a)?)?;
+                let rb = pwa_val_as_num(&self.eval_expr(b)?)?;
+                Ok(pwa_num_to_val(pwa_sub(&la, &rb)?))
+            }
+            Expr::Scale { factor, expr } => {
+                let inner = pwa_val_as_num(&self.eval_expr(expr)?)?;
+                Ok(pwa_num_to_val(pwa_scale(*factor, &inner)?))
+            }
+            Expr::Mul(a, b) => {
+                let la = pwa_val_as_num(&self.eval_expr(a)?)?;
+                let rb = pwa_val_as_num(&self.eval_expr(b)?)?;
+                Ok(pwa_num_to_val(pwa_mul(&la, &rb)?))
+            }
             Expr::Min(args) => {
-                let mut acc = self.eval_expr(&args[0])?;
+                let mut acc = pwa_val_as_num(&self.eval_expr(&args[0])?)?;
                 for e in &args[1..] {
-                    acc = pwa_minmax(&acc, &self.eval_expr(e)?, true)?;
+                    let rhs = pwa_val_as_num(&self.eval_expr(e)?)?;
+                    acc = pwa_minmax(&acc, &rhs, true)?;
                 }
-                Ok(acc)
+                Ok(pwa_num_to_val(acc))
             }
             Expr::Max(args) => {
-                let mut acc = self.eval_expr(&args[0])?;
+                let mut acc = pwa_val_as_num(&self.eval_expr(&args[0])?)?;
                 for e in &args[1..] {
-                    acc = pwa_minmax(&acc, &self.eval_expr(e)?, false)?;
+                    let rhs = pwa_val_as_num(&self.eval_expr(e)?)?;
+                    acc = pwa_minmax(&acc, &rhs, false)?;
                 }
-                Ok(acc)
+                Ok(pwa_num_to_val(acc))
             }
             Expr::Clamp { expr, min, max } => {
-                let val = self.eval_expr(expr)?;
+                let val = pwa_val_as_num(&self.eval_expr(expr)?)?;
                 let min_p = Pwa::constant_over(
                     self.lo,
                     self.hi,
@@ -303,7 +369,24 @@ impl<'a> EvalCtx<'a> {
                     CellVal::new(Outcome::Determined(Affine::constant(*max))),
                 )?;
                 let floored = pwa_minmax(&val, &min_p, false)?;
-                pwa_minmax(&floored, &max_p, true)
+                Ok(pwa_num_to_val(pwa_minmax(&floored, &max_p, true)?))
+            }
+            Expr::TagIf { label, cond, tag } => {
+                let c = self.eval_cond(cond)?;
+                Ok(pwa_tag_if(&c, label.as_deref(), tag))
+            }
+            Expr::SetUnion(args) => {
+                let mut acc = self.eval_expr(&args[0])?;
+                for e in &args[1..] {
+                    let rhs = self.eval_expr(e)?;
+                    acc = pwa_set_union(&acc, &rhs)?;
+                }
+                Ok(acc)
+            }
+            Expr::SetDiff(a, b) => {
+                let la = self.eval_expr(a)?;
+                let rb = self.eval_expr(b)?;
+                pwa_set_diff(&la, &rb)
             }
             Expr::When {
                 label,
@@ -312,21 +395,42 @@ impl<'a> EvalCtx<'a> {
                 else_expr,
             } => {
                 let c = self.eval_cond(cond)?;
-                let t = self.eval_expr(then_expr)?;
-                let e = self.eval_expr(else_expr)?;
-                pwa_when(&c, label.as_deref(), &t, &e)
+                let need_then = has_true(&c);
+                let need_else = has_false(&c);
+                let t = if need_then {
+                    Some(self.eval_expr(then_expr)?)
+                } else {
+                    None
+                };
+                let e = if need_else {
+                    Some(self.eval_expr(else_expr)?)
+                } else {
+                    None
+                };
+                let t_tag = label.as_ref().map(|l| format!("{}:then", l));
+                let e_tag = label.as_ref().map(|l| format!("{}:else", l));
+                pwa_when_val(&c, t_tag, e_tag, t.as_ref(), e.as_ref())
             }
+            Expr::FirstMatch {
+                label,
+                cases,
+                default_expr,
+            } => self.eval_first_match(label.as_deref(), cases, default_expr, 0),
             Expr::Brackets {
                 label,
                 input,
                 tiers,
             } => {
-                let inp = self.eval_expr(input)?;
+                let inp = pwa_val_as_num(&self.eval_expr(input)?)?;
                 let mapped: Vec<(Option<Rational>, Rational, Option<String>)> = tiers
                     .iter()
                     .map(|t| (t.up_to, t.rate, t.label.clone()))
                     .collect();
-                pwa_brackets(label.as_deref(), &inp, &mapped)
+                Ok(pwa_num_to_val(pwa_brackets(
+                    label.as_deref(),
+                    &inp,
+                    &mapped,
+                )?))
             }
             Expr::LinearPhaseout {
                 label,
@@ -335,9 +439,15 @@ impl<'a> EvalCtx<'a> {
                 start,
                 end,
             } => {
-                let b = self.eval_expr(base)?;
-                let m = self.eval_expr(metric)?;
-                pwa_linear_phaseout(label.as_deref(), &b, &m, *start, *end)
+                let b = pwa_val_as_num(&self.eval_expr(base)?)?;
+                let m = pwa_val_as_num(&self.eval_expr(metric)?)?;
+                Ok(pwa_num_to_val(pwa_linear_phaseout(
+                    label.as_deref(),
+                    &b,
+                    &m,
+                    *start,
+                    *end,
+                )?))
             }
             Expr::Unresolved(missing) => Pwa::constant_over(
                 self.lo,
@@ -351,9 +461,52 @@ impl<'a> EvalCtx<'a> {
             ),
         }
     }
+
+    /// Evaluates `first_match` recursively with strict cone-of-influence short-circuiting.
+    fn eval_first_match(
+        &self,
+        label: Option<&str>,
+        cases: &[graphula_ir::MatchCase],
+        default_expr: &Expr,
+        idx: usize,
+    ) -> Result<PwaVal, CoreError> {
+        if idx >= cases.len() {
+            let mut def = self.eval_expr(default_expr)?;
+            if let Some(lbl) = label {
+                let tag = format!("{}:default", lbl);
+                for seg in &mut def.segments {
+                    seg.value.branches.insert(tag.clone());
+                }
+                def = def.coalesce();
+            }
+            return Ok(def);
+        }
+        let case = &cases[idx];
+        let c = self.eval_cond(&case.cond)?;
+        let need_then = has_true(&c);
+        let need_else = has_false(&c);
+        let t = if need_then {
+            Some(self.eval_expr(&case.then_expr)?)
+        } else {
+            None
+        };
+        let e = if need_else {
+            Some(self.eval_first_match(label, cases, default_expr, idx + 1)?)
+        } else {
+            None
+        };
+        let t_tag = Some(match label {
+            Some(lbl) => format!("{}:{}", lbl, case.name),
+            None => case.name.clone(),
+        });
+        pwa_when_val(&c, t_tag, None, t.as_ref(), e.as_ref())
+    }
 }
 
-fn select_outputs(graph: &FormulaGraph, requested: &[String]) -> Result<Vec<String>, CoreError> {
+pub fn select_outputs(
+    graph: &FormulaGraph,
+    requested: &[String],
+) -> Result<Vec<String>, CoreError> {
     if requested.is_empty() {
         return Ok(vec![graph.nodes.last().unwrap().id.clone()]);
     }
@@ -368,7 +521,6 @@ fn select_outputs(graph: &FormulaGraph, requested: &[String]) -> Result<Vec<Stri
     Ok(requested.to_vec())
 }
 
-/// Discretizes `graph` exactly over `[lo, hi]` along `axis` for one circumstance stratum.
 pub fn discretize_1d(
     graph: &FormulaGraph,
     axis: &str,
@@ -390,7 +542,7 @@ pub fn discretize_1d(
         )));
     }
     let circumstances = state.resolve_circumstances(graph)?;
-    let fixed_params = state.resolve_params(graph, Some(axis))?;
+    let fixed_params = state.resolve_params_excluding(graph, &[axis])?;
     let output_ids = select_outputs(graph, requested_outputs)?;
 
     let mut ctx = EvalCtx {
@@ -427,10 +579,10 @@ pub fn discretize_1d(
         for (oid, cell) in cell_map {
             active_branches.extend(cell.branches);
             citations.extend(cell.citations);
-            let at_lo = cell.outcome.clone().try_map(|aff| aff.eval(interval.lo))?;
-            let at_hi = cell.outcome.clone().try_map(|aff| aff.eval(interval.hi))?;
+            let at_lo = cell.outcome.clone().try_map(|f| f.eval_at(interval.lo))?;
+            let at_hi = cell.outcome.clone().try_map(|f| f.eval_at(interval.hi))?;
             let marginal_slope = match &cell.outcome {
-                Outcome::Determined(aff) => Some(aff.slope),
+                Outcome::Determined(CellFormula::Num(aff)) => Some(aff.slope),
                 _ => None,
             };
             outputs.insert(
@@ -459,9 +611,12 @@ pub fn discretize_1d(
         let at = left.interval.hi;
         let mut status_changed = false;
         let mut has_cliff = false;
+        let mut has_label_flip = false;
         let mut has_kink = false;
         let mut value_jumps = BTreeMap::new();
         let mut slope_jumps = BTreeMap::new();
+        let mut label_flips = BTreeMap::new();
+        let mut tag_flips = BTreeMap::new();
 
         for oid in &output_ids {
             let lo_out = &left.outputs[oid];
@@ -469,19 +624,43 @@ pub fn discretize_1d(
             if lo_out.formula.status_tag() != hi_out.formula.status_tag() {
                 status_changed = true;
             }
-            if let (Outcome::Determined(lf), Outcome::Determined(rf)) =
-                (&lo_out.formula, &hi_out.formula)
-            {
-                let v_jump = rf.eval(at)?.checked_sub(lf.eval(at)?)?;
-                let s_jump = rf.slope.checked_sub(lf.slope)?;
-                if !v_jump.is_zero() {
-                    has_cliff = true;
-                    value_jumps.insert(oid.clone(), v_jump);
+            match (&lo_out.formula, &hi_out.formula) {
+                (
+                    Outcome::Determined(CellFormula::Num(lf)),
+                    Outcome::Determined(CellFormula::Num(rf)),
+                ) => {
+                    let v_jump = rf.eval(at)?.checked_sub(lf.eval(at)?)?;
+                    let s_jump = rf.slope.checked_sub(lf.slope)?;
+                    if !v_jump.is_zero() {
+                        has_cliff = true;
+                        value_jumps.insert(oid.clone(), v_jump);
+                    }
+                    if !s_jump.is_zero() {
+                        has_kink = true;
+                        slope_jumps.insert(oid.clone(), s_jump);
+                    }
                 }
-                if !s_jump.is_zero() {
-                    has_kink = true;
-                    slope_jumps.insert(oid.clone(), s_jump);
+                (
+                    Outcome::Determined(CellFormula::Sym(ls)),
+                    Outcome::Determined(CellFormula::Sym(rs)),
+                ) => {
+                    if ls != rs {
+                        has_label_flip = true;
+                        label_flips.insert(oid.clone(), (ls.clone(), rs.clone()));
+                    }
                 }
+                (
+                    Outcome::Determined(CellFormula::Set(lset)),
+                    Outcome::Determined(CellFormula::Set(rset)),
+                ) => {
+                    if lset != rset {
+                        has_label_flip = true;
+                        let added: BTreeSet<String> = rset.difference(lset).cloned().collect();
+                        let removed: BTreeSet<String> = lset.difference(rset).cloned().collect();
+                        tag_flips.insert(oid.clone(), (added, removed));
+                    }
+                }
+                _ => {}
             }
         }
 
@@ -500,6 +679,8 @@ pub fn discretize_1d(
             BoundaryKind::StatusChange
         } else if has_cliff {
             BoundaryKind::Cliff
+        } else if has_label_flip {
+            BoundaryKind::LabelFlip
         } else if has_kink {
             BoundaryKind::Kink
         } else {
@@ -513,6 +694,8 @@ pub fn discretize_1d(
             kind,
             value_jumps,
             slope_jumps,
+            label_flips,
+            tag_flips,
             activated_branches,
             deactivated_branches,
         });
@@ -530,8 +713,6 @@ pub fn discretize_1d(
     })
 }
 
-/// Evaluates a single concrete point state, optionally computing enclosing regime bounds & slopes
-/// along an axis `[lo, hi]`.
 pub fn eval_point(
     graph: &FormulaGraph,
     state: &StateInput,
@@ -539,7 +720,7 @@ pub fn eval_point(
     requested_outputs: &[String],
 ) -> Result<PointEval, CoreError> {
     let circumstances = state.resolve_circumstances(graph)?;
-    let params = state.resolve_params(graph, None)?;
+    let params = state.resolve_params_excluding(graph, &[])?;
     let output_ids = select_outputs(graph, requested_outputs)?;
 
     if let Some((axis, lo, hi)) = axis_window {
@@ -566,7 +747,7 @@ pub fn eval_point(
         let mut outputs = BTreeMap::new();
         let mut marginal_slopes = BTreeMap::new();
         for (oid, rout) in &regime.outputs {
-            let val = rout.formula.clone().try_map(|aff| aff.eval(axis_val))?;
+            let val = rout.formula.clone().try_map(|f| f.eval_at(axis_val))?;
             outputs.insert(oid.clone(), val);
             if let Some(s) = rout.marginal_slope {
                 marginal_slopes.insert(oid.clone(), s);
@@ -584,7 +765,6 @@ pub fn eval_point(
         });
     }
 
-    // Pure point evaluation with a degenerate zero-width interval [0, 0] and no sweep axis.
     let mut ctx = EvalCtx {
         axis: "",
         lo: Rational::ZERO,
@@ -614,7 +794,7 @@ pub fn eval_point(
             .value
             .outcome
             .clone()
-            .try_map(|aff| aff.eval(Rational::ZERO))?;
+            .try_map(|f| f.eval_at(Rational::ZERO))?;
         outputs.insert(oid.clone(), val);
     }
 
@@ -699,13 +879,39 @@ pub fn diff_scenarios(
     let b = eval_point(graph, state_b, axis_window, requested_outputs)?;
 
     let mut output_deltas = BTreeMap::new();
+    let mut label_changes = BTreeMap::new();
+    let mut tag_changes = BTreeMap::new();
     for (oid, va) in &a.outputs {
         let vb = &b.outputs[oid];
-        let delta = match (va, vb) {
-            (Outcome::Determined(xa), Outcome::Determined(xb)) => Some(xb.checked_sub(*xa)?),
-            _ => None,
-        };
-        output_deltas.insert(oid.clone(), delta);
+        match (va, vb) {
+            (
+                Outcome::Determined(ScalarValue::Num(xa)),
+                Outcome::Determined(ScalarValue::Num(xb)),
+            ) => {
+                output_deltas.insert(oid.clone(), Some(xb.checked_sub(*xa)?));
+            }
+            (
+                Outcome::Determined(ScalarValue::Sym(sa)),
+                Outcome::Determined(ScalarValue::Sym(sb)),
+            ) => {
+                if sa != sb {
+                    label_changes.insert(oid.clone(), (sa.clone(), sb.clone()));
+                }
+            }
+            (
+                Outcome::Determined(ScalarValue::Set(seta)),
+                Outcome::Determined(ScalarValue::Set(setb)),
+            ) => {
+                if seta != setb {
+                    let added: BTreeSet<String> = setb.difference(seta).cloned().collect();
+                    let removed: BTreeSet<String> = seta.difference(setb).cloned().collect();
+                    tag_changes.insert(oid.clone(), (added, removed));
+                }
+            }
+            _ => {
+                output_deltas.insert(oid.clone(), None);
+            }
+        }
     }
 
     let mut slope_deltas = BTreeMap::new();
@@ -733,6 +939,8 @@ pub fn diff_scenarios(
         a,
         b,
         output_deltas,
+        label_changes,
+        tag_changes,
         slope_deltas,
         activated_branches,
         deactivated_branches,
