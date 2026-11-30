@@ -21,6 +21,7 @@ pub struct WitnessRequest {
 pub struct WitnessResponse {
     pub id: String,
     pub rule: String,
+    pub unit: String,
     pub outcome: Outcome<ScalarValue>,
     pub source_revision: Option<String>,
     pub citations: Vec<String>,
@@ -234,6 +235,15 @@ fn parse_response_line(line: &str) -> Result<WitnessResponse, CoreError> {
             ))
         }
     };
+    let unit = match obj.get("unit") {
+        Some(JsonValue::Str(s)) if !s.trim().is_empty() => s.clone(),
+        _ => {
+            return Err(CoreError::Oracle(
+                "oracle response missing non-empty string 'unit' (implicit unit conversion is forbidden)"
+                    .to_string(),
+            ))
+        }
+    };
     let outcome = parse_outcome_json(
         obj.get("outcome")
             .ok_or_else(|| CoreError::Oracle("oracle response missing 'outcome'".to_string()))?,
@@ -253,6 +263,7 @@ fn parse_response_line(line: &str) -> Result<WitnessResponse, CoreError> {
     Ok(WitnessResponse {
         id,
         rule,
+        unit,
         outcome,
         source_revision,
         citations,
@@ -322,6 +333,12 @@ pub fn invoke_oracle_batch(
             return Err(CoreError::Oracle(format!(
                 "oracle response id '{}' does not match request id '{}'",
                 resp.id, req.id
+            )));
+        }
+        if resp.unit != req.unit {
+            return Err(CoreError::Oracle(format!(
+                "oracle response unit '{}' does not match requested unit '{}' for witness '{}' (no implicit unit conversion)",
+                resp.unit, req.unit, req.id
             )));
         }
         responses.push(resp);

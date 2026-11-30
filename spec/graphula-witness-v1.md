@@ -18,8 +18,8 @@
   "rule": "us.irc.property_basis.realized2024",
   "context": { "jurisdiction": "usFederal", "period": "calendarYear:2024" },
   "circumstances": { "basis_mode": "outright_gift" },
-  "params": { "carryover_basis": "100", "gift_fmv": "80", "proceeds": "90" },
-  "unit": "usd"
+  "params": { "carryover_basis": "10000", "gift_fmv": "8000", "proceeds": "9000" },
+  "unit": "usd_cents"
 }
 ```
 
@@ -33,11 +33,14 @@
   "schema": "graphula.witness/v1",
   "id": "w0",
   "rule": "us.irc.property_basis.realized2024",
+  "unit": "usd_cents",
   "outcome": { "status": "determined", "value": "0" },
   "source_revision": "54739fc202d8c5f8fb1ad5659bb578067a6c188c",
   "citations": ["26 USC 1001(a)", "26 USC 1015(a)"]
 }
 ```
+
+- **`unit` is required on both request and response** and MUST match identically (no implicit unit conversion between `usd` and `usd_cents`). Graphula fails closed if `response.unit != request.unit`, even when the numeric value is `"0"`.
 
 ### Supported `outcome` shapes
 
