@@ -1,0 +1,52 @@
+# Graphula Differential Witness Protocol (`graphula.witness/v1`)
+
+> Status: Draft v1.0, 2026-11-29. Decoupled JSON-lines (JSONL) stdin/stdout interchange protocol allowing `graphula` to verify discretized regimes against, or adaptively probe, any external rule evaluator (such as `craneq-io/engine` in Lean 4) with zero compile-time coupling.
+
+## 1. Transport
+
+- The oracle is invoked as a subprocess (`graphula verify --oracle <cmd>` or `graphula probe --oracle <cmd>`).
+- Graphula writes one compact JSON object per line (UTF-8, `\n`-terminated) to the oracle's `stdin`, then closes `stdin`.
+- The oracle writes one compact JSON object per line to `stdout` in the **same request order**, exiting `0` on clean completion.
+- Floating-point JSON numbers are forbidden in both requests and responses; exact numbers are encoded as decimal or rational strings.
+
+## 2. Request Record
+
+```json
+{
+  "schema": "graphula.witness/v1",
+  "id": "w0",
+  "rule": "us.irc.property_basis.realized2024",
+  "context": { "jurisdiction": "usFederal", "period": "calendarYear:2024" },
+  "circumstances": { "basis_mode": "outright_gift" },
+  "params": { "carryover_basis": "100", "gift_fmv": "80", "proceeds": "90" },
+  "unit": "usd"
+}
+```
+
+- `params` values are exact rational strings or `null` (representing an explicitly missing fact to exercise `unresolved`).
+- `unit` documents the numeric unit expected by `rule` (for example `"usd"`, `"usd_cents"`, `"ratio"`).
+
+## 3. Response Record
+
+```json
+{
+  "schema": "graphula.witness/v1",
+  "id": "w0",
+  "rule": "us.irc.property_basis.realized2024",
+  "outcome": { "status": "determined", "value": "0" },
+  "source_revision": "54739fc202d8c5f8fb1ad5659bb578067a6c188c",
+  "citations": ["26 USC 1001(a)", "26 USC 1015(a)"]
+}
+```
+
+### Supported `outcome` shapes
+
+| Outcome | Numeric (`Num`) | Symbolic (`Sym`) | Tag Set (`Set`) |
+|---|---|---|---|
+| `determined` | `{"status":"determined","value":"-10"}` | `{"status":"determined","sym":"block"}` | `{"status":"determined","tags":["a","b"]}` |
+| `unresolved` | `{"status":"unresolved","missing":"carryover_basis"}` | same | same |
+| `outsideScope` | `{"status":"outsideScope","boundary":"special basis or adjustment rule"}` | same | same |
+
+## 4. Verification Contract
+
+For `graphula verify`, Graphula generates witness points covering every regime in the discretized atlas (interior midpoints and exact boundary endpoints) plus optional negative/epistemic witnesses (`missing` parameters or out-of-scope circumstances). Any mismatch in `status`, exact `value`/`sym`/`tags`, or missing/boundary reason fails verification with exit code `1` and reports the exact witness vector and divergence.

@@ -66,40 +66,50 @@ Every formula evaluation yields one of three disjoint variants:
 
 ### Supported Expression Operators (`expr.op`)
 
-| `op` | Fields | Exact semantics |
-|---|---|---|
-| `const` | `value: "<rational>"` | Exact constant |
-| `param` | `name: "<param>"` | Ordered parameter; returns `unresolved(name)` if omitted |
-| `ref` | `node: "<node_id>"` | References an earlier node in topological order |
-| `add` | `lhs`, `rhs` | Exact addition |
-| `sub` | `lhs`, `rhs` | Exact subtraction |
-| `scale` | `factor: "<rational>"`, `expr` | Multiply by exact rational constant |
-| `mul` | `lhs`, `rhs` | Exact multiplication (at least one operand must be constant along the active 1D sweep axis in M0) |
-| `min` / `max` | `args: [expr, ...]` | Exact piecewise min/max; splits interval at exact affine intersections |
-| `clamp` | `expr`, `min: "<r>"`, `max: "<r>"` | Equivalent to `min(max(expr, min), max)` |
-| `when` | `label?`, `cond`, `then`, `else` | Conditional branch; records active branch label in cell provenance |
-| `brackets` | `label?`, `input`, `tiers: [{"up_to": "<r>" | null, "rate": "<r>", "label?"}]` | Progressive marginal bracket schedule on `max(0, input)` |
-| `linear_phaseout` | `label?`, `base`, `metric`, `start: "<r>"`, `end: "<r>"` | Full `base` when `metric <= start`, linear reduction across `(start, end)`, `0` when `metric >= end` |
-| `unresolved` | `missing: "<fact>"` | Explicit unresolved outcome |
-| `outside_scope` | `boundary: "<reason>"` | Explicit out-of-scope outcome |
+Every expression has a static value type (`Num`, `Sym`, or `Set`), verified during DAG validation. `unresolved` and `outside_scope` are polymorphic across all three value types.
+
+| `op` | Type | Fields | Exact semantics |
+|---|---|---|---|
+| `const` | `Num` | `value: "<rational>"` | Exact numeric constant |
+| `param` | `Num` | `name: "<param>"` | Ordered parameter; returns `unresolved(name)` if omitted |
+| `sym` | `Sym` | `value: "<label>"` | Exact discrete symbolic verdict/category constant |
+| `tags` | `Set` | `values: ["<tag>", ...]` | Exact multi-label tag set constant |
+| `ref` | any | `node: "<node_id>"` | References an earlier node in topological order |
+| `add` | `Num` | `lhs`, `rhs` | Exact addition |
+| `sub` | `Num` | `lhs`, `rhs` | Exact subtraction |
+| `scale` | `Num` | `factor: "<rational>"`, `expr` | Multiply by exact rational constant |
+| `mul` | `Num` | `lhs`, `rhs` | Exact multiplication (at least one operand constant along active sweep axis/axes) |
+| `min` / `max` | `Num` | `args: [expr, ...]` | Exact piecewise min/max; splits regimes at exact affine intersections |
+| `clamp` | `Num` | `expr`, `min: "<r>"`, `max: "<r>"` | Equivalent to `min(max(expr, min), max)` |
+| `tag_if` | `Set` | `label?`, `cond`, `tag: "<tag>"` | Returns `{tag}` when `cond` is true, `{}` when false |
+| `set_union` | `Set` | `args: [expr, ...]` | Exact union of tag-set expressions |
+| `set_diff` | `Set` | `lhs`, `rhs` | Exact set difference `lhs \ rhs` |
+| `when` | `T` | `label?`, `cond`, `then`, `else` | Polymorphic conditional branch (`Num`, `Sym`, or `Set`); records active branch label |
+| `first_match` | `T` | `label?`, `cases: [{"name", "cond", "then"}]`, `default` | Ordered priority rule chain with short-circuit cone-of-influence pruning |
+| `brackets` | `Num` | `label?`, `input`, `tiers: [{"up_to": "<r>" \| null, "rate": "<r>", "label?"}]` | Progressive marginal bracket schedule on `max(0, input)` |
+| `linear_phaseout` | `Num` | `label?`, `base`, `metric`, `start: "<r>"`, `end: "<r>"` | Full `base` when `metric <= start`, linear reduction across `(start, end)`, `0` when `metric >= end` |
+| `unresolved` | any | `missing: "<fact>"` | Explicit unresolved outcome |
+| `outside_scope` | any | `boundary: "<reason>"` | Explicit out-of-scope outcome |
 
 ### Supported Condition Predicates (`cond.op`)
 
 | `op` | Fields | Semantics |
 |---|---|---|
-| `cmp` | `cmp: "<" \| "<=" \| "==" \| ">=" \| ">"`, `lhs`, `rhs` | Exact rational comparison; splits interval at exact root of `lhs - rhs = 0` |
+| `cmp` | `cmp: "<" \| "<=" \| "==" \| ">=" \| ">"`, `lhs` (`Num`), `rhs` (`Num`) | Exact rational comparison; splits regime along `lhs - rhs = 0` |
+| `sym_eq` | `expr` (`Sym`), `value` | True when derived `Sym` expression equals `value` |
+| `sym_in` | `expr` (`Sym`), `values: [...]` | True when derived `Sym` expression is in `values` |
+| `has_tag` | `expr` (`Set`), `tag` | True when derived `Set` expression contains `tag` |
 | `circumstance_eq` | `name`, `value` | True when discrete circumstance equals `value` |
 | `circumstance_in` | `name`, `values: [...]` | True when discrete circumstance is in `values` |
 | `param_missing` | `name` | True when ordered parameter `name` is omitted |
 | `and` / `or` | `args: [cond, ...]` | Boolean conjunction / disjunction |
 | `not` | `cond` | Boolean negation |
 
-## 4. Adapted Regime Atlas Output (`atlas --json`)
+## 4. Adapted Regime Atlas Output (`atlas --json`, `atlas2d --json`)
 
-Each regime cell represents an exact interval (`lo_inclusive`, `lo`, `hi`, `hi_inclusive`) on the sweep axis where every requested output has one fixed `Outcome<Affine>` formula (`slope * x + intercept`) and one fixed set of active branches and citations. Adjacent regimes are joined by explicit boundary transitions recording:
+Each regime cell represents an exact interval (`atlas`) or exact convex polygon (`atlas2d`) where every requested output has one fixed `Outcome<Affine>` (`Num`), `Outcome<String>` (`Sym`), or `Outcome<BTreeSet<String>>` (`Set`) and one fixed set of active branches and citations. Adjacent regimes are joined by explicit boundary transitions recording:
 
-- `at`: exact rational threshold
-- `kind`: `"cliff"` (non-zero output value discontinuity), `"kink"` (continuous value, non-zero slope jump), `"status_change"` (transition across `determined`/`unresolved`/`outsideScope`), or `"rule_change"` (branch provenance change)
-- `value_jumps`: per-output right-limit minus left-limit jump
-- `slope_jumps`: per-output right-slope minus left-slope jump
+- `at` (1D) or `edge` (2D): exact rational threshold or shared polygon segment
+- `kind`: `"status_change"`, `"cliff"` (numeric value discontinuity), `"label_flip"` (`Sym` verdict flip or `Set` tag addition/removal), `"kink"` (numeric slope discontinuity), or `"rule_change"` (branch provenance change)
+- `value_jumps` / `slope_jumps` / `label_flips` / `tag_flips`: exact per-output transition deltas
 - `activated_branches` / `deactivated_branches`: exact subgraph adaptation diff
