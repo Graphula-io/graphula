@@ -18,7 +18,7 @@ Implemented and verified locally on `main` via `sh hack/ci.sh`:
 
 - **Typed node outputs & derived rule operators (`graphula-ir`, `graphula-core`):** static type discipline for `Num`, `Sym`, and `Set` nodes; `sym`, `tags`, `tag_if`, `set_union`, `set_diff`, `first_match` priority chains with cone-of-influence pruning, `sym_eq`/`sym_in`/`has_tag` predicates, and `label_flip` boundary reporting.
 - **Exact 2D convex-polygon discretization (`graphula atlas2d`):** Sutherland-Hodgman rational half-space splitting over `[x_min, x_max] × [y_min, y_max]`, exact area conservation, centroid witnesses, and shared-edge regime adjacency graphs.
-- **Decoupled oracle modality (`spec/graphula-witness-v1.md`, `graphula verify`, `graphula probe`):** batch JSONL differential verification and black-box adaptive bisection, proven against a synthetic CraneQ reference oracle stub (awaiting live compiled `craneq-io/engine` queue build).
+- **Decoupled oracle modality (`spec/graphula-witness-v1.md`, `graphula verify`, `graphula probe`):** batch JSONL differential verification (enforcing strict `unit` parity on requests and responses) and black-box adaptive bisection, proven against a synthetic CraneQ reference oracle stub (awaiting a public `graphula.witness/v1` CLI entrypoint in `craneq-io/engine`).
 - **Dual reference domain packs:** upgraded `fixtures/us-tax-2024.json` (adding derived `roth_eligibility_tier` and `required_forms`) alongside clean-room `fixtures/derived-categorization.json` proving zero domain coupling in core crates.
 
 ## v0.3 — Lever Optimization, Temporal Transitions & Interactive WebAssembly Explorer (M2 — planned)

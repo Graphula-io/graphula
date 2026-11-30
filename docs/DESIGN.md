@@ -16,7 +16,13 @@ Existing approaches leave a gap:
 
 **Target outcome:** A standalone, domain-agnostic methodology and engine (`graphula`) that partitions continuous and categorical circumstance spaces into canonical discrete regimes, adapts the formula graph per regime (pruning dead branches, collapsing active chains into exact closed forms, and computing exact marginal slopes and boundary cliff deltas), and serves both standalone users and formal rule engines like CraneQ through a clean, language-neutral schema (`spec/graphula-v1.md`).
 
-**Boundary:** Core crates (`graphula-ir`, `graphula-core`, `graphula-cli`) stay 100% domain-agnostic. Domain rules live as external `graphula/v1` packs/fixtures (`fixtures/craneq-parity.json`, `fixtures/us-tax-2024.json`). Graphula does not replace statutory formalization in `craneq-io/engine`; it discretizes and adapts scenarios over formula graphs and (in M1) differentially verifies against external rule engines.
+**Prior art and positioning (desk review, 2026-11-29):** Graphula synthesizes techniques that exist separately across adjacent disciplines:
+- *Multiparametric programming / explicit MPC* (`mp-LP`/`mp-QP`, MPT3) partitions continuous parameters into convex polyhedral critical regions with cell-local affine laws, but targets MATLAB control optimization rather than portable software rule DAGs with symbolic verdicts, multi-label sets, and 3-valued epistemic outcomes.
+- *Computational law DSLs* (Catala + CUTECat) formalize legal exceptions in default logic and generate SMT-backed unit test suites, rather than exposing portable regime atlases, 2D polytopes, or non-legal policy/categorization workflows.
+- *Tax/benefit microsimulators* (OpenFisca, PolicyEngine) sweep floating-point household grids rather than deriving exact symbolic breakpoints and collapsed cell formulas.
+- *Decision-graph and policy engines* (GoRules ZEN Engine, OPA partial evaluation, AWS Cedar, OMG DMN) focus on point evaluation, authorization AST reduction, or Boolean SMT proofs rather than exact rational hyperplane discretization with cliff/kink derivatives and `label_flip` margins.
+
+**Boundary:** Core crates (`graphula-ir`, `graphula-core`, `graphula-cli`) stay 100% domain-agnostic. Domain rules live as external `graphula/v1` packs/fixtures (`fixtures/craneq-parity.json`, `fixtures/us-tax-2024.json`, `fixtures/derived-categorization.json`). Graphula does not replace statutory formalization in `craneq-io/engine`; it discretizes and adapts scenarios over formula graphs and differentially verifies against external rule engines over `spec/graphula-witness-v1.md`.
 
 ## 2. The core constraint
 
@@ -31,12 +37,13 @@ Everything in the engine bends to **exactness first**: exact rational coordinate
 
 ## 3. Review findings and revisions
 
-Status: **pending** initial multi-perspective design review.
+Status: **M1 cross-track technical review completed (2026-11-29)**; full independent external review remains pending.
 
-Assumptions explicitly flagged for upcoming M1 spikes:
-- ⬜ **Assumption A1 (`i128` rational range):** `i128` numerator/denominator suffices for M0 1D piecewise-affine tax/finance graphs; M1 multi-D hyperplane intersections with chained rational divisions may require arbitrary-precision `BigInt` fallback (to be tested by an M1.1 stress spike).
-- ⬜ **Assumption A2 (External Lean oracle latency):** M1.2 assumes calling a compiled `craneq-io/engine` binary via batched JSON-over-stdio is fast enough for adaptive bisection and witness verification (awaits first native `craneq-io/engine` queue build receipt).
-- ⬜ **Assumption A3 (Multi-D cell explosion):** High-dimensional continuous sweeps (d > 3) can suffer exponential hyperplane cell counts; M1.1 must pair exact 2D/3D polyhedral splitting with bounded-axis slicing or query-guided refinement.
+Challenged assumptions and observed evidence:
+- ⚠️ **Assumption A1 (`i128` rational range — challenged & empirically bounded 2026-11-29):** Verified by `cargo test -p graphula-core poly2d_prime_slope_chained_hyperplanes_stress_i128` (8 distinct coprime prime-ratio diagonal hyperplanes on `[0, 1000] × [0, 1000]`): 2D discretization succeeded cleanly with **30 exact regimes**, **50 adjacencies**, and `max_vertex_den = 1,909,809` in 0.03s (individual vertices intersect only two original lines). However, summing all 30 coprime cell areas in `i128` tripped checked `RationalError::Overflow` via denominator LCM growth (no silent wrap). **Revision:** `i128` is sufficient for 1D/2D cell geometry and typical tax/policy denominators, but any future cross-cell global rational summation across coprime slopes or 3D+ chained intersections will require an arbitrary-precision `BigInt` rational fallback.
+- ⚠️ **Assumption A2 (External Lean oracle integration — revised 2026-11-29):** `graphula.witness/v1` batch JSONL execution and differential verification are verified (`hack/acceptance/m1.sh`: 7/7 gift witnesses, § 63 witnesses, 38-query black-box `probe`, plus injected 1-cent and unit-mismatch failure checks against `craneq_oracle_stub.py`). Live verification against a compiled `craneq-io/engine` binary remains pending a public `graphula.witness/v1` runner entrypoint in `craneq-io/engine`.
+- ✅ **Assumption A3 (Multi-D cell explosion & non-affine rules — constrained & verified 2026-11-29):** Full-space $d > 3$ hyperplane enumeration grows $O(n^d)$ and is intentionally out of scope. Graphula enforces anchored 1D/2D slicing, cone-of-influence `first_match` pruning, fail-closed `--max-cells` budgets (`CoreError::CellLimitExceeded`), and fail-closed bilinear/non-affine rejection (`CoreError::NonAffineSweep`) — verified by `poly2d_non_affine_bilinear_and_cell_limit_fail_closed`.
+- ✅ **Finding R4 (Strict unit parity — added 2026-11-29):** `craneq-io/engine` represents `PropertyBasis`/`Section1001` in `usd_cents` and `Section63`/`Form8949` in whole-dollar `usd` with zero implicit conversion. Revised `spec/graphula-witness-v1.md`, `crates/graphula-core/src/oracle.rs`, and `fixtures/craneq-parity.json` so `unit` is mandatory on both witness requests and responses, failing closed on mismatch even when the output value is `"0"`.
 
 ## 4. Architecture
 
@@ -82,7 +89,7 @@ Assumptions explicitly flagged for upcoming M1 spikes:
 Subsystem specifications under `docs/design/`:
 - [docs/design/m1-typed-values-and-rules.md](design/m1-typed-values-and-rules.md) (✅ M1.0 verified)
 - [docs/design/m1-polyhedral-discretization.md](design/m1-polyhedral-discretization.md) (✅ M1.1 verified)
-- [docs/design/m1-oracle-modality.md](design/m1-oracle-modality.md) (✅ M1.2 verified against synthetic oracle; live compiled `craneq-io/engine` binary awaiting CraneQ's first native queue build)
+- [docs/design/m1-oracle-modality.md](design/m1-oracle-modality.md) (✅ M1.2 verified against synthetic oracle; live Lean verification awaits a public `graphula.witness/v1` CLI entrypoint in `craneq-io/engine`)
 - `docs/design/m2-lever-optimization.md` (⬜ M2.1 planned)
 
 ## 6. Repositories
@@ -137,5 +144,5 @@ It runs:
 
 **Open decisions:**
 - Remote GitHub repository creation (`VeronAImars/graphula`) and visibility (local-only until explicitly authorized).
-- Package registry names (`crates.io` / PyPI) prior to first tagged release (noting `freckle/graphula` exists on Hackage for an unrelated Haskell testing library).
-- Exact JSON stdio protocol for M1.2 `craneq-io/engine` differential oracle (tracked jointly with `craneq-io/engine` native build readiness).
+- Package registry names (`crates.io` / PyPI) prior to first tagged release (noting `freckle/graphula` on Hackage, `graphul` on crates.io, and `Graphulo` on arXiv; workspace crate names `graphula-ir` / `graphula-core` / `graphula-cli` avoid collision).
+- Live `graphula.witness/v1` CLI entrypoint in `craneq-io/engine` to promote M1.2 differential verification from the synthetic stub to the compiled Lean verifier.

@@ -13,23 +13,23 @@ sh hack/ci.sh
 
 ## 2. Inspect the CraneQ-aligned parity fixture
 
-This synthetic fixture models a post-1920 outright gift with \$100 carryover basis and \$80 gift-date FMV (matching `craneq-io/engine`'s `PropertyBasis.lean`) plus the 2024 basic standard deduction (`Section63.lean`):
+This synthetic fixture models a post-1920 outright gift in `usd_cents` (`10000` cents = \$100 carryover basis, `8000` cents = \$80 gift-date FMV, matching `craneq-io/engine`'s `PropertyBasis.lean`) plus the 2024 basic standard deduction in whole-dollar `usd` (`Section63.lean`), with zero implicit unit conversion:
 
 ```sh
 cargo run -p graphula-cli -- atlas fixtures/craneq-parity.json \
-  --axis proceeds --min 0 --max 200 \
+  --axis proceeds --min 0 --max 20000 \
   --circumstance basis_mode=outright_gift \
   --circumstance deduction_case=ordinary \
   --circumstance filing_category=other \
-  --param carryover_basis=100 \
-  --param gift_fmv=80 \
+  --param carryover_basis=10000 \
+  --param gift_fmv=8000 \
   --output realized_gain_loss
 ```
 
-Observed structural regimes:
-- `[0, 80)`: `1*x - 80` (realized loss — uses lower FMV loss basis)
-- `[80, 100]`: `0` (dual-basis dead zone — neither gain nor loss)
-- `(100, 200]`: `1*x - 100` (realized gain — uses higher carryover gain basis)
+Observed structural regimes (`usd_cents`):
+- `[0, 8000)`: `proceeds - 8000` (realized loss — uses lower FMV loss basis)
+- `[8000, 10000]`: `0` (dual-basis dead zone — neither gain nor loss)
+- `(10000, 20000]`: `proceeds - 10000` (realized gain — uses higher carryover gain basis)
 
 ## 3. Discretize a full salary curve into exact tax regimes
 
@@ -91,15 +91,18 @@ cargo run -p graphula-cli -- atlas2d fixtures/derived-categorization.json \
 cargo run -p graphula-cli -- verify fixtures/craneq-parity.json \
   --oracle "python3 hack/acceptance/craneq_oracle_stub.py" \
   --rule us.irc.property_basis.realized2024 \
-  --axis proceeds --min 0 --max 200 \
-  --circumstance basis_mode=outright_gift --param carryover_basis=100 --param gift_fmv=80 \
+  --unit usd_cents \
+  --axis proceeds --min 0 --max 20000 \
+  --circumstance basis_mode=outright_gift --param carryover_basis=10000 --param gift_fmv=8000 \
   --output realized_gain_loss
 
 cargo run -p graphula-cli -- probe \
   --oracle "python3 hack/acceptance/craneq_oracle_stub.py" \
   --rule us.irc.property_basis.realized2024 \
-  --axis proceeds --min 0 --max 200 \
-  --circumstance basis_mode=outright_gift --param carryover_basis=100 --param gift_fmv=80
+  --unit usd_cents \
+  --axis proceeds --min 0 --max 20000 \
+  --circumstance basis_mode=outright_gift --param carryover_basis=10000 --param gift_fmv=8000 \
+  --max-depth 12 --min-span 10
 ```
 
 Add `--json` to any command for canonical JSON output.
