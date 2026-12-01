@@ -3,10 +3,10 @@ use std::collections::{BTreeMap, BTreeSet};
 use graphula_core::{
     batch_eval, calibrate_corpus, discretize_1d, discretize_2d, explain_point, flip_2d,
     optimize_1d, optimize_2d, parse_batch_jsonl, parse_labeled_jsonl, render_atlas_1d_html,
-    render_atlas_2d_html, render_tune_html, transition_1d, tune_1d, BatchRecord, BinaryMetrics,
-    CellFormula2D, Constraint, ExpectedValue, LabeledRecord, OptDirection, Point2D,
-    SingleCalibration, StateInput, TuneConstraints, TuneInterval, TuneObjective,
-    DEFAULT_MAX_CELLS_2D,
+    render_atlas_2d_html, render_tune_2d_html, render_tune_html, transition_1d, tune_1d, tune_2d,
+    BatchRecord, BinaryMetrics, CellFormula2D, Constraint, ExpectedValue, LabeledRecord,
+    OptDirection, Point2D, SingleCalibration, StateInput, TuneCell2D, TuneConstraints,
+    TuneInterval, TuneObjective, DEFAULT_MAX_CELLS_2D,
 };
 use graphula_ir::{parse_json, FormulaGraph, JsonValue, Outcome, Rational};
 
@@ -787,6 +787,193 @@ pub fn dispatch_tune(req_json: &str) -> String {
     }
 }
 
+fn point2d_json(p: Point2D) -> JsonValue {
+    let mut m = BTreeMap::new();
+    m.insert("x".to_string(), JsonValue::Str(p.x.to_exact_string()));
+    m.insert("y".to_string(), JsonValue::Str(p.y.to_exact_string()));
+    JsonValue::Object(m)
+}
+
+fn tune_cell_2d_json(c: &TuneCell2D) -> JsonValue {
+    let mut m = BTreeMap::new();
+    m.insert("index".to_string(), JsonValue::Int(c.index as i128));
+    m.insert(
+        "vertices".to_string(),
+        JsonValue::Array(
+            c.polygon
+                .vertices
+                .iter()
+                .copied()
+                .map(point2d_json)
+                .collect(),
+        ),
+    );
+    m.insert("area".to_string(), JsonValue::Str(c.area.to_exact_string()));
+    m.insert(
+        "area_fraction".to_string(),
+        JsonValue::Str(c.area_fraction.to_exact_string()),
+    );
+    m.insert("witness".to_string(), point2d_json(c.witness));
+    m.insert("tp".to_string(), JsonValue::Int(c.tp as i128));
+    m.insert("fp".to_string(), JsonValue::Int(c.fp as i128));
+    m.insert("tn".to_string(), JsonValue::Int(c.tn as i128));
+    m.insert("fn".to_string(), JsonValue::Int(c.fn_count as i128));
+    m.insert(
+        "unresolved".to_string(),
+        JsonValue::Int(c.unresolved as i128),
+    );
+    m.insert(
+        "outside_scope".to_string(),
+        JsonValue::Int(c.outside_scope as i128),
+    );
+    m.insert("precision".to_string(), opt_rat_json(c.precision));
+    m.insert("recall".to_string(), opt_rat_json(c.recall));
+    m.insert("fpr".to_string(), opt_rat_json(c.fpr));
+    m.insert("fnr".to_string(), opt_rat_json(c.fnr));
+    m.insert("accuracy".to_string(), opt_rat_json(c.accuracy));
+    m.insert("f1".to_string(), opt_rat_json(c.f1));
+    m.insert(
+        "weighted_cost".to_string(),
+        JsonValue::Str(c.weighted_cost.to_exact_string()),
+    );
+    m.insert("feasible".to_string(), JsonValue::Bool(c.feasible));
+    JsonValue::Object(m)
+}
+
+fn parse_opt_max_cells(obj: &BTreeMap<String, JsonValue>) -> Result<usize, String> {
+    match obj.get("max_cells") {
+        None | Some(JsonValue::Null) => Ok(DEFAULT_MAX_CELLS_2D),
+        Some(JsonValue::Int(n)) if *n >= 0 => Ok(*n as usize),
+        _ => Err("'max_cells' must be a non-negative integer".to_string()),
+    }
+}
+
+pub fn dispatch_tune2d(req_json: &str) -> String {
+    let run = || -> Result<JsonValue, String> {
+        let root = parse_json(req_json).map_err(|e| e.to_string())?;
+        let obj = match &root {
+            JsonValue::Object(m) => m,
+            _ => return Err("request must be a JSON object".to_string()),
+        };
+        let graph = parse_graph_field(obj)?;
+        let axis_x = get_req_str(obj, "axis_x")?;
+        let axis_y = get_req_str(obj, "axis_y")?;
+        let (x_lo, x_hi) = resolve_bounds(
+            &graph,
+            axis_x,
+            get_opt_rat(obj, "min_x")?,
+            get_opt_rat(obj, "max_x")?,
+        )?;
+        let (y_lo, y_hi) = resolve_bounds(
+            &graph,
+            axis_y,
+            get_opt_rat(obj, "min_y")?,
+            get_opt_rat(obj, "max_y")?,
+        )?;
+        let max_cells = parse_opt_max_cells(obj)?;
+        let records = parse_records_labeled(obj)?;
+        let output = get_req_str(obj, "output")?;
+        let positive = get_req_str(obj, "positive")?;
+        let objective = match obj.get("objective") {
+            Some(JsonValue::Str(s)) => TuneObjective::parse(s).map_err(|e| e.to_string())?,
+            None | Some(JsonValue::Null) => TuneObjective::F1,
+            _ => return Err("'objective' must be a string".to_string()),
+        };
+        let fp_cost = get_opt_rat(obj, "fp_cost")?.unwrap_or(Rational::ONE);
+        let fn_cost = get_opt_rat(obj, "fn_cost")?.unwrap_or(Rational::ONE);
+        let constraints = TuneConstraints {
+            max_fpr: get_opt_rat(obj, "max_fpr")?,
+            min_precision: get_opt_rat(obj, "min_precision")?,
+            min_recall: get_opt_rat(obj, "min_recall")?,
+        };
+
+        let rep = tune_2d(
+            &graph,
+            axis_x,
+            x_lo,
+            x_hi,
+            axis_y,
+            y_lo,
+            y_hi,
+            &records,
+            output,
+            positive,
+            objective,
+            fp_cost,
+            fn_cost,
+            &constraints,
+            max_cells,
+        )
+        .map_err(|e| e.to_string())?;
+
+        let mut out = BTreeMap::new();
+        out.insert("ok".to_string(), JsonValue::Bool(true));
+        out.insert("graph_id".to_string(), JsonValue::Str(rep.graph_id));
+        out.insert("axis_x".to_string(), JsonValue::Str(rep.axis_x));
+        out.insert(
+            "x_lo".to_string(),
+            JsonValue::Str(rep.x_lo.to_exact_string()),
+        );
+        out.insert(
+            "x_hi".to_string(),
+            JsonValue::Str(rep.x_hi.to_exact_string()),
+        );
+        out.insert("axis_y".to_string(), JsonValue::Str(rep.axis_y));
+        out.insert(
+            "y_lo".to_string(),
+            JsonValue::Str(rep.y_lo.to_exact_string()),
+        );
+        out.insert(
+            "y_hi".to_string(),
+            JsonValue::Str(rep.y_hi.to_exact_string()),
+        );
+        out.insert(
+            "total_area".to_string(),
+            JsonValue::Str(rep.total_area.to_exact_string()),
+        );
+        out.insert(
+            "evaluated_records".to_string(),
+            JsonValue::Int(rep.evaluated_records as i128),
+        );
+        out.insert(
+            "separating_lines_count".to_string(),
+            JsonValue::Int(rep.separating_lines_count as i128),
+        );
+        out.insert(
+            "cells_count".to_string(),
+            JsonValue::Int(rep.cells.len() as i128),
+        );
+        out.insert(
+            "optimal_area_fraction".to_string(),
+            JsonValue::Str(rep.optimal_area_fraction.to_exact_string()),
+        );
+        out.insert(
+            "optimal_cells_count".to_string(),
+            JsonValue::Int(rep.optimal_cells_count as i128),
+        );
+        out.insert(
+            "best".to_string(),
+            match &rep.best {
+                Some(b) => tune_cell_2d_json(b),
+                None => JsonValue::Null,
+            },
+        );
+        out.insert(
+            "pareto_frontier".to_string(),
+            JsonValue::Array(rep.pareto_frontier.iter().map(tune_cell_2d_json).collect()),
+        );
+        out.insert(
+            "cells".to_string(),
+            JsonValue::Array(rep.cells.iter().map(tune_cell_2d_json).collect()),
+        );
+        Ok(JsonValue::Object(out))
+    };
+    match run() {
+        Ok(v) => v.to_compact_string(),
+        Err(e) => err_json(&e),
+    }
+}
+
 pub fn dispatch_export_html(req_json: &str) -> String {
     let run = || -> Result<JsonValue, String> {
         let root = parse_json(req_json).map_err(|e| e.to_string())?;
@@ -976,9 +1163,62 @@ pub fn dispatch_export_html(req_json: &str) -> String {
                 .map_err(|e| e.to_string())?;
                 render_tune_html(&rep)
             }
+            "tune2d" => {
+                let axis_x = get_req_str(obj, "axis_x")?;
+                let axis_y = get_req_str(obj, "axis_y")?;
+                let (x_lo, x_hi) = resolve_bounds(
+                    &graph,
+                    axis_x,
+                    get_opt_rat(obj, "min_x")?,
+                    get_opt_rat(obj, "max_x")?,
+                )?;
+                let (y_lo, y_hi) = resolve_bounds(
+                    &graph,
+                    axis_y,
+                    get_opt_rat(obj, "min_y")?,
+                    get_opt_rat(obj, "max_y")?,
+                )?;
+                let max_cells = parse_opt_max_cells(obj)?;
+                let records = parse_records_labeled(obj)?;
+                let output = get_req_str(obj, "output")?;
+                let positive = get_req_str(obj, "positive")?;
+                let objective = match obj.get("objective") {
+                    Some(JsonValue::Str(s)) => {
+                        TuneObjective::parse(s).map_err(|e| e.to_string())?
+                    }
+                    None | Some(JsonValue::Null) => TuneObjective::F1,
+                    _ => return Err("'objective' must be a string".to_string()),
+                };
+                let fp_cost = get_opt_rat(obj, "fp_cost")?.unwrap_or(Rational::ONE);
+                let fn_cost = get_opt_rat(obj, "fn_cost")?.unwrap_or(Rational::ONE);
+                let constraints = TuneConstraints {
+                    max_fpr: get_opt_rat(obj, "max_fpr")?,
+                    min_precision: get_opt_rat(obj, "min_precision")?,
+                    min_recall: get_opt_rat(obj, "min_recall")?,
+                };
+                let rep = tune_2d(
+                    &graph,
+                    axis_x,
+                    x_lo,
+                    x_hi,
+                    axis_y,
+                    y_lo,
+                    y_hi,
+                    &records,
+                    output,
+                    positive,
+                    objective,
+                    fp_cost,
+                    fn_cost,
+                    &constraints,
+                    max_cells,
+                )
+                .map_err(|e| e.to_string())?;
+                render_tune_2d_html(&rep)
+            }
             other => {
                 return Err(format!(
-                    "unknown export_html mode '{}' (expected atlas1d, atlas2d, or tune)",
+                    "unknown export_html mode '{}' (expected atlas1d, atlas2d, tune, or tune2d)",
                     other
                 ))
             }

@@ -87,7 +87,17 @@ char *graphula_calibrate_json(const char *request_json);
  * Caller MUST free the returned pointer with graphula_free_string(). */
 char *graphula_tune_json(const char *request_json);
 
-/* Renders a zero-CDN interactive HTML+SVG chart (mode: "atlas1d", "atlas2d", or "tune").
+/* Tunes two bounded numeric parameters jointly over a labeled corpus via exact 2D polygons.
+ * request_json: {"graph": {...}, "axis_x": "...", "min_x": "...", "max_x": "...",
+ *                "axis_y": "...", "min_y": "...", "max_y": "...", "max_cells": 2048,
+ *                "records": [...] | "jsonl": "...", "output": "...", "positive": "...",
+ *                "objective": "f1"|"cost"|"recall"|"precision"|"accuracy",
+ *                "fp_cost": "1", "fn_cost": "1", "max_fpr": "...", "min_precision": "...",
+ *                "min_recall": "..."}
+ * Caller MUST free the returned pointer with graphula_free_string(). */
+char *graphula_tune2d_json(const char *request_json);
+
+/* Renders a zero-CDN interactive HTML+SVG chart (mode: "atlas1d", "atlas2d", "tune", or "tune2d").
  * Caller MUST free the returned pointer with graphula_free_string(). */
 char *graphula_export_html_json(const char *request_json);
 

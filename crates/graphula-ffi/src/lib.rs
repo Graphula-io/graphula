@@ -12,7 +12,7 @@ use graphula_ir::{parse_json, FormulaGraph, JsonValue, Outcome, Rational};
 
 pub use m4::{
     dispatch_atlas2d, dispatch_batch, dispatch_calibrate, dispatch_explain, dispatch_export_html,
-    dispatch_transition, dispatch_tune,
+    dispatch_transition, dispatch_tune, dispatch_tune2d,
 };
 
 const VERSION_CSTR: &[u8] = concat!(env!("CARGO_PKG_VERSION"), "\0").as_bytes();
@@ -705,6 +705,15 @@ pub unsafe extern "C" fn graphula_tune_json(request_json: *const c_char) -> *mut
 }
 
 #[no_mangle]
+pub unsafe extern "C" fn graphula_tune2d_json(request_json: *const c_char) -> *mut c_char {
+    let res = match from_c_str(request_json) {
+        Ok(s) => dispatch_tune2d(s),
+        Err(e) => err_json(&e),
+    };
+    to_c_string_ptr(res)
+}
+
+#[no_mangle]
 pub unsafe extern "C" fn graphula_export_html_json(request_json: *const c_char) -> *mut c_char {
     let res = match from_c_str(request_json) {
         Ok(s) => dispatch_export_html(s),
@@ -864,6 +873,15 @@ mod wasm_abi {
     }
 
     #[no_mangle]
+    pub unsafe extern "C" fn graphula_wasm_tune2d(ptr: *const u8, len: usize) -> u64 {
+        let out = match read_slice(ptr, len) {
+            Ok(s) => dispatch_tune2d(s),
+            Err(e) => err_json(&e),
+        };
+        pack_result(out)
+    }
+
+    #[no_mangle]
     pub unsafe extern "C" fn graphula_wasm_export_html(ptr: *const u8, len: usize) -> u64 {
         let out = match read_slice(ptr, len) {
             Ok(s) => dispatch_export_html(s),
@@ -921,6 +939,35 @@ mod tests {
             html_res.contains("\"ok\":true") && html_res.contains("<svg"),
             "got: {}",
             html_res
+        );
+
+        let brand = include_str!("../../../fixtures/brand-impersonation.json");
+        let brand_jsonl = include_str!("../../../fixtures/brand-impersonation-labeled.jsonl");
+        let jsonl_str = JsonValue::Str(brand_jsonl.to_string()).to_compact_string();
+        let t2_req = format!(
+            r#"{{"graph":{},"axis_x":"impersonation_threshold","axis_y":"visual_weight","output":"verdict","positive":"impersonation","jsonl":{}}}"#,
+            brand, jsonl_str
+        );
+        let t2_res = dispatch_tune2d(&t2_req);
+        assert!(
+            t2_res.contains("\"ok\":true")
+                && t2_res.contains("\"f1\":\"1\"")
+                && t2_res.contains("\"total_area\":\"7500\""),
+            "got: {}",
+            t2_res
+        );
+
+        let t2_html_req = format!(
+            r#"{{"mode":"tune2d","graph":{},"axis_x":"impersonation_threshold","axis_y":"visual_weight","output":"verdict","positive":"impersonation","jsonl":{}}}"#,
+            brand, jsonl_str
+        );
+        let t2_html_res = dispatch_export_html(&t2_html_req);
+        assert!(
+            t2_html_res.contains("\"ok\":true")
+                && t2_html_res.contains("<polygon")
+                && !t2_html_res.contains("https://"),
+            "got: {}",
+            t2_html_res
         );
     }
 }
