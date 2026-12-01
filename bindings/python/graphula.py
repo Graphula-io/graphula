@@ -392,14 +392,22 @@ class GraphBuilder:
 
 
 def _default_lib_path() -> Path:
+    env_override = os.environ.get("GRAPHULA_LIB_PATH")
+    if env_override:
+        return Path(env_override)
     root = Path(__file__).resolve().parents[2]
     ext = ".dylib" if sys.platform == "darwin" else (".dll" if os.name == "nt" else ".so")
     prefix = "" if os.name == "nt" else "lib"
-    for profile in ("release", "debug"):
-        cand = root / "target" / profile / f"{prefix}graphula_ffi{ext}"
-        if cand.exists():
-            return cand
-    return root / "target" / "debug" / f"{prefix}graphula_ffi{ext}"
+    rel = root / "target" / "release" / f"{prefix}graphula_ffi{ext}"
+    dbg = root / "target" / "debug" / f"{prefix}graphula_ffi{ext}"
+    existing = [p for p in (rel, dbg) if p.exists()]
+    if len(existing) == 2:
+        # Prefer the most recently built artifact (preferring release on tie) so a
+        # stale release build never shadows a freshly compiled debug build.
+        return rel if rel.stat().st_mtime_ns >= dbg.stat().st_mtime_ns else dbg
+    if existing:
+        return existing[0]
+    return dbg
 
 
 class GraphulaFFI:
