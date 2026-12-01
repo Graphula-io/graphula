@@ -48,34 +48,47 @@ CAT_2D="$("$BIN" atlas2d fixtures/derived-categorization.json \
   --axis-y trust_score --min-y 0 --max-y 100 \
   --output verdict --output derived_tags --json)"
 
-echo "[m1] 4. prove differential oracle verification and black-box adaptive probing (explicit usd_cents vs usd unit parity)"
+echo "[m1] 4. prove differential oracle verification and black-box adaptive probing (explicit usd_cents vs usd unit parity, context gating, and integer-grid Nat probing)"
 VERIFY_GIFT="$("$BIN" verify fixtures/craneq-parity.json \
-  --oracle "$ORACLE" \
+  --oracle "$ORACLE --strict-nat" \
   --rule us.irc.property_basis.realized2024 \
-  --unit usd_cents \
+  --unit usd_cents --grid 1 \
+  --context jurisdiction=usFederal --context period=calendarYear:2024 \
   --axis proceeds --min 0 --max 20000 \
   --circumstance basis_mode=outright_gift \
   --param carryover_basis=10000 --param gift_fmv=8000 \
   --output realized_gain_loss --json)"
 
+VERIFY_MISSING_BASIS="$("$BIN" verify fixtures/craneq-parity.json \
+  --oracle "$ORACLE --strict-nat" \
+  --rule us.irc.property_basis.realized2024 \
+  --unit usd_cents --grid 1 \
+  --context jurisdiction=usFederal --context period=calendarYear:2024 \
+  --axis proceeds --min 0 --max 20000 \
+  --circumstance basis_mode=outright_gift \
+  --param carryover_basis=missing --param gift_fmv=8000 \
+  --output realized_gain_loss --json)"
+
 VERIFY_SEC63="$("$BIN" verify fixtures/craneq-parity.json \
-  --oracle "$ORACLE" \
+  --oracle "$ORACLE --strict-nat" \
   --rule us.irc.section63.standard2024 \
-  --unit usd \
+  --unit usd --grid 1 \
+  --context jurisdiction=usFederal --context period=calendarYear:2024 \
   --axis additional_deduction --min 0 --max 5000 \
   --circumstance deduction_case=ordinary --circumstance filing_category=joint_return \
   --output standard_deduction_2024 --json)"
 
 PROBE_GIFT="$("$BIN" probe \
-  --oracle "$ORACLE" \
+  --oracle "$ORACLE --strict-nat" \
   --rule us.irc.property_basis.realized2024 \
-  --unit usd_cents \
+  --unit usd_cents --grid 1 \
+  --context jurisdiction=usFederal --context period=calendarYear:2024 \
   --axis proceeds --min 0 --max 20000 \
   --circumstance basis_mode=outright_gift \
   --param carryover_basis=10000 --param gift_fmv=8000 \
   --max-depth 12 --min-span 10 --json)"
 
-python3 - "$CAT_ATLAS" "$CAT_PRUNED" "$CAT_DIFF" "$TAX_2D" "$CAT_2D" "$VERIFY_GIFT" "$VERIFY_SEC63" "$PROBE_GIFT" <<'PY'
+python3 - "$CAT_ATLAS" "$CAT_PRUNED" "$CAT_DIFF" "$TAX_2D" "$CAT_2D" "$VERIFY_GIFT" "$VERIFY_MISSING_BASIS" "$VERIFY_SEC63" "$PROBE_GIFT" <<'PY'
 from fractions import Fraction
 import json, sys
 
@@ -85,8 +98,9 @@ cat_diff = json.loads(sys.argv[3])
 tax_2d = json.loads(sys.argv[4])
 cat_2d = json.loads(sys.argv[5])
 verify_gift = json.loads(sys.argv[6])
-verify_sec63 = json.loads(sys.argv[7])
-probe_gift = json.loads(sys.argv[8])
+verify_missing = json.loads(sys.argv[7])
+verify_sec63 = json.loads(sys.argv[8])
+probe_gift = json.loads(sys.argv[9])
 
 # 1. Categorization 1D label_flip + tag_flip + cone-of-influence pruning
 kinds = [b["kind"] for b in cat_atlas["boundaries"]]
@@ -113,22 +127,24 @@ cat_area = sum(Fraction(r["area"]) for r in cat_2d["regimes"])
 assert cat_area == Fraction(cat_2d["total_area"]) == Fraction(10000), f"cat 2D area mismatch: {cat_area}"
 assert len(cat_2d["adjacencies"]) >= 4
 
-# 3. Differential oracle verification
+# 3. Differential oracle verification (determined + unresolved statutory string parity)
 assert verify_gift["ok"] is True and verify_gift["total_witnesses"] == 7, verify_gift
+assert verify_missing["ok"] is True and verify_missing["total_witnesses"] >= 3, verify_missing
 assert verify_sec63["ok"] is True and verify_sec63["total_witnesses"] >= 3, verify_sec63
 
-# 4. Adaptive black-box probe rediscovers exact [0, 8000], [8000, 10000], [10000, 20000] in usd_cents
+# 4. Adaptive black-box probe with --grid 1 against strict Nat oracle rediscovers exact [0, 8000], [8000, 10000], [10000, 20000]
 assert probe_gift["discovered_boundaries"] == ["8000", "10000"], probe_gift
 assert [r["expr"] for r in probe_gift["regimes"]] == ["proceeds - 8000", "0", "proceeds - 10000"], probe_gift
 
-print("[m1] all typed-categorization, 2D polytope, differential verify, and adaptive probe assertions passed")
+print("[m1] all typed-categorization, 2D polytope, differential verify, and integer-grid adaptive probe assertions passed")
 PY
 
-echo "[m1] 5. discriminating failure checks (injected 1-cent bug, unit mismatch, and static type mismatch must fail)"
+echo "[m1] 5. discriminating failure checks (injected 1-cent bug, unit mismatch, missing context, and static type mismatch must fail)"
 if "$BIN" verify fixtures/craneq-parity.json \
-  --oracle "$ORACLE --inject-bug" \
+  --oracle "$ORACLE --inject-bug --strict-nat" \
   --rule us.irc.property_basis.realized2024 \
-  --unit usd_cents \
+  --unit usd_cents --grid 1 \
+  --context jurisdiction=usFederal --context period=calendarYear:2024 \
   --axis proceeds --min 0 --max 20000 \
   --circumstance basis_mode=outright_gift \
   --param carryover_basis=10000 --param gift_fmv=8000 \
@@ -138,14 +154,27 @@ if "$BIN" verify fixtures/craneq-parity.json \
 fi
 
 if "$BIN" verify fixtures/craneq-parity.json \
-  --oracle "$ORACLE --inject-unit-bug" \
+  --oracle "$ORACLE --inject-unit-bug --strict-nat" \
   --rule us.irc.property_basis.realized2024 \
-  --unit usd_cents \
+  --unit usd_cents --grid 1 \
+  --context jurisdiction=usFederal --context period=calendarYear:2024 \
   --axis proceeds --min 0 --max 20000 \
   --circumstance basis_mode=outright_gift \
   --param carryover_basis=10000 --param gift_fmv=8000 \
   --output realized_gain_loss >/dev/null 2>&1; then
   echo "FAIL: mismatched unit (usd vs usd_cents) was unexpectedly accepted" >&2
+  exit 1
+fi
+
+if "$BIN" verify fixtures/craneq-parity.json \
+  --oracle "$ORACLE --strict-nat" \
+  --rule us.irc.property_basis.realized2024 \
+  --unit usd_cents --grid 1 \
+  --axis proceeds --min 0 --max 20000 \
+  --circumstance basis_mode=outright_gift \
+  --param carryover_basis=10000 --param gift_fmv=8000 \
+  --output realized_gain_loss >/dev/null 2>&1; then
+  echo "FAIL: missing jurisdiction/period context was unexpectedly accepted" >&2
   exit 1
 fi
 
