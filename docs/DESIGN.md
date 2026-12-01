@@ -48,35 +48,36 @@ Challenged assumptions and observed evidence:
 ## 4. Architecture
 
 ```text
-  graphula/v1 JSON   ──▶  graphula-ir  (strict JSON parser, exact Rational, Outcome, DAG validator)
+  graphula/v1 JSON   ──▶  graphula-ir   (strict JSON parser, exact Rational, Outcome, DAG validator)
                                │
                                ▼
-                         graphula-core (1D structural Pwa discretizer, circumstance stratification,
-                               │        branch pruning, affine collapse, cliff/kink analyzer, diff)
-                               ▼
-                         graphula-cli  (validate | eval | atlas | cliffs | diff | version; text & --json)
-                               │
+                         graphula-core  (1D intervals and 2D convex cells, branch pruning, affine collapse,
+                               │         cliffs and kinks, optimize, flip, transition, rank-axes, batch,
+                               │         calibrate, tune, tune2d, explain, oracle verify and probe, HTML export)
                      ┌─────────┴──────────┐
                      ▼                    ▼
-           fixtures/craneq-parity    fixtures/us-tax-2024
-         (§ 1015 + § 63 parity)    (2024 federal scenario pack)
+               graphula-cli          graphula-ffi   (C ABI and wasm32 exports)
+          (text and --json output)        │
+                                          ▼
+                              bindings/python/graphula.py   (stdlib ctypes)
 ```
 
 | Component | Responsibility | Package or path |
 |---|---|---|
-| Specification | Versioned language-neutral schema for Formula Graphs and Adapted Scenario Graphs | `spec/graphula-v1.md` |
+| Specification | Versioned language-neutral schema for formula graphs and the oracle witness contract | `spec/graphula-v1.md`, `spec/graphula-witness-v1.md` |
 | IR & Arithmetic | Exact `i128` `Rational`, 3-valued `Outcome`, AST/DAG types, validator, zero-dep JSON codec | `crates/graphula-ir` |
-| Discretization Core | Exact 1D piecewise-affine (`Pwa`) solver, graph adaptation, boundary classification, scenario diff | `crates/graphula-core` |
+| Discretization Core | Exact 1D piecewise-affine (`Pwa`) and 2D convex-cell discretization, graph adaptation, boundary classification, optimization, counterfactuals, calibration, tuning, oracle verification | `crates/graphula-core` |
 | CLI | User-facing binary with human tables and canonical `--json` output | `crates/graphula-cli` |
-| Reference Fixtures | Synthetic tax/finance models proving parity and real-world scenario discretization | `fixtures/` |
-| Gate & Acceptance | Local commit gate, manifest validation, M0 e2e proof, unmet M1/M2 skeleton gates | `hack/ci.sh`, `hack/acceptance/` |
+| Bindings | C ABI, `wasm32` exports and a stdlib-only Python wrapper over the same core | `crates/graphula-ffi`, `bindings/python/graphula.py` |
+| Reference Fixtures | Synthetic domain packs: tax and finance, derived categorization, web categorization, brand impersonation | `fixtures/` |
+| Gate & Acceptance | Local commit gate, manifest validation, and one acceptance gate per milestone (`m0.sh`–`m5.sh`) | `hack/ci.sh`, `hack/acceptance/` |
 
 ## 5. Subsystem designs
 
 ### Platform constraints
 - **Language & toolchain:** Rust (2021 edition, `rustc`/`cargo`), zero external crates in M0.
 - **Host execution:** Runs locally on macOS/Linux without network access, container daemons, or external libraries.
-- **Future portability:** Zero-dependency `graphula-ir` and `graphula-core` are structured cleanly for `wasm32-unknown-unknown` (M2), C ABI, and Python (`PyO3`) wrappers without rewriting core logic.
+- **Portability:** Zero-dependency `graphula-ir` and `graphula-core` build for `wasm32-unknown-unknown` and sit behind a C ABI (`crates/graphula-ffi`) and a stdlib `ctypes` Python wrapper (`bindings/python/graphula.py`). All three shipped in M2 without changes to core logic.
 
 ### Schemas and contracts
 - Canonical IR and JSON output contract are specified with literal examples in [spec/graphula-v1.md](../spec/graphula-v1.md).
@@ -90,7 +91,10 @@ Subsystem specifications under `docs/design/`:
 - [docs/design/m1-typed-values-and-rules.md](design/m1-typed-values-and-rules.md) (✅ M1.0 verified)
 - [docs/design/m1-polyhedral-discretization.md](design/m1-polyhedral-discretization.md) (✅ M1.1 verified)
 - [docs/design/m1-oracle-modality.md](design/m1-oracle-modality.md) (✅ M1.2 verified against synthetic oracle; live Lean verification awaits a public `graphula.witness/v1` CLI entrypoint in `craneq-io/engine`)
-- `docs/design/m2-lever-optimization.md` (⬜ M2.1 planned)
+- [docs/design/m2-lever-optimization.md](design/m2-lever-optimization.md) (✅ M2 verified, `hack/acceptance/m2.sh`)
+- [docs/design/m3-sensitivity-and-batch.md](design/m3-sensitivity-and-batch.md) (✅ M3 verified, `hack/acceptance/m3.sh`)
+- [docs/design/m4-calibration-tuning-and-explain.md](design/m4-calibration-tuning-and-explain.md) (✅ M4 verified, `hack/acceptance/m4.sh`)
+- [docs/design/m5-joint-2d-tuning-and-benchmarks.md](design/m5-joint-2d-tuning-and-benchmarks.md) (✅ M5 verified, `hack/acceptance/m5.sh`)
 
 ## 6. Repositories
 
@@ -98,6 +102,7 @@ Graphula is a **single standalone repository** (`graphula`, Apache-2.0, maintain
 - `graphula-ir` imports nothing outside Rust `std`.
 - `graphula-core` imports `graphula-ir`.
 - `graphula-cli` imports `graphula-ir` and `graphula-core`.
+- `graphula-ffi` imports `graphula-ir` and `graphula-core`; `bindings/python/graphula.py` loads the `graphula-ffi` library through `ctypes`.
 
 **External consumer relationship (`craneq-io`):**
 - `graphula` has **zero compile-time dependency** on `craneq-io/engine` or `craneq-io/tax-sources`.
@@ -109,6 +114,9 @@ Graphula is a **single standalone repository** (`graphula`, Apache-2.0, maintain
 - **M0 (1D exact structural discretization + graph adaptation + tax/finance proof):** realizes §1, §2, §4, §5 (1D `Pwa` invariants), and §6. Proves the thinnest end-to-end path: load a `graphula/v1` JSON graph -> exact regime atlas + cliff/kink detection + counterfactual scenario diff on both `craneq-parity.json` and `us-tax-2024.json`.
 - **M1 (Multi-D discretization + Adaptive Oracle modality + second non-tax domain pack):** realizes multi-axis sweeps (`salary × capital_gains` / `salary × 401k`), external differential verification against `craneq-io/engine`, and domain-agnostic validation on a non-tax pricing/benefits pack.
 - **M2 (Per-regime lever optimization + temporal transitions + WASM/Python/C bindings):** turns adapted closed forms into fast exact decision optimization and interactive visual graph adaptation in the browser.
+- **M3 (Sensitivity ranking + batch evaluation + attained counterfactuals):** ranks every bounded axis by its normalized margin to the nearest label flip, then to the nearest boundary, then by local slope; evaluates JSONL corpora in one pass, compares two graph versions record by record, and snaps counterfactuals to a step that is verified to attain the flip.
+- **M4 (Calibration + exact 1D tuning + explanation):** scores a graph against a labeled corpus with exact confusion counts, sweeps one threshold or weight into exact constant-count intervals, and explains a single decision in plain language.
+- **M5 (Exact 2D tuning + throughput benchmark):** sweeps two parameters jointly into exact convex cells with constant counts, and adds `hack/bench.sh`.
 
 ## 8. Risks and mitigations
 
@@ -140,9 +148,9 @@ It runs:
 - **License:** Apache-2.0 with DCO 1.1 (`LICENSE`, `DCO`, `NOTICE`).
 - **Core language:** Rust (zero external dependencies in M0) with a language-neutral `graphula/v1` JSON IR.
 - **Repository boundary:** Standalone repository (`graphula`), decoupled from `craneq-io`.
-- **Workflow policy:** Local commit gate (`hack/ci.sh`) is the proof of record; no hosted GitHub Actions workflows.
+- **Workflow policy:** Local commit gate (`hack/ci.sh`) is the proof of record. Hosted CI (`.github/workflows/ci.yml`, added 2026-11-30) checks out the repository, installs the toolchain and runs `sh hack/ci.sh`. `hack/ci.sh` step 1 fails if a `.github/workflows` directory exists without a `ci.yml` that contains the text `sh hack/ci.sh`.
+- **Repository:** public at `VeronAImars/graphula`; `v0.1.0` tagged 2026-11-30.
 
 **Open decisions:**
-- Remote GitHub repository creation (`VeronAImars/graphula`) and visibility (local-only until explicitly authorized).
-- Package registry names (`crates.io` / PyPI) prior to first tagged release (noting `freckle/graphula` on Hackage, `graphul` on crates.io, and `Graphulo` on arXiv; workspace crate names `graphula-ir` / `graphula-core` / `graphula-cli` avoid collision).
+- Package registry names (`crates.io` / PyPI) before the first registry publish (noting `freckle/graphula` on Hackage, `graphul` on crates.io, and `Graphulo` on arXiv; workspace crate names `graphula-ir` / `graphula-core` / `graphula-cli` avoid collision).
 - Live `graphula.witness/v1` CLI entrypoint in `craneq-io/engine` to promote M1.2 differential verification from the synthetic stub to the compiled Lean verifier.
