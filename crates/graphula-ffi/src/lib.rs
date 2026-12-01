@@ -1,3 +1,5 @@
+mod m4;
+
 use std::collections::BTreeMap;
 use std::ffi::{CStr, CString};
 use std::os::raw::c_char;
@@ -8,16 +10,21 @@ use graphula_core::{
 };
 use graphula_ir::{parse_json, FormulaGraph, JsonValue, Outcome, Rational};
 
+pub use m4::{
+    dispatch_atlas2d, dispatch_batch, dispatch_calibrate, dispatch_explain, dispatch_export_html,
+    dispatch_transition, dispatch_tune,
+};
+
 const VERSION_CSTR: &[u8] = concat!(env!("CARGO_PKG_VERSION"), "\0").as_bytes();
 
-fn err_json(msg: &str) -> String {
+pub(crate) fn err_json(msg: &str) -> String {
     let mut m = BTreeMap::new();
     m.insert("ok".to_string(), JsonValue::Bool(false));
     m.insert("error".to_string(), JsonValue::Str(msg.to_string()));
     JsonValue::Object(m).to_compact_string()
 }
 
-fn outcome_scalar_json(o: &Outcome<ScalarValue>) -> JsonValue {
+pub(crate) fn outcome_scalar_json(o: &Outcome<ScalarValue>) -> JsonValue {
     let mut obj = BTreeMap::new();
     match o {
         Outcome::Determined(ScalarValue::Num(r)) => {
@@ -65,7 +72,7 @@ fn outcome_scalar_json(o: &Outcome<ScalarValue>) -> JsonValue {
     JsonValue::Object(obj)
 }
 
-fn parse_state(obj: &BTreeMap<String, JsonValue>) -> Result<StateInput, String> {
+pub(crate) fn parse_state(obj: &BTreeMap<String, JsonValue>) -> Result<StateInput, String> {
     let mut state = StateInput::default();
     if let Some(JsonValue::Object(cm)) = obj.get("circumstances") {
         for (k, v) in cm {
@@ -103,7 +110,10 @@ fn parse_state(obj: &BTreeMap<String, JsonValue>) -> Result<StateInput, String> 
     Ok(state)
 }
 
-fn parse_string_list(obj: &BTreeMap<String, JsonValue>, key: &str) -> Result<Vec<String>, String> {
+pub(crate) fn parse_string_list(
+    obj: &BTreeMap<String, JsonValue>,
+    key: &str,
+) -> Result<Vec<String>, String> {
     match obj.get(key) {
         None | Some(JsonValue::Null) => Ok(Vec::new()),
         Some(JsonValue::Array(arr)) => {
@@ -120,14 +130,20 @@ fn parse_string_list(obj: &BTreeMap<String, JsonValue>, key: &str) -> Result<Vec
     }
 }
 
-fn get_req_str<'a>(obj: &'a BTreeMap<String, JsonValue>, key: &str) -> Result<&'a str, String> {
+pub(crate) fn get_req_str<'a>(
+    obj: &'a BTreeMap<String, JsonValue>,
+    key: &str,
+) -> Result<&'a str, String> {
     match obj.get(key) {
         Some(JsonValue::Str(s)) => Ok(s.as_str()),
         _ => Err(format!("missing required string field '{}'", key)),
     }
 }
 
-fn get_opt_rat(obj: &BTreeMap<String, JsonValue>, key: &str) -> Result<Option<Rational>, String> {
+pub(crate) fn get_opt_rat(
+    obj: &BTreeMap<String, JsonValue>,
+    key: &str,
+) -> Result<Option<Rational>, String> {
     match obj.get(key) {
         None | Some(JsonValue::Null) => Ok(None),
         Some(JsonValue::Str(s)) => Ok(Some(Rational::parse_exact(s).map_err(|e| e.to_string())?)),
@@ -140,7 +156,7 @@ fn get_opt_rat(obj: &BTreeMap<String, JsonValue>, key: &str) -> Result<Option<Ra
     }
 }
 
-fn parse_graph_field(obj: &BTreeMap<String, JsonValue>) -> Result<FormulaGraph, String> {
+pub(crate) fn parse_graph_field(obj: &BTreeMap<String, JsonValue>) -> Result<FormulaGraph, String> {
     let gval = obj
         .get("graph")
         .ok_or_else(|| "missing required field 'graph'".to_string())?;
@@ -152,7 +168,7 @@ fn parse_graph_field(obj: &BTreeMap<String, JsonValue>) -> Result<FormulaGraph, 
     FormulaGraph::from_json_str(&gstr).map_err(|e| e.to_string())
 }
 
-fn resolve_bounds(
+pub(crate) fn resolve_bounds(
     graph: &FormulaGraph,
     axis: &str,
     min_opt: Option<Rational>,
@@ -635,6 +651,69 @@ pub unsafe extern "C" fn graphula_rank_axes_json(request_json: *const c_char) ->
 }
 
 #[no_mangle]
+pub unsafe extern "C" fn graphula_atlas2d_json(request_json: *const c_char) -> *mut c_char {
+    let res = match from_c_str(request_json) {
+        Ok(s) => dispatch_atlas2d(s),
+        Err(e) => err_json(&e),
+    };
+    to_c_string_ptr(res)
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn graphula_transition_json(request_json: *const c_char) -> *mut c_char {
+    let res = match from_c_str(request_json) {
+        Ok(s) => dispatch_transition(s),
+        Err(e) => err_json(&e),
+    };
+    to_c_string_ptr(res)
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn graphula_batch_json(request_json: *const c_char) -> *mut c_char {
+    let res = match from_c_str(request_json) {
+        Ok(s) => dispatch_batch(s),
+        Err(e) => err_json(&e),
+    };
+    to_c_string_ptr(res)
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn graphula_explain_json(request_json: *const c_char) -> *mut c_char {
+    let res = match from_c_str(request_json) {
+        Ok(s) => dispatch_explain(s),
+        Err(e) => err_json(&e),
+    };
+    to_c_string_ptr(res)
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn graphula_calibrate_json(request_json: *const c_char) -> *mut c_char {
+    let res = match from_c_str(request_json) {
+        Ok(s) => dispatch_calibrate(s),
+        Err(e) => err_json(&e),
+    };
+    to_c_string_ptr(res)
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn graphula_tune_json(request_json: *const c_char) -> *mut c_char {
+    let res = match from_c_str(request_json) {
+        Ok(s) => dispatch_tune(s),
+        Err(e) => err_json(&e),
+    };
+    to_c_string_ptr(res)
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn graphula_export_html_json(request_json: *const c_char) -> *mut c_char {
+    let res = match from_c_str(request_json) {
+        Ok(s) => dispatch_export_html(s),
+        Err(e) => err_json(&e),
+    };
+    to_c_string_ptr(res)
+}
+
+#[no_mangle]
 pub unsafe extern "C" fn graphula_free_string(ptr: *mut c_char) {
     if !ptr.is_null() {
         let _ = CString::from_raw(ptr);
@@ -729,6 +808,69 @@ mod wasm_abi {
         };
         pack_result(out)
     }
+
+    #[no_mangle]
+    pub unsafe extern "C" fn graphula_wasm_atlas2d(ptr: *const u8, len: usize) -> u64 {
+        let out = match read_slice(ptr, len) {
+            Ok(s) => dispatch_atlas2d(s),
+            Err(e) => err_json(&e),
+        };
+        pack_result(out)
+    }
+
+    #[no_mangle]
+    pub unsafe extern "C" fn graphula_wasm_transition(ptr: *const u8, len: usize) -> u64 {
+        let out = match read_slice(ptr, len) {
+            Ok(s) => dispatch_transition(s),
+            Err(e) => err_json(&e),
+        };
+        pack_result(out)
+    }
+
+    #[no_mangle]
+    pub unsafe extern "C" fn graphula_wasm_batch(ptr: *const u8, len: usize) -> u64 {
+        let out = match read_slice(ptr, len) {
+            Ok(s) => dispatch_batch(s),
+            Err(e) => err_json(&e),
+        };
+        pack_result(out)
+    }
+
+    #[no_mangle]
+    pub unsafe extern "C" fn graphula_wasm_explain(ptr: *const u8, len: usize) -> u64 {
+        let out = match read_slice(ptr, len) {
+            Ok(s) => dispatch_explain(s),
+            Err(e) => err_json(&e),
+        };
+        pack_result(out)
+    }
+
+    #[no_mangle]
+    pub unsafe extern "C" fn graphula_wasm_calibrate(ptr: *const u8, len: usize) -> u64 {
+        let out = match read_slice(ptr, len) {
+            Ok(s) => dispatch_calibrate(s),
+            Err(e) => err_json(&e),
+        };
+        pack_result(out)
+    }
+
+    #[no_mangle]
+    pub unsafe extern "C" fn graphula_wasm_tune(ptr: *const u8, len: usize) -> u64 {
+        let out = match read_slice(ptr, len) {
+            Ok(s) => dispatch_tune(s),
+            Err(e) => err_json(&e),
+        };
+        pack_result(out)
+    }
+
+    #[no_mangle]
+    pub unsafe extern "C" fn graphula_wasm_export_html(ptr: *const u8, len: usize) -> u64 {
+        let out = match read_slice(ptr, len) {
+            Ok(s) => dispatch_export_html(s),
+            Err(e) => err_json(&e),
+        };
+        pack_result(out)
+    }
 }
 
 #[cfg(test)]
@@ -756,6 +898,29 @@ mod tests {
             opt_res.contains("\"optimal_at\":\"83275/22\""),
             "got: {}",
             opt_res
+        );
+
+        let web = include_str!("../../../fixtures/web-categorization.json");
+        let ex_req = format!(
+            r#"{{"graph":{},"params":{{"lexical_entropy":"60","domain_age_days":"10","brand_similarity":"60","script_obfuscation":"35","reputation_score":"20"}},"outputs":["action"],"targets":["action==allow"],"step":"1"}}"#,
+            web
+        );
+        let ex_res = dispatch_explain(&ex_req);
+        assert!(
+            ex_res.contains("\"ok\":true") && ex_res.contains("\"stability\":\"borderline\""),
+            "got: {}",
+            ex_res
+        );
+
+        let html_req = format!(
+            r#"{{"mode":"atlas1d","graph":{},"axis":"brand_similarity","min":"0","max":"100","outputs":["risk_score","action"]}}"#,
+            web
+        );
+        let html_res = dispatch_export_html(&html_req);
+        assert!(
+            html_res.contains("\"ok\":true") && html_res.contains("<svg"),
+            "got: {}",
+            html_res
         );
     }
 }

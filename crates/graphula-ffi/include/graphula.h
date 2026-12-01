@@ -46,6 +46,51 @@ char *graphula_flip2d_json(const char *request_json);
  * Caller MUST free the returned pointer with graphula_free_string(). */
 char *graphula_rank_axes_json(const char *request_json);
 
+/* Computes an exact 2D convex-polygon regime atlas.
+ * request_json: {"graph": {...}, "axis_x": "...", "axis_y": "...",
+ *                "min_x": "...", "max_x": "...", "min_y": "...", "max_y": "...",
+ *                "circumstances": {...}, "params": {...}, "outputs": [...]}
+ * Caller MUST free the returned pointer with graphula_free_string(). */
+char *graphula_atlas2d_json(const char *request_json);
+
+/* Computes exact 1D policy/period transition diff between two graphs.
+ * request_json: {"graph_a": {...}, "graph_b": {...}, "axis": "...",
+ *                "min": "...", "max": "...", "circumstances": {...}, "params": {...},
+ *                "outputs": [...]}
+ * Caller MUST free the returned pointer with graphula_free_string(). */
+char *graphula_transition_json(const char *request_json);
+
+/* Evaluates a batch of records (and optional compare_graph) deterministically.
+ * request_json: {"graph": {...}, "compare_graph": {...}, "records": [...] | "jsonl": "...",
+ *                "outputs": [...]}
+ * Caller MUST free the returned pointer with graphula_free_string(). */
+char *graphula_batch_json(const char *request_json);
+
+/* Generates a plain-English decision card with stability classification and recommendation.
+ * request_json: {"graph": {...}, "circumstances": {...}, "params": {...},
+ *                "outputs": [...], "targets": [...], "step": "1"}
+ * Caller MUST free the returned pointer with graphula_free_string(). */
+char *graphula_explain_json(const char *request_json);
+
+/* Calibrates a graph against labeled records with branch blame and error margin forensics.
+ * request_json: {"graph": {...}, "compare_graph": {...}, "records": [...] | "jsonl": "...",
+ *                "output": "...", "positive": "..."}
+ * Caller MUST free the returned pointer with graphula_free_string(). */
+char *graphula_calibrate_json(const char *request_json);
+
+/* Tunes a bounded numeric parameter continuously over a labeled corpus (exact sweep).
+ * request_json: {"graph": {...}, "axis": "...", "min": "...", "max": "...",
+ *                "records": [...] | "jsonl": "...", "output": "...", "positive": "...",
+ *                "objective": "f1"|"cost"|"recall"|"precision"|"accuracy",
+ *                "fp_cost": "1", "fn_cost": "1", "max_fpr": "...", "min_precision": "...",
+ *                "min_recall": "..."}
+ * Caller MUST free the returned pointer with graphula_free_string(). */
+char *graphula_tune_json(const char *request_json);
+
+/* Renders a zero-CDN interactive HTML+SVG chart (mode: "atlas1d", "atlas2d", or "tune").
+ * Caller MUST free the returned pointer with graphula_free_string(). */
+char *graphula_export_html_json(const char *request_json);
+
 /* Frees a UTF-8 JSON string returned by any graphula_*_json() function. Safe on NULL. */
 void graphula_free_string(char *ptr);
 
