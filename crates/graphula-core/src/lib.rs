@@ -1,4 +1,6 @@
 pub mod engine;
+pub mod html;
+pub mod optimize;
 pub mod oracle;
 pub mod poly2d;
 pub mod pwa;
@@ -7,6 +9,13 @@ pub use engine::{
     analyze_cliffs, diff_scenarios, discretize_1d, eval_point, select_outputs, Atlas, Boundary,
     BoundaryKind, CliffProximity, CliffReport, PointEval, Regime, RegimeOutput, ScenarioDiff,
     StateInput,
+};
+pub use html::{render_atlas_1d_html, render_atlas_2d_html};
+pub use optimize::{
+    flip_1d, flip_2d, optimize_1d, optimize_2d, transition_1d, Constraint, FlipCandidate1D,
+    FlipCandidate2D, FlipReport1D, FlipReport2D, MaxDivergence, OptDirection, OptimizeReport1D,
+    OptimizeReport2D, OutputTransition, RegimeOpt1D, RegimeOpt2D, TransitionReport1D,
+    TransitionSegment,
 };
 pub use oracle::{
     invoke_oracle_batch, probe_oracle_1d, verify_against_oracle, ProbeReport, ProbedModel,
@@ -510,5 +519,208 @@ mod tests {
             .iter()
             .try_fold(Rational::ZERO, |acc, r| acc.checked_add(r.area));
         assert_eq!(sum_area, Err(graphula_ir::RationalError::Overflow));
+    }
+
+    #[test]
+    fn optimize_1d_jumps_disconnected_nonconvex_tax_cliff() {
+        let tax_json = include_str!("../../../fixtures/us-tax-2024.json");
+        let graph = FormulaGraph::from_json_str(tax_json).unwrap();
+
+        // Single filer at salary=42000 needing net_cash >= 32600:
+        // Below pretax_401k=3750, net_cash drops below 32600 before reaching the cliff, then JUMPS
+        // back above 32600 at pretax_401k=3750 (+$200 Saver's Credit cliff). Exact global min tax
+        // lies in the post-cliff feasible island at pretax_401k = 3785 + 5/22 = 83275/22.
+        let mut st = StateInput::default();
+        st.circumstances
+            .insert("filing_status".to_string(), "single".to_string());
+        st.circumstances
+            .insert("qualifying_children".to_string(), "0".to_string());
+        st.params
+            .insert("salary".to_string(), Some(Rational::from_int(42000)));
+        let c = Constraint::parse_for_graph("net_cash>=32600", &graph).unwrap();
+        let rep = optimize_1d(
+            &graph,
+            "pretax_401k",
+            Rational::from_int(0),
+            Rational::from_int(23000),
+            &st,
+            "total_tax",
+            OptDirection::Minimize,
+            &[c],
+            &["savers_credit_cliff".to_string()],
+        )
+        .unwrap();
+
+        assert!(rep.feasible_regimes >= 2);
+        let best = rep.best.expect("expected feasible global optimum");
+        assert!(best.attained);
+        assert_eq!(best.optimal_at, Rational::new(83275, 22).unwrap());
+        assert_eq!(
+            best.outputs_at_optimum["net_cash"],
+            Outcome::Determined(ScalarValue::Num(Rational::from_int(32600)))
+        );
+        assert_eq!(
+            best.outputs_at_optimum["savers_credit_cliff"],
+            Outcome::Determined(ScalarValue::Num(Rational::from_int(200)))
+        );
+
+        // Symbolic constraint: at salary=155000, maximize net_cash subject to roth_eligibility_tier == full.
+        // Minimum deferral hitting AGI <= 146000 is exactly pretax_401k = 9000.
+        let mut st2 = st.clone();
+        st2.params
+            .insert("salary".to_string(), Some(Rational::from_int(155000)));
+        let c_roth = Constraint::parse_for_graph("roth_eligibility_tier==full", &graph).unwrap();
+        let rep_roth = optimize_1d(
+            &graph,
+            "pretax_401k",
+            Rational::from_int(0),
+            Rational::from_int(23000),
+            &st2,
+            "net_cash",
+            OptDirection::Maximize,
+            &[c_roth],
+            &["roth_ira_limit".to_string()],
+        )
+        .unwrap();
+        let best_roth = rep_roth.best.expect("expected feasible Roth optimum");
+        assert!(best_roth.attained);
+        assert_eq!(best_roth.optimal_at, Rational::from_int(9000));
+        assert_eq!(
+            best_roth.outputs_at_optimum["roth_ira_limit"],
+            Outcome::Determined(ScalarValue::Num(Rational::from_int(7000)))
+        );
+    }
+
+    #[test]
+    fn flip_2d_exact_weighted_l1_counterfactual_on_categorization() {
+        let cat_json = include_str!("../../../fixtures/derived-categorization.json");
+        let graph = FormulaGraph::from_json_str(cat_json).unwrap();
+        let target = Constraint::parse_for_graph("verdict==allow", &graph).unwrap();
+
+        // At (anomaly=75, trust=20), composite_risk = 0.65*75 - 0.35*20 = 41.75 (review).
+        // Reaching allow requires composite_risk < 35 (infimum at 35).
+        // Under unit weights (1, 1), slope 0.65 > 0.35 so moving anomaly alone by -6.75/0.65 = -135/13
+        // beats moving trust by +6.75/0.35 = +135/7.
+        let rep_unit = flip_2d(
+            &graph,
+            "anomaly_score",
+            Rational::from_int(0),
+            Rational::from_int(100),
+            "trust_score",
+            Rational::from_int(0),
+            Rational::from_int(100),
+            Point2D {
+                x: Rational::from_int(75),
+                y: Rational::from_int(20),
+            },
+            Rational::ONE,
+            Rational::ONE,
+            &StateInput::default(),
+            std::slice::from_ref(&target),
+            &["composite_risk".to_string()],
+            DEFAULT_MAX_CELLS_2D,
+        )
+        .unwrap();
+        assert!(!rep_unit.already_satisfied);
+        let best_u = rep_unit.best.expect("expected flip candidate");
+        assert_eq!(best_u.delta_x, Rational::new(-135, 13).unwrap());
+        assert_eq!(best_u.delta_y, Rational::ZERO);
+        assert_eq!(best_u.weighted_l1_distance, Rational::new(135, 13).unwrap());
+
+        // Under weights (wx=3, wy=1), moving anomaly costs 3*(135/13) = 405/13 ~= 31.15 > 135/7 ~= 19.29,
+        // so exact weighted L1 switches cleanly to increasing trust_score alone by +135/7!
+        let rep_w = flip_2d(
+            &graph,
+            "anomaly_score",
+            Rational::from_int(0),
+            Rational::from_int(100),
+            "trust_score",
+            Rational::from_int(0),
+            Rational::from_int(100),
+            Point2D {
+                x: Rational::from_int(75),
+                y: Rational::from_int(20),
+            },
+            Rational::from_int(3),
+            Rational::ONE,
+            &StateInput::default(),
+            &[target],
+            &["composite_risk".to_string()],
+            DEFAULT_MAX_CELLS_2D,
+        )
+        .unwrap();
+        let best_w = rep_w.best.expect("expected weighted flip candidate");
+        assert_eq!(best_w.delta_x, Rational::ZERO);
+        assert_eq!(best_w.delta_y, Rational::new(135, 7).unwrap());
+        assert_eq!(best_w.weighted_l1_distance, Rational::new(135, 7).unwrap());
+    }
+
+    #[test]
+    fn transition_1d_and_html_export_exactness() {
+        let v1 = r#"{
+            "schema": "graphula/v1",
+            "id": "policy-v1",
+            "title": "Policy v1",
+            "params": [{"name": "score", "min": "0", "max": "100", "default": "50"}],
+            "nodes": [
+                {"id": "fee", "expr": {"op": "scale", "factor": "2", "expr": {"op": "param", "name": "score"}}},
+                {"id": "verdict", "expr": {
+                    "op": "when", "label": "cut",
+                    "cond": {"op": "cmp", "cmp": ">=", "lhs": {"op": "param", "name": "score"}, "rhs": {"op": "const", "value": "60"}},
+                    "then": {"op": "sym", "value": "block"},
+                    "else": {"op": "sym", "value": "allow"}
+                }}
+            ]
+        }"#;
+        let v2 = r#"{
+            "schema": "graphula/v1",
+            "id": "policy-v2",
+            "title": "Policy v2",
+            "params": [{"name": "score", "min": "0", "max": "100", "default": "50"}],
+            "nodes": [
+                {"id": "fee", "expr": {"op": "add", "lhs": {"op": "scale", "factor": "2", "expr": {"op": "param", "name": "score"}}, "rhs": {"op": "const", "value": "10"}}},
+                {"id": "verdict", "expr": {
+                    "op": "when", "label": "cut",
+                    "cond": {"op": "cmp", "cmp": ">=", "lhs": {"op": "param", "name": "score"}, "rhs": {"op": "const", "value": "50"}},
+                    "then": {"op": "sym", "value": "block"},
+                    "else": {"op": "sym", "value": "allow"}
+                }}
+            ]
+        }"#;
+        let g1 = FormulaGraph::from_json_str(v1).unwrap();
+        let g2 = FormulaGraph::from_json_str(v2).unwrap();
+        let tr = transition_1d(
+            &g1,
+            &g2,
+            "score",
+            Rational::from_int(0),
+            Rational::from_int(100),
+            &StateInput::default(),
+            &StateInput::default(),
+            &["fee".to_string(), "verdict".to_string()],
+        )
+        .unwrap();
+        // Threshold moved from 60 -> 50: exactly 10/100 = 1/10 of the domain flips allow -> block!
+        assert_eq!(
+            tr.sym_flip_fractions["verdict"],
+            Rational::new(1, 10).unwrap()
+        );
+        assert_eq!(
+            tr.max_numeric_divergences["fee"].abs_delta,
+            Rational::from_int(10)
+        );
+
+        let a1 = discretize_1d(
+            &g1,
+            "score",
+            Rational::from_int(0),
+            Rational::from_int(100),
+            &StateInput::default(),
+            &["fee".to_string(), "verdict".to_string()],
+        )
+        .unwrap();
+        let html = render_atlas_1d_html(&a1, None);
+        assert!(html.contains("<svg") && html.contains("policy-v1"));
+        assert!(!html.contains("https://") && !html.contains("http://"));
     }
 }
