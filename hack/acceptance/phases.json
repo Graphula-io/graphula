@@ -17,8 +17,8 @@
   "M2": {
     "gate": "hack/acceptance/m2.sh",
     "tier": "e2e",
-    "requires": ["rust-toolchain", "wasm32-target"],
+    "requires": ["rust-toolchain", "python3", "c-compiler"],
     "manual": false,
-    "skeleton": true
+    "skeleton": false
   }
 }

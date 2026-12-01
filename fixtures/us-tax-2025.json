@@ -1,0 +1,406 @@
+{
+  "schema": "graphula/v1",
+  "id": "us-tax-2025-synthetic",
+  "title": "Synthetic 2025 U.S. Federal Salary & Personal Finance Scenario Graph",
+  "description": "Educational synthetic 2025 model with inflation-adjusted standard deduction, brackets, 401(k) deferral cap ($23,500), Social Security wage base ($176,100), Saver's Credit cliff, and Roth IRA MAGI phase-out for multi-period transition analysis against 2024.",
+  "domain": "us-federal-tax-finance",
+  "params": [
+    { "name": "salary", "unit": "usd", "min": "0", "max": "400000", "default": "100000" },
+    { "name": "pretax_401k", "unit": "usd", "min": "0", "max": "23500", "default": "0" }
+  ],
+  "circumstances": [
+    {
+      "name": "filing_status",
+      "values": ["single", "married_joint"],
+      "default": "single"
+    },
+    {
+      "name": "qualifying_children",
+      "values": ["0", "1", "2"],
+      "default": "0"
+    }
+  ],
+  "nodes": [
+    {
+      "id": "allowed_401k",
+      "description": "Pre-tax 401(k) deferral capped at synthetic 2025 $23,500 limit and salary",
+      "citations": ["26 USC 402(g) (synthetic 2025)"],
+      "expr": {
+        "op": "min",
+        "args": [
+          { "op": "param", "name": "salary" },
+          {
+            "op": "clamp",
+            "expr": { "op": "param", "name": "pretax_401k" },
+            "min": "0",
+            "max": "23500"
+          }
+        ]
+      }
+    },
+    {
+      "id": "agi",
+      "description": "Adjusted gross income (salary minus allowed pre-tax 401(k))",
+      "citations": ["26 USC 62 (synthetic)"],
+      "expr": {
+        "op": "max",
+        "args": [
+          { "op": "const", "value": "0" },
+          {
+            "op": "sub",
+            "lhs": { "op": "param", "name": "salary" },
+            "rhs": { "op": "ref", "node": "allowed_401k" }
+          }
+        ]
+      }
+    },
+    {
+      "id": "standard_deduction",
+      "description": "Synthetic 2025 basic standard deduction by filing status",
+      "citations": ["26 USC 63(c)(2) (synthetic 2025)"],
+      "expr": {
+        "op": "when",
+        "label": "std_deduction_status",
+        "cond": { "op": "circumstance_eq", "name": "filing_status", "value": "married_joint" },
+        "then": { "op": "const", "value": "30000" },
+        "else": { "op": "const", "value": "15000" }
+      }
+    },
+    {
+      "id": "taxable_income",
+      "description": "Taxable income floored at zero",
+      "citations": ["26 USC 63(a)"],
+      "expr": {
+        "op": "max",
+        "args": [
+          { "op": "const", "value": "0" },
+          {
+            "op": "sub",
+            "lhs": { "op": "ref", "node": "agi" },
+            "rhs": { "op": "ref", "node": "standard_deduction" }
+          }
+        ]
+      }
+    },
+    {
+      "id": "federal_income_tax",
+      "description": "Synthetic 2025 progressive ordinary income tax schedule",
+      "citations": ["26 USC 1 (synthetic 2025)"],
+      "expr": {
+        "op": "when",
+        "label": "fed_schedule",
+        "cond": { "op": "circumstance_eq", "name": "filing_status", "value": "married_joint" },
+        "then": {
+          "op": "brackets",
+          "label": "fed_mfj",
+          "input": { "op": "ref", "node": "taxable_income" },
+          "tiers": [
+            { "up_to": "23850", "rate": "0.10", "label": "10pct" },
+            { "up_to": "96950", "rate": "0.12", "label": "12pct" },
+            { "up_to": "206700", "rate": "0.22", "label": "22pct" },
+            { "up_to": "394600", "rate": "0.24", "label": "24pct" },
+            { "up_to": "501050", "rate": "0.32", "label": "32pct" },
+            { "up_to": "751600", "rate": "0.35", "label": "35pct" },
+            { "up_to": null, "rate": "0.37", "label": "37pct" }
+          ]
+        },
+        "else": {
+          "op": "brackets",
+          "label": "fed_single",
+          "input": { "op": "ref", "node": "taxable_income" },
+          "tiers": [
+            { "up_to": "11925", "rate": "0.10", "label": "10pct" },
+            { "up_to": "48475", "rate": "0.12", "label": "12pct" },
+            { "up_to": "103350", "rate": "0.22", "label": "22pct" },
+            { "up_to": "197300", "rate": "0.24", "label": "24pct" },
+            { "up_to": "250525", "rate": "0.32", "label": "32pct" },
+            { "up_to": "626350", "rate": "0.35", "label": "35pct" },
+            { "up_to": null, "rate": "0.37", "label": "37pct" }
+          ]
+        }
+      }
+    },
+    {
+      "id": "ss_tax",
+      "description": "Employee Social Security payroll tax (6.2% up to $176,100 synthetic 2025 wage base)",
+      "citations": ["26 USC 3101(a) (synthetic 2025)"],
+      "expr": {
+        "op": "brackets",
+        "label": "ss_oasdi",
+        "input": { "op": "param", "name": "salary" },
+        "tiers": [
+          { "up_to": "176100", "rate": "0.062", "label": "6.2pct" }
+        ]
+      }
+    },
+    {
+      "id": "medicare_tax",
+      "description": "Employee Medicare tax (1.45% base + 0.9% Additional Medicare above $200k single / $250k joint)",
+      "citations": ["26 USC 3101(b)"],
+      "expr": {
+        "op": "when",
+        "label": "medicare_status",
+        "cond": { "op": "circumstance_eq", "name": "filing_status", "value": "married_joint" },
+        "then": {
+          "op": "brackets",
+          "label": "medicare_mfj",
+          "input": { "op": "param", "name": "salary" },
+          "tiers": [
+            { "up_to": "250000", "rate": "0.0145", "label": "1.45pct" },
+            { "up_to": null, "rate": "0.0235", "label": "2.35pct" }
+          ]
+        },
+        "else": {
+          "op": "brackets",
+          "label": "medicare_single",
+          "input": { "op": "param", "name": "salary" },
+          "tiers": [
+            { "up_to": "200000", "rate": "0.0145", "label": "1.45pct" },
+            { "up_to": null, "rate": "0.0235", "label": "2.35pct" }
+          ]
+        }
+      }
+    },
+    {
+      "id": "child_tax_credit",
+      "description": "Synthetic Child Tax Credit ($2,000/child) with 5% linear phase-out above $200k single / $400k joint",
+      "citations": ["26 USC 24 (synthetic linear approximation)"],
+      "expr": {
+        "op": "when",
+        "label": "ctc_children",
+        "cond": { "op": "circumstance_eq", "name": "qualifying_children", "value": "0" },
+        "then": { "op": "const", "value": "0" },
+        "else": {
+          "op": "when",
+          "label": "ctc_status",
+          "cond": { "op": "circumstance_eq", "name": "filing_status", "value": "married_joint" },
+          "then": {
+            "op": "when",
+            "label": "ctc_count_mfj",
+            "cond": { "op": "circumstance_eq", "name": "qualifying_children", "value": "1" },
+            "then": {
+              "op": "linear_phaseout",
+              "label": "ctc_po_mfj_1",
+              "base": { "op": "const", "value": "2000" },
+              "metric": { "op": "ref", "node": "agi" },
+              "start": "400000",
+              "end": "440000"
+            },
+            "else": {
+              "op": "linear_phaseout",
+              "label": "ctc_po_mfj_2",
+              "base": { "op": "const", "value": "4000" },
+              "metric": { "op": "ref", "node": "agi" },
+              "start": "400000",
+              "end": "480000"
+            }
+          },
+          "else": {
+            "op": "when",
+            "label": "ctc_count_single",
+            "cond": { "op": "circumstance_eq", "name": "qualifying_children", "value": "1" },
+            "then": {
+              "op": "linear_phaseout",
+              "label": "ctc_po_single_1",
+              "base": { "op": "const", "value": "2000" },
+              "metric": { "op": "ref", "node": "agi" },
+              "start": "200000",
+              "end": "240000"
+            },
+            "else": {
+              "op": "linear_phaseout",
+              "label": "ctc_po_single_2",
+              "base": { "op": "const", "value": "4000" },
+              "metric": { "op": "ref", "node": "agi" },
+              "start": "200000",
+              "end": "280000"
+            }
+          }
+        }
+      }
+    },
+    {
+      "id": "savers_credit_cliff",
+      "description": "Synthetic 2025 Saver's Credit cliff ($200 nonrefundable credit up to AGI $39,500 single / $79,000 joint)",
+      "citations": ["26 USC 25B (synthetic 2025 cliff demo)"],
+      "expr": {
+        "op": "when",
+        "label": "savers_cliff_status",
+        "cond": { "op": "circumstance_eq", "name": "filing_status", "value": "married_joint" },
+        "then": {
+          "op": "when",
+          "label": "savers_cliff_mfj",
+          "cond": {
+            "op": "cmp",
+            "cmp": "<=",
+            "lhs": { "op": "ref", "node": "agi" },
+            "rhs": { "op": "const", "value": "79000" }
+          },
+          "then": { "op": "const", "value": "200" },
+          "else": { "op": "const", "value": "0" }
+        },
+        "else": {
+          "op": "when",
+          "label": "savers_cliff_single",
+          "cond": {
+            "op": "cmp",
+            "cmp": "<=",
+            "lhs": { "op": "ref", "node": "agi" },
+            "rhs": { "op": "const", "value": "39500" }
+          },
+          "then": { "op": "const", "value": "200" },
+          "else": { "op": "const", "value": "0" }
+        }
+      }
+    },
+    {
+      "id": "roth_ira_limit",
+      "description": "Synthetic 2025 direct Roth IRA contribution limit ($7,000) with inflation-adjusted MAGI phase-out",
+      "citations": ["26 USC 408A(c)(3) (synthetic 2025)"],
+      "expr": {
+        "op": "when",
+        "label": "roth_status",
+        "cond": { "op": "circumstance_eq", "name": "filing_status", "value": "married_joint" },
+        "then": {
+          "op": "linear_phaseout",
+          "label": "roth_po_mfj",
+          "base": { "op": "const", "value": "7000" },
+          "metric": { "op": "ref", "node": "agi" },
+          "start": "236000",
+          "end": "246000"
+        },
+        "else": {
+          "op": "linear_phaseout",
+          "label": "roth_po_single",
+          "base": { "op": "const", "value": "7000" },
+          "metric": { "op": "ref", "node": "agi" },
+          "start": "150000",
+          "end": "165000"
+        }
+      }
+    },
+    {
+      "id": "net_income_tax",
+      "description": "Federal income tax after nonrefundable credits, floored at zero",
+      "citations": ["26 USC 1", "26 USC 24", "26 USC 25B"],
+      "expr": {
+        "op": "max",
+        "args": [
+          { "op": "const", "value": "0" },
+          {
+            "op": "sub",
+            "lhs": { "op": "ref", "node": "federal_income_tax" },
+            "rhs": {
+              "op": "add",
+              "lhs": { "op": "ref", "node": "child_tax_credit" },
+              "rhs": { "op": "ref", "node": "savers_credit_cliff" }
+            }
+          }
+        ]
+      }
+    },
+    {
+      "id": "total_tax",
+      "description": "Combined federal income tax plus employee Social Security and Medicare taxes",
+      "citations": ["26 USC 1", "26 USC 3101"],
+      "expr": {
+        "op": "add",
+        "lhs": { "op": "ref", "node": "net_income_tax" },
+        "rhs": {
+          "op": "add",
+          "lhs": { "op": "ref", "node": "ss_tax" },
+          "rhs": { "op": "ref", "node": "medicare_tax" }
+        }
+      }
+    },
+    {
+      "id": "net_cash",
+      "description": "Take-home cashflow after pre-tax 401(k) deferral and total federal taxes",
+      "citations": ["synthetic cashflow identity"],
+      "expr": {
+        "op": "sub",
+        "lhs": { "op": "ref", "node": "agi" },
+        "rhs": { "op": "ref", "node": "total_tax" }
+      }
+    },
+    {
+      "id": "roth_eligibility_tier",
+      "description": "Derived symbolic direct Roth IRA contribution tier",
+      "citations": ["26 USC 408A(c)(3) (synthetic 2025)"],
+      "expr": {
+        "op": "first_match",
+        "label": "roth_tier",
+        "cases": [
+          {
+            "name": "full",
+            "cond": {
+              "op": "cmp",
+              "cmp": "==",
+              "lhs": { "op": "ref", "node": "roth_ira_limit" },
+              "rhs": { "op": "const", "value": "7000" }
+            },
+            "then": { "op": "sym", "value": "full" }
+          },
+          {
+            "name": "ineligible",
+            "cond": {
+              "op": "cmp",
+              "cmp": "==",
+              "lhs": { "op": "ref", "node": "roth_ira_limit" },
+              "rhs": { "op": "const", "value": "0" }
+            },
+            "then": { "op": "sym", "value": "ineligible" }
+          }
+        ],
+        "default": { "op": "sym", "value": "phaseout" }
+      }
+    },
+    {
+      "id": "required_forms",
+      "description": "Derived set of federal tax forms triggered by active income and credit rules",
+      "citations": ["IRS Form 1040", "Form 8959", "Schedule 8812", "Form 8880"],
+      "expr": {
+        "op": "set_union",
+        "args": [
+          { "op": "tags", "values": ["Form1040"] },
+          {
+            "op": "tag_if",
+            "label": "form_8959_trigger",
+            "cond": {
+              "op": "or",
+              "args": [
+                {
+                  "op": "and",
+                  "args": [
+                    { "op": "circumstance_eq", "name": "filing_status", "value": "single" },
+                    { "op": "cmp", "cmp": ">", "lhs": { "op": "param", "name": "salary" }, "rhs": { "op": "const", "value": "200000" } }
+                  ]
+                },
+                {
+                  "op": "and",
+                  "args": [
+                    { "op": "circumstance_eq", "name": "filing_status", "value": "married_joint" },
+                    { "op": "cmp", "cmp": ">", "lhs": { "op": "param", "name": "salary" }, "rhs": { "op": "const", "value": "250000" } }
+                  ]
+                }
+              ]
+            },
+            "tag": "Form8959"
+          },
+          {
+            "op": "tag_if",
+            "label": "schedule_8812_trigger",
+            "cond": { "op": "cmp", "cmp": ">", "lhs": { "op": "ref", "node": "child_tax_credit" }, "rhs": { "op": "const", "value": "0" } },
+            "tag": "Schedule8812"
+          },
+          {
+            "op": "tag_if",
+            "label": "form_8880_trigger",
+            "cond": { "op": "cmp", "cmp": ">", "lhs": { "op": "ref", "node": "savers_credit_cliff" }, "rhs": { "op": "const", "value": "0" } },
+            "tag": "Form8880"
+          }
+        ]
+      }
+    }
+  ]
+}
