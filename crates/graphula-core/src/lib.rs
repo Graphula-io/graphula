@@ -1032,4 +1032,74 @@ mod tests {
         )
         .is_err());
     }
+
+    #[test]
+    fn scalar_eval_point_matches_pwa_discretization_across_fixtures() {
+        // 1. Tax fixture: brackets, linear_phaseout, cliffs, Sym, Set
+        let tax = FormulaGraph::from_json_str(include_str!("../../../fixtures/us-tax-2024.json"))
+            .unwrap();
+        let tax_outs = vec![
+            "total_tax".to_string(),
+            "net_cash".to_string(),
+            "roth_eligibility_tier".to_string(),
+            "required_forms".to_string(),
+        ];
+        for sal in [0i128, 10_000, 35_000, 42_000, 155_000, 220_000] {
+            let mut st = StateInput::default();
+            st.params
+                .insert("salary".to_string(), Some(Rational::from_int(sal)));
+            let p_scalar = eval_point(&tax, &st, None, &tax_outs).unwrap();
+            let p_pwa = eval_point(
+                &tax,
+                &st,
+                Some(("salary", Rational::ZERO, Rational::from_int(300_000))),
+                &tax_outs,
+            )
+            .unwrap();
+            assert_eq!(p_scalar.outputs, p_pwa.outputs, "salary={}", sal);
+            if sal > 0 {
+                assert_eq!(
+                    p_scalar.active_branches, p_pwa.active_branches,
+                    "salary={}",
+                    sal
+                );
+            }
+            assert_eq!(p_scalar.citations, p_pwa.citations, "salary={}", sal);
+        }
+
+        // 2. Brand-impersonation fixture: all 20 labeled records including Unresolved & OutsideScope
+        let brand =
+            FormulaGraph::from_json_str(include_str!("../../../fixtures/brand-impersonation.json"))
+                .unwrap();
+        let records = parse_labeled_jsonl(include_str!(
+            "../../../fixtures/brand-impersonation-labeled.jsonl"
+        ))
+        .unwrap();
+        let b_outs = vec![
+            "composite_risk".to_string(),
+            "signals".to_string(),
+            "verdict".to_string(),
+        ];
+        for rec in &records {
+            let p_scalar = eval_point(&brand, &rec.state, None, &b_outs).unwrap();
+            let p_pwa = eval_point(
+                &brand,
+                &rec.state,
+                Some((
+                    "impersonation_threshold",
+                    Rational::from_int(20),
+                    Rational::from_int(95),
+                )),
+                &b_outs,
+            )
+            .unwrap();
+            assert_eq!(p_scalar.outputs, p_pwa.outputs, "rec={}", rec.id);
+            assert_eq!(
+                p_scalar.active_branches, p_pwa.active_branches,
+                "rec={}",
+                rec.id
+            );
+            assert_eq!(p_scalar.citations, p_pwa.citations, "rec={}", rec.id);
+        }
+    }
 }

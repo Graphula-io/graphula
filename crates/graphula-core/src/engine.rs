@@ -1,6 +1,6 @@
 use std::collections::{BTreeMap, BTreeSet};
 
-use graphula_ir::{Condition, Expr, FormulaGraph, Outcome, Rational};
+use graphula_ir::{CmpOp, Condition, Expr, FormulaGraph, MatchCase, Outcome, Rational};
 
 use crate::pwa::{
     pwa_add, pwa_bool_and, pwa_bool_not, pwa_bool_or, pwa_brackets, pwa_cmp, pwa_has_tag,
@@ -765,37 +765,21 @@ pub fn eval_point(
         });
     }
 
-    let mut ctx = EvalCtx {
-        axis: "",
-        lo: Rational::ZERO,
-        hi: Rational::ZERO,
+    let mut ctx = PointCtx {
+        graph,
         circumstances: &circumstances,
-        fixed_params: &params,
+        params: &params,
         node_values: BTreeMap::new(),
     };
-    for node in &graph.nodes {
-        let mut pwa = ctx.eval_expr(&node.expr)?;
-        if !node.citations.is_empty() {
-            for seg in &mut pwa.segments {
-                seg.value.citations.extend(node.citations.iter().cloned());
-            }
-        }
-        ctx.node_values.insert(node.id.clone(), pwa);
-    }
 
     let mut outputs = BTreeMap::new();
     let mut active_branches = BTreeSet::new();
     let mut citations = BTreeSet::new();
     for oid in &output_ids {
-        let seg = &ctx.node_values[oid].segments[0];
-        active_branches.extend(seg.value.branches.iter().cloned());
-        citations.extend(seg.value.citations.iter().cloned());
-        let val = seg
-            .value
-            .outcome
-            .clone()
-            .try_map(|f| f.eval_at(Rational::ZERO))?;
-        outputs.insert(oid.clone(), val);
+        let cell = ctx.eval_node(oid)?;
+        active_branches.extend(cell.branches.iter().cloned());
+        citations.extend(cell.citations.iter().cloned());
+        outputs.insert(oid.clone(), cell.outcome);
     }
 
     Ok(PointEval {
@@ -808,6 +792,542 @@ pub fn eval_point(
         regime_interval: None,
         marginal_slopes: BTreeMap::new(),
     })
+}
+
+struct PointCtx<'a> {
+    graph: &'a FormulaGraph,
+    circumstances: &'a BTreeMap<String, String>,
+    params: &'a BTreeMap<String, Option<Rational>>,
+    node_values: BTreeMap<&'a str, CellVal<ScalarValue>>,
+}
+
+fn scalar_cmp(lhs: Rational, op: CmpOp, rhs: Rational) -> bool {
+    match op {
+        CmpOp::Lt => lhs < rhs,
+        CmpOp::Le => lhs <= rhs,
+        CmpOp::Eq => lhs == rhs,
+        CmpOp::Ge => lhs >= rhs,
+        CmpOp::Gt => lhs > rhs,
+    }
+}
+
+fn scalar_as_num(v: CellVal<ScalarValue>) -> Result<CellVal<Rational>, CoreError> {
+    let outcome = match v.outcome {
+        Outcome::Determined(ScalarValue::Num(r)) => Outcome::Determined(r),
+        Outcome::Determined(other) => {
+            return Err(CoreError::TypeMismatch(format!(
+                "expected numeric value, got {}",
+                other
+            )))
+        }
+        Outcome::Unresolved(m) => Outcome::Unresolved(m),
+        Outcome::OutsideScope(b) => Outcome::OutsideScope(b),
+    };
+    Ok(CellVal::with_provenance(outcome, v.branches, v.citations))
+}
+
+fn scalar_num_to_val(v: CellVal<Rational>) -> CellVal<ScalarValue> {
+    CellVal::with_provenance(v.outcome.map(ScalarValue::Num), v.branches, v.citations)
+}
+
+impl<'a> PointCtx<'a> {
+    fn eval_node(&mut self, node_id: &str) -> Result<CellVal<ScalarValue>, CoreError> {
+        if let Some(cached) = self.node_values.get(node_id) {
+            return Ok(cached.clone());
+        }
+        let node = self
+            .graph
+            .node_def(node_id)
+            .ok_or_else(|| CoreError::Internal(format!("unknown node '{}'", node_id)))?;
+        let mut cell = self.eval_expr(&node.expr)?;
+        if !node.citations.is_empty() {
+            cell.citations.extend(node.citations.iter().cloned());
+        }
+        self.node_values.insert(node.id.as_str(), cell.clone());
+        Ok(cell)
+    }
+
+    fn eval_cond(&mut self, cond: &Condition) -> Result<CellVal<bool>, CoreError> {
+        match cond {
+            Condition::Cmp { op, lhs, rhs } => {
+                let mut l = scalar_as_num(self.eval_expr(lhs)?)?;
+                let r = scalar_as_num(self.eval_expr(rhs)?)?;
+                l.branches.extend(r.branches);
+                l.citations.extend(r.citations);
+                let outcome = Outcome::combine(l.outcome, r.outcome, |a, b| {
+                    Ok::<bool, CoreError>(scalar_cmp(a, *op, b))
+                })?;
+                Ok(CellVal::with_provenance(outcome, l.branches, l.citations))
+            }
+            Condition::SymEq { expr, value } => {
+                let v = self.eval_expr(expr)?;
+                let outcome = match v.outcome {
+                    Outcome::Determined(ScalarValue::Sym(s)) => Outcome::Determined(s == *value),
+                    Outcome::Determined(other) => {
+                        return Err(CoreError::TypeMismatch(format!(
+                            "expected sym value, got {}",
+                            other
+                        )))
+                    }
+                    Outcome::Unresolved(m) => Outcome::Unresolved(m),
+                    Outcome::OutsideScope(b) => Outcome::OutsideScope(b),
+                };
+                Ok(CellVal::with_provenance(outcome, v.branches, v.citations))
+            }
+            Condition::SymIn { expr, values } => {
+                let v = self.eval_expr(expr)?;
+                let outcome = match v.outcome {
+                    Outcome::Determined(ScalarValue::Sym(s)) => {
+                        Outcome::Determined(values.iter().any(|x| x == &s))
+                    }
+                    Outcome::Determined(other) => {
+                        return Err(CoreError::TypeMismatch(format!(
+                            "expected sym value, got {}",
+                            other
+                        )))
+                    }
+                    Outcome::Unresolved(m) => Outcome::Unresolved(m),
+                    Outcome::OutsideScope(b) => Outcome::OutsideScope(b),
+                };
+                Ok(CellVal::with_provenance(outcome, v.branches, v.citations))
+            }
+            Condition::HasTag { expr, tag } => {
+                let v = self.eval_expr(expr)?;
+                let outcome = match v.outcome {
+                    Outcome::Determined(ScalarValue::Set(set)) => {
+                        Outcome::Determined(set.contains(tag))
+                    }
+                    Outcome::Determined(other) => {
+                        return Err(CoreError::TypeMismatch(format!(
+                            "expected set value for has_tag, got {}",
+                            other
+                        )))
+                    }
+                    Outcome::Unresolved(m) => Outcome::Unresolved(m),
+                    Outcome::OutsideScope(b) => Outcome::OutsideScope(b),
+                };
+                Ok(CellVal::with_provenance(outcome, v.branches, v.citations))
+            }
+            Condition::CircumstanceEq { name, value } => {
+                let actual = self.circumstances.get(name).ok_or_else(|| {
+                    CoreError::InvalidInput(format!("missing circumstance '{}'", name))
+                })?;
+                Ok(CellVal::new(Outcome::Determined(actual == value)))
+            }
+            Condition::CircumstanceIn { name, values } => {
+                let actual = self.circumstances.get(name).ok_or_else(|| {
+                    CoreError::InvalidInput(format!("missing circumstance '{}'", name))
+                })?;
+                Ok(CellVal::new(Outcome::Determined(values.contains(actual))))
+            }
+            Condition::ParamMissing(name) => {
+                let missing = self.params.get(name).copied().flatten().is_none();
+                Ok(CellVal::new(Outcome::Determined(missing)))
+            }
+            Condition::And(args) => {
+                let mut acc = self.eval_cond(&args[0])?;
+                for c in &args[1..] {
+                    if !matches!(acc.outcome, Outcome::Determined(true)) {
+                        break;
+                    }
+                    let next = self.eval_cond(c)?;
+                    acc.branches.extend(next.branches);
+                    acc.citations.extend(next.citations);
+                    acc.outcome = Outcome::combine(acc.outcome, next.outcome, |x, y| {
+                        Ok::<bool, CoreError>(x && y)
+                    })?;
+                }
+                Ok(acc)
+            }
+            Condition::Or(args) => {
+                let mut acc = self.eval_cond(&args[0])?;
+                for c in &args[1..] {
+                    if !matches!(acc.outcome, Outcome::Determined(false)) {
+                        break;
+                    }
+                    let next = self.eval_cond(c)?;
+                    acc.branches.extend(next.branches);
+                    acc.citations.extend(next.citations);
+                    acc.outcome = Outcome::combine(acc.outcome, next.outcome, |x, y| {
+                        Ok::<bool, CoreError>(x || y)
+                    })?;
+                }
+                Ok(acc)
+            }
+            Condition::Not(inner) => {
+                let mut v = self.eval_cond(inner)?;
+                v.outcome = v.outcome.map(|b| !b);
+                Ok(v)
+            }
+        }
+    }
+
+    fn eval_first_match(
+        &mut self,
+        label: Option<&str>,
+        cases: &[MatchCase],
+        default_expr: &Expr,
+    ) -> Result<CellVal<ScalarValue>, CoreError> {
+        let mut branches = BTreeSet::new();
+        let mut citations = BTreeSet::new();
+        for case in cases {
+            let cond = self.eval_cond(&case.cond)?;
+            branches.extend(cond.branches);
+            citations.extend(cond.citations);
+            match cond.outcome {
+                Outcome::Determined(true) => {
+                    let mut chosen = self.eval_expr(&case.then_expr)?;
+                    branches.extend(chosen.branches);
+                    citations.extend(chosen.citations);
+                    let tag = match label {
+                        Some(lbl) => format!("{}:{}", lbl, case.name),
+                        None => case.name.clone(),
+                    };
+                    branches.insert(tag);
+                    chosen.branches = branches;
+                    chosen.citations = citations;
+                    return Ok(chosen);
+                }
+                Outcome::Determined(false) => {}
+                Outcome::Unresolved(m) => {
+                    return Ok(CellVal::with_provenance(
+                        Outcome::Unresolved(m),
+                        branches,
+                        citations,
+                    ));
+                }
+                Outcome::OutsideScope(b) => {
+                    return Ok(CellVal::with_provenance(
+                        Outcome::OutsideScope(b),
+                        branches,
+                        citations,
+                    ));
+                }
+            }
+        }
+        let mut def = self.eval_expr(default_expr)?;
+        branches.extend(def.branches);
+        citations.extend(def.citations);
+        if let Some(lbl) = label {
+            branches.insert(format!("{}:default", lbl));
+        }
+        def.branches = branches;
+        def.citations = citations;
+        Ok(def)
+    }
+
+    fn eval_expr(&mut self, expr: &Expr) -> Result<CellVal<ScalarValue>, CoreError> {
+        match expr {
+            Expr::Const(r) => Ok(CellVal::new(Outcome::Determined(ScalarValue::Num(*r)))),
+            Expr::Sym(s) => Ok(CellVal::new(Outcome::Determined(ScalarValue::Sym(
+                s.clone(),
+            )))),
+            Expr::Tags(set) => Ok(CellVal::new(Outcome::Determined(ScalarValue::Set(
+                set.clone(),
+            )))),
+            Expr::Param(name) => match self.params.get(name).copied().flatten() {
+                Some(v) => Ok(CellVal::new(Outcome::Determined(ScalarValue::Num(v)))),
+                None => Ok(CellVal::new(Outcome::Unresolved(name.clone()))),
+            },
+            Expr::Ref(node_id) => self.eval_node(node_id),
+            Expr::Add(a, b) => {
+                let mut l = scalar_as_num(self.eval_expr(a)?)?;
+                let r = scalar_as_num(self.eval_expr(b)?)?;
+                l.branches.extend(r.branches);
+                l.citations.extend(r.citations);
+                let outcome = Outcome::combine(l.outcome, r.outcome, |x, y| {
+                    Ok::<Rational, CoreError>(x.checked_add(y)?)
+                })?;
+                Ok(scalar_num_to_val(CellVal::with_provenance(
+                    outcome,
+                    l.branches,
+                    l.citations,
+                )))
+            }
+            Expr::Sub(a, b) => {
+                let mut l = scalar_as_num(self.eval_expr(a)?)?;
+                let r = scalar_as_num(self.eval_expr(b)?)?;
+                l.branches.extend(r.branches);
+                l.citations.extend(r.citations);
+                let outcome = Outcome::combine(l.outcome, r.outcome, |x, y| {
+                    Ok::<Rational, CoreError>(x.checked_sub(y)?)
+                })?;
+                Ok(scalar_num_to_val(CellVal::with_provenance(
+                    outcome,
+                    l.branches,
+                    l.citations,
+                )))
+            }
+            Expr::Scale { factor, expr } => {
+                let inner = scalar_as_num(self.eval_expr(expr)?)?;
+                let outcome = inner
+                    .outcome
+                    .try_map(|r| Ok::<Rational, CoreError>(r.checked_mul(*factor)?))?;
+                Ok(scalar_num_to_val(CellVal::with_provenance(
+                    outcome,
+                    inner.branches,
+                    inner.citations,
+                )))
+            }
+            Expr::Mul(a, b) => {
+                let mut l = scalar_as_num(self.eval_expr(a)?)?;
+                let r = scalar_as_num(self.eval_expr(b)?)?;
+                l.branches.extend(r.branches);
+                l.citations.extend(r.citations);
+                let outcome = Outcome::combine(l.outcome, r.outcome, |x, y| {
+                    Ok::<Rational, CoreError>(x.checked_mul(y)?)
+                })?;
+                Ok(scalar_num_to_val(CellVal::with_provenance(
+                    outcome,
+                    l.branches,
+                    l.citations,
+                )))
+            }
+            Expr::Min(args) => {
+                let mut acc = scalar_as_num(self.eval_expr(&args[0])?)?;
+                for e in &args[1..] {
+                    let rhs = scalar_as_num(self.eval_expr(e)?)?;
+                    acc.branches.extend(rhs.branches);
+                    acc.citations.extend(rhs.citations);
+                    acc.outcome = Outcome::combine(acc.outcome, rhs.outcome, |x, y| {
+                        Ok::<Rational, CoreError>(x.min(y))
+                    })?;
+                }
+                Ok(scalar_num_to_val(acc))
+            }
+            Expr::Max(args) => {
+                let mut acc = scalar_as_num(self.eval_expr(&args[0])?)?;
+                for e in &args[1..] {
+                    let rhs = scalar_as_num(self.eval_expr(e)?)?;
+                    acc.branches.extend(rhs.branches);
+                    acc.citations.extend(rhs.citations);
+                    acc.outcome = Outcome::combine(acc.outcome, rhs.outcome, |x, y| {
+                        Ok::<Rational, CoreError>(x.max(y))
+                    })?;
+                }
+                Ok(scalar_num_to_val(acc))
+            }
+            Expr::Clamp { expr, min, max } => {
+                let inner = scalar_as_num(self.eval_expr(expr)?)?;
+                let outcome = inner.outcome.map(|x| x.max(*min).min(*max));
+                Ok(scalar_num_to_val(CellVal::with_provenance(
+                    outcome,
+                    inner.branches,
+                    inner.citations,
+                )))
+            }
+            Expr::TagIf { label, cond, tag } => {
+                let mut c = self.eval_cond(cond)?;
+                let outcome = match c.outcome {
+                    Outcome::Determined(true) => {
+                        if let Some(lbl) = label {
+                            c.branches.insert(format!("{}:on", lbl));
+                        }
+                        let mut set = BTreeSet::new();
+                        set.insert(tag.clone());
+                        Outcome::Determined(ScalarValue::Set(set))
+                    }
+                    Outcome::Determined(false) => {
+                        if let Some(lbl) = label {
+                            c.branches.insert(format!("{}:off", lbl));
+                        }
+                        Outcome::Determined(ScalarValue::Set(BTreeSet::new()))
+                    }
+                    Outcome::Unresolved(m) => Outcome::Unresolved(m),
+                    Outcome::OutsideScope(b) => Outcome::OutsideScope(b),
+                };
+                Ok(CellVal::with_provenance(outcome, c.branches, c.citations))
+            }
+            Expr::SetUnion(args) => {
+                let mut acc = self.eval_expr(&args[0])?;
+                for e in &args[1..] {
+                    let rhs = self.eval_expr(e)?;
+                    acc.branches.extend(rhs.branches);
+                    acc.citations.extend(rhs.citations);
+                    acc.outcome =
+                        Outcome::combine(acc.outcome, rhs.outcome, |x, y| match (x, y) {
+                            (ScalarValue::Set(mut sa), ScalarValue::Set(sb)) => {
+                                sa.extend(sb);
+                                Ok(ScalarValue::Set(sa))
+                            }
+                            (lx, ly) => Err(CoreError::TypeMismatch(format!(
+                                "set_union expects set operands, got {} and {}",
+                                lx, ly
+                            ))),
+                        })?;
+                }
+                Ok(acc)
+            }
+            Expr::SetDiff(a, b) => {
+                let mut l = self.eval_expr(a)?;
+                let r = self.eval_expr(b)?;
+                l.branches.extend(r.branches);
+                l.citations.extend(r.citations);
+                let outcome = Outcome::combine(l.outcome, r.outcome, |x, y| match (x, y) {
+                    (ScalarValue::Set(sa), ScalarValue::Set(sb)) => {
+                        Ok(ScalarValue::Set(sa.difference(&sb).cloned().collect()))
+                    }
+                    (lx, ly) => Err(CoreError::TypeMismatch(format!(
+                        "set_diff expects set operands, got {} and {}",
+                        lx, ly
+                    ))),
+                })?;
+                Ok(CellVal::with_provenance(outcome, l.branches, l.citations))
+            }
+            Expr::When {
+                label,
+                cond,
+                then_expr,
+                else_expr,
+            } => {
+                let mut c = self.eval_cond(cond)?;
+                match c.outcome {
+                    Outcome::Determined(true) => {
+                        let mut t = self.eval_expr(then_expr)?;
+                        c.branches.extend(t.branches);
+                        c.citations.extend(t.citations);
+                        if let Some(lbl) = label {
+                            c.branches.insert(format!("{}:then", lbl));
+                        }
+                        t.branches = c.branches;
+                        t.citations = c.citations;
+                        Ok(t)
+                    }
+                    Outcome::Determined(false) => {
+                        let mut e = self.eval_expr(else_expr)?;
+                        c.branches.extend(e.branches);
+                        c.citations.extend(e.citations);
+                        if let Some(lbl) = label {
+                            c.branches.insert(format!("{}:else", lbl));
+                        }
+                        e.branches = c.branches;
+                        e.citations = c.citations;
+                        Ok(e)
+                    }
+                    Outcome::Unresolved(m) => Ok(CellVal::with_provenance(
+                        Outcome::Unresolved(m),
+                        c.branches,
+                        c.citations,
+                    )),
+                    Outcome::OutsideScope(b) => Ok(CellVal::with_provenance(
+                        Outcome::OutsideScope(b),
+                        c.branches,
+                        c.citations,
+                    )),
+                }
+            }
+            Expr::FirstMatch {
+                label,
+                cases,
+                default_expr,
+            } => self.eval_first_match(label.as_deref(), cases, default_expr),
+            Expr::Brackets {
+                label,
+                input,
+                tiers,
+            } => {
+                let mut inp = scalar_as_num(self.eval_expr(input)?)?;
+                let outcome = match inp.outcome {
+                    Outcome::Determined(u_val) => {
+                        if u_val <= Rational::ZERO {
+                            if let Some(lbl) = label {
+                                inp.branches.insert(format!("{}:zero", lbl));
+                            }
+                            Outcome::Determined(ScalarValue::Num(Rational::ZERO))
+                        } else {
+                            let mut prev_cap = Rational::ZERO;
+                            let mut accum_tax = Rational::ZERO;
+                            let mut matched_val: Option<Rational> = None;
+                            for (idx, t) in tiers.iter().enumerate() {
+                                let in_tier = match t.up_to {
+                                    Some(cap) => u_val > prev_cap && u_val <= cap,
+                                    None => u_val > prev_cap,
+                                };
+                                if in_tier {
+                                    if let Some(lbl) = label {
+                                        let name = t
+                                            .label
+                                            .as_deref()
+                                            .map(|s| s.to_string())
+                                            .unwrap_or_else(|| format!("tier_{}", idx + 1));
+                                        inp.branches.insert(format!("{}:{}", lbl, name));
+                                    }
+                                    let excess = u_val.checked_sub(prev_cap)?;
+                                    let tax = accum_tax.checked_add(excess.checked_mul(t.rate)?)?;
+                                    matched_val = Some(tax);
+                                    break;
+                                }
+                                if let Some(cap) = t.up_to {
+                                    let width = cap.checked_sub(prev_cap)?;
+                                    accum_tax =
+                                        accum_tax.checked_add(width.checked_mul(t.rate)?)?;
+                                    prev_cap = cap;
+                                }
+                            }
+                            let res = match matched_val {
+                                Some(v) => v,
+                                None => {
+                                    if let Some(lbl) = label {
+                                        inp.branches.insert(format!("{}:capped", lbl));
+                                    }
+                                    accum_tax
+                                }
+                            };
+                            Outcome::Determined(ScalarValue::Num(res))
+                        }
+                    }
+                    Outcome::Unresolved(m) => Outcome::Unresolved(m),
+                    Outcome::OutsideScope(b) => Outcome::OutsideScope(b),
+                };
+                Ok(CellVal::with_provenance(
+                    outcome,
+                    inp.branches,
+                    inp.citations,
+                ))
+            }
+            Expr::LinearPhaseout {
+                label,
+                base,
+                metric,
+                start,
+                end,
+            } => {
+                let mut b = scalar_as_num(self.eval_expr(base)?)?;
+                let m = scalar_as_num(self.eval_expr(metric)?)?;
+                b.branches.extend(m.branches);
+                b.citations.extend(m.citations);
+                let width = end.checked_sub(*start)?;
+                let outcome = match (b.outcome, m.outcome) {
+                    (Outcome::Determined(fb), Outcome::Determined(fm)) => {
+                        if fm <= *start {
+                            if let Some(lbl) = label {
+                                b.branches.insert(format!("{}:full", lbl));
+                            }
+                            Outcome::Determined(ScalarValue::Num(fb))
+                        } else if fm >= *end {
+                            if let Some(lbl) = label {
+                                b.branches.insert(format!("{}:exhausted", lbl));
+                            }
+                            Outcome::Determined(ScalarValue::Num(Rational::ZERO))
+                        } else {
+                            if let Some(lbl) = label {
+                                b.branches.insert(format!("{}:phaseout", lbl));
+                            }
+                            let rem = end.checked_sub(fm)?;
+                            let frac = rem.checked_div(width)?;
+                            Outcome::Determined(ScalarValue::Num(fb.checked_mul(frac)?))
+                        }
+                    }
+                    (oa, ob) => Outcome::combine(oa, ob, |x, _| {
+                        Ok::<ScalarValue, CoreError>(ScalarValue::Num(x))
+                    })?,
+                };
+                Ok(CellVal::with_provenance(outcome, b.branches, b.citations))
+            }
+            Expr::Unresolved(m) => Ok(CellVal::new(Outcome::Unresolved(m.clone()))),
+            Expr::OutsideScope(b) => Ok(CellVal::new(Outcome::OutsideScope(b.clone()))),
+        }
+    }
 }
 
 pub fn analyze_cliffs(
