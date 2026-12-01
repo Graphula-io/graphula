@@ -1,3 +1,4 @@
+pub mod analysis;
 pub mod engine;
 pub mod html;
 pub mod optimize;
@@ -5,17 +6,21 @@ pub mod oracle;
 pub mod poly2d;
 pub mod pwa;
 
+pub use analysis::{
+    batch_eval, parse_batch_jsonl, rank_axes, AxisSensitivity, BatchEvalItem, BatchRecord,
+    BatchReport, BoundaryJumpInfo, RankAxesReport,
+};
 pub use engine::{
     analyze_cliffs, diff_scenarios, discretize_1d, eval_point, select_outputs, Atlas, Boundary,
     BoundaryKind, CliffProximity, CliffReport, PointEval, Regime, RegimeOutput, ScenarioDiff,
     StateInput,
 };
-pub use html::{render_atlas_1d_html, render_atlas_2d_html};
+pub use html::{format_human_rational, render_atlas_1d_html, render_atlas_2d_html};
 pub use optimize::{
-    flip_1d, flip_2d, optimize_1d, optimize_2d, transition_1d, Constraint, FlipCandidate1D,
-    FlipCandidate2D, FlipReport1D, FlipReport2D, MaxDivergence, OptDirection, OptimizeReport1D,
-    OptimizeReport2D, OutputTransition, RegimeOpt1D, RegimeOpt2D, TransitionReport1D,
-    TransitionSegment,
+    flip_1d, flip_2d, optimize_1d, optimize_2d, transition_1d, ActionableFlip1D, ActionableFlip2D,
+    Constraint, FlipCandidate1D, FlipCandidate2D, FlipReport1D, FlipReport2D, MaxDivergence,
+    OptDirection, OptimizeReport1D, OptimizeReport2D, OutputTransition, RegimeOpt1D, RegimeOpt2D,
+    TransitionReport1D, TransitionSegment,
 };
 pub use oracle::{
     invoke_oracle_batch, probe_oracle_1d, verify_against_oracle, ProbeReport, ProbedModel,
@@ -619,6 +624,7 @@ mod tests {
             std::slice::from_ref(&target),
             &["composite_risk".to_string()],
             DEFAULT_MAX_CELLS_2D,
+            Some(Rational::ONE),
         )
         .unwrap();
         assert!(!rep_unit.already_satisfied);
@@ -626,6 +632,15 @@ mod tests {
         assert_eq!(best_u.delta_x, Rational::new(-135, 13).unwrap());
         assert_eq!(best_u.delta_y, Rational::ZERO);
         assert_eq!(best_u.weighted_l1_distance, Rational::new(135, 13).unwrap());
+        let act_u = best_u
+            .actionable
+            .expect("expected verified integer actionable step");
+        assert_eq!(act_u.target_at.x, Rational::from_int(64));
+        assert_eq!(act_u.target_at.y, Rational::from_int(20));
+        assert_eq!(
+            act_u.outputs_at_target["verdict"],
+            Outcome::Determined(ScalarValue::Sym("allow".to_string()))
+        );
 
         // Under weights (wx=3, wy=1), moving anomaly costs 3*(135/13) = 405/13 ~= 31.15 > 135/7 ~= 19.29,
         // so exact weighted L1 switches cleanly to increasing trust_score alone by +135/7!
@@ -647,12 +662,96 @@ mod tests {
             &[target],
             &["composite_risk".to_string()],
             DEFAULT_MAX_CELLS_2D,
+            Some(Rational::ONE),
         )
         .unwrap();
         let best_w = rep_w.best.expect("expected weighted flip candidate");
         assert_eq!(best_w.delta_x, Rational::ZERO);
         assert_eq!(best_w.delta_y, Rational::new(135, 7).unwrap());
         assert_eq!(best_w.weighted_l1_distance, Rational::new(135, 7).unwrap());
+        let act_w = best_w
+            .actionable
+            .expect("expected verified integer actionable trust step");
+        assert_eq!(act_w.target_at.x, Rational::from_int(75));
+        assert_eq!(act_w.target_at.y, Rational::from_int(40));
+    }
+
+    #[test]
+    fn rank_axes_and_batch_audit_on_8_signal_web_categorization() {
+        let v1_json = include_str!("../../../fixtures/web-categorization.json");
+        let v2_json = include_str!("../../../fixtures/web-categorization-v2.json");
+        let sample_jsonl = include_str!("../../../fixtures/web-categorization-sample.jsonl");
+        let g1 = FormulaGraph::from_json_str(v1_json).unwrap();
+        let g2 = FormulaGraph::from_json_str(v2_json).unwrap();
+
+        // 1. Multi-signal sensitivity radar on borderline brand-lookalike URL
+        let mut st = StateInput::default();
+        st.params
+            .insert("lexical_entropy".to_string(), Some(Rational::from_int(60)));
+        st.params
+            .insert("domain_age_days".to_string(), Some(Rational::from_int(10)));
+        st.params
+            .insert("brand_similarity".to_string(), Some(Rational::from_int(60)));
+        st.params.insert(
+            "script_obfuscation".to_string(),
+            Some(Rational::from_int(35)),
+        );
+        st.params
+            .insert("reputation_score".to_string(), Some(Rational::from_int(20)));
+        let ranked = rank_axes(
+            &g1,
+            &st,
+            &[
+                "risk_score".to_string(),
+                "content_category".to_string(),
+                "action".to_string(),
+            ],
+        )
+        .unwrap();
+        assert_eq!(ranked.axes.len(), 8);
+        // Closest flip is brand_similarity (+5 -> 65 fires brand_impersonation -> phishing_suspect/block, 5% of span)
+        // or domain_age_days (+20 -> 30 drops fresh_domain -> 20/3650 = 0.55% of span!).
+        assert!(ranked.axes[0].nearest_label_flip.is_some());
+        assert!(!ranked.axes[0].pruned_zero_influence);
+
+        // 2. Under policy_override=blocklist, ALL 8 numeric axes are pruned to zero influence on `action`!
+        let mut st_blk = st.clone();
+        st_blk
+            .circumstances
+            .insert("policy_override".to_string(), "blocklist".to_string());
+        let ranked_pruned = rank_axes(&g1, &st_blk, &["action".to_string()]).unwrap();
+        assert_eq!(ranked_pruned.axes.len(), 8);
+        assert!(ranked_pruned
+            .axes
+            .iter()
+            .all(|a| a.pruned_zero_influence && a.regimes_count == 1));
+
+        // 3. Batch corpus evaluation & v1 -> v2 drift matrix
+        let recs = parse_batch_jsonl(sample_jsonl).unwrap();
+        assert_eq!(recs.len(), 12);
+        let batch = batch_eval(
+            &g1,
+            Some(&g2),
+            &recs,
+            &[
+                "risk_score".to_string(),
+                "content_category".to_string(),
+                "action".to_string(),
+            ],
+        )
+        .unwrap();
+        assert_eq!(batch.total_records, 12);
+        assert!(batch.drifted_records >= 2);
+        assert_eq!(
+            batch.transition_matrix["action"].get("warn -> block"),
+            Some(&1)
+        );
+        assert_eq!(
+            batch.transition_matrix["action"].get("allow -> warn"),
+            Some(&1)
+        );
+        assert_eq!(batch.status_counts["action"].get("unresolved"), Some(&1));
+        assert_eq!(batch.status_counts["action"].get("outsideScope"), Some(&1));
     }
 
     #[test]
