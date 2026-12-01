@@ -3,8 +3,8 @@ use std::ffi::{CStr, CString};
 use std::os::raw::c_char;
 
 use graphula_core::{
-    discretize_1d, eval_point, flip_2d, optimize_1d, CellFormula, Constraint, OptDirection,
-    Point2D, ScalarValue, StateInput, DEFAULT_MAX_CELLS_2D,
+    discretize_1d, eval_point, flip_2d, optimize_1d, rank_axes, CellFormula, Constraint,
+    OptDirection, Point2D, ScalarValue, StateInput, DEFAULT_MAX_CELLS_2D,
 };
 use graphula_ir::{parse_json, FormulaGraph, JsonValue, Outcome, Rational};
 
@@ -406,6 +406,7 @@ pub fn dispatch_flip2d(req_json: &str) -> String {
             .ok_or_else(|| "missing required rational 'at_y'".to_string())?;
         let weight_x = get_opt_rat(obj, "weight_x")?.unwrap_or(Rational::ONE);
         let weight_y = get_opt_rat(obj, "weight_y")?.unwrap_or(Rational::ONE);
+        let step = get_opt_rat(obj, "step")?;
         let raw_targets = parse_string_list(obj, "targets")?;
         let mut targets = Vec::with_capacity(raw_targets.len());
         for rt in &raw_targets {
@@ -428,6 +429,7 @@ pub fn dispatch_flip2d(req_json: &str) -> String {
             &targets,
             &outputs,
             DEFAULT_MAX_CELLS_2D,
+            step,
         )
         .map_err(|e| e.to_string())?;
 
@@ -464,10 +466,88 @@ pub fn dispatch_flip2d(req_json: &str) -> String {
                         JsonValue::Str(b.target_at.y.to_exact_string()),
                     );
                     bm.insert("attained".to_string(), JsonValue::Bool(b.attained));
+                    if let Some(act) = b.actionable {
+                        let mut am = BTreeMap::new();
+                        am.insert(
+                            "step".to_string(),
+                            JsonValue::Str(act.step.to_exact_string()),
+                        );
+                        am.insert(
+                            "target_x".to_string(),
+                            JsonValue::Str(act.target_at.x.to_exact_string()),
+                        );
+                        am.insert(
+                            "target_y".to_string(),
+                            JsonValue::Str(act.target_at.y.to_exact_string()),
+                        );
+                        am.insert(
+                            "delta_x".to_string(),
+                            JsonValue::Str(act.delta_x.to_exact_string()),
+                        );
+                        am.insert(
+                            "delta_y".to_string(),
+                            JsonValue::Str(act.delta_y.to_exact_string()),
+                        );
+                        bm.insert("actionable".to_string(), JsonValue::Object(am));
+                    }
                     JsonValue::Object(bm)
                 }
             },
         );
+        Ok(JsonValue::Object(out))
+    };
+    match run() {
+        Ok(v) => v.to_compact_string(),
+        Err(e) => err_json(&e),
+    }
+}
+
+pub fn dispatch_rank_axes(req_json: &str) -> String {
+    let run = || -> Result<JsonValue, String> {
+        let root = parse_json(req_json).map_err(|e| e.to_string())?;
+        let obj = match &root {
+            JsonValue::Object(m) => m,
+            _ => return Err("request must be a JSON object".to_string()),
+        };
+        let graph = parse_graph_field(obj)?;
+        let state = parse_state(obj)?;
+        let outputs = parse_string_list(obj, "outputs")?;
+        let rep = rank_axes(&graph, &state, &outputs).map_err(|e| e.to_string())?;
+        let axes = rep
+            .axes
+            .iter()
+            .map(|a| {
+                let mut m = BTreeMap::new();
+                m.insert("axis".to_string(), JsonValue::Str(a.axis.clone()));
+                m.insert(
+                    "regimes_count".to_string(),
+                    JsonValue::Int(a.regimes_count as i128),
+                );
+                m.insert(
+                    "pruned_zero_influence".to_string(),
+                    JsonValue::Bool(a.pruned_zero_influence),
+                );
+                m.insert(
+                    "nearest_label_flip_margin".to_string(),
+                    match &a.nearest_label_flip {
+                        Some(j) => JsonValue::Str(j.normalized_margin.to_exact_string()),
+                        None => JsonValue::Null,
+                    },
+                );
+                m.insert(
+                    "nearest_label_flip_delta".to_string(),
+                    match &a.nearest_label_flip {
+                        Some(j) => JsonValue::Str(j.signed_delta.to_exact_string()),
+                        None => JsonValue::Null,
+                    },
+                );
+                JsonValue::Object(m)
+            })
+            .collect();
+        let mut out = BTreeMap::new();
+        out.insert("ok".to_string(), JsonValue::Bool(true));
+        out.insert("graph_id".to_string(), JsonValue::Str(rep.graph_id));
+        out.insert("axes".to_string(), JsonValue::Array(axes));
         Ok(JsonValue::Object(out))
     };
     match run() {
@@ -540,6 +620,15 @@ pub unsafe extern "C" fn graphula_optimize_json(request_json: *const c_char) -> 
 pub unsafe extern "C" fn graphula_flip2d_json(request_json: *const c_char) -> *mut c_char {
     let res = match from_c_str(request_json) {
         Ok(s) => dispatch_flip2d(s),
+        Err(e) => err_json(&e),
+    };
+    to_c_string_ptr(res)
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn graphula_rank_axes_json(request_json: *const c_char) -> *mut c_char {
+    let res = match from_c_str(request_json) {
+        Ok(s) => dispatch_rank_axes(s),
         Err(e) => err_json(&e),
     };
     to_c_string_ptr(res)
@@ -627,6 +716,15 @@ mod wasm_abi {
     pub unsafe extern "C" fn graphula_wasm_flip2d(ptr: *const u8, len: usize) -> u64 {
         let out = match read_slice(ptr, len) {
             Ok(s) => dispatch_flip2d(s),
+            Err(e) => err_json(&e),
+        };
+        pack_result(out)
+    }
+
+    #[no_mangle]
+    pub unsafe extern "C" fn graphula_wasm_rank_axes(ptr: *const u8, len: usize) -> u64 {
+        let out = match read_slice(ptr, len) {
+            Ok(s) => dispatch_rank_axes(s),
             Err(e) => err_json(&e),
         };
         pack_result(out)

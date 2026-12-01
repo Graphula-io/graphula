@@ -36,10 +36,15 @@ char *graphula_optimize_json(const char *request_json);
  * request_json: {"graph": {...}, "axis_x": "...", "min_x": "...", "max_x": "...",
  *                "axis_y": "...", "min_y": "...", "max_y": "...",
  *                "at_x": "...", "at_y": "...", "weight_x": "1", "weight_y": "1",
- *                "targets": ["verdict==allow"], "circumstances": {...},
+ *                "step": "1", "targets": ["verdict==allow"], "circumstances": {...},
  *                "params": {...}, "outputs": [...]}
  * Caller MUST free the returned pointer with graphula_free_string(). */
 char *graphula_flip2d_json(const char *request_json);
+
+/* Ranks every bounded numeric axis by normalized proximity to label flips & boundaries.
+ * request_json: {"graph": {...}, "circumstances": {...}, "params": {...}, "outputs": [...]}
+ * Caller MUST free the returned pointer with graphula_free_string(). */
+char *graphula_rank_axes_json(const char *request_json);
 
 /* Frees a UTF-8 JSON string returned by any graphula_*_json() function. Safe on NULL. */
 void graphula_free_string(char *ptr);

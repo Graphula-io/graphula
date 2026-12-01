@@ -37,6 +37,7 @@ class GraphulaFFI:
             "graphula_atlas_json",
             "graphula_optimize_json",
             "graphula_flip2d_json",
+            "graphula_rank_axes_json",
         ):
             fn = getattr(self._lib, fn_name)
             fn.argtypes = [ctypes.c_char_p]
@@ -138,11 +139,12 @@ class GraphulaFFI:
         targets: List[str],
         weight_x: str = "1",
         weight_y: str = "1",
+        step: Optional[str] = None,
         circumstances: Optional[Dict[str, str]] = None,
         params: Optional[Dict[str, Optional[str]]] = None,
         outputs: Optional[List[str]] = None,
     ) -> Dict[str, Any]:
-        req = {
+        req: Dict[str, Any] = {
             "graph": graph,
             "axis_x": axis_x,
             "axis_y": axis_y,
@@ -155,4 +157,21 @@ class GraphulaFFI:
             "params": params or {},
             "outputs": outputs or [],
         }
+        if step is not None:
+            req["step"] = step
         return self._call("graphula_flip2d_json", json.dumps(req, separators=(",", ":")))
+
+    def rank_axes(
+        self,
+        graph: Dict[str, Any],
+        circumstances: Optional[Dict[str, str]] = None,
+        params: Optional[Dict[str, Optional[str]]] = None,
+        outputs: Optional[List[str]] = None,
+    ) -> Dict[str, Any]:
+        req = {
+            "graph": graph,
+            "circumstances": circumstances or {},
+            "params": params or {},
+            "outputs": outputs or [],
+        }
+        return self._call("graphula_rank_axes_json", json.dumps(req, separators=(",", ":")))
