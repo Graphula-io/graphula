@@ -10,3 +10,6 @@ Active subsystem designs:
 - [m3-sensitivity-and-batch.md](m3-sensitivity-and-batch.md) — multi-axis sensitivity radar (`rank-axes`), deterministic JSONL batch policy auditing (`batch`), verified `--step` attained counterfactuals, human decimal UX, and SVG curve/arrow visual exports (governs M3.1 + M3.2)
 - [m4-calibration-tuning-and-explain.md](m4-calibration-tuning-and-explain.md) — exact ground-truth corpus calibration & forensics (`calibrate`), continuous 1D exact threshold/weight tuning (`tune`), plain-English decision cards (`explain`), full FFI parity, and zero-dep Python `GraphBuilder` DSL (governs M4.1 + M4.2)
 - [m5-joint-2d-tuning-and-benchmarks.md](m5-joint-2d-tuning-and-benchmarks.md) — exact 2D joint parameter/weight polygon tuning (`tune2d`), zero-CDN 2D heatmap HTML visualization, direct exact scalar point evaluation, and deterministic release throughput benchmarks (governs M5.1 + M5.2)
+
+Proposed subsystem designs (not implemented):
+- [m6-randomized-differential-harness.md](m6-randomized-differential-harness.md): a seeded generator of formula graphs, a reference interpreter written from the specification, the properties that compare both production evaluators against it, and the fix for the boolean disagreement of finding R12 (governs M6.0 to M6.3)
