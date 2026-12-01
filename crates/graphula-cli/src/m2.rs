@@ -2,12 +2,13 @@ use std::collections::BTreeMap;
 use std::fs;
 
 use graphula_core::{
-    discretize_1d, discretize_2d, flip_1d, flip_2d, optimize_1d, optimize_2d, render_atlas_1d_html,
-    render_atlas_2d_html, transition_1d, Constraint, FlipCandidate1D, FlipCandidate2D,
-    FlipReport1D, FlipReport2D, OptDirection, OptimizeReport1D, OptimizeReport2D, OutputTransition,
-    Point2D, RegimeOpt1D, RegimeOpt2D, StateInput, TransitionReport1D, DEFAULT_MAX_CELLS_2D,
+    discretize_1d, discretize_2d, flip_1d, flip_2d, format_human_rational, optimize_1d,
+    optimize_2d, render_atlas_1d_html, render_atlas_2d_html, transition_1d, Constraint,
+    FlipCandidate1D, FlipCandidate2D, FlipReport1D, FlipReport2D, OptDirection, OptimizeReport1D,
+    OptimizeReport2D, OutputTransition, Point2D, RegimeOpt1D, RegimeOpt2D, ScalarValue, StateInput,
+    TransitionReport1D, DEFAULT_MAX_CELLS_2D,
 };
-use graphula_ir::{JsonValue, Rational, SCHEMA_V1};
+use graphula_ir::{JsonValue, Outcome, Rational, SCHEMA_V1};
 
 use crate::{
     interval_to_json, load_graph, next_arg, outcome_formula_to_json, outcome_scalar_to_json,
@@ -236,6 +237,7 @@ pub fn cmd_flip(args: &[String]) -> Result<i32, String> {
     let mut min_val: Option<Rational> = None;
     let mut max_val: Option<Rational> = None;
     let mut at_val: Option<Rational> = None;
+    let mut step_val: Option<Rational> = None;
     let mut raw_targets: Vec<String> = Vec::new();
     let mut outputs: Vec<String> = Vec::new();
     let mut state = StateInput::default();
@@ -260,6 +262,12 @@ pub fn cmd_flip(args: &[String]) -> Result<i32, String> {
             "--at" => {
                 at_val = Some(
                     Rational::parse_exact(next_arg(args, &mut i, "--at")?)
+                        .map_err(|e| e.to_string())?,
+                )
+            }
+            "--step" => {
+                step_val = Some(
+                    Rational::parse_exact(next_arg(args, &mut i, "--step")?)
                         .map_err(|e| e.to_string())?,
                 )
             }
@@ -296,8 +304,10 @@ pub fn cmd_flip(args: &[String]) -> Result<i32, String> {
         targets.push(Constraint::parse_for_graph(rt, &graph).map_err(|e| e.to_string())?);
     }
 
-    let report = flip_1d(&graph, &axis, lo, hi, start_at, &state, &targets, &outputs)
-        .map_err(|e| e.to_string())?;
+    let report = flip_1d(
+        &graph, &axis, lo, hi, start_at, &state, &targets, &outputs, step_val,
+    )
+    .map_err(|e| e.to_string())?;
     if json {
         println!("{}", flip1d_to_json(&report).to_pretty_string());
     } else {
@@ -318,6 +328,7 @@ pub fn cmd_flip2d(args: &[String]) -> Result<i32, String> {
     let mut at_y: Option<Rational> = None;
     let mut weight_x = Rational::ONE;
     let mut weight_y = Rational::ONE;
+    let mut step_val: Option<Rational> = None;
     let mut max_cells: usize = DEFAULT_MAX_CELLS_2D;
     let mut raw_targets: Vec<String> = Vec::new();
     let mut outputs: Vec<String> = Vec::new();
@@ -373,6 +384,12 @@ pub fn cmd_flip2d(args: &[String]) -> Result<i32, String> {
                 weight_y = Rational::parse_exact(next_arg(args, &mut i, "--weight-y")?)
                     .map_err(|e| e.to_string())?;
             }
+            "--step" => {
+                step_val = Some(
+                    Rational::parse_exact(next_arg(args, &mut i, "--step")?)
+                        .map_err(|e| e.to_string())?,
+                )
+            }
             "--max-cells" => {
                 max_cells = next_arg(args, &mut i, "--max-cells")?
                     .parse::<usize>()
@@ -418,7 +435,7 @@ pub fn cmd_flip2d(args: &[String]) -> Result<i32, String> {
 
     let report = flip_2d(
         &graph, &axis_x, x_lo, x_hi, &axis_y, y_lo, y_hi, start_at, weight_x, weight_y, &state,
-        &targets, &outputs, max_cells,
+        &targets, &outputs, max_cells, step_val,
     )
     .map_err(|e| e.to_string())?;
     if json {
@@ -540,6 +557,12 @@ pub fn cmd_export_html(args: &[String]) -> Result<(), String> {
     let mut objective: Option<String> = None;
     let mut direction: Option<OptDirection> = None;
     let mut raw_constraints: Vec<String> = Vec::new();
+    let mut flip_at_x: Option<Rational> = None;
+    let mut flip_at_y: Option<Rational> = None;
+    let mut flip_weight_x = Rational::ONE;
+    let mut flip_weight_y = Rational::ONE;
+    let mut flip_step: Option<Rational> = None;
+    let mut raw_targets: Vec<String> = Vec::new();
     let mut outputs: Vec<String> = Vec::new();
     let mut state = StateInput::default();
     let mut out_file: Option<String> = None;
@@ -602,6 +625,33 @@ pub fn cmd_export_html(args: &[String]) -> Result<(), String> {
             "--where" | "-w" => {
                 raw_constraints.push(next_arg(args, &mut i, "--where")?.to_string());
             }
+            "--flip-at-x" => {
+                flip_at_x = Some(
+                    Rational::parse_exact(next_arg(args, &mut i, "--flip-at-x")?)
+                        .map_err(|e| e.to_string())?,
+                )
+            }
+            "--flip-at-y" => {
+                flip_at_y = Some(
+                    Rational::parse_exact(next_arg(args, &mut i, "--flip-at-y")?)
+                        .map_err(|e| e.to_string())?,
+                )
+            }
+            "--weight-x" => {
+                flip_weight_x = Rational::parse_exact(next_arg(args, &mut i, "--weight-x")?)
+                    .map_err(|e| e.to_string())?;
+            }
+            "--weight-y" => {
+                flip_weight_y = Rational::parse_exact(next_arg(args, &mut i, "--weight-y")?)
+                    .map_err(|e| e.to_string())?;
+            }
+            "--step" => {
+                flip_step = Some(
+                    Rational::parse_exact(next_arg(args, &mut i, "--step")?)
+                        .map_err(|e| e.to_string())?,
+                )
+            }
+            "--target" | "-t" => raw_targets.push(next_arg(args, &mut i, "--target")?.to_string()),
             "--circumstance" | "-c" => {
                 let (k, v) = parse_kv(next_arg(args, &mut i, "--circumstance")?, "--circumstance")?;
                 state.circumstances.insert(k, v);
@@ -629,6 +679,10 @@ pub fn cmd_export_html(args: &[String]) -> Result<(), String> {
     let mut constraints = Vec::with_capacity(raw_constraints.len());
     for rc in &raw_constraints {
         constraints.push(Constraint::parse_for_graph(rc, &graph).map_err(|e| e.to_string())?);
+    }
+    let mut targets = Vec::with_capacity(raw_targets.len());
+    for rt in &raw_targets {
+        targets.push(Constraint::parse_for_graph(rt, &graph).map_err(|e| e.to_string())?);
     }
 
     let html = if let (Some(ax), Some(ay)) = (axis_x, axis_y) {
@@ -659,7 +713,30 @@ pub fn cmd_export_html(args: &[String]) -> Result<(), String> {
             ),
             _ => None,
         };
-        render_atlas_2d_html(&atlas, opt.as_ref())
+        let flip = match (flip_at_x, flip_at_y) {
+            (Some(fx), Some(fy)) if !targets.is_empty() => Some(
+                flip_2d(
+                    &graph,
+                    &ax,
+                    x_lo,
+                    x_hi,
+                    &ay,
+                    y_lo,
+                    y_hi,
+                    Point2D { x: fx, y: fy },
+                    flip_weight_x,
+                    flip_weight_y,
+                    &state,
+                    &targets,
+                    &outputs,
+                    max_cells,
+                    flip_step,
+                )
+                .map_err(|e| e.to_string())?,
+            ),
+            _ => None,
+        };
+        render_atlas_2d_html(&atlas, opt.as_ref(), flip.as_ref())
     } else if let Some(ax) = axis {
         let (lo, hi) = resolve_axis_bounds(&graph, &ax, min_val, max_val)?;
         let atlas =
@@ -909,6 +986,41 @@ fn flip_cand1d_to_json(c: &FlipCandidate1D) -> JsonValue {
     );
     m.insert("attained".to_string(), JsonValue::Bool(c.attained));
     m.insert(
+        "actionable".to_string(),
+        match &c.actionable {
+            None => JsonValue::Null,
+            Some(act) => {
+                let mut am = BTreeMap::new();
+                am.insert(
+                    "step".to_string(),
+                    JsonValue::Str(act.step.to_exact_string()),
+                );
+                am.insert(
+                    "target_at".to_string(),
+                    JsonValue::Str(act.target_at.to_exact_string()),
+                );
+                am.insert(
+                    "delta".to_string(),
+                    JsonValue::Str(act.delta.to_exact_string()),
+                );
+                am.insert(
+                    "distance".to_string(),
+                    JsonValue::Str(act.distance.to_exact_string()),
+                );
+                am.insert(
+                    "outputs".to_string(),
+                    JsonValue::Object(
+                        act.outputs_at_target
+                            .iter()
+                            .map(|(k, v)| (k.clone(), outcome_scalar_to_json(v)))
+                            .collect(),
+                    ),
+                );
+                JsonValue::Object(am)
+            }
+        },
+    );
+    m.insert(
         "outputs".to_string(),
         JsonValue::Object(
             c.outputs_at_target
@@ -981,6 +1093,42 @@ fn flip_cand2d_to_json(c: &FlipCandidate2D) -> JsonValue {
         JsonValue::Str(c.weighted_l1_distance.to_exact_string()),
     );
     m.insert("attained".to_string(), JsonValue::Bool(c.attained));
+    m.insert(
+        "actionable".to_string(),
+        match &c.actionable {
+            None => JsonValue::Null,
+            Some(act) => {
+                let mut am = BTreeMap::new();
+                am.insert(
+                    "step".to_string(),
+                    JsonValue::Str(act.step.to_exact_string()),
+                );
+                am.insert("target_at".to_string(), point2d_to_json(act.target_at));
+                am.insert(
+                    "delta_x".to_string(),
+                    JsonValue::Str(act.delta_x.to_exact_string()),
+                );
+                am.insert(
+                    "delta_y".to_string(),
+                    JsonValue::Str(act.delta_y.to_exact_string()),
+                );
+                am.insert(
+                    "weighted_l1_distance".to_string(),
+                    JsonValue::Str(act.weighted_l1_distance.to_exact_string()),
+                );
+                am.insert(
+                    "outputs".to_string(),
+                    JsonValue::Object(
+                        act.outputs_at_target
+                            .iter()
+                            .map(|(k, v)| (k.clone(), outcome_scalar_to_json(v)))
+                            .collect(),
+                    ),
+                );
+                JsonValue::Object(am)
+            }
+        },
+    );
     m.insert(
         "outputs".to_string(),
         JsonValue::Object(
@@ -1175,6 +1323,13 @@ fn transition1d_to_json(rep: &TransitionReport1D) -> JsonValue {
 
 // --- Human-Readable Printers ---
 
+fn fmt_outcome_human(v: &Outcome<ScalarValue>) -> String {
+    match v {
+        Outcome::Determined(ScalarValue::Num(r)) => format_human_rational(*r),
+        other => other.to_string(),
+    }
+}
+
 fn print_optimize1d(rep: &OptimizeReport1D) {
     println!(
         "Graphula Exact Lever Optimizer — {} ({} {} over {} in [{}, {}])",
@@ -1199,25 +1354,25 @@ fn print_optimize1d(rep: &OptimizeReport1D) {
             println!(
                 "Global Optimum: {} = {}  =>  {} = {}  (Regime #{}, attained: {}{})",
                 rep.axis,
-                b.optimal_at,
+                format_human_rational(b.optimal_at),
                 rep.objective,
-                b.objective_value,
+                format_human_rational(b.objective_value),
                 b.regime_index,
                 b.attained,
                 if b.plateau { ", plateau" } else { "" }
             );
             for (oid, v) in &b.outputs_at_optimum {
-                println!("  {:24} = {}", oid, v);
+                println!("  {:24} = {}", oid, fmt_outcome_human(v));
             }
             println!("\nPer-regime ranking:");
             for r in &rep.per_regime {
                 println!(
-                    "  R{:<2} {:<24} @ {:>12} => {} = {} (attained: {})",
+                    "  R{:<2} {:<24} @ {} => {} = {} (attained: {})",
                     r.regime_index,
                     r.feasible_interval.to_notation(),
-                    r.optimal_at,
+                    format_human_rational(r.optimal_at),
                     rep.objective,
-                    r.objective_value,
+                    format_human_rational(r.objective_value),
                     r.attained
                 );
             }
@@ -1244,16 +1399,16 @@ fn print_optimize2d(rep: &OptimizeReport2D) {
             println!(
                 "Global Optimum: ({}={}, {}={})  =>  {} = {}  (Regime #{}, attained: {})",
                 rep.axis_x,
-                b.optimal_at.x,
+                format_human_rational(b.optimal_at.x),
                 rep.axis_y,
-                b.optimal_at.y,
+                format_human_rational(b.optimal_at.y),
                 rep.objective,
-                b.objective_value,
+                format_human_rational(b.objective_value),
                 b.regime_index,
                 b.attained
             );
             for (oid, v) in &b.outputs_at_optimum {
-                println!("  {:24} = {}", oid, v);
+                println!("  {:24} = {}", oid, fmt_outcome_human(v));
             }
         }
     }
@@ -1262,17 +1417,39 @@ fn print_optimize2d(rep: &OptimizeReport2D) {
 fn print_flip1d(rep: &FlipReport1D) {
     println!(
         "Graphula Minimal-Perturbation Counterfactual — {} (axis {} in [{}, {}], start={})",
-        rep.graph_id, rep.axis, rep.lo, rep.hi, rep.start_at
+        rep.graph_id,
+        rep.axis,
+        rep.lo,
+        rep.hi,
+        format_human_rational(rep.start_at)
     );
     match &rep.best {
         None => println!("No reachable regime in range satisfies target constraints."),
         Some(b) => {
             println!(
                 "Nearest flip: {} = {} (Δ = {}, |Δ| = {}, Regime #{}, attained: {})",
-                rep.axis, b.target_at, b.delta, b.distance, b.regime_index, b.attained
+                rep.axis,
+                format_human_rational(b.target_at),
+                format_human_rational(b.delta),
+                format_human_rational(b.distance),
+                b.regime_index,
+                b.attained
             );
             for (oid, v) in &b.outputs_at_target {
-                println!("  {:24} = {}", oid, v);
+                println!("  {:24} = {}", oid, fmt_outcome_human(v));
+            }
+            if let Some(act) = &b.actionable {
+                println!(
+                    "Verified actionable point (step={}): {} = {} (Δ = {}, |Δ| = {})",
+                    act.step,
+                    rep.axis,
+                    format_human_rational(act.target_at),
+                    format_human_rational(act.delta),
+                    format_human_rational(act.distance)
+                );
+                for (oid, v) in &act.outputs_at_target {
+                    println!("  {:24} = {}", oid, fmt_outcome_human(v));
+                }
             }
         }
     }
@@ -1281,7 +1458,11 @@ fn print_flip1d(rep: &FlipReport1D) {
 fn print_flip2d(rep: &FlipReport2D) {
     println!(
         "Graphula 2D Exact L1 Counterfactual — {} (start=({}, {}), weights=({}, {}))",
-        rep.graph_id, rep.start_at.x, rep.start_at.y, rep.weight_x, rep.weight_y
+        rep.graph_id,
+        format_human_rational(rep.start_at.x),
+        format_human_rational(rep.start_at.y),
+        rep.weight_x,
+        rep.weight_y
     );
     match &rep.best {
         None => println!("No reachable 2D regime in range satisfies target constraints."),
@@ -1289,17 +1470,33 @@ fn print_flip2d(rep: &FlipReport2D) {
             println!(
                 "Nearest weighted L1 flip: ({}={}, {}={})  Δ=({}, {})  L1={}  (Regime #{}, attained: {})",
                 rep.axis_x,
-                b.target_at.x,
+                format_human_rational(b.target_at.x),
                 rep.axis_y,
-                b.target_at.y,
-                b.delta_x,
-                b.delta_y,
-                b.weighted_l1_distance,
+                format_human_rational(b.target_at.y),
+                format_human_rational(b.delta_x),
+                format_human_rational(b.delta_y),
+                format_human_rational(b.weighted_l1_distance),
                 b.regime_index,
                 b.attained
             );
             for (oid, v) in &b.outputs_at_target {
-                println!("  {:24} = {}", oid, v);
+                println!("  {:24} = {}", oid, fmt_outcome_human(v));
+            }
+            if let Some(act) = &b.actionable {
+                println!(
+                    "Verified actionable point (step={}): ({}={}, {}={})  Δ=({}, {})  L1={}",
+                    act.step,
+                    rep.axis_x,
+                    format_human_rational(act.target_at.x),
+                    rep.axis_y,
+                    format_human_rational(act.target_at.y),
+                    format_human_rational(act.delta_x),
+                    format_human_rational(act.delta_y),
+                    format_human_rational(act.weighted_l1_distance)
+                );
+                for (oid, v) in &act.outputs_at_target {
+                    println!("  {:24} = {}", oid, fmt_outcome_human(v));
+                }
             }
         }
     }
@@ -1314,16 +1511,24 @@ fn print_transition1d(rep: &TransitionReport1D) {
         "Joint segments: {} ({} changed, changed domain fraction = {})\n",
         rep.segments.len(),
         rep.changed_segments,
-        rep.changed_domain_fraction
+        format_human_rational(rep.changed_domain_fraction)
     );
     for (oid, d) in &rep.max_numeric_divergences {
         println!(
             "  Max |Δ{}| = {} (Δ={} at {}={})",
-            oid, d.abs_delta, d.delta, rep.axis, d.at
+            oid,
+            format_human_rational(d.abs_delta),
+            format_human_rational(d.delta),
+            rep.axis,
+            format_human_rational(d.at)
         );
     }
     for (oid, frac) in &rep.sym_flip_fractions {
-        println!("  Label flip fraction ({}) = {}", oid, frac);
+        println!(
+            "  Label flip fraction ({}) = {}",
+            oid,
+            format_human_rational(*frac)
+        );
     }
     println!("\nSegments:");
     for s in &rep.segments {

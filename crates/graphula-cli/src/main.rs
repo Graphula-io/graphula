@@ -1,4 +1,5 @@
 mod m2;
+mod m3;
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::env;
@@ -61,19 +62,24 @@ fn usage() -> &'static str {
                       (--maximize node | --minimize node) [--where expr]...
                       [--circumstance k=v]... [--param k=v|missing]... [--output id]... [--json]
   graphula flip <graph.json> --axis name [--min lo] [--max hi] --at val --target expr...
-                [--circumstance k=v]... [--param k=v|missing]... [--output id]... [--json]
+                [--step val] [--circumstance k=v]... [--param k=v|missing]... [--output id]... [--json]
   graphula flip2d <graph.json> --axis-x name [--min-x lo] [--max-x hi] --at-x val
                   --axis-y name [--min-y lo] [--max-y hi] --at-y val
-                  [--weight-x 1] [--weight-y 1] [--max-cells N] --target expr...
+                  [--weight-x 1] [--weight-y 1] [--step val] [--max-cells N] --target expr...
                   [--circumstance k=v]... [--param k=v|missing]... [--output id]... [--json]
   graphula transition <graph_a.json> <graph_b.json> --axis name [--min lo] [--max hi]
                       [--circumstance k=v]... [--param k=v|missing]...
                       [--a-circumstance k=v]... [--a-param k=v|missing]...
                       [--b-circumstance k=v]... [--b-param k=v|missing]...
                       [--output id]... [--json]
+  graphula rank-axes <graph.json> [--circumstance k=v]... [--param k=v|missing]...
+                     [--output id]... [--json]
+  graphula batch <graph.json> --input <file.jsonl|-> [--compare <graph_b.json>]
+                 [--output id]... [--drifted-only] [--json]
   graphula export-html <graph.json> (--axis name [--min lo] [--max hi] |
                        --axis-x name [--min-x lo] [--max-x hi] --axis-y name [--min-y lo] [--max-y hi])
                        [--maximize node | --minimize node] [--where expr]...
+                       [--flip-at-x val --flip-at-y val --target expr... [--step val]]
                        [--circumstance k=v]... [--param k=v|missing]... [--output id]...
                        [--out file.html]"
 }
@@ -98,6 +104,8 @@ fn run(args: &[String]) -> Result<i32, String> {
         "flip" => m2::cmd_flip(&args[1..]),
         "flip2d" => m2::cmd_flip2d(&args[1..]),
         "transition" => m2::cmd_transition(&args[1..]).map(|()| 0),
+        "rank-axes" => m3::cmd_rank_axes(&args[1..]).map(|()| 0),
+        "batch" => m3::cmd_batch(&args[1..]).map(|()| 0),
         "export-html" => m2::cmd_export_html(&args[1..]).map(|()| 0),
         other => Err(format!("unknown subcommand '{}'\n\n{}", other, usage())),
     }
@@ -960,7 +968,7 @@ fn outcome_formula2d_to_json(o: &Outcome<CellFormula2D>, ax: &str, ay: &str) -> 
     JsonValue::Object(obj)
 }
 
-fn label_flips_to_json(flips: &BTreeMap<String, (String, String)>) -> JsonValue {
+pub(crate) fn label_flips_to_json(flips: &BTreeMap<String, (String, String)>) -> JsonValue {
     JsonValue::Object(
         flips
             .iter()
@@ -974,7 +982,9 @@ fn label_flips_to_json(flips: &BTreeMap<String, (String, String)>) -> JsonValue 
     )
 }
 
-fn tag_flips_to_json(flips: &BTreeMap<String, (BTreeSet<String>, BTreeSet<String>)>) -> JsonValue {
+pub(crate) fn tag_flips_to_json(
+    flips: &BTreeMap<String, (BTreeSet<String>, BTreeSet<String>)>,
+) -> JsonValue {
     JsonValue::Object(
         flips
             .iter()
