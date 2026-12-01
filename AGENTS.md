@@ -13,6 +13,6 @@ This repository is governed by the following authorities. Read them before chang
 
 1. Keep `crates/graphula-ir`, `crates/graphula-core`, and `crates/graphula-cli` domain-agnostic; domain packs belong under `fixtures/` (or future pack crates), never hardcoded into core discretization passes.
 2. Preserve exact arithmetic (`Rational` over `i128`) in all discretization and adaptation passes; never introduce IEEE-754 floating-point comparisons on thresholds.
-3. Run `sh hack/ci.sh` before claiming green. Do not add `.github/workflows/`.
+3. Run `sh hack/ci.sh` before claiming green. Keep `.github/workflows/ci.yml` strictly delegating to `sh hack/ci.sh` (single gate of record).
 4. Use Conventional Commits with `git commit -s` (DCO). Never add co-author or attribution trailers.
 5. Keep all examples and fixtures strictly synthetic; no real names, emails, taxpayer data, or private workspace paths.

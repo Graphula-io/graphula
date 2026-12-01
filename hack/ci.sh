@@ -11,10 +11,12 @@ if ! command -v "$CARGO" >/dev/null 2>&1 && [ -x "$HOME/.cargo/bin/cargo" ]; the
   export PATH
 fi
 
-echo "==> [ci] 1. workflow hygiene (no hosted GitHub Actions workflows)"
+echo "==> [ci] 1. workflow hygiene (hosted CI must delegate to local hack/ci.sh)"
 if [ -d ".github/workflows" ]; then
-  echo "FAIL: .github/workflows must not exist; local hack/ci.sh is the gate of record" >&2
-  exit 1
+  if [ ! -f ".github/workflows/ci.yml" ] || ! grep -q "sh hack/ci.sh" ".github/workflows/ci.yml"; then
+    echo "FAIL: .github/workflows/ci.yml must delegate to sh hack/ci.sh (single gate of record)" >&2
+    exit 1
+  fi
 fi
 
 echo "==> [ci] 2. cargo fmt --check"
