@@ -1,0 +1,238 @@
+{
+  "schema": "graphula/v1",
+  "id": "brand-impersonation-v2-synthetic",
+  "title": "Clean-Room Synthetic Brand Impersonation Detection (v2 — Tuned Visual Weight)",
+  "description": "v2 rule graph applying the exact Graphula-discovered visual_weight=85 interior witness of (16300/231, 100], eliminating near-miss lexical false positives while preserving 100% recall.",
+  "domain": "brand-detection-synthetic",
+  "params": [
+    {"name": "visual_similarity", "unit": "score", "min": "0", "max": "100", "default": "40"},
+    {"name": "lexical_similarity", "unit": "score", "min": "0", "max": "100", "default": "40"},
+    {"name": "login_form_score", "unit": "score", "min": "0", "max": "100", "default": "20"},
+    {"name": "domain_age_days", "unit": "days", "min": "0", "max": "3650", "default": "180"},
+    {"name": "cert_age_days", "unit": "days", "min": "0", "max": "365", "default": "90"},
+    {"name": "hosting_trust", "unit": "score", "min": "0", "max": "100", "default": "50"},
+    {"name": "visual_weight", "unit": "percent", "min": "0", "max": "100", "default": "85"},
+    {"name": "impersonation_threshold", "unit": "score", "min": "20", "max": "95", "default": "60"},
+    {"name": "suspicious_threshold", "unit": "score", "min": "10", "max": "80", "default": "42"}
+  ],
+  "circumstances": [
+    {
+      "name": "allowlist_status",
+      "values": ["none", "partner_allowlist", "verified_owner"],
+      "default": "none"
+    },
+    {
+      "name": "tld_tier",
+      "values": ["standard", "high_abuse", "restricted"],
+      "default": "standard"
+    },
+    {
+      "name": "content_availability",
+      "values": ["rendered", "unreachable"],
+      "default": "rendered"
+    }
+  ],
+  "nodes": [
+    {
+      "id": "similarity_blend",
+      "description": "Tunable weighted blend of visual and lexical lookalike similarity scores",
+      "citations": ["brand.synth/v2#similarity-blend"],
+      "expr": {
+        "op": "when",
+        "label": "availability_scope",
+        "cond": {"op": "circumstance_eq", "name": "content_availability", "value": "unreachable"},
+        "then": {"op": "outside_scope", "boundary": "unreachable or parked page excluded from brand lookalike scoring"},
+        "else": {
+          "op": "when",
+          "label": "similarity_present",
+          "cond": {
+            "op": "or",
+            "args": [
+              {"op": "param_missing", "name": "visual_similarity"},
+              {"op": "param_missing", "name": "lexical_similarity"}
+            ]
+          },
+          "then": {"op": "unresolved", "missing": "core visual or lexical similarity signal"},
+          "else": {
+            "op": "scale",
+            "factor": "1/100",
+            "expr": {
+              "op": "add",
+              "lhs": {
+                "op": "mul",
+                "lhs": {"op": "param", "name": "visual_weight"},
+                "rhs": {"op": "param", "name": "visual_similarity"}
+              },
+              "rhs": {
+                "op": "mul",
+                "lhs": {
+                  "op": "sub",
+                  "lhs": {"op": "const", "value": "100"},
+                  "rhs": {"op": "param", "name": "visual_weight"}
+                },
+                "rhs": {"op": "param", "name": "lexical_similarity"}
+              }
+            }
+          }
+        }
+      }
+    },
+    {
+      "id": "freshness_risk",
+      "description": "Risk additive for newly registered domains (< 30 days: +15, < 90 days: +6)",
+      "citations": ["brand.synth/v2#domain-age"],
+      "expr": {
+        "op": "when",
+        "label": "fresh_30d",
+        "cond": {"op": "cmp", "cmp": "<", "lhs": {"op": "param", "name": "domain_age_days"}, "rhs": {"op": "const", "value": "30"}},
+        "then": {"op": "const", "value": "15"},
+        "else": {
+          "op": "when",
+          "label": "fresh_90d",
+          "cond": {"op": "cmp", "cmp": "<", "lhs": {"op": "param", "name": "domain_age_days"}, "rhs": {"op": "const", "value": "90"}},
+          "then": {"op": "const", "value": "6"},
+          "else": {"op": "const", "value": "0"}
+        }
+      }
+    },
+    {
+      "id": "cert_risk",
+      "description": "Risk additive for freshly issued TLS certificates (< 14 days: +8)",
+      "citations": ["brand.synth/v2#cert-age"],
+      "expr": {
+        "op": "when",
+        "label": "cert_14d",
+        "cond": {"op": "cmp", "cmp": "<", "lhs": {"op": "param", "name": "cert_age_days"}, "rhs": {"op": "const", "value": "14"}},
+        "then": {"op": "const", "value": "8"},
+        "else": {"op": "const", "value": "0"}
+      }
+    },
+    {
+      "id": "tld_risk",
+      "description": "Risk additive for high-abuse top-level domain tier (+10)",
+      "citations": ["brand.synth/v2#tld-tier"],
+      "expr": {
+        "op": "when",
+        "label": "tld_high_abuse",
+        "cond": {"op": "circumstance_eq", "name": "tld_tier", "value": "high_abuse"},
+        "then": {"op": "const", "value": "10"},
+        "else": {"op": "const", "value": "0"}
+      }
+    },
+    {
+      "id": "composite_risk",
+      "description": "Clamped [0, 100] exact rational brand-impersonation risk score",
+      "citations": ["brand.synth/v2#composite-risk"],
+      "expr": {
+        "op": "clamp",
+        "min": "0",
+        "max": "100",
+        "expr": {
+          "op": "sub",
+          "lhs": {
+            "op": "add",
+            "lhs": {
+              "op": "add",
+              "lhs": {"op": "scale", "factor": "11/20", "expr": {"op": "ref", "node": "similarity_blend"}},
+              "rhs": {"op": "scale", "factor": "1/4", "expr": {"op": "param", "name": "login_form_score"}}
+            },
+            "rhs": {
+              "op": "add",
+              "lhs": {"op": "ref", "node": "freshness_risk"},
+              "rhs": {
+                "op": "add",
+                "lhs": {"op": "ref", "node": "cert_risk"},
+                "rhs": {"op": "ref", "node": "tld_risk"}
+              }
+            }
+          },
+          "rhs": {"op": "scale", "factor": "1/5", "expr": {"op": "param", "name": "hosting_trust"}}
+        }
+      }
+    },
+    {
+      "id": "signals",
+      "description": "Multi-label derived brand-impersonation evidence tags",
+      "citations": ["brand.synth/v2#signals"],
+      "expr": {
+        "op": "set_union",
+        "args": [
+          {
+            "op": "tag_if",
+            "label": "sig_visual",
+            "cond": {"op": "cmp", "cmp": ">=", "lhs": {"op": "param", "name": "visual_similarity"}, "rhs": {"op": "const", "value": "75"}},
+            "tag": "high_visual_match"
+          },
+          {
+            "op": "tag_if",
+            "label": "sig_lexical",
+            "cond": {"op": "cmp", "cmp": ">=", "lhs": {"op": "param", "name": "lexical_similarity"}, "rhs": {"op": "const", "value": "75"}},
+            "tag": "high_lexical_match"
+          },
+          {
+            "op": "tag_if",
+            "label": "sig_login",
+            "cond": {"op": "cmp", "cmp": ">=", "lhs": {"op": "param", "name": "login_form_score"}, "rhs": {"op": "const", "value": "70"}},
+            "tag": "credential_harvest_surface"
+          },
+          {
+            "op": "tag_if",
+            "label": "sig_fresh",
+            "cond": {"op": "cmp", "cmp": "<", "lhs": {"op": "param", "name": "domain_age_days"}, "rhs": {"op": "const", "value": "30"}},
+            "tag": "newly_registered"
+          },
+          {
+            "op": "tag_if",
+            "label": "sig_cert",
+            "cond": {"op": "cmp", "cmp": "<", "lhs": {"op": "param", "name": "cert_age_days"}, "rhs": {"op": "const", "value": "14"}},
+            "tag": "short_lived_cert"
+          },
+          {
+            "op": "tag_if",
+            "label": "sig_host",
+            "cond": {"op": "cmp", "cmp": "<", "lhs": {"op": "param", "name": "hosting_trust"}, "rhs": {"op": "const", "value": "30"}},
+            "tag": "low_host_trust"
+          }
+        ]
+      }
+    },
+    {
+      "id": "verdict",
+      "description": "Ordered brand-impersonation decision with verified-owner cone-of-influence pruning",
+      "citations": ["brand.synth/v2#verdict"],
+      "expr": {
+        "op": "first_match",
+        "label": "verdict",
+        "cases": [
+          {
+            "name": "verified_owner_override",
+            "cond": {"op": "circumstance_eq", "name": "allowlist_status", "value": "verified_owner"},
+            "then": {"op": "sym", "value": "benign"}
+          },
+          {
+            "name": "partner_allowlist_safe",
+            "cond": {
+              "op": "and",
+              "args": [
+                {"op": "circumstance_eq", "name": "allowlist_status", "value": "partner_allowlist"},
+                {"op": "cmp", "cmp": "<", "lhs": {"op": "ref", "node": "composite_risk"}, "rhs": {"op": "const", "value": "90"}}
+              ]
+            },
+            "then": {"op": "sym", "value": "benign"}
+          },
+          {
+            "name": "impersonation_cut",
+            "cond": {"op": "cmp", "cmp": ">=", "lhs": {"op": "ref", "node": "composite_risk"}, "rhs": {"op": "param", "name": "impersonation_threshold"}},
+            "then": {"op": "sym", "value": "impersonation"}
+          },
+          {
+            "name": "suspicious_cut",
+            "cond": {"op": "cmp", "cmp": ">=", "lhs": {"op": "ref", "node": "composite_risk"}, "rhs": {"op": "param", "name": "suspicious_threshold"}},
+            "then": {"op": "sym", "value": "suspicious"}
+          }
+        ],
+        "default": {"op": "sym", "value": "benign"}
+      }
+    }
+  ]
+}

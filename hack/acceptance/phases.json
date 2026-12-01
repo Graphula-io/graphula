@@ -27,5 +27,12 @@
     "requires": ["rust-toolchain", "python3"],
     "manual": false,
     "skeleton": false
+  },
+  "M4": {
+    "gate": "hack/acceptance/m4.sh",
+    "tier": "e2e",
+    "requires": ["rust-toolchain", "python3", "c-compiler"],
+    "manual": false,
+    "skeleton": false
   }
 }
