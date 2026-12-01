@@ -4,6 +4,6 @@ The current maintainers of Graphula. See [GOVERNANCE.md](GOVERNANCE.md) for role
 
 | GitHub | Areas |
 |---|---|
-| @veronaimars | all |
+| [@VeronAImars](https://github.com/VeronAImars) | all |
 
-> Graphula currently has a **single founding maintainer** — the project is in early development (`M0`). `GOVERNANCE.md` describes the council model the project intends to grow into; this table expands as maintainers are added.
+> Graphula currently has a **single founding maintainer** (pre-release, `M0`–`M4` verified on `main`). [GOVERNANCE.md](GOVERNANCE.md) describes the council model the project intends to grow into; this table expands as maintainers join.

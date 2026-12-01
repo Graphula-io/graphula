@@ -5,7 +5,7 @@
 ## Roles
 
 - **Contributor** — anyone who submits a pull request, issue, specification review, or domain fixture. Contributions require a [DCO](DCO) sign-off.
-- **Reviewer** — a contributor with a track record in a subsystem (`spec`, `graphula-ir`, `graphula-core`, `graphula-cli`, or a domain fixture pack) who provides advisory technical review.
+- **Reviewer** — a contributor with a track record in a subsystem (`spec`, `graphula-ir`, `graphula-core`, `graphula-cli`, `graphula-ffi`, `bindings/python`, or a domain fixture pack) who provides advisory technical review.
 - **Maintainer** — holds merge and release authority, listed in [MAINTAINERS.md](MAINTAINERS.md).
 
 ## Decision making
