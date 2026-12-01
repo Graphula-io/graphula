@@ -1,9 +1,9 @@
 use graphula_ir::{Outcome, Rational};
 
 use crate::engine::{Atlas, BoundaryKind};
-use crate::optimize::{OptimizeReport1D, OptimizeReport2D};
+use crate::optimize::{FlipReport2D, OptimizeReport1D, OptimizeReport2D};
 use crate::poly2d::{Atlas2D, CellFormula2D};
-use crate::pwa::CellFormula;
+use crate::pwa::{CellFormula, ScalarValue};
 
 fn html_escape(s: &str) -> String {
     let mut out = String::with_capacity(s.len());
@@ -20,21 +20,52 @@ fn html_escape(s: &str) -> String {
     out
 }
 
+fn json_escape(s: &str) -> String {
+    let mut out = String::with_capacity(s.len());
+    for ch in s.chars() {
+        match ch {
+            '\\' => out.push_str("\\\\"),
+            '"' => out.push_str("\\\""),
+            '\n' => out.push_str("\\n"),
+            '\r' => out.push_str("\\r"),
+            '\t' => out.push_str("\\t"),
+            '<' => out.push_str("\\u003c"),
+            '>' => out.push_str("\\u003e"),
+            _ => out.push(ch),
+        }
+    }
+    out
+}
+
+/// Formats exact rationals cleanly for human eyes: exact integers/decimals stay concise,
+/// while non-terminating fractions show a 2-decimal summary alongside the exact fraction.
+pub fn format_human_rational(r: Rational) -> String {
+    let exact = r.to_exact_string();
+    if exact.contains('/') {
+        format!("{} (exact: {})", r.to_fixed_decimal(2), exact)
+    } else {
+        exact
+    }
+}
+
+fn format_tick(r: Rational) -> String {
+    let exact = r.to_exact_string();
+    if exact.contains('/') {
+        r.to_fixed_decimal(2)
+    } else {
+        exact
+    }
+}
+
 fn palette(idx: usize) -> &'static str {
     const COLORS: &[&str] = &[
-        "#2563eb", "#0891b2", "#059669", "#d97706", "#dc2626", "#7c3aed", "#db2777", "#4f46e5",
-        "#0d9488", "#ca8a04", "#ea580c", "#9333ea",
+        "#3b82f6", "#06b6d4", "#10b981", "#f59e0b", "#ef4444", "#8b5cf6", "#ec4899", "#6366f1",
+        "#14b8a6", "#eab308", "#f97316", "#a855f7",
     ];
     COLORS[idx % COLORS.len()]
 }
 
-fn project_coord(
-    val: Rational,
-    lo: Rational,
-    span: Rational,
-    px_lo: i128,
-    px_span: i128,
-) -> String {
+fn project_x(val: Rational, lo: Rational, span: Rational, px_lo: i128, px_span: i128) -> String {
     if span.is_zero() {
         return px_lo.to_string();
     }
@@ -51,23 +82,245 @@ fn project_coord(
     px.to_fixed_decimal(2)
 }
 
-/// Generates a zero-dependency, self-contained interactive HTML + SVG explorer for a 1D regime atlas
-/// (optionally overlaying an exact 1D optimization optimum).
+fn project_y_inv(
+    val: Rational,
+    lo: Rational,
+    span: Rational,
+    px_bottom: i128,
+    px_height: i128,
+) -> String {
+    if span.is_zero() {
+        return (px_bottom - px_height / 2).to_string();
+    }
+    let rel = val
+        .checked_sub(lo)
+        .and_then(|d| d.checked_div(span))
+        .unwrap_or(Rational::ZERO);
+    let px = Rational::from_int(px_bottom)
+        .checked_sub(
+            rel.checked_mul(Rational::from_int(px_height))
+                .unwrap_or(Rational::ZERO),
+        )
+        .unwrap_or(Rational::from_int(px_bottom));
+    px.to_fixed_decimal(2)
+}
+
+fn pick_curve_output(atlas: &Atlas, opt: Option<&OptimizeReport1D>) -> Option<String> {
+    if let Some(o) = opt {
+        if atlas.regimes.iter().any(|r| {
+            matches!(
+                r.outputs.get(&o.objective).map(|x| &x.formula),
+                Some(Outcome::Determined(CellFormula::Num(_)))
+            )
+        }) {
+            return Some(o.objective.clone());
+        }
+    }
+    for reg in &atlas.regimes {
+        for (oid, ro) in &reg.outputs {
+            if matches!(ro.formula, Outcome::Determined(CellFormula::Num(_))) {
+                return Some(oid.clone());
+            }
+        }
+    }
+    None
+}
+
+/// Generates a zero-dependency, self-contained interactive HTML + SVG explorer for a 1D regime atlas,
+/// plotting both the true piecewise-linear numeric curve (with explicit vertical cliff drops and
+/// open/closed endpoints) and the synchronized clickable regime strip.
 pub fn render_atlas_1d_html(atlas: &Atlas, opt: Option<&OptimizeReport1D>) -> String {
     let span = atlas.hi.checked_sub(atlas.lo).unwrap_or(Rational::ONE);
+    let curve_node = pick_curve_output(atlas, opt);
+
+    // Build true piecewise-linear SVG curve if a numeric output is available.
+    let mut curve_svg_section = String::new();
+    if let Some(ref y_node) = curve_node {
+        let mut ys: Vec<Rational> = Vec::new();
+        for reg in &atlas.regimes {
+            if let Some(ro) = reg.outputs.get(y_node) {
+                if let Outcome::Determined(ScalarValue::Num(v)) = ro.at_lo {
+                    ys.push(v);
+                }
+                if let Outcome::Determined(ScalarValue::Num(v)) = ro.at_hi {
+                    ys.push(v);
+                }
+            }
+        }
+        if let (Some(&min_y_raw), Some(&max_y_raw)) = (ys.iter().min(), ys.iter().max()) {
+            let raw_span = max_y_raw.checked_sub(min_y_raw).unwrap_or(Rational::ZERO);
+            let pad = if raw_span.is_zero() {
+                Rational::from_int(1)
+            } else {
+                raw_span
+                    .checked_div(Rational::from_int(10))
+                    .unwrap_or(Rational::ONE)
+            };
+            let y_lo = min_y_raw.checked_sub(pad).unwrap_or(min_y_raw);
+            let y_hi = max_y_raw.checked_add(pad).unwrap_or(max_y_raw);
+            let y_span = y_hi.checked_sub(y_lo).unwrap_or(Rational::ONE);
+
+            let mut grid = String::new();
+            for step in 0..=4i128 {
+                let frac = Rational::new(step, 4).unwrap_or(Rational::ZERO);
+                let yv = y_lo
+                    .checked_add(y_span.checked_mul(frac).unwrap_or(Rational::ZERO))
+                    .unwrap_or(y_lo);
+                let py = project_y_inv(yv, y_lo, y_span, 240, 200);
+                grid.push_str(&format!(
+                    "<line x1=\"84\" y1=\"{py}\" x2=\"860\" y2=\"{py}\" stroke=\"#1e293b\" stroke-width=\"1\"/>\n\
+                     <text x=\"76\" y=\"{py}\" dy=\"4\" fill=\"#94a3b8\" font-size=\"10.5\" font-family=\"monospace\" text-anchor=\"end\">{lbl}</text>\n",
+                    py = py,
+                    lbl = html_escape(&format_tick(yv))
+                ));
+            }
+
+            let mut segments_svg = String::new();
+            for (i, reg) in atlas.regimes.iter().enumerate() {
+                if let Some(ro) = reg.outputs.get(y_node) {
+                    if let (
+                        Outcome::Determined(ScalarValue::Num(y0)),
+                        Outcome::Determined(ScalarValue::Num(y1)),
+                    ) = (&ro.at_lo, &ro.at_hi)
+                    {
+                        let x0 = project_x(reg.interval.lo, atlas.lo, span, 84, 776);
+                        let x1 = project_x(reg.interval.hi, atlas.lo, span, 84, 776);
+                        let py0 = project_y_inv(*y0, y_lo, y_span, 240, 200);
+                        let py1 = project_y_inv(*y1, y_lo, y_span, 240, 200);
+                        let color = palette(i);
+                        segments_svg.push_str(&format!(
+                            "<line class=\"curve-seg\" data-idx=\"{i}\" x1=\"{x0}\" y1=\"{py0}\" x2=\"{x1}\" y2=\"{py1}\" stroke=\"{color}\" stroke-width=\"3.5\" stroke-linecap=\"round\"/>\n",
+                        ));
+                        let lo_fill = if reg.interval.lo_inc {
+                            color
+                        } else {
+                            "#020617"
+                        };
+                        let hi_fill = if reg.interval.hi_inc {
+                            color
+                        } else {
+                            "#020617"
+                        };
+                        segments_svg.push_str(&format!(
+                            "<circle cx=\"{x0}\" cy=\"{py0}\" r=\"3.8\" fill=\"{lo_fill}\" stroke=\"{color}\" stroke-width=\"1.8\"/>\n\
+                             <circle cx=\"{x1}\" cy=\"{py1}\" r=\"3.8\" fill=\"{hi_fill}\" stroke=\"{color}\" stroke-width=\"1.8\"/>\n",
+                        ));
+                    }
+                }
+            }
+
+            let mut cliffs_svg = String::new();
+            for b in &atlas.boundaries {
+                let bx = project_x(b.at, atlas.lo, span, 84, 776);
+                if b.kind == BoundaryKind::Cliff {
+                    let left_y = atlas
+                        .regimes
+                        .get(b.left_regime)
+                        .and_then(|r| r.outputs.get(y_node))
+                        .and_then(|o| match o.at_hi {
+                            Outcome::Determined(ScalarValue::Num(v)) => Some(v),
+                            _ => None,
+                        });
+                    let right_y = atlas
+                        .regimes
+                        .get(b.right_regime)
+                        .and_then(|r| r.outputs.get(y_node))
+                        .and_then(|o| match o.at_lo {
+                            Outcome::Determined(ScalarValue::Num(v)) => Some(v),
+                            _ => None,
+                        });
+                    if let (Some(ly), Some(ry)) = (left_y, right_y) {
+                        if ly != ry {
+                            let ply = project_y_inv(ly, y_lo, y_span, 240, 200);
+                            let pry = project_y_inv(ry, y_lo, y_span, 240, 200);
+                            let jump = ry.checked_sub(ly).unwrap_or(Rational::ZERO);
+                            cliffs_svg.push_str(&format!(
+                                "<line x1=\"{bx}\" y1=\"{ply}\" x2=\"{bx}\" y2=\"{pry}\" stroke=\"#ef4444\" stroke-width=\"2.5\" stroke-dasharray=\"5,3\"><title>CLIFF @ {at}: Δ{node} = {jump}</title></line>\n\
+                                 <text x=\"{bx}\" y=\"26\" fill=\"#f87171\" font-size=\"10.5\" font-family=\"monospace\" text-anchor=\"middle\">CLIFF @ {at} (Δ={jump})</text>\n",
+                                bx = bx,
+                                ply = ply,
+                                pry = pry,
+                                at = html_escape(&format_tick(b.at)),
+                                node = html_escape(y_node),
+                                jump = html_escape(&format_tick(jump)),
+                            ));
+                            continue;
+                        }
+                    }
+                }
+                let stroke = match b.kind {
+                    BoundaryKind::Cliff => "#ef4444",
+                    BoundaryKind::LabelFlip => "#f59e0b",
+                    BoundaryKind::StatusChange => "#a855f7",
+                    _ => "#334155",
+                };
+                cliffs_svg.push_str(&format!(
+                    "<line x1=\"{bx}\" y1=\"40\" x2=\"{bx}\" y2=\"240\" stroke=\"{stroke}\" stroke-width=\"1.2\" stroke-dasharray=\"3,3\"><title>{kind} @ {at}</title></line>\n",
+                    bx = bx,
+                    stroke = stroke,
+                    kind = b.kind.as_str(),
+                    at = html_escape(&format_tick(b.at)),
+                ));
+            }
+
+            let mut opt_pt_svg = String::new();
+            if let Some(o) = opt {
+                if let Some(best) = &o.best {
+                    if o.objective == *y_node {
+                        let ox = project_x(best.optimal_at, atlas.lo, span, 84, 776);
+                        let oy = project_y_inv(best.objective_value, y_lo, y_span, 240, 200);
+                        opt_pt_svg.push_str(&format!(
+                            "<line x1=\"{ox}\" y1=\"40\" x2=\"{ox}\" y2=\"240\" stroke=\"#22c55e\" stroke-width=\"1.5\" stroke-dasharray=\"4,2\"/>\n\
+                             <circle cx=\"{ox}\" cy=\"{oy}\" r=\"7\" fill=\"#22c55e\" stroke=\"#ffffff\" stroke-width=\"2.2\"><title>Optimum: {ax}={x} => {yn}={y}</title></circle>\n",
+                            ox = ox,
+                            oy = oy,
+                            ax = html_escape(&o.axis),
+                            x = html_escape(&format_human_rational(best.optimal_at)),
+                            yn = html_escape(y_node),
+                            y = html_escape(&format_human_rational(best.objective_value)),
+                        ));
+                    }
+                }
+            }
+
+            curve_svg_section = format!(
+                r##"<div class="card">
+    <div class="card-title">Exact Piecewise-Linear Curve: <code>{yn}({ax})</code></div>
+    <svg viewBox="0 0 900 272" role="img" aria-label="1D Piecewise-Linear Curve">
+      {grid}
+      <line x1="84" y1="40" x2="84" y2="240" stroke="#475569" stroke-width="1.2"/>
+      <line x1="84" y1="240" x2="860" y2="240" stroke="#475569" stroke-width="1.2"/>
+      {cliffs}
+      {segs}
+      {opt_pt}
+      <text x="84" y="260" fill="#94a3b8" font-size="11" font-family="monospace">{ax}: {lo}</text>
+      <text x="860" y="260" fill="#94a3b8" font-size="11" font-family="monospace" text-anchor="end">{hi}</text>
+    </svg>
+  </div>"##,
+                yn = html_escape(y_node),
+                ax = html_escape(&atlas.axis),
+                grid = grid,
+                cliffs = cliffs_svg,
+                segs = segments_svg,
+                opt_pt = opt_pt_svg,
+                lo = html_escape(&format_tick(atlas.lo)),
+                hi = html_escape(&format_tick(atlas.hi)),
+            );
+        }
+    }
+
     let mut svg_rects = String::new();
     let mut rows_html = String::new();
     let mut detail_data = String::from("[");
 
     for (i, reg) in atlas.regimes.iter().enumerate() {
-        let x0 = project_coord(reg.interval.lo, atlas.lo, span, 40, 820);
-        let x1 = project_coord(reg.interval.hi, atlas.lo, span, 40, 820);
+        let x0 = project_x(reg.interval.lo, atlas.lo, span, 84, 776);
         let w_rat = reg
             .interval
             .hi
             .checked_sub(reg.interval.lo)
             .and_then(|d| d.checked_div(span))
-            .and_then(|r| r.checked_mul(Rational::from_int(820)))
+            .and_then(|r| r.checked_mul(Rational::from_int(776)))
             .unwrap_or(Rational::from_int(4));
         let w_px = if w_rat < Rational::from_int(2) {
             "2".to_string()
@@ -76,10 +329,9 @@ pub fn render_atlas_1d_html(atlas: &Atlas, opt: Option<&OptimizeReport1D>) -> St
         };
         let color = palette(i);
         svg_rects.push_str(&format!(
-            "<rect class=\"regime-cell\" data-idx=\"{}\" x=\"{}\" y=\"36\" width=\"{}\" height=\"110\" rx=\"4\" fill=\"{}\" fill-opacity=\"0.78\" stroke=\"#0f172a\" stroke-width=\"1.5\" tabindex=\"0\"/>\n",
+            "<rect class=\"regime-cell\" data-idx=\"{}\" x=\"{}\" y=\"22\" width=\"{}\" height=\"62\" rx=\"4\" fill=\"{}\" fill-opacity=\"0.78\" stroke=\"#0f172a\" stroke-width=\"1.5\" tabindex=\"0\"/>\n",
             i, x0, w_px, color
         ));
-        let _ = x1;
 
         let mut outs_summary = Vec::new();
         for (oid, ro) in &reg.outputs {
@@ -89,7 +341,7 @@ pub fn render_atlas_1d_html(atlas: &Atlas, opt: Option<&OptimizeReport1D>) -> St
                         "{} = {} (slope {})",
                         oid,
                         aff.to_formula_string(&atlas.axis),
-                        aff.slope
+                        format_human_rational(aff.slope)
                     )
                 }
                 Outcome::Determined(f) => format!("{} = {}", oid, f.to_formula_string(&atlas.axis)),
@@ -127,16 +379,16 @@ pub fn render_atlas_1d_html(atlas: &Atlas, opt: Option<&OptimizeReport1D>) -> St
 
     let mut boundary_markers = String::new();
     for b in &atlas.boundaries {
-        let bx = project_coord(b.at, atlas.lo, span, 40, 820);
+        let bx = project_x(b.at, atlas.lo, span, 84, 776);
         let stroke = match b.kind {
             BoundaryKind::Cliff => "#ef4444",
             BoundaryKind::LabelFlip => "#f59e0b",
             BoundaryKind::StatusChange => "#a855f7",
             _ => "#94a3b8",
         };
-        let label = format!("{} @ {}", b.kind.as_str(), b.at);
+        let label = format!("{} @ {}", b.kind.as_str(), format_human_rational(b.at));
         boundary_markers.push_str(&format!(
-            "<line x1=\"{}\" y1=\"24\" x2=\"{}\" y2=\"162\" stroke=\"{}\" stroke-width=\"2\" stroke-dasharray=\"4,3\"><title>{}</title></line>\n",
+            "<line x1=\"{}\" y1=\"14\" x2=\"{}\" y2=\"92\" stroke=\"{}\" stroke-width=\"2\" stroke-dasharray=\"4,3\"><title>{}</title></line>\n",
             bx, bx, stroke, html_escape(&label)
         ));
     }
@@ -145,23 +397,23 @@ pub fn render_atlas_1d_html(atlas: &Atlas, opt: Option<&OptimizeReport1D>) -> St
     let mut opt_banner = String::new();
     if let Some(o) = opt {
         if let Some(best) = &o.best {
-            let ox = project_coord(best.optimal_at, atlas.lo, span, 40, 820);
+            let ox = project_x(best.optimal_at, atlas.lo, span, 84, 776);
             opt_overlay.push_str(&format!(
-                "<circle cx=\"{}\" cy=\"91\" r=\"8\" fill=\"#22c55e\" stroke=\"#ffffff\" stroke-width=\"2.5\"><title>Optimum: {}={} => {}={}</title></circle>\n",
+                "<circle cx=\"{}\" cy=\"53\" r=\"7\" fill=\"#22c55e\" stroke=\"#ffffff\" stroke-width=\"2.2\"><title>Optimum: {}={} => {}={}</title></circle>\n",
                 ox,
                 html_escape(&o.axis),
-                html_escape(&best.optimal_at.to_exact_string()),
+                html_escape(&format_human_rational(best.optimal_at)),
                 html_escape(&o.objective),
-                html_escape(&best.objective_value.to_exact_string()),
+                html_escape(&format_human_rational(best.objective_value)),
             ));
             opt_banner = format!(
                 "<div class=\"banner\"><strong>Exact Optimum ({} {}):</strong> <code>{} = {}</code> &rarr; <code>{} = {}</code> (Regime #{}, attained: {})</div>",
                 html_escape(o.direction.as_str()),
                 html_escape(&o.objective),
                 html_escape(&o.axis),
-                html_escape(&best.optimal_at.to_exact_string()),
+                html_escape(&format_human_rational(best.optimal_at)),
                 html_escape(&o.objective),
-                html_escape(&best.objective_value.to_exact_string()),
+                html_escape(&format_human_rational(best.objective_value)),
                 best.regime_index,
                 best.attained,
             );
@@ -180,12 +432,14 @@ pub fn render_atlas_1d_html(atlas: &Atlas, opt: Option<&OptimizeReport1D>) -> St
   * {{ box-sizing:border-box; }}
   body {{ margin:0; padding:24px; font-family:ui-sans-serif,system-ui,-apple-system,sans-serif; background:var(--bg); color:var(--fg); }}
   h1 {{ margin:0 0 6px; font-size:1.35rem; }}
-  .sub {{ color:var(--muted); margin:0 0 18px; font-size:0.9rem; }}
-  .card {{ background:var(--panel); border:1px solid var(--border); border-radius:10px; padding:16px; margin-bottom:16px; }}
+  .sub {{ color:var(--muted); margin:0 0 16px; font-size:0.9rem; }}
+  .card {{ background:var(--panel); border:1px solid var(--border); border-radius:10px; padding:16px; margin-bottom:14px; }}
+  .card-title {{ font-size:0.86rem; color:var(--muted); margin-bottom:8px; text-transform:uppercase; letter-spacing:0.04em; }}
   .banner {{ background:#064e3b; border:1px solid #10b981; border-radius:8px; padding:10px 14px; margin-bottom:14px; font-size:0.92rem; }}
   svg {{ width:100%; height:auto; display:block; background:#020617; border-radius:8px; }}
-  .regime-cell {{ cursor:pointer; transition:opacity 120ms; }}
+  .regime-cell, .curve-seg {{ cursor:pointer; transition:opacity 120ms, stroke-width 120ms; }}
   .regime-cell:hover, .regime-cell.active {{ fill-opacity:1; stroke:#f8fafc; stroke-width:2.5; }}
+  .curve-seg:hover, .curve-seg.active {{ stroke-width:6; }}
   #inspector {{ font-size:0.9rem; line-height:1.5; }}
   table {{ width:100%; border-collapse:collapse; font-size:0.86rem; }}
   th, td {{ text-align:left; padding:8px 10px; border-bottom:1px solid var(--border); vertical-align:top; }}
@@ -198,16 +452,18 @@ pub fn render_atlas_1d_html(atlas: &Atlas, opt: Option<&OptimizeReport1D>) -> St
   <h1>Graphula 1D Regime Explorer — {title}</h1>
   <p class="sub">Axis: <code>{axis}</code> in <code>[{lo}, {hi}]</code> &middot; {n_reg} exact regimes &middot; {n_bnd} boundaries &middot; zero floating point</p>
   {opt_banner}
+  {curve_svg_section}
   <div class="card">
-    <svg viewBox="0 0 900 190" role="img" aria-label="1D Regime Partition">
+    <div class="card-title">Exact Regime Partition Strip</div>
+    <svg viewBox="0 0 900 112" role="img" aria-label="1D Regime Partition">
       {svg_rects}
       {boundary_markers}
       {opt_overlay}
-      <text x="40" y="180" fill="#94a3b8" font-size="11" font-family="monospace">{lo}</text>
-      <text x="860" y="180" fill="#94a3b8" font-size="11" font-family="monospace" text-anchor="end">{hi}</text>
+      <text x="84" y="106" fill="#94a3b8" font-size="11" font-family="monospace">{lo}</text>
+      <text x="860" y="106" fill="#94a3b8" font-size="11" font-family="monospace" text-anchor="end">{hi}</text>
     </svg>
   </div>
-  <div class="card" id="inspector">Click or hover any regime cell to inspect its exact rational formulas, branches, and citations.</div>
+  <div class="card" id="inspector">Click or hover any curve segment or regime cell to inspect its exact rational formulas, branches, and citations.</div>
   <div class="card">
     <table>
       <thead><tr><th>Regime</th><th>Interval</th><th>Exact Formulas</th><th>Active Branches</th></tr></thead>
@@ -217,7 +473,7 @@ pub fn render_atlas_1d_html(atlas: &Atlas, opt: Option<&OptimizeReport1D>) -> St
 <script>
 const REGIMES = {detail_data};
 function selectRegime(idx) {{
-  document.querySelectorAll('.regime-cell, .regime-row').forEach(el => el.classList.toggle('active', Number(el.dataset.idx) === idx));
+  document.querySelectorAll('.regime-cell, .curve-seg, .regime-row').forEach(el => el.classList.toggle('active', Number(el.dataset.idx) === idx));
   const r = REGIMES[idx];
   if (!r) return;
   document.getElementById('inspector').innerHTML =
@@ -226,7 +482,7 @@ function selectRegime(idx) {{
     '<strong>Active branches:</strong> ' + (r.branches || 'none') + '<br/>' +
     '<strong>Citations:</strong> ' + (r.citations || 'none');
 }}
-document.querySelectorAll('.regime-cell, .regime-row').forEach(el => {{
+document.querySelectorAll('.regime-cell, .curve-seg, .regime-row').forEach(el => {{
   el.addEventListener('click', () => selectRegime(Number(el.dataset.idx)));
   el.addEventListener('mouseenter', () => selectRegime(Number(el.dataset.idx)));
 }});
@@ -237,11 +493,12 @@ if (REGIMES.length > 0) selectRegime(0);
 "##,
         title = html_escape(&atlas.graph_id),
         axis = html_escape(&atlas.axis),
-        lo = html_escape(&atlas.lo.to_exact_string()),
-        hi = html_escape(&atlas.hi.to_exact_string()),
+        lo = html_escape(&format_tick(atlas.lo)),
+        hi = html_escape(&format_tick(atlas.hi)),
         n_reg = atlas.regimes.len(),
         n_bnd = atlas.boundaries.len(),
         opt_banner = opt_banner,
+        curve_svg_section = curve_svg_section,
         svg_rects = svg_rects,
         boundary_markers = boundary_markers,
         opt_overlay = opt_overlay,
@@ -251,8 +508,13 @@ if (REGIMES.length > 0) selectRegime(0);
 }
 
 /// Generates a zero-dependency, self-contained interactive HTML + SVG explorer for a 2D
-/// exact convex-polygon regime atlas (optionally overlaying a 2D exact optimization optimum).
-pub fn render_atlas_2d_html(atlas: &Atlas2D, opt: Option<&OptimizeReport2D>) -> String {
+/// exact convex-polygon regime atlas (optionally overlaying a 2D optimization optimum and/or
+/// a 2D weighted-L1 counterfactual perturbation arrow).
+pub fn render_atlas_2d_html(
+    atlas: &Atlas2D,
+    opt: Option<&OptimizeReport2D>,
+    flip: Option<&FlipReport2D>,
+) -> String {
     let x_span = atlas.x_hi.checked_sub(atlas.x_lo).unwrap_or(Rational::ONE);
     let y_span = atlas.y_hi.checked_sub(atlas.y_lo).unwrap_or(Rational::ONE);
 
@@ -266,38 +528,14 @@ pub fn render_atlas_2d_html(atlas: &Atlas2D, opt: Option<&OptimizeReport2D>) -> 
             .vertices
             .iter()
             .map(|v| {
-                let px = project_coord(v.x, atlas.x_lo, x_span, 60, 760);
-                // Invert Y so higher Y renders higher on screen.
-                let rel_y =
-                    v.y.checked_sub(atlas.y_lo)
-                        .and_then(|d| d.checked_div(y_span))
-                        .unwrap_or(Rational::ZERO);
-                let py_rat = Rational::from_int(440)
-                    .checked_sub(
-                        rel_y
-                            .checked_mul(Rational::from_int(400))
-                            .unwrap_or(Rational::ZERO),
-                    )
-                    .unwrap_or(Rational::from_int(440));
-                format!("{},{}", px, py_rat.to_fixed_decimal(2))
+                let px = project_x(v.x, atlas.x_lo, x_span, 74, 746);
+                let py = project_y_inv(v.y, atlas.y_lo, y_span, 440, 400);
+                format!("{},{}", px, py)
             })
             .collect();
         let color = palette(i);
-        let wx = project_coord(reg.witness.x, atlas.x_lo, x_span, 60, 760);
-        let wy_rel = reg
-            .witness
-            .y
-            .checked_sub(atlas.y_lo)
-            .and_then(|d| d.checked_div(y_span))
-            .unwrap_or(Rational::ZERO);
-        let wy = Rational::from_int(440)
-            .checked_sub(
-                wy_rel
-                    .checked_mul(Rational::from_int(400))
-                    .unwrap_or(Rational::ZERO),
-            )
-            .unwrap_or(Rational::from_int(440))
-            .to_fixed_decimal(2);
+        let wx = project_x(reg.witness.x, atlas.x_lo, x_span, 74, 746);
+        let wy = project_y_inv(reg.witness.y, atlas.y_lo, y_span, 440, 400);
 
         svg_polys.push_str(&format!(
             "<polygon class=\"regime-cell\" data-idx=\"{}\" points=\"{}\" fill=\"{}\" fill-opacity=\"0.72\" stroke=\"#0f172a\" stroke-width=\"1.8\"/>\n",
@@ -341,12 +579,13 @@ pub fn render_atlas_2d_html(atlas: &Atlas2D, opt: Option<&OptimizeReport2D>) -> 
         let cites: Vec<&str> = reg.citations.iter().map(|s| s.as_str()).collect();
 
         rows_html.push_str(&format!(
-            "<tr class=\"regime-row\" data-idx=\"{}\"><td><span class=\"swatch\" style=\"background:{}\"></span>R{}</td><td>{}%</td><td><code>{}</code></td><td>{}</td></tr>\n",
+            "<tr class=\"regime-row\" data-idx=\"{}\"><td><span class=\"swatch\" style=\"background:{}\"></span>R{}</td><td>{}%</td><td><code>({}, {})</code></td><td>{}</td></tr>\n",
             i,
             color,
             reg.index,
             html_escape(&pct),
-            html_escape(&reg.witness.to_string()),
+            html_escape(&format_tick(reg.witness.x)),
+            html_escape(&format_tick(reg.witness.y)),
             html_escape(&summary)
         ));
 
@@ -354,10 +593,11 @@ pub fn render_atlas_2d_html(atlas: &Atlas2D, opt: Option<&OptimizeReport2D>) -> 
             detail_data.push(',');
         }
         detail_data.push_str(&format!(
-            "{{\"index\":{},\"area_pct\":\"{}%\",\"witness\":\"{}\",\"outputs\":\"{}\",\"branches\":\"{}\",\"citations\":\"{}\"}}",
+            "{{\"index\":{},\"area_pct\":\"{}%\",\"witness\":\"({}, {})\",\"outputs\":\"{}\",\"branches\":\"{}\",\"citations\":\"{}\"}}",
             reg.index,
             json_escape(&pct),
-            json_escape(&reg.witness.to_string()),
+            json_escape(&format_human_rational(reg.witness.x)),
+            json_escape(&format_human_rational(reg.witness.y)),
             json_escape(&summary),
             json_escape(&branches.join(", ")),
             json_escape(&cites.join("; "))
@@ -365,46 +605,91 @@ pub fn render_atlas_2d_html(atlas: &Atlas2D, opt: Option<&OptimizeReport2D>) -> 
     }
     detail_data.push(']');
 
-    let mut opt_overlay = String::new();
-    let mut opt_banner = String::new();
+    let mut overlay_svg = String::new();
+    let mut banners = String::new();
+
     if let Some(o) = opt {
         if let Some(best) = &o.best {
-            let ox = project_coord(best.optimal_at.x, atlas.x_lo, x_span, 60, 760);
-            let oy_rel = best
-                .optimal_at
-                .y
-                .checked_sub(atlas.y_lo)
-                .and_then(|d| d.checked_div(y_span))
-                .unwrap_or(Rational::ZERO);
-            let oy = Rational::from_int(440)
-                .checked_sub(
-                    oy_rel
-                        .checked_mul(Rational::from_int(400))
-                        .unwrap_or(Rational::ZERO),
-                )
-                .unwrap_or(Rational::from_int(440))
-                .to_fixed_decimal(2);
-            opt_overlay.push_str(&format!(
+            let ox = project_x(best.optimal_at.x, atlas.x_lo, x_span, 74, 746);
+            let oy = project_y_inv(best.optimal_at.y, atlas.y_lo, y_span, 440, 400);
+            overlay_svg.push_str(&format!(
                 "<circle cx=\"{}\" cy=\"{}\" r=\"8\" fill=\"#22c55e\" stroke=\"#ffffff\" stroke-width=\"2.5\"><title>Optimum: ({}, {}) => {}</title></circle>\n",
                 ox,
                 oy,
-                html_escape(&best.optimal_at.x.to_exact_string()),
-                html_escape(&best.optimal_at.y.to_exact_string()),
-                html_escape(&best.objective_value.to_exact_string())
+                html_escape(&format_human_rational(best.optimal_at.x)),
+                html_escape(&format_human_rational(best.optimal_at.y)),
+                html_escape(&format_human_rational(best.objective_value))
             ));
-            opt_banner = format!(
+            banners.push_str(&format!(
                 "<div class=\"banner\"><strong>Exact 2D Optimum ({} {}):</strong> <code>({}={}, {}={})</code> &rarr; <code>{} = {}</code> (Regime #{}, attained: {})</div>",
                 html_escape(o.direction.as_str()),
                 html_escape(&o.objective),
                 html_escape(&o.axis_x),
-                html_escape(&best.optimal_at.x.to_exact_string()),
+                html_escape(&format_human_rational(best.optimal_at.x)),
                 html_escape(&o.axis_y),
-                html_escape(&best.optimal_at.y.to_exact_string()),
+                html_escape(&format_human_rational(best.optimal_at.y)),
                 html_escape(&o.objective),
-                html_escape(&best.objective_value.to_exact_string()),
+                html_escape(&format_human_rational(best.objective_value)),
                 best.regime_index,
                 best.attained,
-            );
+            ));
+        }
+    }
+
+    if let Some(fl) = flip {
+        if let Some(best) = &fl.best {
+            let sx = project_x(fl.start_at.x, atlas.x_lo, x_span, 74, 746);
+            let sy = project_y_inv(fl.start_at.y, atlas.y_lo, y_span, 440, 400);
+            let tx = project_x(best.target_at.x, atlas.x_lo, x_span, 74, 746);
+            let ty = project_y_inv(best.target_at.y, atlas.y_lo, y_span, 440, 400);
+            overlay_svg.push_str(&format!(
+                "<line x1=\"{sx}\" y1=\"{sy}\" x2=\"{tx}\" y2=\"{ty}\" stroke=\"#facc15\" stroke-width=\"3\" stroke-dasharray=\"6,3\" marker-end=\"url(#arrow)\"/>\n\
+                 <circle cx=\"{sx}\" cy=\"{sy}\" r=\"7\" fill=\"#ef4444\" stroke=\"#ffffff\" stroke-width=\"2\"><title>Start ({x0}, {y0})</title></circle>\n\
+                 <circle cx=\"{tx}\" cy=\"{ty}\" r=\"6.5\" fill=\"{tfill}\" stroke=\"#facc15\" stroke-width=\"2.2\"><title>Boundary flip ({x1}, {y1}), L1={d}</title></circle>\n",
+                sx = sx,
+                sy = sy,
+                tx = tx,
+                ty = ty,
+                tfill = if best.attained { "#22c55e" } else { "#020617" },
+                x0 = html_escape(&format_human_rational(fl.start_at.x)),
+                y0 = html_escape(&format_human_rational(fl.start_at.y)),
+                x1 = html_escape(&format_human_rational(best.target_at.x)),
+                y1 = html_escape(&format_human_rational(best.target_at.y)),
+                d = html_escape(&format_human_rational(best.weighted_l1_distance)),
+            ));
+            let mut action_note = String::new();
+            if let Some(act) = &best.actionable {
+                let axp = project_x(act.target_at.x, atlas.x_lo, x_span, 74, 746);
+                let ayp = project_y_inv(act.target_at.y, atlas.y_lo, y_span, 440, 400);
+                overlay_svg.push_str(&format!(
+                    "<circle cx=\"{axp}\" cy=\"{ayp}\" r=\"7\" fill=\"#22c55e\" stroke=\"#ffffff\" stroke-width=\"2.2\"><title>Verified step={st}: ({ax}, {ay})</title></circle>\n",
+                    axp = axp,
+                    ayp = ayp,
+                    st = html_escape(&act.step.to_exact_string()),
+                    ax = html_escape(&format_human_rational(act.target_at.x)),
+                    ay = html_escape(&format_human_rational(act.target_at.y)),
+                ));
+                action_note = format!(
+                    " &middot; <strong>Verified step ({}):</strong> <code>({}, {})</code> (Δ=<code>({}, {})</code>)",
+                    html_escape(&act.step.to_exact_string()),
+                    html_escape(&format_human_rational(act.target_at.x)),
+                    html_escape(&format_human_rational(act.target_at.y)),
+                    html_escape(&format_human_rational(act.delta_x)),
+                    html_escape(&format_human_rational(act.delta_y)),
+                );
+            }
+            banners.push_str(&format!(
+                "<div class=\"banner flip-banner\"><strong>Exact 2D Counterfactual Flip:</strong> <code>({}, {})</code> &rarr; <code>({}, {})</code> (Δ=<code>({}, {})</code>, L1=<code>{}</code>, attained: {}){}</div>",
+                html_escape(&format_human_rational(fl.start_at.x)),
+                html_escape(&format_human_rational(fl.start_at.y)),
+                html_escape(&format_human_rational(best.target_at.x)),
+                html_escape(&format_human_rational(best.target_at.y)),
+                html_escape(&format_human_rational(best.delta_x)),
+                html_escape(&format_human_rational(best.delta_y)),
+                html_escape(&format_human_rational(best.weighted_l1_distance)),
+                best.attained,
+                action_note,
+            ));
         }
     }
 
@@ -420,9 +705,10 @@ pub fn render_atlas_2d_html(atlas: &Atlas2D, opt: Option<&OptimizeReport2D>) -> 
   * {{ box-sizing:border-box; }}
   body {{ margin:0; padding:24px; font-family:ui-sans-serif,system-ui,-apple-system,sans-serif; background:var(--bg); color:var(--fg); }}
   h1 {{ margin:0 0 6px; font-size:1.35rem; }}
-  .sub {{ color:var(--muted); margin:0 0 18px; font-size:0.9rem; }}
-  .card {{ background:var(--panel); border:1px solid var(--border); border-radius:10px; padding:16px; margin-bottom:16px; }}
-  .banner {{ background:#064e3b; border:1px solid #10b981; border-radius:8px; padding:10px 14px; margin-bottom:14px; font-size:0.92rem; }}
+  .sub {{ color:var(--muted); margin:0 0 16px; font-size:0.9rem; }}
+  .card {{ background:var(--panel); border:1px solid var(--border); border-radius:10px; padding:16px; margin-bottom:14px; }}
+  .banner {{ background:#064e3b; border:1px solid #10b981; border-radius:8px; padding:10px 14px; margin-bottom:12px; font-size:0.9rem; }}
+  .flip-banner {{ background:#3b2f0b; border-color:#f59e0b; }}
   svg {{ width:100%; height:auto; display:block; background:#020617; border-radius:8px; }}
   .regime-cell {{ cursor:pointer; transition:opacity 120ms; }}
   .regime-cell:hover, .regime-cell.active {{ fill-opacity:1; stroke:#f8fafc; stroke-width:2.5; }}
@@ -437,15 +723,21 @@ pub fn render_atlas_2d_html(atlas: &Atlas2D, opt: Option<&OptimizeReport2D>) -> 
 <body>
   <h1>Graphula 2D Convex-Polygon Explorer — {title}</h1>
   <p class="sub"><code>{ax}</code> in <code>[{xlo}, {xhi}]</code> &times; <code>{ay}</code> in <code>[{ylo}, {yhi}]</code> &middot; {n_reg} exact convex polygons &middot; {n_adj} shared edges</p>
-  {opt_banner}
+  {banners}
   <div class="card">
     <svg viewBox="0 0 860 490" role="img" aria-label="2D Convex Polygon Partition">
+      <defs>
+        <marker id="arrow" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+          <path d="M 0 1 L 10 5 L 0 9 z" fill="#facc15"/>
+        </marker>
+      </defs>
       {svg_polys}
-      {opt_overlay}
-      <text x="60" y="465" fill="#94a3b8" font-size="11" font-family="monospace">{ax}: {xlo}</text>
-      <text x="820" y="465" fill="#94a3b8" font-size="11" font-family="monospace" text-anchor="end">{xhi}</text>
-      <text x="12" y="48" fill="#94a3b8" font-size="11" font-family="monospace">{yhi}</text>
-      <text x="12" y="442" fill="#94a3b8" font-size="11" font-family="monospace">{ylo}</text>
+      {overlay_svg}
+      <text x="74" y="468" fill="#94a3b8" font-size="11" font-family="monospace">{ax}: {xlo}</text>
+      <text x="820" y="468" fill="#94a3b8" font-size="11" font-family="monospace" text-anchor="end">{xhi}</text>
+      <text x="66" y="48" fill="#94a3b8" font-size="11" font-family="monospace" text-anchor="end">{yhi}</text>
+      <text x="66" y="442" fill="#94a3b8" font-size="11" font-family="monospace" text-anchor="end">{ylo}</text>
+      <text x="14" y="240" fill="#94a3b8" font-size="11" font-family="monospace" transform="rotate(-90 14 240)" text-anchor="middle">{ay}</text>
     </svg>
   </div>
   <div class="card" id="inspector">Click or hover any 2D polygon to inspect its exact rational affine formulas, witness point, and citations.</div>
@@ -479,33 +771,16 @@ if (REGIMES.length > 0) selectRegime(0);
         title = html_escape(&atlas.graph_id),
         ax = html_escape(&atlas.axis_x),
         ay = html_escape(&atlas.axis_y),
-        xlo = html_escape(&atlas.x_lo.to_exact_string()),
-        xhi = html_escape(&atlas.x_hi.to_exact_string()),
-        ylo = html_escape(&atlas.y_lo.to_exact_string()),
-        yhi = html_escape(&atlas.y_hi.to_exact_string()),
+        xlo = html_escape(&format_tick(atlas.x_lo)),
+        xhi = html_escape(&format_tick(atlas.x_hi)),
+        ylo = html_escape(&format_tick(atlas.y_lo)),
+        yhi = html_escape(&format_tick(atlas.y_hi)),
         n_reg = atlas.regimes.len(),
         n_adj = atlas.adjacencies.len(),
-        opt_banner = opt_banner,
+        banners = banners,
         svg_polys = svg_polys,
-        opt_overlay = opt_overlay,
+        overlay_svg = overlay_svg,
         rows_html = rows_html,
         detail_data = detail_data,
     )
-}
-
-fn json_escape(s: &str) -> String {
-    let mut out = String::with_capacity(s.len());
-    for ch in s.chars() {
-        match ch {
-            '\\' => out.push_str("\\\\"),
-            '"' => out.push_str("\\\""),
-            '\n' => out.push_str("\\n"),
-            '\r' => out.push_str("\\r"),
-            '\t' => out.push_str("\\t"),
-            '<' => out.push_str("\\u003c"),
-            '>' => out.push_str("\\u003e"),
-            _ => out.push(ch),
-        }
-    }
-    out
 }

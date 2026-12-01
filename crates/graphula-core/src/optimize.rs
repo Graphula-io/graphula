@@ -967,12 +967,22 @@ pub fn optimize_2d(
 // --- Exact Minimal-Perturbation Counterfactual Flip Solvers (1D & 2D L1) ---
 
 #[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ActionableFlip1D {
+    pub step: Rational,
+    pub target_at: Rational,
+    pub delta: Rational,
+    pub distance: Rational,
+    pub outputs_at_target: BTreeMap<String, Outcome<ScalarValue>>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct FlipCandidate1D {
     pub regime_index: usize,
     pub target_at: Rational,
     pub delta: Rational,
     pub distance: Rational,
     pub attained: bool,
+    pub actionable: Option<ActionableFlip1D>,
     pub outputs_at_target: BTreeMap<String, Outcome<ScalarValue>>,
     pub active_branches: BTreeSet<String>,
     pub citations: BTreeSet<String>,
@@ -985,11 +995,77 @@ pub struct FlipReport1D {
     pub lo: Rational,
     pub hi: Rational,
     pub start_at: Rational,
+    pub step: Option<Rational>,
     pub start_outputs: BTreeMap<String, Outcome<ScalarValue>>,
     pub targets: Vec<Constraint>,
     pub already_satisfied: bool,
     pub best: Option<FlipCandidate1D>,
     pub candidates: Vec<FlipCandidate1D>,
+}
+
+fn floor_div_rat(x: Rational, step: Rational) -> Result<i128, CoreError> {
+    let q = x.checked_div(step)?;
+    Ok(q.num().div_euclid(q.den()))
+}
+
+#[allow(clippy::too_many_arguments)]
+fn snap_actionable_1d(
+    graph: &FormulaGraph,
+    axis: &str,
+    lo: Rational,
+    hi: Rational,
+    start_at: Rational,
+    exact_at: Rational,
+    step: Rational,
+    state: &StateInput,
+    targets: &[Constraint],
+    node_list: &[String],
+) -> Result<Option<ActionableFlip1D>, CoreError> {
+    let base_k = floor_div_rat(exact_at, step)?;
+    let mut cands: Vec<Rational> = Vec::new();
+    for dk in -2i128..=2i128 {
+        if let Some(k) = base_k.checked_add(dk) {
+            let v = Rational::from_int(k).checked_mul(step)?;
+            if v >= lo && v <= hi && !cands.contains(&v) {
+                cands.push(v);
+            }
+        }
+    }
+    if start_at >= lo && start_at <= hi && !cands.contains(&start_at) {
+        cands.push(start_at);
+    }
+    let mut best: Option<ActionableFlip1D> = None;
+    for v in cands {
+        let mut st = state.clone();
+        st.params.insert(axis.to_string(), Some(v));
+        let ev = eval_point(graph, &st, None, node_list)?;
+        let ok = targets.iter().all(|c| {
+            ev.outputs
+                .get(c.node_id())
+                .is_some_and(|val| c.satisfied_by_scalar(val))
+        });
+        if !ok {
+            continue;
+        }
+        let delta = v.checked_sub(start_at)?;
+        let distance = delta.checked_abs()?;
+        let take = match &best {
+            None => true,
+            Some(prev) => {
+                distance < prev.distance || (distance == prev.distance && v < prev.target_at)
+            }
+        };
+        if take {
+            best = Some(ActionableFlip1D {
+                step,
+                target_at: v,
+                delta,
+                distance,
+                outputs_at_target: ev.outputs,
+            });
+        }
+    }
+    Ok(best)
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -1002,11 +1078,20 @@ pub fn flip_1d(
     state: &StateInput,
     targets: &[Constraint],
     extra_outputs: &[String],
+    step: Option<Rational>,
 ) -> Result<FlipReport1D, CoreError> {
     if targets.is_empty() {
         return Err(CoreError::InvalidInput(
             "flip requires at least one --target constraint".to_string(),
         ));
+    }
+    if let Some(s) = step {
+        if !s.is_positive() {
+            return Err(CoreError::InvalidInput(format!(
+                "flip --step must be strictly positive, got {}",
+                s
+            )));
+        }
     }
     let mut req_nodes: BTreeSet<String> = BTreeSet::new();
     for c in targets {
@@ -1113,12 +1198,20 @@ pub fn flip_1d(
             m
         };
 
+        let actionable = match step {
+            Some(s) => snap_actionable_1d(
+                graph, axis, lo, hi, start_at, target_at, s, state, targets, &node_list,
+            )?,
+            None => None,
+        };
+
         candidates.push(FlipCandidate1D {
             regime_index: reg.index,
             target_at,
             delta,
             distance,
             attained,
+            actionable,
             outputs_at_target,
             active_branches: reg.active_branches.clone(),
             citations: reg.citations.clone(),
@@ -1139,12 +1232,23 @@ pub fn flip_1d(
         lo,
         hi,
         start_at,
+        step,
         start_outputs: start_eval.outputs,
         targets: targets.to_vec(),
         already_satisfied,
         best,
         candidates,
     })
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ActionableFlip2D {
+    pub step: Rational,
+    pub target_at: Point2D,
+    pub delta_x: Rational,
+    pub delta_y: Rational,
+    pub weighted_l1_distance: Rational,
+    pub outputs_at_target: BTreeMap<String, Outcome<ScalarValue>>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -1155,6 +1259,7 @@ pub struct FlipCandidate2D {
     pub delta_y: Rational,
     pub weighted_l1_distance: Rational,
     pub attained: bool,
+    pub actionable: Option<ActionableFlip2D>,
     pub outputs_at_target: BTreeMap<String, Outcome<ScalarValue>>,
     pub active_branches: BTreeSet<String>,
     pub citations: BTreeSet<String>,
@@ -1172,11 +1277,100 @@ pub struct FlipReport2D {
     pub start_at: Point2D,
     pub weight_x: Rational,
     pub weight_y: Rational,
+    pub step: Option<Rational>,
     pub start_outputs: BTreeMap<String, Outcome<ScalarValue>>,
     pub targets: Vec<Constraint>,
     pub already_satisfied: bool,
     pub best: Option<FlipCandidate2D>,
     pub candidates: Vec<FlipCandidate2D>,
+}
+
+#[allow(clippy::too_many_arguments)]
+fn snap_actionable_2d(
+    graph: &FormulaGraph,
+    axis_x: &str,
+    x_lo: Rational,
+    x_hi: Rational,
+    axis_y: &str,
+    y_lo: Rational,
+    y_hi: Rational,
+    start_at: Point2D,
+    exact_at: Point2D,
+    weight_x: Rational,
+    weight_y: Rational,
+    step: Rational,
+    state: &StateInput,
+    targets: &[Constraint],
+    node_list: &[String],
+) -> Result<Option<ActionableFlip2D>, CoreError> {
+    let kx = floor_div_rat(exact_at.x, step)?;
+    let ky = floor_div_rat(exact_at.y, step)?;
+    let mut xs: Vec<Rational> = Vec::new();
+    for dk in -2i128..=2i128 {
+        if let Some(k) = kx.checked_add(dk) {
+            let v = Rational::from_int(k).checked_mul(step)?;
+            if v >= x_lo && v <= x_hi && !xs.contains(&v) {
+                xs.push(v);
+            }
+        }
+    }
+    if start_at.x >= x_lo && start_at.x <= x_hi && !xs.contains(&start_at.x) {
+        xs.push(start_at.x);
+    }
+    let mut ys: Vec<Rational> = Vec::new();
+    for dk in -2i128..=2i128 {
+        if let Some(k) = ky.checked_add(dk) {
+            let v = Rational::from_int(k).checked_mul(step)?;
+            if v >= y_lo && v <= y_hi && !ys.contains(&v) {
+                ys.push(v);
+            }
+        }
+    }
+    if start_at.y >= y_lo && start_at.y <= y_hi && !ys.contains(&start_at.y) {
+        ys.push(start_at.y);
+    }
+
+    let mut best: Option<ActionableFlip2D> = None;
+    for &x in &xs {
+        for &y in &ys {
+            let pt = Point2D { x, y };
+            let mut st = state.clone();
+            st.params.insert(axis_x.to_string(), Some(x));
+            st.params.insert(axis_y.to_string(), Some(y));
+            let ev = eval_point(graph, &st, None, node_list)?;
+            let ok = targets.iter().all(|c| {
+                ev.outputs
+                    .get(c.node_id())
+                    .is_some_and(|val| c.satisfied_by_scalar(val))
+            });
+            if !ok {
+                continue;
+            }
+            let dx = x.checked_sub(start_at.x)?;
+            let dy = y.checked_sub(start_at.y)?;
+            let dist = weight_x
+                .checked_mul(dx.checked_abs()?)?
+                .checked_add(weight_y.checked_mul(dy.checked_abs()?)?)?;
+            let take = match &best {
+                None => true,
+                Some(prev) => {
+                    dist < prev.weighted_l1_distance
+                        || (dist == prev.weighted_l1_distance && pt < prev.target_at)
+                }
+            };
+            if take {
+                best = Some(ActionableFlip2D {
+                    step,
+                    target_at: pt,
+                    delta_x: dx,
+                    delta_y: dy,
+                    weighted_l1_distance: dist,
+                    outputs_at_target: ev.outputs,
+                });
+            }
+        }
+    }
+    Ok(best)
 }
 
 /// Exact minimal-perturbation 2D counterfactual under weighted L1 distance
@@ -1198,6 +1392,7 @@ pub fn flip_2d(
     targets: &[Constraint],
     extra_outputs: &[String],
     max_cells: usize,
+    step: Option<Rational>,
 ) -> Result<FlipReport2D, CoreError> {
     if targets.is_empty() {
         return Err(CoreError::InvalidInput(
@@ -1208,6 +1403,14 @@ pub fn flip_2d(
         return Err(CoreError::InvalidInput(
             "flip2d axis weights must be strictly positive".to_string(),
         ));
+    }
+    if let Some(s) = step {
+        if !s.is_positive() {
+            return Err(CoreError::InvalidInput(format!(
+                "flip2d --step must be strictly positive, got {}",
+                s
+            )));
+        }
     }
 
     let mut req_nodes: BTreeSet<String> = BTreeSet::new();
@@ -1358,6 +1561,7 @@ pub fn flip_2d(
                 delta_y: dy,
                 weighted_l1_distance: dist,
                 attained,
+                actionable: None,
                 outputs_at_target,
                 active_branches: reg.active_branches.clone(),
                 citations: reg.citations.clone(),
@@ -1378,7 +1582,26 @@ pub fn flip_2d(
                 best_cell = Some(cand);
             }
         }
-        if let Some(c) = best_cell {
+        if let Some(mut c) = best_cell {
+            if let Some(s) = step {
+                c.actionable = snap_actionable_2d(
+                    graph,
+                    axis_x,
+                    x_lo,
+                    x_hi,
+                    axis_y,
+                    y_lo,
+                    y_hi,
+                    start_at,
+                    c.target_at,
+                    weight_x,
+                    weight_y,
+                    s,
+                    state,
+                    targets,
+                    &node_list,
+                )?;
+            }
             candidates.push(c);
         }
     }
@@ -1402,6 +1625,7 @@ pub fn flip_2d(
         start_at,
         weight_x,
         weight_y,
+        step,
         start_outputs: start_eval.outputs,
         targets: targets.to_vec(),
         already_satisfied,

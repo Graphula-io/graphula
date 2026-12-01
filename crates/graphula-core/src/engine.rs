@@ -9,7 +9,7 @@ use crate::pwa::{
     Affine, CellFormula, CellVal, CoreError, Interval, Pwa, PwaBool, PwaVal, ScalarValue,
 };
 
-#[derive(Debug, Clone, Default)]
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct StateInput {
     pub circumstances: BTreeMap<String, String>,
     /// `Some(r)` = explicit rational value, `None` = explicitly omitted (exercises `Unresolved`).
