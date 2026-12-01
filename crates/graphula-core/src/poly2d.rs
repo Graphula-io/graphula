@@ -262,6 +262,10 @@ impl Polygon {
         }))
     }
 
+    pub fn bounding_box(&self) -> (Rational, Rational, Rational, Rational) {
+        (self.min_x, self.max_x, self.min_y, self.max_y)
+    }
+
     pub fn bbox_overlaps_strict(&self, other: &Polygon) -> bool {
         self.min_x < other.max_x
             && other.min_x < self.max_x
@@ -357,9 +361,71 @@ impl Polygon {
         b: Rational,
         c: Rational,
     ) -> Result<(Option<Polygon>, Option<Polygon>), CoreError> {
-        let pos = self.clip_halfspace(a, b, c)?;
-        let neg = self.clip_halfspace(a.checked_neg()?, b.checked_neg()?, c.checked_neg()?)?;
-        Ok((pos, neg))
+        let n = self.vertices.len();
+        let mut vals = Vec::with_capacity(n);
+        let mut has_pos = false;
+        let mut has_neg = false;
+        for v in &self.vertices {
+            let val = a
+                .checked_mul(v.x)?
+                .checked_add(b.checked_mul(v.y)?)?
+                .checked_add(c)?;
+            if val.is_positive() {
+                has_pos = true;
+            } else if val.is_negative() {
+                has_neg = true;
+            }
+            vals.push(val);
+        }
+        if !has_neg {
+            if !has_pos {
+                return Ok((Some(self.clone()), Some(self.clone())));
+            }
+            return Ok((Some(self.clone()), None));
+        }
+        if !has_pos {
+            return Ok((None, Some(self.clone())));
+        }
+
+        let mut pos_out = Vec::with_capacity(n + 1);
+        let mut neg_out = Vec::with_capacity(n + 1);
+        for i in 0..n {
+            let j = (i + 1) % n;
+            let p = self.vertices[i];
+            let q = self.vertices[j];
+            let vp = vals[i];
+            let vq = vals[j];
+            if vp >= Rational::ZERO {
+                pos_out.push(p);
+            }
+            if vp <= Rational::ZERO {
+                neg_out.push(p);
+            }
+            if (vp.is_positive() && vq.is_negative()) || (vp.is_negative() && vq.is_positive()) {
+                let denom = vp.checked_sub(vq)?;
+                let t = vp.checked_div(denom)?;
+                let ix = p.x.checked_add(t.checked_mul(q.x.checked_sub(p.x)?)?)?;
+                let iy = p.y.checked_add(t.checked_mul(q.y.checked_sub(p.y)?)?)?;
+                let inter = Point2D { x: ix, y: iy };
+                pos_out.push(inter);
+                neg_out.push(inter);
+            }
+        }
+        Ok((
+            Self::from_ccw_vertices(pos_out)?,
+            Self::from_ccw_vertices(neg_out)?,
+        ))
+    }
+
+    /// Splits `self` along line `a*x + b*y + c = 0` into `(<= 0 half, >= 0 half)`.
+    pub(crate) fn split_halfspaces(
+        &self,
+        a: Rational,
+        b: Rational,
+        c: Rational,
+    ) -> Result<(Option<Polygon>, Option<Polygon>), CoreError> {
+        let (ge_zero, le_zero) = self.split_by_line(a, b, c)?;
+        Ok((le_zero, ge_zero))
     }
 
     /// Exact intersection of two convex CCW polygons via half-plane clipping.

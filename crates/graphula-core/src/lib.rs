@@ -6,6 +6,7 @@ pub mod optimize;
 pub mod oracle;
 pub mod poly2d;
 pub mod pwa;
+pub mod tune2d;
 
 pub use analysis::{
     batch_eval, parse_batch_jsonl, rank_axes, AxisSensitivity, BatchEvalItem, BatchRecord,
@@ -24,7 +25,8 @@ pub use engine::{
     StateInput,
 };
 pub use html::{
-    format_human_rational, render_atlas_1d_html, render_atlas_2d_html, render_tune_html,
+    format_human_rational, render_atlas_1d_html, render_atlas_2d_html, render_tune_2d_html,
+    render_tune_html,
 };
 pub use optimize::{
     flip_1d, flip_2d, optimize_1d, optimize_2d, transition_1d, ActionableFlip1D, ActionableFlip2D,
@@ -43,6 +45,9 @@ pub use poly2d::{
 pub use pwa::{
     Affine, CellFormula, CellVal, CoreError, Interval, Pwa, PwaBool, PwaNum, PwaVal, ScalarValue,
     Segment,
+};
+pub use tune2d::{
+    compare_objective_2d, compare_tune_2d_candidates, tune_2d, TuneCell2D, TuneReport2D,
 };
 
 #[cfg(test)]
@@ -1101,5 +1106,144 @@ mod tests {
             );
             assert_eq!(p_scalar.citations, p_pwa.citations, "rec={}", rec.id);
         }
+    }
+
+    #[test]
+    fn tune_2d_exact_area_conservation_witness_parity_and_heatmap_html() {
+        let brand =
+            FormulaGraph::from_json_str(include_str!("../../../fixtures/brand-impersonation.json"))
+                .unwrap();
+        let records = parse_labeled_jsonl(include_str!(
+            "../../../fixtures/brand-impersonation-labeled.jsonl"
+        ))
+        .unwrap();
+
+        let rep = tune_2d(
+            &brand,
+            "impersonation_threshold",
+            Rational::from_int(20),
+            Rational::from_int(95),
+            "visual_weight",
+            Rational::from_int(0),
+            Rational::from_int(100),
+            &records,
+            "verdict",
+            "impersonation",
+            TuneObjective::F1,
+            Rational::ONE,
+            Rational::ONE,
+            &TuneConstraints::default(),
+            DEFAULT_MAX_CELLS_2D,
+        )
+        .unwrap();
+
+        assert_eq!(rep.evaluated_records, 20);
+        assert_eq!(rep.total_area, Rational::from_int(7500));
+        assert!(rep.cells.len() >= 10);
+
+        // Exact area conservation across all 2D polygons!
+        fn sum_bal(vals: &[Rational]) -> Rational {
+            match vals.len() {
+                0 => Rational::ZERO,
+                1 => vals[0],
+                n => {
+                    let m = n / 2;
+                    sum_bal(&vals[..m])
+                        .checked_add(sum_bal(&vals[m..]))
+                        .unwrap()
+                }
+            }
+        }
+        let areas: Vec<Rational> = rep.cells.iter().map(|c| c.area).collect();
+        assert_eq!(sum_bal(&areas), Rational::from_int(7500));
+
+        // Optimal cell hits exact F1 = 1 (TP=8, FP=0, TN=10, FN=0) with exact positive plateau area.
+        let best = rep.best.as_ref().expect("expected feasible 2D optimum");
+        assert_eq!((best.tp, best.fp, best.tn, best.fn_count), (8, 0, 10, 0));
+        assert_eq!((best.unresolved, best.outside_scope), (1, 1));
+        assert_eq!(best.f1, Some(Rational::ONE));
+        assert_eq!(best.fpr, Some(Rational::ZERO));
+        assert_eq!(best.recall, Some(Rational::ONE));
+        assert!(rep.optimal_area_fraction > Rational::ZERO);
+        assert!(rep.optimal_area_fraction < Rational::ONE);
+        assert!(rep.optimal_cells_count >= 1);
+
+        // Exact Pareto frontier contains the (FPR=0, Recall=1) utopia point!
+        assert_eq!(rep.pareto_frontier.len(), 1);
+        assert_eq!(rep.pareto_frontier[0].fpr, Some(Rational::ZERO));
+        assert_eq!(rep.pareto_frontier[0].recall, Some(Rational::ONE));
+
+        // Direct eval_point witness parity on EVERY polygon cell!
+        for cell in &rep.cells {
+            let mut tp = 0usize;
+            let mut fp = 0usize;
+            let mut tn = 0usize;
+            let mut fn_c = 0usize;
+            let mut unr = 0usize;
+            let mut oos = 0usize;
+            for rec in &records {
+                let mut st = rec.state.clone();
+                st.params
+                    .insert("impersonation_threshold".to_string(), Some(cell.witness.x));
+                st.params
+                    .insert("visual_weight".to_string(), Some(cell.witness.y));
+                let ev = eval_point(&brand, &st, None, &["verdict".to_string()]).unwrap();
+                let truth_pos = rec.expected["verdict"].is_positive("impersonation");
+                match &ev.outputs["verdict"] {
+                    Outcome::Determined(ScalarValue::Sym(s)) => {
+                        match (truth_pos, s == "impersonation") {
+                            (true, true) => tp += 1,
+                            (false, true) => fp += 1,
+                            (false, false) => tn += 1,
+                            (true, false) => fn_c += 1,
+                        }
+                    }
+                    Outcome::Unresolved(_) => unr += 1,
+                    Outcome::OutsideScope(_) => oos += 1,
+                    other => panic!("unexpected verdict: {:?}", other),
+                }
+            }
+            assert_eq!(
+                (tp, fp, tn, fn_c, unr, oos),
+                (
+                    cell.tp,
+                    cell.fp,
+                    cell.tn,
+                    cell.fn_count,
+                    cell.unresolved,
+                    cell.outside_scope
+                ),
+                "witness parity failed on cell #{} at {}",
+                cell.index,
+                cell.witness
+            );
+        }
+
+        // Fail-closed --max-cells overflow rejection.
+        let err = tune_2d(
+            &brand,
+            "impersonation_threshold",
+            Rational::from_int(20),
+            Rational::from_int(95),
+            "visual_weight",
+            Rational::from_int(0),
+            Rational::from_int(100),
+            &records,
+            "verdict",
+            "impersonation",
+            TuneObjective::F1,
+            Rational::ONE,
+            Rational::ONE,
+            &TuneConstraints::default(),
+            5,
+        )
+        .unwrap_err();
+        assert!(matches!(err, CoreError::CellLimitExceeded(5)));
+
+        // Zero-CDN standalone 2D heatmap HTML rendering.
+        let html = render_tune_2d_html(&rep);
+        assert!(html.contains("<svg") && html.contains("<polygon"));
+        assert!(html.contains("#facc15") && html.contains("brand-impersonation-v1-synthetic"));
+        assert!(!html.contains("http://") && !html.contains("https://"));
     }
 }

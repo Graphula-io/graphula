@@ -168,7 +168,7 @@ pub fn parse_labeled_jsonl(jsonl: &str) -> Result<Vec<LabeledRecord>, CoreError>
 
 // --- Exact Rational Metric Helpers ---
 
-fn exact_ratio(num: usize, den: usize) -> Option<Rational> {
+pub(crate) fn exact_ratio(num: usize, den: usize) -> Option<Rational> {
     if den == 0 {
         None
     } else {
@@ -212,7 +212,10 @@ fn outcome_label_key(outcome: &Outcome<ScalarValue>) -> String {
     }
 }
 
-fn ensure_categorical_output(graph: &FormulaGraph, output: &str) -> Result<ValueType, CoreError> {
+pub(crate) fn ensure_categorical_output(
+    graph: &FormulaGraph,
+    output: &str,
+) -> Result<ValueType, CoreError> {
     let ndef = graph
         .node_def(output)
         .ok_or_else(|| CoreError::InvalidInput(format!("unknown output node '{}'", output)))?;
@@ -731,7 +734,7 @@ pub struct TuneConstraints {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum PredClass {
+pub(crate) enum PredClass {
     Positive,
     Negative,
     Unresolved,

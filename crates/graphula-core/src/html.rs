@@ -1,3 +1,5 @@
+use std::cmp::Ordering;
+
 use graphula_ir::{Outcome, Rational};
 
 use crate::calibrate::{format_pct, TuneReport};
@@ -5,6 +7,7 @@ use crate::engine::{Atlas, BoundaryKind};
 use crate::optimize::{FlipReport2D, OptimizeReport1D, OptimizeReport2D};
 use crate::poly2d::{Atlas2D, CellFormula2D};
 use crate::pwa::{CellFormula, ScalarValue};
+use crate::tune2d::{compare_objective_2d, compare_tune_2d_candidates, TuneCell2D, TuneReport2D};
 
 fn html_escape(s: &str) -> String {
     let mut out = String::with_capacity(s.len());
@@ -1107,5 +1110,385 @@ if (INTERVALS.length > 0) selectInterval(0);
         hit_rects_svg = hit_rects_svg,
         rows_html = rows_html,
         detail_data = detail_data,
+    )
+}
+
+fn tune_2d_cell_style(cell: &TuneCell2D) -> (&'static str, &'static str) {
+    if !cell.feasible {
+        return ("#7f1d1d", "0.58");
+    }
+    let c95 = Rational::new(95, 100).unwrap_or(Rational::ONE);
+    let c85 = Rational::new(85, 100).unwrap_or(Rational::ONE);
+    let c70 = Rational::new(70, 100).unwrap_or(Rational::ONE);
+    let c50 = Rational::new(50, 100).unwrap_or(Rational::ONE);
+    match cell.f1 {
+        Some(v) if v >= c95 => ("#10b981", "0.86"),
+        Some(v) if v >= c85 => ("#06b6d4", "0.80"),
+        Some(v) if v >= c70 => ("#f59e0b", "0.78"),
+        Some(v) if v >= c50 => ("#f97316", "0.74"),
+        _ => ("#475569", "0.72"),
+    }
+}
+
+/// Renders a zero-CDN interactive HTML+SVG exact 2D convex-polygon heatmap for joint 2D
+/// parameter/weight tuning (`tune_2d`).
+pub fn render_tune_2d_html(report: &TuneReport2D) -> String {
+    let x_span = report
+        .x_hi
+        .checked_sub(report.x_lo)
+        .unwrap_or(Rational::ONE);
+    let y_span = report
+        .y_hi
+        .checked_sub(report.y_lo)
+        .unwrap_or(Rational::ONE);
+
+    let px_lo: i128 = 80;
+    let px_span: i128 = 740;
+    let py_top: i128 = 40;
+    let py_bottom: i128 = 450;
+    let py_height: i128 = py_bottom - py_top;
+
+    // Axis ticks (0%, 25%, 50%, 75%, 100%)
+    let mut ticks_svg = String::new();
+    for step_idx in 0..=4i128 {
+        let frac = Rational::new(step_idx, 4).unwrap_or(Rational::ZERO);
+        let xv = report
+            .x_lo
+            .checked_add(x_span.checked_mul(frac).unwrap_or(Rational::ZERO))
+            .unwrap_or(report.x_lo);
+        let yv = report
+            .y_lo
+            .checked_add(y_span.checked_mul(frac).unwrap_or(Rational::ZERO))
+            .unwrap_or(report.y_lo);
+        let px = project_x(xv, report.x_lo, x_span, px_lo, px_span);
+        let py = project_y_inv(yv, report.y_lo, y_span, py_bottom, py_height);
+
+        ticks_svg.push_str(&format!(
+            "<line x1=\"{px}\" y1=\"{py_bottom}\" x2=\"{px}\" y2=\"{tick_y}\" stroke=\"#64748b\" stroke-width=\"1.2\"/>\n\
+             <text x=\"{px}\" y=\"{lbl_y}\" fill=\"#94a3b8\" font-size=\"11\" font-family=\"monospace\" text-anchor=\"middle\">{xlbl}</text>\n",
+            px = px,
+            py_bottom = py_bottom,
+            tick_y = py_bottom + 5,
+            lbl_y = py_bottom + 18,
+            xlbl = html_escape(&format_tick(xv)),
+        ));
+        ticks_svg.push_str(&format!(
+            "<line x1=\"{tick_x}\" y1=\"{py}\" x2=\"{px_lo}\" y2=\"{py}\" stroke=\"#64748b\" stroke-width=\"1.2\"/>\n\
+             <text x=\"{lbl_x}\" y=\"{py}\" dy=\"4\" fill=\"#94a3b8\" font-size=\"11\" font-family=\"monospace\" text-anchor=\"end\">{ylbl}</text>\n",
+            tick_x = px_lo - 5,
+            px_lo = px_lo,
+            py = py,
+            lbl_x = px_lo - 10,
+            ylbl = html_escape(&format_tick(yv)),
+        ));
+    }
+
+    let best_idx = report.best.as_ref().map(|b| b.index);
+    let mut svg_polys = String::new();
+    let mut svg_plateau_overlays = String::new();
+    let mut svg_best_overlay = String::new();
+    let mut detail_json_items: Vec<String> = Vec::with_capacity(report.cells.len());
+
+    let min_label_frac = Rational::new(3, 100).unwrap_or(Rational::ZERO);
+
+    for cell in &report.cells {
+        let pts: Vec<String> = cell
+            .polygon
+            .vertices
+            .iter()
+            .map(|v| {
+                let px = project_x(v.x, report.x_lo, x_span, px_lo, px_span);
+                let py = project_y_inv(v.y, report.y_lo, y_span, py_bottom, py_height);
+                format!("{},{}", px, py)
+            })
+            .collect();
+        let pts_str = pts.join(" ");
+        let (fill, opacity) = tune_2d_cell_style(cell);
+        let is_best = best_idx == Some(cell.index);
+        let is_co_optimal = !is_best
+            && cell.feasible
+            && report
+                .best
+                .as_ref()
+                .map(|b| compare_objective_2d(cell, b, report.objective) == Ordering::Equal)
+                .unwrap_or(false);
+
+        let wx = project_x(cell.witness.x, report.x_lo, x_span, px_lo, px_span);
+        let wy = project_y_inv(cell.witness.y, report.y_lo, y_span, py_bottom, py_height);
+
+        let title = format!(
+            "Cell #{} | Area {} | F1={} | TP={} FP={} TN={} FN={}",
+            cell.index,
+            format_pct(cell.area_fraction),
+            format_opt_pct(cell.f1),
+            cell.tp,
+            cell.fp,
+            cell.tn,
+            cell.fn_count
+        );
+
+        svg_polys.push_str(&format!(
+            "<polygon class=\"poly-cell\" data-idx=\"{idx}\" points=\"{pts}\" fill=\"{fill}\" fill-opacity=\"{op}\" stroke=\"#0f172a\" stroke-width=\"1.4\" tabindex=\"0\"><title>{title}</title></polygon>\n",
+            idx = cell.index,
+            pts = pts_str,
+            fill = fill,
+            op = opacity,
+            title = html_escape(&title),
+        ));
+
+        if cell.area_fraction >= min_label_frac {
+            svg_polys.push_str(&format!(
+                "<text x=\"{wx}\" y=\"{wy}\" dy=\"4\" fill=\"#f8fafc\" font-size=\"10.5\" font-family=\"monospace\" font-weight=\"600\" text-anchor=\"middle\" pointer-events=\"none\">C{idx}</text>\n",
+                wx = wx,
+                wy = wy,
+                idx = cell.index,
+            ));
+        }
+
+        if is_co_optimal {
+            svg_plateau_overlays.push_str(&format!(
+                "<polygon points=\"{pts}\" fill=\"none\" stroke=\"#fde047\" stroke-width=\"2\" stroke-dasharray=\"5,3\" pointer-events=\"none\"/>\n",
+                pts = pts_str,
+            ));
+        }
+
+        if is_best {
+            svg_best_overlay.push_str(&format!(
+                "<polygon points=\"{pts}\" fill=\"none\" stroke=\"#facc15\" stroke-width=\"3.2\" stroke-linejoin=\"round\" pointer-events=\"none\"/>\n\
+                 <line x1=\"{wx}\" y1=\"{py_top}\" x2=\"{wx}\" y2=\"{py_bottom}\" stroke=\"#facc15\" stroke-width=\"1.2\" stroke-dasharray=\"4,3\" stroke-opacity=\"0.75\" pointer-events=\"none\"/>\n\
+                 <line x1=\"{px_lo}\" y1=\"{wy}\" x2=\"{px_hi}\" y2=\"{wy}\" stroke=\"#facc15\" stroke-width=\"1.2\" stroke-dasharray=\"4,3\" stroke-opacity=\"0.75\" pointer-events=\"none\"/>\n\
+                 <circle cx=\"{wx}\" cy=\"{wy}\" r=\"6.5\" fill=\"#facc15\" stroke=\"#0f172a\" stroke-width=\"2\" pointer-events=\"none\"/>\n\
+                 <circle cx=\"{wx}\" cy=\"{wy}\" r=\"11\" fill=\"none\" stroke=\"#facc15\" stroke-width=\"1.5\" pointer-events=\"none\"/>\n",
+                pts = pts_str,
+                wx = wx,
+                wy = wy,
+                py_top = py_top,
+                py_bottom = py_bottom,
+                px_lo = px_lo,
+                px_hi = px_lo + px_span,
+            ));
+        }
+
+        let verts_text: Vec<String> = cell
+            .polygon
+            .vertices
+            .iter()
+            .map(|v| format!("({}, {})", format_tick(v.x), format_tick(v.y)))
+            .collect();
+        let status_label = if is_best {
+            "★ OPTIMAL"
+        } else if is_co_optimal {
+            "◆ CO-OPTIMAL"
+        } else if cell.feasible {
+            "FEASIBLE"
+        } else {
+            "INFEASIBLE"
+        };
+
+        detail_json_items.push(format!(
+            "{{\"index\":{},\"status\":\"{}\",\"area\":\"{}\",\"area_pct\":\"{}\",\"witness\":\"({}, {})\",\"vertices\":\"{}\",\"counts\":\"TP={} FP={} TN={} FN={}\",\"extra_counts\":\"unresolved={}, outsideScope={}\",\"metrics\":\"Precision={} | Recall={} | FPR={} | F1={} | Accuracy={} | Cost={}\",\"feasible\":{}}}",
+            cell.index,
+            json_escape(status_label),
+            json_escape(&format_human_rational(cell.area)),
+            json_escape(&format_pct(cell.area_fraction)),
+            json_escape(&format_human_rational(cell.witness.x)),
+            json_escape(&format_human_rational(cell.witness.y)),
+            json_escape(&verts_text.join(" → ")),
+            cell.tp,
+            cell.fp,
+            cell.tn,
+            cell.fn_count,
+            cell.unresolved,
+            cell.outside_scope,
+            json_escape(&format_opt_pct(cell.precision)),
+            json_escape(&format_opt_pct(cell.recall)),
+            json_escape(&format_opt_pct(cell.fpr)),
+            json_escape(&format_opt_pct(cell.f1)),
+            json_escape(&format_opt_pct(cell.accuracy)),
+            json_escape(&format_human_rational(cell.weighted_cost)),
+            cell.feasible
+        ));
+    }
+
+    // Sort polygon table rows best-first (feasible first, then compare_tune_2d_candidates).
+    let mut sorted_cells: Vec<&TuneCell2D> = report.cells.iter().collect();
+    sorted_cells.sort_by(|a, b| {
+        b.feasible
+            .cmp(&a.feasible)
+            .then_with(|| compare_tune_2d_candidates(a, b, report.objective))
+    });
+
+    let mut rows_html = String::new();
+    for cell in sorted_cells {
+        let (fill, _) = tune_2d_cell_style(cell);
+        let is_best = best_idx == Some(cell.index);
+        let is_co_optimal = !is_best
+            && cell.feasible
+            && report
+                .best
+                .as_ref()
+                .map(|b| compare_objective_2d(cell, b, report.objective) == Ordering::Equal)
+                .unwrap_or(false);
+        let badge = if is_best {
+            " <span style=\"color:#facc15;font-weight:700\">★ OPTIMAL</span>"
+        } else if is_co_optimal {
+            " <span style=\"color:#fde047\">◆ plateau</span>"
+        } else if !cell.feasible {
+            " <span style=\"color:#fca5a5\">(infeasible)</span>"
+        } else {
+            ""
+        };
+        rows_html.push_str(&format!(
+            "<tr class=\"poly-row\" data-idx=\"{idx}\"><td><span class=\"swatch\" style=\"background:{fill}\"></span>C{idx}{badge}</td><td>{apct}</td><td><code>({wx}, {wy})</code></td><td>TP={tp} FP={fp} TN={tn} FN={fn_c}</td><td>{prec}</td><td>{rec}</td><td>{fpr}</td><td>{f1}</td></tr>\n",
+            idx = cell.index,
+            fill = fill,
+            badge = badge,
+            apct = html_escape(&format_pct(cell.area_fraction)),
+            wx = html_escape(&format_tick(cell.witness.x)),
+            wy = html_escape(&format_tick(cell.witness.y)),
+            tp = cell.tp,
+            fp = cell.fp,
+            tn = cell.tn,
+            fn_c = cell.fn_count,
+            prec = html_escape(&format_opt_pct(cell.precision)),
+            rec = html_escape(&format_opt_pct(cell.recall)),
+            fpr = html_escape(&format_opt_pct(cell.fpr)),
+            f1 = html_escape(&format_opt_pct(cell.f1)),
+        ));
+    }
+
+    let best_banner = match &report.best {
+        Some(b) => format!(
+            r##"<div class="banner"><strong>Exact 2D Optimal Polygon ({obj}):</strong> Cell <code>#C{idx}</code> &middot; centroid witness <code>({ax}={wx}, {ay}={wy})</code> &middot; cell area <code>{cpct}</code> &middot; full optimal plateau <code>{opct}</code> ({ocnt} polygon{pl}) &middot; TP={tp} FP={fp} TN={tn} FN={fn_c} &middot; Precision={prec}, Recall={rec}, FPR={fpr}, F1={f1}</div>"##,
+            obj = html_escape(report.objective.as_str()),
+            idx = b.index,
+            ax = html_escape(&report.axis_x),
+            wx = html_escape(&format_human_rational(b.witness.x)),
+            ay = html_escape(&report.axis_y),
+            wy = html_escape(&format_human_rational(b.witness.y)),
+            cpct = html_escape(&format_pct(b.area_fraction)),
+            opct = html_escape(&format_pct(report.optimal_area_fraction)),
+            ocnt = report.optimal_cells_count,
+            pl = if report.optimal_cells_count == 1 {
+                ""
+            } else {
+                "s"
+            },
+            tp = b.tp,
+            fp = b.fp,
+            tn = b.tn,
+            fn_c = b.fn_count,
+            prec = html_escape(&format_opt_pct(b.precision)),
+            rec = html_escape(&format_opt_pct(b.recall)),
+            fpr = html_escape(&format_opt_pct(b.fpr)),
+            f1 = html_escape(&format_opt_pct(b.f1)),
+        ),
+        None => r##"<div class="banner" style="background:#3b0f16;border-color:#7f1d1d;color:#fecaca"><strong>No feasible 2D polygon</strong> satisfies the requested constraints across this parameter plane.</div>"##.to_string(),
+    };
+
+    let default_idx = best_idx.unwrap_or(0);
+    let detail_data = format!("[{}]", detail_json_items.join(","));
+
+    format!(
+        r##"<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8"/>
+<meta name="viewport" content="width=device-width, initial-scale=1"/>
+<title>Graphula 2D Joint Tuning Heatmap — {title} ({ax} × {ay})</title>
+<style>
+  :root {{ --bg:#0b1120; --panel:#111827; --border:#1f2937; --fg:#f1f5f9; --muted:#94a3b8; --accent:#38bdf8; }}
+  * {{ box-sizing:border-box; }}
+  body {{ margin:0; padding:24px; font-family:ui-sans-serif,system-ui,-apple-system,sans-serif; background:var(--bg); color:var(--fg); }}
+  h1 {{ margin:0 0 6px; font-size:1.35rem; }}
+  .meta {{ color:var(--muted); margin:0 0 14px; font-size:0.88rem; }}
+  .banner {{ background:#052e16; border:1px solid #10b981; color:#bbf7d0; border-radius:8px; padding:11px 14px; margin-bottom:14px; font-size:0.88rem; line-height:1.45; }}
+  .card {{ background:var(--panel); border:1px solid var(--border); border-radius:10px; padding:16px; margin-bottom:14px; }}
+  .legend {{ display:flex; flex-wrap:wrap; gap:14px; font-size:0.82rem; color:#cbd5e1; margin-bottom:10px; align-items:center; }}
+  .swatch {{ display:inline-block; width:11px; height:11px; border-radius:2px; margin-right:6px; vertical-align:-1px; }}
+  svg {{ width:100%; height:auto; display:block; background:#020617; border-radius:8px; }}
+  .poly-cell {{ cursor:pointer; transition:fill-opacity 120ms, stroke-width 120ms; }}
+  .poly-cell:hover, .poly-cell.active {{ fill-opacity:1; stroke:#f8fafc; stroke-width:2.5; }}
+  #inspector {{ font-size:0.88rem; line-height:1.55; }}
+  table {{ width:100%; border-collapse:collapse; font-size:0.84rem; }}
+  th, td {{ text-align:left; padding:7px 9px; border-bottom:1px solid var(--border); vertical-align:top; }}
+  th {{ color:var(--muted); font-weight:600; }}
+  tr.poly-row {{ cursor:pointer; }}
+  tr.poly-row:hover, tr.poly-row.active {{ background:#1e293b; }}
+  code {{ font-family:ui-monospace,SFMono-Regular,Menlo,monospace; color:var(--accent); }}
+</style>
+</head>
+<body>
+  <h1>Graphula Exact 2D Joint Tuning Heatmap — {title}</h1>
+  <div class="meta"><code>{ax}</code> ∈ [{xlo}, {xhi}] &times; <code>{ay}</code> ∈ [{ylo}, {yhi}] &middot; target <code>{output} == "{pos}"</code> &middot; {n_rec} labeled records &middot; {n_lines} separating lines &rarr; {n_cells} exact convex polygons &middot; zero floating point</div>
+  {best_banner}
+  <div class="card">
+    <div class="legend">
+      <span><i class="swatch" style="background:#10b981"></i>F1 &ge; 95%</span>
+      <span><i class="swatch" style="background:#06b6d4"></i>F1 85–95%</span>
+      <span><i class="swatch" style="background:#f59e0b"></i>F1 70–85%</span>
+      <span><i class="swatch" style="background:#f97316"></i>F1 50–70%</span>
+      <span><i class="swatch" style="background:#475569"></i>F1 &lt; 50% / n/a</span>
+      <span><i class="swatch" style="background:#7f1d1d"></i>Infeasible</span>
+      <span><i class="swatch" style="background:transparent;border:2px solid #facc15"></i>Best polygon + centroid witness</span>
+    </div>
+    <svg viewBox="0 0 880 510" role="img" aria-label="Exact 2D Joint Parameter Tuning Heatmap">
+      <rect x="80" y="40" width="740" height="410" fill="#020617" stroke="#334155" stroke-width="1.2"/>
+      {svg_polys}
+      {svg_plateau_overlays}
+      {svg_best_overlay}
+      {ticks_svg}
+      <text x="450" y="494" fill="#cbd5e1" font-size="12" font-family="monospace" text-anchor="middle">{ax}</text>
+      <text x="18" y="245" fill="#cbd5e1" font-size="12" font-family="monospace" transform="rotate(-90 18 245)" text-anchor="middle">{ay}</text>
+    </svg>
+  </div>
+  <div class="card" id="inspector">Hover or click any convex polygon or table row to inspect exact area, centroid witness, vertices, and confusion counts.</div>
+  <div class="card">
+    <table>
+      <thead><tr><th>Polygon</th><th>Area %</th><th>Centroid Witness ({ax}, {ay})</th><th>Counts</th><th>Precision</th><th>Recall</th><th>FPR</th><th>F1</th></tr></thead>
+      <tbody>{rows_html}</tbody>
+    </table>
+  </div>
+<script>
+const CELLS = {detail_data};
+function selectCell(idx) {{
+  document.querySelectorAll('.poly-cell, .poly-row').forEach(el => el.classList.toggle('active', Number(el.dataset.idx) === idx));
+  const c = CELLS[idx];
+  if (!c) return;
+  document.getElementById('inspector').innerHTML =
+    '<strong>Polygon #C' + c.index + '</strong> [' + c.status + '] &middot; Area <code>' + c.area + '</code> (' + c.area_pct + ' of 2D plane) &middot; Centroid witness <code>' + c.witness + '</code><br/>' +
+    '<strong>Counts:</strong> ' + c.counts + ' (' + c.extra_counts + ')<br/>' +
+    '<strong>Metrics:</strong> ' + c.metrics + '<br/>' +
+    '<strong>Exact vertices:</strong> <code>' + c.vertices + '</code>';
+}}
+document.querySelectorAll('.poly-cell, .poly-row').forEach(el => {{
+  el.addEventListener('click', () => selectCell(Number(el.dataset.idx)));
+  el.addEventListener('mouseenter', () => selectCell(Number(el.dataset.idx)));
+}});
+if (CELLS.length > 0) selectCell({default_idx});
+</script>
+</body>
+</html>
+"##,
+        title = html_escape(&report.graph_id),
+        ax = html_escape(&report.axis_x),
+        ay = html_escape(&report.axis_y),
+        xlo = html_escape(&format_tick(report.x_lo)),
+        xhi = html_escape(&format_tick(report.x_hi)),
+        ylo = html_escape(&format_tick(report.y_lo)),
+        yhi = html_escape(&format_tick(report.y_hi)),
+        output = html_escape(&report.output),
+        pos = html_escape(&report.positive_label),
+        n_rec = report.evaluated_records,
+        n_lines = report.separating_lines_count,
+        n_cells = report.cells.len(),
+        best_banner = best_banner,
+        svg_polys = svg_polys,
+        svg_plateau_overlays = svg_plateau_overlays,
+        svg_best_overlay = svg_best_overlay,
+        ticks_svg = ticks_svg,
+        rows_html = rows_html,
+        detail_data = detail_data,
+        default_idx = default_idx,
     )
 }
