@@ -1,6 +1,6 @@
 # Graphula roadmap
 
-> This roadmap records delivered capability tracks (shipped together in tagged release **[v0.1.0](CHANGELOG.md)**) and separates verified behavior from planned work. Authoritative phase status and acceptance evidence live in [docs/PHASES.md](docs/PHASES.md).
+> This roadmap records delivered capability tracks (shipped together in tagged release **[v0.1.0](CHANGELOG.md)**) and separates verified behavior from planned work. Milestones M0 to M5 are shipped. Milestones M6 to M11 are [planned for `v0.2.0`](#planned-for-v020). Authoritative phase status and acceptance evidence live in [docs/PHASES.md](docs/PHASES.md).
 
 Graphula is a standalone discretization modality for formulaic graph adaptation: it partitions continuous and categorical circumstance spaces into exact discrete regimes and adapts the formula graph per regime.
 
@@ -54,3 +54,59 @@ Implemented and verified via `sh hack/ci.sh` and `sh hack/bench.sh`:
 
 - **Exact 2D joint parameter tuning (`tune2d [--html]`):** overlays canonical separating half-spaces across a labeled corpus via exact Sutherland-Hodgman polygon splitting, conserving exact total area, selecting the largest-area optimal safe polygon with interior centroid witness, computing exact optimal plateau area fractions and `(FPR, Recall)` Pareto frontiers, and exporting zero-CDN interactive 2D SVG polygon heatmaps across CLI, C/WASM FFI (`graphula_tune2d_json`), and Python (`ffi.tune2d`).
 - **Hot-loop performance & deterministic release benchmark (`PointCtx`, linear-time JSON parser, `hack/bench.sh`):** direct exact scalar evaluation in `eval_point` plus linear-time JSON string parsing deliver ~49.7k rows/sec Python `ctypes` batch throughput and ~31k rows/sec calibration throughput with zero floats and zero external dependencies.
+
+---
+
+# Planned for `v0.2.0`
+
+Nothing below is shipped. `v0.1.0` checked the engine on fixed fixtures. `v0.2.0` is about how strong that check is and how far the tuning reaches: fix the two wrong results the review found, check exactness on graphs nobody wrote by hand, stop 2D tuning from re-evaluating the whole corpus in every cell, report margins and held-out results beside every optimum, and say plainly where exact search stops.
+
+Each milestone is one thread: what enters, what comes out, and what proves it. Milestones are ordered by dependency and carry no dates. Status and acceptance checks live in [docs/PHASES.md](docs/PHASES.md). The review that produced this plan is in [docs/DESIGN.md](docs/DESIGN.md) §3, findings R5 to R13.
+
+## Milestone M6: Randomized differential harness (planned)
+
+- **Starts with a fix:** the regime engine and the point evaluator disagree when a later operand of `and` or `or` is not determined and an earlier one has already decided the result (finding R12). M6.0 states the rule in the specification and makes both follow it.
+- **Enters:** a seed.
+- **Comes out:** a generated formula graph with points and labeled records, answered three ways: by the regime engine, by the direct point evaluator, and by a reference interpreter written from [spec/graphula-v1.md](spec/graphula-v1.md) for the harness alone. The answers are equal, or the run prints the seed that reproduces the difference.
+- **Proved by:** `sh hack/ci.sh` on fixed seeds, `sh hack/soak.sh` for a long run, and `hack/acceptance/m6.sh`, which shows that a deliberately wrong reference is caught.
+- **Design:** [docs/design/m6-randomized-differential-harness.md](docs/design/m6-randomized-differential-harness.md).
+
+## Milestone M7: 2D tuning over the arrangement's dual graph (planned)
+
+- **Enters:** a labeled corpus and two parameters.
+- **Comes out:** the report `tune2d` gives today, computed by classifying the corpus once and carrying confusion counts across the edge between neighboring cells. Then regions of constant classification in place of over-split cells, with each boundary labeled by the records that change class there.
+- **Proved by:** reports equal to the `v0.1.0` path on every fixture and every generated corpus, apart from the one case the design names, where the `v0.1.0` count is taken at a point on a boundary or an equality locus (finding R13). Counts of work done, which hold on any machine. Wall-clock time is printed and never asserted.
+- **Design:** [docs/design/m7-arrangement-dual-graph-tuning.md](docs/design/m7-arrangement-dual-graph-tuning.md).
+
+## Milestone M8: Margin and held-out evidence (planned)
+
+- **Enters:** a tuned region.
+- **Comes out:** its margin, which is the largest box centred on the witness that fits inside the region, with half-widths in proportion to the swept ranges; a way to require a minimum margin; and exact results on a held-out file or across k folds, including the set of parameter values that is optimal on every fold.
+- **Proved by:** `hack/acceptance/m8.sh`, and a case study in which every number is asserted by a command.
+
+## Milestone M9: Exact line search in any direction (planned)
+
+- **Enters:** a start point and a rational direction through any number of parameters.
+- **Comes out:** exact constant-count intervals along that line, and a deterministic descent built from such line searches that stops when no searched direction improves and says so in its report.
+- **Proved by:** agreement with `tune` along coordinate directions, the M6 properties along generated directions, and `hack/acceptance/m9.sh`.
+- **Limit:** each line and each 2D slice is exact. A global optimum over more than two parameters is not claimed.
+
+## Milestone M10: Cited reference pack and a live oracle (planned)
+
+- **Enters:** a domain pack in which every figure cites its published source.
+- **Comes out:** an exact atlas with a citation on every regime, verified against a compiled external rule engine through [spec/graphula-witness-v1.md](spec/graphula-witness-v1.md), and a comparison in which a fixed grid misses a boundary that the atlas reports.
+- **Proved by:** `hack/acceptance/m10.sh` for the pack and the comparison. The live verification is a manual check.
+- **Blocked:** the live verification waits on an external engine that exposes a witness runner. It does not hold `v0.2.0`.
+
+## Milestone M11: Lineage and the `v0.2.0` release (planned)
+
+- **Enters:** M6 to M9, done.
+- **Comes out:** a lineage page that separates established technique from what Graphula adds, with every citation checked against its source; one plain sentence on the README and the site saying what the tool does; limitations that match shipped behavior; the tag.
+- **Proved by:** `sh hack/ci.sh` green on the hosted runners and `sh hack/bench.sh` green locally, both at the tagged commit.
+
+## Not planned
+
+- **Exact arrangements in three or more parameters.** The number of cells grows as the number of boundaries to the power of the dimension. M9 offers exact lines and 2D slices instead.
+- **Floating-point fast paths.** Every comparison on a threshold stays exact.
+- **Domain logic in the core crates.** Domain rules stay in packs under `fixtures/`.
+- **Fitting models.** Graphula tunes the parameters of an explicit formula graph against labeled records. It does not learn the graph.
