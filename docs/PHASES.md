@@ -1,9 +1,9 @@
 ---
 repo: graphula
 schema: phases/v1
-current_phase: M4-complete
-updated: 2026-11-30
-updated_by: M4 (exact ground-truth calibration & forensics, continuous 1D threshold/weight tuning + Pareto frontier + SVG step-curve HTML, plain-English explain cards, full C/WASM FFI parity, zero-dep Python GraphBuilder DSL, clean-room brand-impersonation pack) verified green under sh hack/ci.sh
+current_phase: M5-complete
+updated: 2026-12-01
+updated_by: M5 (exact joint 2D convex-polygon parameter/weight tuning, zero-CDN 2D polygon heatmap HTML, direct exact scalar point evaluator, linear-time JSON parser, tune2d CLI/C/WASM/Python parity, deterministic release throughput benchmark) verified green under sh hack/ci.sh and sh hack/bench.sh
 
 phases:
   - id: M0
@@ -200,6 +200,38 @@ phases:
             met: true
             check: hack/acceptance/m4.sh proves calibrate v1->v2 comparison (FP 1->0), exact threshold Pareto wall vs visual_weight breakthrough (16300/231, 100] achieving 100% F1, borderline vs verified-owner explain cards, zero-CDN tune HTML, compiled C ABI test (-Wall -Wextra -Werror), and live Python GraphBuilder + ctypes workflow (2026-11-30)
             method: e2e
+
+  - id: M5
+    title: Exact 2D joint parameter/weight polygon tuning, 2D heatmap visualization, and deterministic release throughput benchmarks
+    status: done
+    completed: 2026-12-01
+    depends_on:
+      - M4
+    subphases:
+      - id: M5.1
+        title: Exact 2D hyperplane-arrangement parameter tuning, zero-CDN 2D heatmap HTML, and direct exact scalar point evaluation
+        status: done
+        deliverables:
+          - id: M5.1-d1
+            done: true
+            desc: docs/design/m5-joint-2d-tuning-and-benchmarks.md, crates/graphula-core/src/tune2d.rs (exact 2D separating-hyperplane arrangement via Sutherland-Hodgman splitting, centroid evaluation, optimal_area_fraction, (FPR, Recall) Pareto frontier), render_tune_2d_html in html.rs, direct scalar PointCtx evaluator in engine.rs, linear-time UTF-8 string scanner in graphula-ir/src/json.rs
+        acceptance:
+          - id: M5.1-a1
+            met: true
+            check: cargo test --workspace (19/19) proves exact 2D area conservation (7500), F1=1 optimum (TP=8, FP=0, TN=10, FN=0), direct eval_point witness parity on all 22 polygons, scalar-vs-PWA eval parity, fail-closed max_cells overflow rejection, and zero-CDN 2D SVG heatmap rendering (2026-12-01)
+            method: unit
+      - id: M5.2
+        title: CLI tune2d, C/WASM/Python FFI parity, deterministic release throughput benchmark, and M5 acceptance gate
+        status: done
+        deliverables:
+          - id: M5.2-d1
+            done: true
+            desc: crates/graphula-cli/src/m5.rs (graphula tune2d), crates/graphula-ffi (graphula_tune2d_json, graphula_wasm_tune2d, export_html mode tune2d, include/graphula.h), bindings/python/graphula.py (ffi.tune2d with strict float rejection), hack/bench.sh, and hack/acceptance/m5.sh
+        acceptance:
+          - id: M5.2-a1
+            met: true
+            check: hack/acceptance/m5.sh proves CLI tune2d exact area conservation (7500), optimal plateau fraction (5329/136125), direct CLI eval parity across all 20 records, zero-CDN 2D SVG heatmap, Python FFI tune2d + float rejection, compiled C ABI test (-Wall -Wextra -Werror), fail-closed --max-cells overflow, and infeasible exit code 2; sh hack/bench.sh verifies release throughput across all 5 workloads (2026-12-01)
+            method: e2e
 ---
 
 # Graphula Delivery Ledger
@@ -207,6 +239,8 @@ phases:
 This document is the authoritative delivery ledger for Graphula. Milestone proofs are mapped in [hack/acceptance/phases.json](../hack/acceptance/phases.json) and executed through [hack/ci.sh](../hack/ci.sh).
 
 ## Evidence log
+
+- **2026-12-01 (M5 complete — exact 2D joint parameter tuning, heatmap explorer & release throughput benchmarks):** Added `tune_2d` (exact 2D convex-polygon separating-hyperplane arrangement, interior centroid witness evaluation, exact `optimal_area_fraction`, and `(FPR, Recall)` Pareto frontier), zero-CDN interactive 2D SVG heatmap `render_tune_2d_html`, direct exact scalar `PointCtx` evaluator in `engine.rs`, linear-time JSON string scanner in `graphula-ir`, `graphula tune2d` CLI, `graphula_tune2d_json` / `graphula_wasm_tune2d` / `export_html(mode="tune2d")` C/WASM FFI, Python `ffi.tune2d(...)` with strict float rejection, deterministic release throughput benchmark `hack/bench.sh`, and `hack/acceptance/m5.sh`. On `fixtures/brand-impersonation.json` (`impersonation_threshold × visual_weight`), exact 2D tuning finds 11 separating lines -> 22 convex polygons conserving exact area `7500`, isolating the unique `F1 = 1` (`TP=8, FP=0, TN=10, FN=0`) optimal polygon `#C5` covering exact area fraction `5329/136125` (`3.91%`) with centroid witness `(3364/55, 94300/1089)`. `sh hack/ci.sh` GREEN (19/19 unit tests, `m0.sh`..`m5.sh` PASS) and `sh hack/bench.sh` GREEN (50k+ rows/sec via Python release FFI batch).
 
 - **2026-11-30 (M4 complete — exact calibration, continuous 1D tuning, plain-English explainability & Python SDK):** Added `calibrate` (exact rational confusion matrix, branch blame, error-margin forensics, `--compare`), `tune` (exact continuous 1D threshold & feature-weight event-line sweep with exact `(FPR, Recall)` Pareto frontier and zero-CDN `--html` step curves), `explain` (plain-English decision cards & stability verdicts), 7 new C/WASM FFI endpoints, zero-dependency Python `GraphBuilder` DSL rejecting floats fail-closed, and the clean-room synthetic `fixtures/brand-impersonation*.json` pack. `sh hack/ci.sh` GREEN (17/17 unit tests, `m0.sh` + `m1.sh` + `m2.sh` + `m3.sh` + `m4.sh` PASS).
 
