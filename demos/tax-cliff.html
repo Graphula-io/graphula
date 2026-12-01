@@ -1,0 +1,114 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8"/>
+<meta name="viewport" content="width=device-width, initial-scale=1"/>
+<title>Graphula Regime Explorer — us-tax-2024-synthetic</title>
+<style>
+  :root { --bg:#0b1120; --panel:#111827; --border:#1f2937; --fg:#f1f5f9; --muted:#94a3b8; --accent:#38bdf8; }
+  * { box-sizing:border-box; }
+  body { margin:0; padding:24px; font-family:ui-sans-serif,system-ui,-apple-system,sans-serif; background:var(--bg); color:var(--fg); }
+  h1 { margin:0 0 6px; font-size:1.35rem; }
+  .sub { color:var(--muted); margin:0 0 16px; font-size:0.9rem; }
+  .card { background:var(--panel); border:1px solid var(--border); border-radius:10px; padding:16px; margin-bottom:14px; }
+  .card-title { font-size:0.86rem; color:var(--muted); margin-bottom:8px; text-transform:uppercase; letter-spacing:0.04em; }
+  .banner { background:#064e3b; border:1px solid #10b981; border-radius:8px; padding:10px 14px; margin-bottom:14px; font-size:0.92rem; }
+  svg { width:100%; height:auto; display:block; background:#020617; border-radius:8px; }
+  .regime-cell, .curve-seg { cursor:pointer; transition:opacity 120ms, stroke-width 120ms; }
+  .regime-cell:hover, .regime-cell.active { fill-opacity:1; stroke:#f8fafc; stroke-width:2.5; }
+  .curve-seg:hover, .curve-seg.active { stroke-width:6; }
+  #inspector { font-size:0.9rem; line-height:1.5; }
+  table { width:100%; border-collapse:collapse; font-size:0.86rem; }
+  th, td { text-align:left; padding:8px 10px; border-bottom:1px solid var(--border); vertical-align:top; }
+  tr.regime-row:hover, tr.regime-row.active { background:#1e293b; cursor:pointer; }
+  .swatch { display:inline-block; width:10px; height:10px; border-radius:2px; margin-right:6px; }
+  code { font-family:ui-monospace,SFMono-Regular,Menlo,monospace; color:var(--accent); }
+</style>
+</head>
+<body>
+  <h1>Graphula 1D Regime Explorer — us-tax-2024-synthetic</h1>
+  <p class="sub">Axis: <code>pretax_401k</code> in <code>[0, 23000]</code> &middot; 3 exact regimes &middot; 2 boundaries &middot; zero floating point</p>
+  <div class="banner"><strong>Exact Optimum (minimize total_tax):</strong> <code>pretax_401k = 3785.23 (exact: 83275/22)</code> &rarr; <code>total_tax = 5614.77 (exact: 123525/22)</code> (Regime #1, attained: true)</div>
+  <div class="card">
+    <div class="card-title">Exact Piecewise-Linear Curve: <code>total_tax(pretax_401k)</code></div>
+    <svg viewBox="0 0 900 272" role="img" aria-label="1D Piecewise-Linear Curve">
+      <line x1="84" y1="240.00" x2="860" y2="240.00" stroke="#1e293b" stroke-width="1"/>
+<text x="76" y="240.00" dy="4" fill="#94a3b8" font-size="10.5" font-family="monospace" text-anchor="end">3171.4</text>
+<line x1="84" y1="190.00" x2="860" y2="190.00" stroke="#1e293b" stroke-width="1"/>
+<text x="76" y="190.00" dy="4" fill="#94a3b8" font-size="10.5" font-family="monospace" text-anchor="end">4016.2</text>
+<line x1="84" y1="140.00" x2="860" y2="140.00" stroke="#1e293b" stroke-width="1"/>
+<text x="76" y="140.00" dy="4" fill="#94a3b8" font-size="10.5" font-family="monospace" text-anchor="end">4861</text>
+<line x1="84" y1="90.00" x2="860" y2="90.00" stroke="#1e293b" stroke-width="1"/>
+<text x="76" y="90.00" dy="4" fill="#94a3b8" font-size="10.5" font-family="monospace" text-anchor="end">5705.8</text>
+<line x1="84" y1="40.00" x2="860" y2="40.00" stroke="#1e293b" stroke-width="1"/>
+<text x="76" y="40.00" dy="4" fill="#94a3b8" font-size="10.5" font-family="monospace" text-anchor="end">6550.6</text>
+
+      <line x1="84" y1="40" x2="84" y2="240" stroke="#475569" stroke-width="1.2"/>
+      <line x1="84" y1="240" x2="860" y2="240" stroke="#475569" stroke-width="1.2"/>
+      <line x1="210.52" y1="83.30" x2="210.52" y2="95.14" stroke="#ef4444" stroke-width="2.5" stroke-dasharray="5,3"><title>CLIFF @ 3750: Δtotal_tax = -200</title></line>
+<text x="210.52" y="26" fill="#f87171" font-size="10.5" font-family="monospace" text-anchor="middle">CLIFF @ 3750 (Δ=-200)</text>
+<line x1="617.08" y1="40" x2="617.08" y2="240" stroke="#334155" stroke-width="1.2" stroke-dasharray="3,3"><title>kink @ 15800</title></line>
+
+      <line class="curve-seg" data-idx="0" x1="84.00" y1="56.67" x2="210.52" y2="83.30" stroke="#3b82f6" stroke-width="3.5" stroke-linecap="round"/>
+<circle cx="84.00" cy="56.67" r="3.8" fill="#3b82f6" stroke="#3b82f6" stroke-width="1.8"/>
+<circle cx="210.52" cy="83.30" r="3.8" fill="#020617" stroke="#3b82f6" stroke-width="1.8"/>
+<line class="curve-seg" data-idx="1" x1="210.52" y1="95.14" x2="617.08" y2="180.72" stroke="#06b6d4" stroke-width="3.5" stroke-linecap="round"/>
+<circle cx="210.52" cy="95.14" r="3.8" fill="#06b6d4" stroke="#06b6d4" stroke-width="1.8"/>
+<circle cx="617.08" cy="180.72" r="3.8" fill="#020617" stroke="#06b6d4" stroke-width="1.8"/>
+<line class="curve-seg" data-idx="2" x1="617.08" y1="180.72" x2="860.00" y2="223.33" stroke="#10b981" stroke-width="3.5" stroke-linecap="round"/>
+<circle cx="617.08" cy="180.72" r="3.8" fill="#10b981" stroke="#10b981" stroke-width="1.8"/>
+<circle cx="860.00" cy="223.33" r="3.8" fill="#10b981" stroke="#10b981" stroke-width="1.8"/>
+
+      <line x1="211.71" y1="40" x2="211.71" y2="240" stroke="#22c55e" stroke-width="1.5" stroke-dasharray="4,2"/>
+<circle cx="211.71" cy="95.39" r="7" fill="#22c55e" stroke="#ffffff" stroke-width="2.2"><title>Optimum: pretax_401k=3785.23 (exact: 83275/22) => total_tax=5614.77 (exact: 123525/22)</title></circle>
+
+      <text x="84" y="260" fill="#94a3b8" font-size="11" font-family="monospace">pretax_401k: 0</text>
+      <text x="860" y="260" fill="#94a3b8" font-size="11" font-family="monospace" text-anchor="end">23000</text>
+    </svg>
+  </div>
+  <div class="card">
+    <div class="card-title">Exact Regime Partition Strip</div>
+    <svg viewBox="0 0 900 112" role="img" aria-label="1D Regime Partition">
+      <rect class="regime-cell" data-idx="0" x="84.00" y="22" width="126.52" height="62" rx="4" fill="#3b82f6" fill-opacity="0.78" stroke="#0f172a" stroke-width="1.5" tabindex="0"/>
+<rect class="regime-cell" data-idx="1" x="210.52" y="22" width="406.56" height="62" rx="4" fill="#06b6d4" fill-opacity="0.78" stroke="#0f172a" stroke-width="1.5" tabindex="0"/>
+<rect class="regime-cell" data-idx="2" x="617.08" y="22" width="242.92" height="62" rx="4" fill="#10b981" fill-opacity="0.78" stroke="#0f172a" stroke-width="1.5" tabindex="0"/>
+
+      <line x1="210.52" y1="14" x2="210.52" y2="92" stroke="#ef4444" stroke-width="2" stroke-dasharray="4,3"><title>cliff @ 3750</title></line>
+<line x1="617.08" y1="14" x2="617.08" y2="92" stroke="#94a3b8" stroke-width="2" stroke-dasharray="4,3"><title>kink @ 15800</title></line>
+
+      <circle cx="211.71" cy="53" r="7" fill="#22c55e" stroke="#ffffff" stroke-width="2.2"><title>Optimum: pretax_401k=3785.23 (exact: 83275/22) => total_tax=5614.77 (exact: 123525/22)</title></circle>
+
+      <text x="84" y="106" fill="#94a3b8" font-size="11" font-family="monospace">0</text>
+      <text x="860" y="106" fill="#94a3b8" font-size="11" font-family="monospace" text-anchor="end">23000</text>
+    </svg>
+  </div>
+  <div class="card" id="inspector">Click or hover any curve segment or regime cell to inspect its exact rational formulas, branches, and citations.</div>
+  <div class="card">
+    <table>
+      <thead><tr><th>Regime</th><th>Interval</th><th>Exact Formulas</th><th>Active Branches</th></tr></thead>
+      <tbody><tr class="regime-row" data-idx="0"><td><span class="swatch" style="background:#3b82f6"></span>R0</td><td><code>[0, 3750)</code></td><td>net_cash = -0.88*pretax_401k + 35731 (slope -0.88) | total_tax = -0.12*pretax_401k + 6269 (slope -0.12)</td><td>ctc_children:then, fed_schedule:else, fed_single:12pct, medicare_single:1.45pct, medicare_status:else, savers_cliff_single:else, savers_cliff_status:else, ss_oasdi:6.2pct, std_deduction_status:else</td></tr>
+<tr class="regime-row" data-idx="1"><td><span class="swatch" style="background:#06b6d4"></span>R1</td><td><code>[3750, 15800)</code></td><td>net_cash = -0.88*pretax_401k + 35931 (slope -0.88) | total_tax = -0.12*pretax_401k + 6069 (slope -0.12)</td><td>ctc_children:then, fed_schedule:else, fed_single:12pct, medicare_single:1.45pct, medicare_status:else, savers_cliff_single:then, savers_cliff_status:else, ss_oasdi:6.2pct, std_deduction_status:else</td></tr>
+<tr class="regime-row" data-idx="2"><td><span class="swatch" style="background:#10b981"></span>R2</td><td><code>[15800, 23000]</code></td><td>net_cash = -0.9*pretax_401k + 36247 (slope -0.9) | total_tax = -0.1*pretax_401k + 5753 (slope -0.1)</td><td>ctc_children:then, fed_schedule:else, fed_single:10pct, medicare_single:1.45pct, medicare_status:else, savers_cliff_single:then, savers_cliff_status:else, ss_oasdi:6.2pct, std_deduction_status:else</td></tr>
+</tbody>
+    </table>
+  </div>
+<script>
+const REGIMES = [{"index":0,"interval":"[0, 3750)","outputs":"net_cash = -0.88*pretax_401k + 35731 (slope -0.88) | total_tax = -0.12*pretax_401k + 6269 (slope -0.12)","branches":"ctc_children:then, fed_schedule:else, fed_single:12pct, medicare_single:1.45pct, medicare_status:else, savers_cliff_single:else, savers_cliff_status:else, ss_oasdi:6.2pct, std_deduction_status:else","citations":"26 USC 1; 26 USC 24; 26 USC 24 (synthetic linear approximation); 26 USC 25B; 26 USC 25B (synthetic cliff demo); 26 USC 3101; 26 USC 3101(a) (synthetic 2024); 26 USC 3101(b); 26 USC 402(g) (synthetic 2024); 26 USC 62 (synthetic); 26 USC 63(a); 26 USC 63(c)(2); Rev. Proc. 2023-34; synthetic cashflow identity"},{"index":1,"interval":"[3750, 15800)","outputs":"net_cash = -0.88*pretax_401k + 35931 (slope -0.88) | total_tax = -0.12*pretax_401k + 6069 (slope -0.12)","branches":"ctc_children:then, fed_schedule:else, fed_single:12pct, medicare_single:1.45pct, medicare_status:else, savers_cliff_single:then, savers_cliff_status:else, ss_oasdi:6.2pct, std_deduction_status:else","citations":"26 USC 1; 26 USC 24; 26 USC 24 (synthetic linear approximation); 26 USC 25B; 26 USC 25B (synthetic cliff demo); 26 USC 3101; 26 USC 3101(a) (synthetic 2024); 26 USC 3101(b); 26 USC 402(g) (synthetic 2024); 26 USC 62 (synthetic); 26 USC 63(a); 26 USC 63(c)(2); Rev. Proc. 2023-34; synthetic cashflow identity"},{"index":2,"interval":"[15800, 23000]","outputs":"net_cash = -0.9*pretax_401k + 36247 (slope -0.9) | total_tax = -0.1*pretax_401k + 5753 (slope -0.1)","branches":"ctc_children:then, fed_schedule:else, fed_single:10pct, medicare_single:1.45pct, medicare_status:else, savers_cliff_single:then, savers_cliff_status:else, ss_oasdi:6.2pct, std_deduction_status:else","citations":"26 USC 1; 26 USC 24; 26 USC 24 (synthetic linear approximation); 26 USC 25B; 26 USC 25B (synthetic cliff demo); 26 USC 3101; 26 USC 3101(a) (synthetic 2024); 26 USC 3101(b); 26 USC 402(g) (synthetic 2024); 26 USC 62 (synthetic); 26 USC 63(a); 26 USC 63(c)(2); Rev. Proc. 2023-34; synthetic cashflow identity"}];
+function selectRegime(idx) {
+  document.querySelectorAll('.regime-cell, .curve-seg, .regime-row').forEach(el => el.classList.toggle('active', Number(el.dataset.idx) === idx));
+  const r = REGIMES[idx];
+  if (!r) return;
+  document.getElementById('inspector').innerHTML =
+    '<strong>Regime #' + r.index + '</strong> &middot; <code>' + r.interval + '</code><br/>' +
+    '<strong>Formulas:</strong> ' + r.outputs + '<br/>' +
+    '<strong>Active branches:</strong> ' + (r.branches || 'none') + '<br/>' +
+    '<strong>Citations:</strong> ' + (r.citations || 'none');
+}
+document.querySelectorAll('.regime-cell, .curve-seg, .regime-row').forEach(el => {
+  el.addEventListener('click', () => selectRegime(Number(el.dataset.idx)));
+  el.addEventListener('mouseenter', () => selectRegime(Number(el.dataset.idx)));
+});
+if (REGIMES.length > 0) selectRegime(0);
+</script>
+</body>
+</html>

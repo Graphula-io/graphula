@@ -1,0 +1,159 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8"/>
+<meta name="viewport" content="width=device-width, initial-scale=1"/>
+<title>Graphula 2D Joint Tuning Heatmap — brand-impersonation-v1-synthetic (impersonation_threshold × visual_weight)</title>
+<style>
+  :root { --bg:#0b1120; --panel:#111827; --border:#1f2937; --fg:#f1f5f9; --muted:#94a3b8; --accent:#38bdf8; }
+  * { box-sizing:border-box; }
+  body { margin:0; padding:24px; font-family:ui-sans-serif,system-ui,-apple-system,sans-serif; background:var(--bg); color:var(--fg); }
+  h1 { margin:0 0 6px; font-size:1.35rem; }
+  .meta { color:var(--muted); margin:0 0 14px; font-size:0.88rem; }
+  .banner { background:#052e16; border:1px solid #10b981; color:#bbf7d0; border-radius:8px; padding:11px 14px; margin-bottom:14px; font-size:0.88rem; line-height:1.45; }
+  .card { background:var(--panel); border:1px solid var(--border); border-radius:10px; padding:16px; margin-bottom:14px; }
+  .legend { display:flex; flex-wrap:wrap; gap:14px; font-size:0.82rem; color:#cbd5e1; margin-bottom:10px; align-items:center; }
+  .swatch { display:inline-block; width:11px; height:11px; border-radius:2px; margin-right:6px; vertical-align:-1px; }
+  svg { width:100%; height:auto; display:block; background:#020617; border-radius:8px; }
+  .poly-cell { cursor:pointer; transition:fill-opacity 120ms, stroke-width 120ms; }
+  .poly-cell:hover, .poly-cell.active { fill-opacity:1; stroke:#f8fafc; stroke-width:2.5; }
+  #inspector { font-size:0.88rem; line-height:1.55; }
+  table { width:100%; border-collapse:collapse; font-size:0.84rem; }
+  th, td { text-align:left; padding:7px 9px; border-bottom:1px solid var(--border); vertical-align:top; }
+  th { color:var(--muted); font-weight:600; }
+  tr.poly-row { cursor:pointer; }
+  tr.poly-row:hover, tr.poly-row.active { background:#1e293b; }
+  code { font-family:ui-monospace,SFMono-Regular,Menlo,monospace; color:var(--accent); }
+</style>
+</head>
+<body>
+  <h1>Graphula Exact 2D Joint Tuning Heatmap — brand-impersonation-v1-synthetic</h1>
+  <div class="meta"><code>impersonation_threshold</code> ∈ [20, 95] &times; <code>visual_weight</code> ∈ [0, 100] &middot; target <code>verdict == "impersonation"</code> &middot; 20 labeled records &middot; 11 separating lines &rarr; 22 exact convex polygons &middot; zero floating point</div>
+  <div class="banner"><strong>Exact 2D Optimal Polygon (f1):</strong> Cell <code>#C5</code> &middot; centroid witness <code>(impersonation_threshold=61.16 (exact: 3364/55), visual_weight=86.59 (exact: 94300/1089))</code> &middot; cell area <code>3.91%</code> &middot; full optimal plateau <code>3.91%</code> (1 polygon) &middot; TP=8 FP=0 TN=10 FN=0 &middot; Precision=100.00%, Recall=100.00%, FPR=0.00%, F1=100.00%</div>
+  <div class="card">
+    <div class="legend">
+      <span><i class="swatch" style="background:#10b981"></i>F1 &ge; 95%</span>
+      <span><i class="swatch" style="background:#06b6d4"></i>F1 85–95%</span>
+      <span><i class="swatch" style="background:#f59e0b"></i>F1 70–85%</span>
+      <span><i class="swatch" style="background:#f97316"></i>F1 50–70%</span>
+      <span><i class="swatch" style="background:#475569"></i>F1 &lt; 50% / n/a</span>
+      <span><i class="swatch" style="background:#7f1d1d"></i>Infeasible</span>
+      <span><i class="swatch" style="background:transparent;border:2px solid #facc15"></i>Best polygon + centroid witness</span>
+    </div>
+    <svg viewBox="0 0 880 510" role="img" aria-label="Exact 2D Joint Parameter Tuning Heatmap">
+      <rect x="80" y="40" width="740" height="410" fill="#020617" stroke="#334155" stroke-width="1.2"/>
+      <polygon class="poly-cell" data-idx="0" points="80.00,450.00 155.97,450.00 123.41,40.00 80.00,40.00" fill="#f59e0b" fill-opacity="0.78" stroke="#0f172a" stroke-width="1.4" tabindex="0"><title>Cell #0 | Area 8.07% | F1=80.00% | TP=8 FP=4 TN=6 FN=0</title></polygon>
+<text x="109.85" y="245.00" dy="4" fill="#f8fafc" font-size="10.5" font-family="monospace" font-weight="600" text-anchor="middle" pointer-events="none">C0</text>
+<polygon class="poly-cell" data-idx="1" points="155.97,450.00 281.28,450.00 216.16,40.00 123.41,40.00" fill="#f59e0b" fill-opacity="0.78" stroke="#0f172a" stroke-width="1.4" tabindex="0"><title>Cell #1 | Area 14.73% | F1=84.21% | TP=8 FP=3 TN=7 FN=0</title></polygon>
+<text x="194.21" y="245.00" dy="4" fill="#f8fafc" font-size="10.5" font-family="monospace" font-weight="600" text-anchor="middle" pointer-events="none">C1</text>
+<polygon class="poly-cell" data-idx="2" points="281.28,450.00 421.39,450.00 479.19,268.02 346.40,40.00 216.16,40.00" fill="#06b6d4" fill-opacity="0.80" stroke="#0f172a" stroke-width="1.4" tabindex="0"><title>Cell #2 | Area 24.42% | F1=88.89% | TP=8 FP=2 TN=8 FN=0</title></polygon>
+<text x="348.88" y="249.60" dy="4" fill="#f8fafc" font-size="10.5" font-family="monospace" font-weight="600" text-anchor="middle" pointer-events="none">C2</text>
+<polygon class="poly-cell" data-idx="3" points="479.19,268.02 499.24,204.90 407.57,40.00 346.40,40.00" fill="#06b6d4" fill-opacity="0.80" stroke="#0f172a" stroke-width="1.4" tabindex="0"><title>Cell #3 | Area 3.80% | F1=94.12% | TP=8 FP=1 TN=9 FN=0</title></polygon>
+<text x="433.10" y="138.23" dy="4" fill="#f8fafc" font-size="10.5" font-family="monospace" font-weight="600" text-anchor="middle" pointer-events="none">C3</text>
+<polygon class="poly-cell" data-idx="4" points="421.39,450.00 504.27,450.00 529.55,354.49 479.19,268.02" fill="#f59e0b" fill-opacity="0.78" stroke="#0f172a" stroke-width="1.4" tabindex="0"><title>Cell #4 | Area 3.64% | F1=82.35% | TP=7 FP=2 TN=8 FN=1</title></polygon>
+<text x="483.60" y="380.63" dy="4" fill="#f8fafc" font-size="10.5" font-family="monospace" font-weight="600" text-anchor="middle" pointer-events="none">C4</text>
+<polygon class="poly-cell" data-idx="5" points="499.24,204.90 551.63,40.00 407.57,40.00" fill="#10b981" fill-opacity="0.86" stroke="#0f172a" stroke-width="1.4" tabindex="0"><title>Cell #5 | Area 3.91% | F1=100.00% | TP=8 FP=0 TN=10 FN=0</title></polygon>
+<text x="486.15" y="94.97" dy="4" fill="#f8fafc" font-size="10.5" font-family="monospace" font-weight="600" text-anchor="middle" pointer-events="none">C5</text>
+<polygon class="poly-cell" data-idx="6" points="529.55,354.49 536.33,328.86 543.40,284.34 499.24,204.90 479.19,268.02" fill="#06b6d4" fill-opacity="0.80" stroke="#0f172a" stroke-width="1.4" tabindex="0"><title>Cell #6 | Area 1.52% | F1=87.50% | TP=7 FP=1 TN=9 FN=1</title></polygon>
+<polygon class="poly-cell" data-idx="7" points="504.27,450.00 517.09,450.00 531.68,358.15 529.55,354.49" fill="#f59e0b" fill-opacity="0.78" stroke="#0f172a" stroke-width="1.4" tabindex="0"><title>Cell #7 | Area 0.24% | F1=75.00% | TP=6 FP=2 TN=8 FN=2</title></polygon>
+<polygon class="poly-cell" data-idx="8" points="531.68,358.15 536.33,328.86 529.55,354.49" fill="#f59e0b" fill-opacity="0.78" stroke="#0f172a" stroke-width="1.4" tabindex="0"><title>Cell #8 | Area 0.01% | F1=80.00% | TP=6 FP=1 TN=9 FN=2</title></polygon>
+<polygon class="poly-cell" data-idx="9" points="517.09,450.00 538.80,450.00 548.74,387.44 531.68,358.15" fill="#f97316" fill-opacity="0.74" stroke="#0f172a" stroke-width="1.4" tabindex="0"><title>Cell #9 | Area 0.55% | F1=66.67% | TP=5 FP=2 TN=8 FN=3</title></polygon>
+<polygon class="poly-cell" data-idx="10" points="536.33,328.86 546.60,290.09 543.40,284.34" fill="#f59e0b" fill-opacity="0.78" stroke="#0f172a" stroke-width="1.4" tabindex="0"><title>Cell #10 | Area 0.03% | F1=80.00% | TP=6 FP=1 TN=9 FN=2</title></polygon>
+<polygon class="poly-cell" data-idx="11" points="543.40,284.34 582.21,40.00 551.63,40.00 499.24,204.90" fill="#06b6d4" fill-opacity="0.80" stroke="#0f172a" stroke-width="1.4" tabindex="0"><title>Cell #11 | Area 3.12% | F1=93.33% | TP=7 FP=0 TN=10 FN=1</title></polygon>
+<text x="544.12" y="142.31" dy="4" fill="#f8fafc" font-size="10.5" font-family="monospace" font-weight="600" text-anchor="middle" pointer-events="none">C11</text>
+<polygon class="poly-cell" data-idx="12" points="548.74,387.44 560.29,314.71 546.60,290.09 536.33,328.86 531.68,358.15" fill="#f59e0b" fill-opacity="0.78" stroke="#0f172a" stroke-width="1.4" tabindex="0"><title>Cell #12 | Area 0.49% | F1=71.43% | TP=5 FP=1 TN=9 FN=3</title></polygon>
+<polygon class="poly-cell" data-idx="13" points="538.80,450.00 585.17,450.00 548.74,387.44" fill="#f97316" fill-opacity="0.74" stroke="#0f172a" stroke-width="1.4" tabindex="0"><title>Cell #13 | Area 0.48% | F1=57.14% | TP=4 FP=2 TN=8 FN=4</title></polygon>
+<polygon class="poly-cell" data-idx="14" points="560.29,314.71 590.60,123.86 546.60,290.09" fill="#f59e0b" fill-opacity="0.78" stroke="#0f172a" stroke-width="1.4" tabindex="0"><title>Cell #14 | Area 0.55% | F1=76.92% | TP=5 FP=0 TN=10 FN=3</title></polygon>
+<polygon class="poly-cell" data-idx="15" points="546.60,290.09 590.60,123.86 603.92,40.00 582.21,40.00 543.40,284.34" fill="#06b6d4" fill-opacity="0.80" stroke="#0f172a" stroke-width="1.4" tabindex="0"><title>Cell #15 | Area 1.30% | F1=85.71% | TP=6 FP=0 TN=10 FN=2</title></polygon>
+<polygon class="poly-cell" data-idx="16" points="585.17,450.00 635.49,450.00 560.29,314.71 548.74,387.44" fill="#f97316" fill-opacity="0.74" stroke="#0f172a" stroke-width="1.4" tabindex="0"><title>Cell #16 | Area 1.68% | F1=61.54% | TP=4 FP=1 TN=9 FN=4</title></polygon>
+<polygon class="poly-cell" data-idx="17" points="590.60,123.86 612.80,40.00 603.92,40.00" fill="#f59e0b" fill-opacity="0.78" stroke="#0f172a" stroke-width="1.4" tabindex="0"><title>Cell #17 | Area 0.12% | F1=76.92% | TP=5 FP=0 TN=10 FN=3</title></polygon>
+<polygon class="poly-cell" data-idx="18" points="635.49,450.00 650.29,450.00 693.71,40.00 612.80,40.00 590.60,123.86 560.29,314.71" fill="#f97316" fill-opacity="0.74" stroke="#0f172a" stroke-width="1.4" tabindex="0"><title>Cell #18 | Area 11.32% | F1=66.67% | TP=4 FP=0 TN=10 FN=4</title></polygon>
+<text x="623.86" y="236.43" dy="4" fill="#f8fafc" font-size="10.5" font-family="monospace" font-weight="600" text-anchor="middle" pointer-events="none">C18</text>
+<polygon class="poly-cell" data-idx="19" points="650.29,450.00 678.91,450.00 744.03,40.00 693.71,40.00" fill="#f97316" fill-opacity="0.74" stroke="#0f172a" stroke-width="1.4" tabindex="0"><title>Cell #19 | Area 5.33% | F1=54.55% | TP=3 FP=0 TN=10 FN=5</title></polygon>
+<text x="691.73" y="245.00" dy="4" fill="#f8fafc" font-size="10.5" font-family="monospace" font-weight="600" text-anchor="middle" pointer-events="none">C19</text>
+<polygon class="poly-cell" data-idx="20" points="678.91,450.00 742.05,450.00 785.47,40.00 744.03,40.00" fill="#475569" fill-opacity="0.72" stroke="#0f172a" stroke-width="1.4" tabindex="0"><title>Cell #20 | Area 7.07% | F1=40.00% | TP=2 FP=0 TN=10 FN=6</title></polygon>
+<text x="737.61" y="245.00" dy="4" fill="#f8fafc" font-size="10.5" font-family="monospace" font-weight="600" text-anchor="middle" pointer-events="none">C20</text>
+<polygon class="poly-cell" data-idx="21" points="742.05,450.00 820.00,450.00 820.00,40.00 785.47,40.00" fill="#475569" fill-opacity="0.72" stroke="#0f172a" stroke-width="1.4" tabindex="0"><title>Cell #21 | Area 7.60% | F1=22.22% | TP=1 FP=0 TN=10 FN=7</title></polygon>
+<text x="791.88" y="245.00" dy="4" fill="#f8fafc" font-size="10.5" font-family="monospace" font-weight="600" text-anchor="middle" pointer-events="none">C21</text>
+
+      
+      <polygon points="499.24,204.90 551.63,40.00 407.57,40.00" fill="none" stroke="#facc15" stroke-width="3.2" stroke-linejoin="round" pointer-events="none"/>
+<line x1="486.15" y1="40" x2="486.15" y2="450" stroke="#facc15" stroke-width="1.2" stroke-dasharray="4,3" stroke-opacity="0.75" pointer-events="none"/>
+<line x1="80" y1="94.97" x2="820" y2="94.97" stroke="#facc15" stroke-width="1.2" stroke-dasharray="4,3" stroke-opacity="0.75" pointer-events="none"/>
+<circle cx="486.15" cy="94.97" r="6.5" fill="#facc15" stroke="#0f172a" stroke-width="2" pointer-events="none"/>
+<circle cx="486.15" cy="94.97" r="11" fill="none" stroke="#facc15" stroke-width="1.5" pointer-events="none"/>
+
+      <line x1="80.00" y1="450" x2="80.00" y2="455" stroke="#64748b" stroke-width="1.2"/>
+<text x="80.00" y="468" fill="#94a3b8" font-size="11" font-family="monospace" text-anchor="middle">20</text>
+<line x1="75" y1="450.00" x2="80" y2="450.00" stroke="#64748b" stroke-width="1.2"/>
+<text x="70" y="450.00" dy="4" fill="#94a3b8" font-size="11" font-family="monospace" text-anchor="end">0</text>
+<line x1="265.00" y1="450" x2="265.00" y2="455" stroke="#64748b" stroke-width="1.2"/>
+<text x="265.00" y="468" fill="#94a3b8" font-size="11" font-family="monospace" text-anchor="middle">38.75</text>
+<line x1="75" y1="347.50" x2="80" y2="347.50" stroke="#64748b" stroke-width="1.2"/>
+<text x="70" y="347.50" dy="4" fill="#94a3b8" font-size="11" font-family="monospace" text-anchor="end">25</text>
+<line x1="450.00" y1="450" x2="450.00" y2="455" stroke="#64748b" stroke-width="1.2"/>
+<text x="450.00" y="468" fill="#94a3b8" font-size="11" font-family="monospace" text-anchor="middle">57.5</text>
+<line x1="75" y1="245.00" x2="80" y2="245.00" stroke="#64748b" stroke-width="1.2"/>
+<text x="70" y="245.00" dy="4" fill="#94a3b8" font-size="11" font-family="monospace" text-anchor="end">50</text>
+<line x1="635.00" y1="450" x2="635.00" y2="455" stroke="#64748b" stroke-width="1.2"/>
+<text x="635.00" y="468" fill="#94a3b8" font-size="11" font-family="monospace" text-anchor="middle">76.25</text>
+<line x1="75" y1="142.50" x2="80" y2="142.50" stroke="#64748b" stroke-width="1.2"/>
+<text x="70" y="142.50" dy="4" fill="#94a3b8" font-size="11" font-family="monospace" text-anchor="end">75</text>
+<line x1="820.00" y1="450" x2="820.00" y2="455" stroke="#64748b" stroke-width="1.2"/>
+<text x="820.00" y="468" fill="#94a3b8" font-size="11" font-family="monospace" text-anchor="middle">95</text>
+<line x1="75" y1="40.00" x2="80" y2="40.00" stroke="#64748b" stroke-width="1.2"/>
+<text x="70" y="40.00" dy="4" fill="#94a3b8" font-size="11" font-family="monospace" text-anchor="end">100</text>
+
+      <text x="450" y="494" fill="#cbd5e1" font-size="12" font-family="monospace" text-anchor="middle">impersonation_threshold</text>
+      <text x="18" y="245" fill="#cbd5e1" font-size="12" font-family="monospace" transform="rotate(-90 18 245)" text-anchor="middle">visual_weight</text>
+    </svg>
+  </div>
+  <div class="card" id="inspector">Hover or click any convex polygon or table row to inspect exact area, centroid witness, vertices, and confusion counts.</div>
+  <div class="card">
+    <table>
+      <thead><tr><th>Polygon</th><th>Area %</th><th>Centroid Witness (impersonation_threshold, visual_weight)</th><th>Counts</th><th>Precision</th><th>Recall</th><th>FPR</th><th>F1</th></tr></thead>
+      <tbody><tr class="poly-row" data-idx="5"><td><span class="swatch" style="background:#10b981"></span>C5 <span style="color:#facc15;font-weight:700">★ OPTIMAL</span></td><td>3.91%</td><td><code>(61.16, 86.59)</code></td><td>TP=8 FP=0 TN=10 FN=0</td><td>100.00%</td><td>100.00%</td><td>0.00%</td><td>100.00%</td></tr>
+<tr class="poly-row" data-idx="3"><td><span class="swatch" style="background:#06b6d4"></span>C3</td><td>3.80%</td><td><code>(55.79, 76.04)</code></td><td>TP=8 FP=1 TN=9 FN=0</td><td>88.89%</td><td>100.00%</td><td>10.00%</td><td>94.12%</td></tr>
+<tr class="poly-row" data-idx="11"><td><span class="swatch" style="background:#06b6d4"></span>C11</td><td>3.12%</td><td><code>(67.04, 75.05)</code></td><td>TP=7 FP=0 TN=10 FN=1</td><td>100.00%</td><td>87.50%</td><td>0.00%</td><td>93.33%</td></tr>
+<tr class="poly-row" data-idx="2"><td><span class="swatch" style="background:#06b6d4"></span>C2</td><td>24.42%</td><td><code>(47.25, 48.88)</code></td><td>TP=8 FP=2 TN=8 FN=0</td><td>80.00%</td><td>100.00%</td><td>20.00%</td><td>88.89%</td></tr>
+<tr class="poly-row" data-idx="6"><td><span class="swatch" style="background:#06b6d4"></span>C6</td><td>1.52%</td><td><code>(64.35, 39.48)</code></td><td>TP=7 FP=1 TN=9 FN=1</td><td>87.50%</td><td>87.50%</td><td>10.00%</td><td>87.50%</td></tr>
+<tr class="poly-row" data-idx="15"><td><span class="swatch" style="background:#06b6d4"></span>C15</td><td>1.30%</td><td><code>(70.00, 71.79)</code></td><td>TP=6 FP=0 TN=10 FN=2</td><td>100.00%</td><td>75.00%</td><td>0.00%</td><td>85.71%</td></tr>
+<tr class="poly-row" data-idx="1"><td><span class="swatch" style="background:#f59e0b"></span>C1</td><td>14.73%</td><td><code>(31.575, 50)</code></td><td>TP=8 FP=3 TN=7 FN=0</td><td>72.73%</td><td>100.00%</td><td>30.00%</td><td>84.21%</td></tr>
+<tr class="poly-row" data-idx="4"><td><span class="swatch" style="background:#f59e0b"></span>C4</td><td>3.64%</td><td><code>(60.91, 16.92)</code></td><td>TP=7 FP=2 TN=8 FN=1</td><td>77.78%</td><td>87.50%</td><td>20.00%</td><td>82.35%</td></tr>
+<tr class="poly-row" data-idx="0"><td><span class="swatch" style="background:#f59e0b"></span>C0</td><td>8.07%</td><td><code>(23.025, 50)</code></td><td>TP=8 FP=4 TN=6 FN=0</td><td>66.67%</td><td>100.00%</td><td>40.00%</td><td>80.00%</td></tr>
+<tr class="poly-row" data-idx="10"><td><span class="swatch" style="background:#f59e0b"></span>C10</td><td>0.03%</td><td><code>(66.84, 36.32)</code></td><td>TP=6 FP=1 TN=9 FN=2</td><td>85.71%</td><td>75.00%</td><td>10.00%</td><td>80.00%</td></tr>
+<tr class="poly-row" data-idx="8"><td><span class="swatch" style="background:#f59e0b"></span>C8</td><td>0.01%</td><td><code>(65.86, 25.08)</code></td><td>TP=6 FP=1 TN=9 FN=2</td><td>85.71%</td><td>75.00%</td><td>10.00%</td><td>80.00%</td></tr>
+<tr class="poly-row" data-idx="14"><td><span class="swatch" style="background:#f59e0b"></span>C14</td><td>0.55%</td><td><code>(69.24, 50.52)</code></td><td>TP=5 FP=0 TN=10 FN=3</td><td>100.00%</td><td>62.50%</td><td>0.00%</td><td>76.92%</td></tr>
+<tr class="poly-row" data-idx="17"><td><span class="swatch" style="background:#f59e0b"></span>C17</td><td>0.12%</td><td><code>(72.95, 93.18)</code></td><td>TP=5 FP=0 TN=10 FN=3</td><td>100.00%</td><td>62.50%</td><td>0.00%</td><td>76.92%</td></tr>
+<tr class="poly-row" data-idx="7"><td><span class="swatch" style="background:#f59e0b"></span>C7</td><td>0.24%</td><td><code>(64.66, 11.42)</code></td><td>TP=6 FP=2 TN=8 FN=2</td><td>75.00%</td><td>75.00%</td><td>20.00%</td><td>75.00%</td></tr>
+<tr class="poly-row" data-idx="12"><td><span class="swatch" style="background:#f59e0b"></span>C12</td><td>0.49%</td><td><code>(67.10, 27.84)</code></td><td>TP=5 FP=1 TN=9 FN=3</td><td>83.33%</td><td>62.50%</td><td>10.00%</td><td>71.43%</td></tr>
+<tr class="poly-row" data-idx="18"><td><span class="swatch" style="background:#f97316"></span>C18</td><td>11.32%</td><td><code>(75.12, 52.09)</code></td><td>TP=4 FP=0 TN=10 FN=4</td><td>100.00%</td><td>50.00%</td><td>0.00%</td><td>66.67%</td></tr>
+<tr class="poly-row" data-idx="9"><td><span class="swatch" style="background:#f97316"></span>C9</td><td>0.55%</td><td><code>(66.02, 9.42)</code></td><td>TP=5 FP=2 TN=8 FN=3</td><td>71.43%</td><td>62.50%</td><td>20.00%</td><td>66.67%</td></tr>
+<tr class="poly-row" data-idx="16"><td><span class="swatch" style="background:#f97316"></span>C16</td><td>1.68%</td><td><code>(70.92, 12.06)</code></td><td>TP=4 FP=1 TN=9 FN=4</td><td>80.00%</td><td>50.00%</td><td>10.00%</td><td>61.54%</td></tr>
+<tr class="poly-row" data-idx="13"><td><span class="swatch" style="background:#f97316"></span>C13</td><td>0.48%</td><td><code>(68.40, 5.09)</code></td><td>TP=4 FP=2 TN=8 FN=4</td><td>66.67%</td><td>50.00%</td><td>20.00%</td><td>57.14%</td></tr>
+<tr class="poly-row" data-idx="19"><td><span class="swatch" style="background:#f97316"></span>C19</td><td>5.33%</td><td><code>(82, 50)</code></td><td>TP=3 FP=0 TN=10 FN=5</td><td>100.00%</td><td>37.50%</td><td>0.00%</td><td>54.55%</td></tr>
+<tr class="poly-row" data-idx="20"><td><span class="swatch" style="background:#475569"></span>C20</td><td>7.07%</td><td><code>(86.65, 50)</code></td><td>TP=2 FP=0 TN=10 FN=6</td><td>100.00%</td><td>25.00%</td><td>0.00%</td><td>40.00%</td></tr>
+<tr class="poly-row" data-idx="21"><td><span class="swatch" style="background:#475569"></span>C21</td><td>7.60%</td><td><code>(92.15, 50)</code></td><td>TP=1 FP=0 TN=10 FN=7</td><td>100.00%</td><td>12.50%</td><td>0.00%</td><td>22.22%</td></tr>
+</tbody>
+    </table>
+  </div>
+<script>
+const CELLS = [{"index":0,"status":"FEASIBLE","area":"605","area_pct":"8.07%","witness":"(23.025, 50)","vertices":"(20, 0) → (27.7, 0) → (24.4, 100) → (20, 100)","counts":"TP=8 FP=4 TN=6 FN=0","extra_counts":"unresolved=1, outsideScope=1","metrics":"Precision=66.67% | Recall=100.00% | FPR=40.00% | F1=80.00% | Accuracy=77.78% | Cost=4","feasible":true},{"index":1,"status":"FEASIBLE","area":"1105","area_pct":"14.73%","witness":"(31.575, 50)","vertices":"(27.7, 0) → (40.4, 0) → (33.8, 100) → (24.4, 100)","counts":"TP=8 FP=3 TN=7 FN=0","extra_counts":"unresolved=1, outsideScope=1","metrics":"Precision=72.73% | Recall=100.00% | FPR=30.00% | F1=84.21% | Accuracy=83.33% | Cost=3","feasible":true},{"index":2,"status":"FEASIBLE","area":"1831.60 (exact: 342510/187)","area_pct":"24.42%","witness":"(47.25 (exact: 20082/425), 48.88 (exact: 9140/187))","vertices":"(40.4, 0) → (54.6, 0) → (60.46, 44.39) → (47, 100) → (33.8, 100)","counts":"TP=8 FP=2 TN=8 FN=0","extra_counts":"unresolved=1, outsideScope=1","metrics":"Precision=80.00% | Recall=100.00% | FPR=20.00% | F1=88.89% | Accuracy=88.89% | Cost=2","feasible":true},{"index":3,"status":"FEASIBLE","area":"284.79 (exact: 1757420/6171)","area_pct":"3.80%","witness":"(55.79 (exact: 41729/748), 76.04 (exact: 469250/6171))","vertices":"(60.46, 44.39) → (62.49, 59.78) → (53.2, 100) → (47, 100)","counts":"TP=8 FP=1 TN=9 FN=0","extra_counts":"unresolved=1, outsideScope=1","metrics":"Precision=88.89% | Recall=100.00% | FPR=10.00% | F1=94.12% | Accuracy=94.44% | Cost=1","feasible":true},{"index":4,"status":"FEASIBLE","area":"272.88 (exact: 408235/1496)","area_pct":"3.64%","witness":"(60.91 (exact: 66265/1088), 16.92 (exact: 50625/2992))","vertices":"(54.6, 0) → (63, 0) → (65.5625, 23.30) → (60.46, 44.39)","counts":"TP=7 FP=2 TN=8 FN=1","extra_counts":"unresolved=1, outsideScope=1","metrics":"Precision=77.78% | Recall=87.50% | FPR=20.00% | F1=82.35% | Accuracy=83.33% | Cost=3","feasible":true},{"index":5,"status":"★ OPTIMAL","area":"293.61 (exact: 106580/363)","area_pct":"3.91%","witness":"(61.16 (exact: 3364/55), 86.59 (exact: 94300/1089))","vertices":"(62.49, 59.78) → (67.8, 100) → (53.2, 100)","counts":"TP=8 FP=0 TN=10 FN=0","extra_counts":"unresolved=1, outsideScope=1","metrics":"Precision=100.00% | Recall=100.00% | FPR=0.00% | F1=100.00% | Accuracy=100.00% | Cost=0","feasible":true},{"index":6,"status":"FEASIBLE","area":"114.10 (exact: 5632675/49368)","area_pct":"1.52%","witness":"(64.35 (exact: 14439193/224400), 39.48 (exact: 2923715/74052))","vertices":"(65.5625, 23.30) → (66.25, 29.55) → (66.97, 40.40) → (62.49, 59.78) → (60.46, 44.39)","counts":"TP=7 FP=1 TN=9 FN=1","extra_counts":"unresolved=1, outsideScope=1","metrics":"Precision=87.50% | Recall=87.50% | FPR=10.00% | F1=87.50% | Accuracy=88.89% | Cost=2","feasible":true},{"index":7,"status":"FEASIBLE","area":"18.22 (exact: 11225/616)","area_pct":"0.24%","witness":"(64.66 (exact: 144839/2240), 11.42 (exact: 14075/1232))","vertices":"(63, 0) → (64.3, 0) → (65.78, 22.40) → (65.5625, 23.30)","counts":"TP=6 FP=2 TN=8 FN=2","extra_counts":"unresolved=1, outsideScope=1","metrics":"Precision=75.00% | Recall=75.00% | FPR=20.00% | F1=75.00% | Accuracy=77.78% | Cost=4","feasible":true},{"index":8,"status":"FEASIBLE","area":"0.98 (exact: 55/56)","area_pct":"0.01%","witness":"(65.86 (exact: 110651/1680), 25.08 (exact: 7725/308))","vertices":"(65.78, 22.40) → (66.25, 29.55) → (65.5625, 23.30)","counts":"TP=6 FP=1 TN=9 FN=2","extra_counts":"unresolved=1, outsideScope=1","metrics":"Precision=85.71% | Recall=75.00% | FPR=10.00% | F1=80.00% | Accuracy=83.33% | Cost=3","feasible":true},{"index":9,"status":"FEASIBLE","area":"41.43 (exact: 290/7)","area_pct":"0.55%","witness":"(66.02 (exact: 9243/140), 9.42 (exact: 725/77))","vertices":"(64.3, 0) → (66.5, 0) → (67.51, 15.26) → (65.78, 22.40)","counts":"TP=5 FP=2 TN=8 FN=3","extra_counts":"unresolved=1, outsideScope=1","metrics":"Precision=71.43% | Recall=62.50% | FPR=20.00% | F1=66.67% | Accuracy=72.22% | Cost=5","feasible":true},{"index":10,"status":"FEASIBLE","area":"2.26 (exact: 9245/4092)","area_pct":"0.03%","witness":"(66.84 (exact: 372943/5580), 36.32 (exact: 334375/9207))","vertices":"(66.25, 29.55) → (67.29, 39.00) → (66.97, 40.40)","counts":"TP=6 FP=1 TN=9 FN=2","extra_counts":"unresolved=1, outsideScope=1","metrics":"Precision=85.71% | Recall=75.00% | FPR=10.00% | F1=80.00% | Accuracy=83.33% | Cost=3","feasible":true},{"index":11,"status":"FEASIBLE","area":"233.82 (exact: 84875/363)","area_pct":"3.12%","witness":"(67.04 (exact: 22123/330), 75.05 (exact: 81725/1089))","vertices":"(66.97, 40.40) → (70.9, 100) → (67.8, 100) → (62.49, 59.78)","counts":"TP=7 FP=0 TN=10 FN=1","extra_counts":"unresolved=1, outsideScope=1","metrics":"Precision=100.00% | Recall=87.50% | FPR=0.00% | F1=93.33% | Accuracy=94.44% | Cost=1","feasible":true},{"index":12,"status":"FEASIBLE","area":"37.05 (exact: 9552085/257796)","area_pct":"0.49%","witness":"(67.10 (exact: 13104779/195300), 27.84 (exact: 1794355/64449))","vertices":"(67.51, 15.26) → (68.68, 33.00) → (67.29, 39.00) → (66.25, 29.55) → (65.78, 22.40)","counts":"TP=5 FP=1 TN=9 FN=3","extra_counts":"unresolved=1, outsideScope=1","metrics":"Precision=83.33% | Recall=62.50% | FPR=10.00% | F1=71.43% | Accuracy=77.78% | Cost=4","feasible":true},{"index":13,"status":"FEASIBLE","area":"35.86 (exact: 11045/308)","area_pct":"0.48%","witness":"(68.40 (exact: 28729/420), 5.09 (exact: 1175/231))","vertices":"(66.5, 0) → (71.2, 0) → (67.51, 15.26)","counts":"TP=4 FP=2 TN=8 FN=4","extra_counts":"unresolved=1, outsideScope=1","metrics":"Precision=66.67% | Recall=50.00% | FPR=20.00% | F1=57.14% | Accuracy=66.67% | Cost=6","feasible":true},{"index":14,"status":"FEASIBLE","area":"41.52 (exact: 1529045/36828)","area_pct":"0.55%","witness":"(69.24 (exact: 1159067/16740), 50.52 (exact: 1395275/27621))","vertices":"(68.68, 33.00) → (71.75, 79.55) → (67.29, 39.00)","counts":"TP=5 FP=0 TN=10 FN=3","extra_counts":"unresolved=1, outsideScope=1","metrics":"Precision=100.00% | Recall=62.50% | FPR=0.00% | F1=76.92% | Accuracy=83.33% | Cost=3","feasible":true},{"index":15,"status":"FEASIBLE","area":"97.74 (exact: 399955/4092)","area_pct":"1.30%","witness":"(70.00 (exact: 651013/9300), 71.79 (exact: 220325/3069))","vertices":"(67.29, 39.00) → (71.75, 79.55) → (73.1, 100) → (70.9, 100) → (66.97, 40.40)","counts":"TP=6 FP=0 TN=10 FN=2","extra_counts":"unresolved=1, outsideScope=1","metrics":"Precision=100.00% | Recall=75.00% | FPR=0.00% | F1=85.71% | Accuracy=88.89% | Cost=2","feasible":true},{"index":16,"status":"FEASIBLE","area":"125.82 (exact: 1046345/8316)","area_pct":"1.68%","witness":"(70.92 (exact: 357443/5040), 12.06 (exact: 100325/8316))","vertices":"(71.2, 0) → (76.3, 0) → (68.68, 33.00) → (67.51, 15.26)","counts":"TP=4 FP=1 TN=9 FN=4","extra_counts":"unresolved=1, outsideScope=1","metrics":"Precision=80.00% | Recall=50.00% | FPR=10.00% | F1=61.54% | Accuracy=72.22% | Cost=5","feasible":true},{"index":17,"status":"FEASIBLE","area":"9.20 (exact: 405/44)","area_pct":"0.12%","witness":"(72.95, 93.18 (exact: 1025/11))","vertices":"(71.75, 79.55) → (74, 100) → (73.1, 100)","counts":"TP=5 FP=0 TN=10 FN=3","extra_counts":"unresolved=1, outsideScope=1","metrics":"Precision=100.00% | Recall=62.50% | FPR=0.00% | F1=76.92% | Accuracy=83.33% | Cost=3","feasible":true},{"index":18,"status":"FEASIBLE","area":"849.11 (exact: 1008745/1188)","area_pct":"11.32%","witness":"(75.12 (exact: 81131/1080), 52.09 (exact: 92825/1782))","vertices":"(76.3, 0) → (77.8, 0) → (82.2, 100) → (74, 100) → (71.75, 79.55) → (68.68, 33.00)","counts":"TP=4 FP=0 TN=10 FN=4","extra_counts":"unresolved=1, outsideScope=1","metrics":"Precision=100.00% | Recall=50.00% | FPR=0.00% | F1=66.67% | Accuracy=77.78% | Cost=4","feasible":true},{"index":19,"status":"FEASIBLE","area":"400","area_pct":"5.33%","witness":"(82, 50)","vertices":"(77.8, 0) → (80.7, 0) → (87.3, 100) → (82.2, 100)","counts":"TP=3 FP=0 TN=10 FN=5","extra_counts":"unresolved=1, outsideScope=1","metrics":"Precision=100.00% | Recall=37.50% | FPR=0.00% | F1=54.55% | Accuracy=72.22% | Cost=5","feasible":true},{"index":20,"status":"FEASIBLE","area":"530","area_pct":"7.07%","witness":"(86.65, 50)","vertices":"(80.7, 0) → (87.1, 0) → (91.5, 100) → (87.3, 100)","counts":"TP=2 FP=0 TN=10 FN=6","extra_counts":"unresolved=1, outsideScope=1","metrics":"Precision=100.00% | Recall=25.00% | FPR=0.00% | F1=40.00% | Accuracy=66.67% | Cost=6","feasible":true},{"index":21,"status":"FEASIBLE","area":"570","area_pct":"7.60%","witness":"(92.15, 50)","vertices":"(87.1, 0) → (95, 0) → (95, 100) → (91.5, 100)","counts":"TP=1 FP=0 TN=10 FN=7","extra_counts":"unresolved=1, outsideScope=1","metrics":"Precision=100.00% | Recall=12.50% | FPR=0.00% | F1=22.22% | Accuracy=61.11% | Cost=7","feasible":true}];
+function selectCell(idx) {
+  document.querySelectorAll('.poly-cell, .poly-row').forEach(el => el.classList.toggle('active', Number(el.dataset.idx) === idx));
+  const c = CELLS[idx];
+  if (!c) return;
+  document.getElementById('inspector').innerHTML =
+    '<strong>Polygon #C' + c.index + '</strong> [' + c.status + '] &middot; Area <code>' + c.area + '</code> (' + c.area_pct + ' of 2D plane) &middot; Centroid witness <code>' + c.witness + '</code><br/>' +
+    '<strong>Counts:</strong> ' + c.counts + ' (' + c.extra_counts + ')<br/>' +
+    '<strong>Metrics:</strong> ' + c.metrics + '<br/>' +
+    '<strong>Exact vertices:</strong> <code>' + c.vertices + '</code>';
+}
+document.querySelectorAll('.poly-cell, .poly-row').forEach(el => {
+  el.addEventListener('click', () => selectCell(Number(el.dataset.idx)));
+  el.addEventListener('mouseenter', () => selectCell(Number(el.dataset.idx)));
+});
+if (CELLS.length > 0) selectCell(5);
+</script>
+</body>
+</html>

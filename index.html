@@ -1,0 +1,269 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8"/>
+<meta name="viewport" content="width=device-width, initial-scale=1"/>
+<title>Graphula — Interactive Exact Geometry Demos</title>
+<meta name="description" content="Explore live zero-CDN interactive outputs from Graphula: exact 1D cliff optimization, 2D convex-polygon counterfactual flips, and continuous threshold &amp; feature-weight tuning."/>
+<meta property="og:title" content="Graphula — Exact Geometry for Rule Engines"/>
+<meta property="og:description" content="Click through live interactive 1D cliffs, 2D convex polytopes, and exact continuous tuning curves computed with zero floats and zero dependencies."/>
+<meta property="og:image" content="https://veronaimars.github.io/graphula/assets/social-preview.png"/>
+<meta property="og:type" content="website"/>
+<meta name="twitter:card" content="summary_large_image"/>
+<link rel="icon" type="image/svg+xml" href="assets/logo-mark.svg"/>
+<style>
+  :root {
+    --bg: #070B13;
+    --bg-card: #0F1626;
+    --bg-panel: #111827;
+    --border: #1F2A40;
+    --border-hi: #334155;
+    --ink: #F8FAFC;
+    --ink-mid: #CBD5E1;
+    --ink-dim: #94A3B8;
+    --teal: #2DD4BF;
+    --crimson: #FB7185;
+    --indigo: #818CF8;
+    --amber: #FBBF24;
+    --sans: -apple-system, BlinkMacSystemFont, 'SF Pro Display', 'Inter', 'Segoe UI', Helvetica, Arial, sans-serif;
+    --mono: 'SF Mono', ui-monospace, 'JetBrains Mono', Menlo, Consolas, monospace;
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0;
+    background:
+      radial-gradient(60% 45% at 85% 0%, rgba(244, 63, 94, 0.14), transparent 70%),
+      radial-gradient(50% 45% at 10% 10%, rgba(20, 184, 166, 0.12), transparent 70%),
+      var(--bg);
+    color: var(--ink);
+    font-family: var(--sans);
+    min-height: 100vh;
+  }
+  .wrap { max-width: 1180px; margin: 0 auto; padding: 28px 24px 56px; }
+  header {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 20px;
+    flex-wrap: wrap;
+    padding-bottom: 24px;
+    border-bottom: 1px solid var(--border);
+  }
+  .brand { display: flex; align-items: center; gap: 16px; text-decoration: none; color: inherit; }
+  .bat-wrap {
+    width: 64px;
+    height: 44px;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+  }
+  .bat-wrap img {
+    width: 64px;
+    height: auto;
+    animation: glide 4.2s ease-in-out infinite;
+    filter: drop-shadow(0 6px 14px rgba(99, 102, 241, 0.28));
+  }
+  @keyframes glide {
+    0%, 100% { transform: translateY(0px) rotate(-1deg); }
+    50% { transform: translateY(-5px) rotate(1.2deg); }
+  }
+  .brand h1 { margin: 0; font-size: 1.75rem; font-weight: 800; letter-spacing: -0.04em; }
+  .brand .tag { font-family: var(--mono); font-size: 0.78rem; color: var(--teal); letter-spacing: 0.04em; }
+  .nav-links { display: flex; gap: 10px; flex-wrap: wrap; }
+  .btn {
+    display: inline-flex; align-items: center; gap: 7px;
+    padding: 9px 15px; border-radius: 10px;
+    font-size: 0.86rem; font-weight: 600; text-decoration: none;
+    border: 1px solid var(--border-hi); color: var(--ink-mid); background: var(--bg-card);
+    transition: border-color 140ms, color 140ms, transform 140ms;
+  }
+  .btn:hover { border-color: var(--teal); color: var(--ink); transform: translateY(-1px); }
+  .btn.primary { border-color: rgba(45, 212, 191, 0.5); background: rgba(20, 184, 166, 0.14); color: var(--teal); }
+  .intro { margin: 24px 0 22px; max-width: 820px; }
+  .intro p { margin: 0; color: var(--ink-dim); font-size: 1rem; line-height: 1.55; }
+  .intro strong { color: var(--ink); }
+
+  .tabs {
+    display: grid;
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+    gap: 12px;
+    margin-bottom: 18px;
+  }
+  @media (max-width: 900px) { .tabs { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+  @media (max-width: 540px) { .tabs { grid-template-columns: 1fr; } }
+
+  .tab {
+    text-align: left;
+    cursor: pointer;
+    padding: 14px 16px;
+    border-radius: 14px;
+    border: 1.5px solid var(--border);
+    background: var(--bg-card);
+    color: var(--ink);
+    font-family: inherit;
+    transition: border-color 140ms, background 140ms, transform 140ms;
+  }
+  .tab:hover { border-color: var(--border-hi); transform: translateY(-1px); }
+  .tab.active {
+    border-color: var(--teal);
+    background: linear-gradient(180deg, rgba(20, 184, 166, 0.12), rgba(15, 22, 38, 0.96));
+  }
+  .tab .kicker { font-family: var(--mono); font-size: 0.72rem; font-weight: 700; letter-spacing: 0.06em; text-transform: uppercase; margin-bottom: 5px; }
+  .tab[data-accent="crimson"] .kicker { color: var(--crimson); }
+  .tab[data-accent="indigo"] .kicker { color: var(--indigo); }
+  .tab[data-accent="amber"] .kicker { color: var(--amber); }
+  .tab[data-accent="teal"] .kicker { color: var(--teal); }
+  .tab .title { font-weight: 700; font-size: 0.96rem; margin-bottom: 4px; }
+  .tab .desc { font-size: 0.8rem; color: var(--ink-dim); line-height: 1.38; }
+
+  .stage {
+    border: 1.5px solid var(--border);
+    border-radius: 16px;
+    background: #0b1120;
+    overflow: hidden;
+    box-shadow: 0 20px 50px rgba(0, 0, 0, 0.38);
+  }
+  .stage-bar {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    padding: 12px 16px;
+    background: var(--bg-card);
+    border-bottom: 1px solid var(--border);
+  }
+  .cmd-pill {
+    flex: 1 1 320px;
+    min-width: 0;
+    font-family: var(--mono);
+    font-size: 0.78rem;
+    color: var(--ink-mid);
+    background: #090D16;
+    border: 1px solid var(--border);
+    border-radius: 8px;
+    padding: 7px 11px;
+    overflow-x: auto;
+    white-space: nowrap;
+  }
+  .cmd-pill .prompt { color: var(--teal); user-select: none; }
+  .stage-actions { display: flex; gap: 8px; align-items: center; flex-shrink: 0; }
+  .frame-wrap { width: 100%; height: 760px; background: #0b1120; }
+  iframe { width: 100%; height: 100%; border: 0; display: block; background: #0b1120; }
+
+  footer {
+    margin-top: 24px;
+    display: flex;
+    justify-content: space-between;
+    flex-wrap: wrap;
+    gap: 12px;
+    color: var(--ink-dim);
+    font-size: 0.82rem;
+    font-family: var(--mono);
+  }
+  footer a { color: var(--teal); text-decoration: none; }
+  footer a:hover { text-decoration: underline; }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <header>
+    <a class="brand" href="https://github.com/VeronAImars/graphula">
+      <div class="bat-wrap">
+        <img src="assets/logo-bat.svg" alt="Graphula flying polytope bat"/>
+      </div>
+      <div>
+        <h1>Graphula</h1>
+        <div class="tag">LIVE ZERO-CDN INTERACTIVE OUTPUTS · 0 FLOATS</div>
+      </div>
+    </a>
+    <nav class="nav-links">
+      <a class="btn primary" href="https://github.com/VeronAImars/graphula/blob/main/docs/case-study-pareto-wall.md">Read Case Study</a>
+      <a class="btn" href="https://github.com/VeronAImars/graphula">GitHub Repo &nearr;</a>
+    </nav>
+  </header>
+
+  <section class="intro">
+    <p>
+      Every interactive page below was generated directly by the <strong>zero-dependency Rust CLI</strong>
+      (<code>graphula export-html</code> and <code>graphula tune --html</code>) from the synthetic fixtures in
+      <code>fixtures/</code>. Click regimes, hover polygons, or inspect exact rational breakpoints —
+      <strong>no backend, no external JS libraries, zero floating-point drift.</strong>
+    </p>
+  </section>
+
+  <div class="tabs" role="tablist" aria-label="Graphula live demos">
+    <button class="tab active" role="tab" aria-selected="true"
+      data-accent="amber"
+      data-src="demos/tune2d-heatmap.html"
+      data-cmd="graphula tune2d fixtures/brand-impersonation.json --input fixtures/brand-impersonation-labeled.jsonl --param-x impersonation_threshold --param-y visual_weight --output verdict --positive impersonation --objective f1 --html tune2d-heatmap.html">
+      <div class="kicker">01 · Joint 2D Tune</div>
+      <div class="title">Threshold × Weight map</div>
+      <div class="desc">22 exact convex polygons find the <code>3.91%</code> 2D plateau hitting 100% F1 &amp; 0% FPR.</div>
+    </button>
+
+    <button class="tab" role="tab" aria-selected="false"
+      data-accent="teal"
+      data-src="demos/tune-weight-breakthrough.html"
+      data-cmd="graphula tune fixtures/brand-impersonation.json --input fixtures/brand-impersonation-labeled.jsonl --param visual_weight --output verdict --positive impersonation --objective f1 --html tune-weight.html">
+      <div class="kicker">02 · Continuous 1D Tune</div>
+      <div class="title">Break the Pareto wall</div>
+      <div class="desc">Sweeps <code>visual_weight</code> continuously to prove <code>(16300/231, 100]</code> achieves 100% F1 &amp; 0% FPR.</div>
+    </button>
+
+    <button class="tab" role="tab" aria-selected="false"
+      data-accent="indigo"
+      data-src="demos/web-polytopes-flip.html"
+      data-cmd="graphula export-html fixtures/web-categorization.json --axis-x brand_similarity --axis-y reputation_score --flip-at-x 60 --flip-at-y 20 --target action==allow --step 1 --output action">
+      <div class="kicker">03 · 2D Polytopes + Flip</div>
+      <div class="title">Exact 2D policy map</div>
+      <div class="desc">Sutherland-Hodgman convex polygons for 8-signal web categorization with a verified <code>--step 1</code> flip arrow.</div>
+    </button>
+
+    <button class="tab" role="tab" aria-selected="false"
+      data-accent="crimson"
+      data-src="demos/tax-cliff.html"
+      data-cmd="graphula export-html fixtures/us-tax-2024.json --axis pretax_401k --min 0 --max 23000 --minimize total_tax --where net_cash&gt;=32600 --circumstance filing_status=single --param salary=42000">
+      <div class="kicker">04 · Non-Convex Cliff</div>
+      <div class="title">Jump the Saver's Credit cliff</div>
+      <div class="desc">Finds the global constrained tax minimum at <code>83275/22</code> (<code>$3,785.23</code>) across a discontinuous <code>-$200</code> cliff.</div>
+    </button>
+  </div>
+
+  <div class="stage">
+    <div class="stage-bar">
+      <div class="cmd-pill" id="cmd-box"><span class="prompt">$ </span><span id="cmd-text">graphula tune2d fixtures/brand-impersonation.json --input fixtures/brand-impersonation-labeled.jsonl --param-x impersonation_threshold --param-y visual_weight --output verdict --positive impersonation --objective f1 --html tune2d-heatmap.html</span></div>
+      <div class="stage-actions">
+        <a class="btn" id="open-direct" href="demos/tune2d-heatmap.html" target="_blank" rel="noopener">Open full screen &nearr;</a>
+      </div>
+    </div>
+    <div class="frame-wrap">
+      <iframe id="demo-frame" src="demos/tune2d-heatmap.html" title="Graphula live interactive explorer"></iframe>
+    </div>
+  </div>
+
+  <footer>
+    <span>Graphula · Apache-2.0 · Zero external crate dependencies</span>
+    <span><a href="https://github.com/VeronAImars/graphula">github.com/VeronAImars/graphula</a></span>
+  </footer>
+</div>
+
+<script>
+  const tabs = document.querySelectorAll('.tab');
+  const frame = document.getElementById('demo-frame');
+  const cmdText = document.getElementById('cmd-text');
+  const openDirect = document.getElementById('open-direct');
+
+  tabs.forEach((tab) => {
+    tab.addEventListener('click', () => {
+      tabs.forEach((t) => { t.classList.remove('active'); t.setAttribute('aria-selected', 'false'); });
+      tab.classList.add('active');
+      tab.setAttribute('aria-selected', 'true');
+      const src = tab.getAttribute('data-src');
+      frame.src = src;
+      openDirect.href = src;
+      cmdText.textContent = tab.getAttribute('data-cmd');
+    });
+  });
+</script>
+</body>
+</html>
