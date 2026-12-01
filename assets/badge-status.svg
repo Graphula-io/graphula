@@ -1,14 +1,14 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 203 24" width="203" height="24" role="img" aria-label="status: pre-release M0-M5">
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 131 24" width="131" height="24" role="img" aria-label="release: v0.1.0">
   <defs>
     <clipPath id="b-clip">
-      <rect width="203" height="24" rx="5"/>
+      <rect width="131" height="24" rx="5"/>
     </clipPath>
   </defs>
   <g clip-path="url(#b-clip)">
-    <rect width="61" height="24" fill="#151E31"/>
-    <rect x="61" width="142" height="24" fill="#FBBF24"/>
-    <text x="30.5" y="15.8" text-anchor="middle" font-family="'SF Mono', ui-monospace, 'JetBrains Mono', Menlo, Consolas, monospace" font-size="11" font-weight="600" fill="#E2E8F0">status</text>
-    <text x="132.0" y="15.8" text-anchor="middle" font-family="'SF Mono', ui-monospace, 'JetBrains Mono', Menlo, Consolas, monospace" font-size="11" font-weight="700" fill="#090D16">pre-release M0-M5</text>
+    <rect width="68" height="24" fill="#151E31"/>
+    <rect x="68" width="63" height="24" fill="#FBBF24"/>
+    <text x="34.0" y="15.8" text-anchor="middle" font-family="'SF Mono', ui-monospace, 'JetBrains Mono', Menlo, Consolas, monospace" font-size="11" font-weight="600" fill="#E2E8F0">release</text>
+    <text x="99.5" y="15.8" text-anchor="middle" font-family="'SF Mono', ui-monospace, 'JetBrains Mono', Menlo, Consolas, monospace" font-size="11" font-weight="700" fill="#090D16">v0.1.0</text>
   </g>
-  <rect x="0.5" y="0.5" width="202" height="23" rx="5" fill="none" stroke="#334155" stroke-opacity="0.7" stroke-width="1"/>
+  <rect x="0.5" y="0.5" width="130" height="23" rx="5" fill="none" stroke="#334155" stroke-opacity="0.7" stroke-width="1"/>
 </svg>

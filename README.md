@@ -11,7 +11,7 @@
   <a href="LICENSE"><img alt="License: Apache-2.0" src="assets/badge-license.svg"></a>
   <a href="Cargo.toml"><img alt="Rust 2021 · Zero Dependencies" src="assets/badge-deps.svg"></a>
   <a href="spec/graphula-v1.md"><img alt="IR: graphula/v1" src="assets/badge-ir.svg"></a>
-  <a href="docs/PHASES.md"><img alt="Status: Pre-release M0–M5 verified" src="assets/badge-status.svg"></a>
+  <a href="https://github.com/VeronAImars/graphula/releases/tag/v0.1.0"><img alt="Release: v0.1.0" src="assets/badge-status.svg"></a>
 </p>
 
 <p align="center">
@@ -245,7 +245,7 @@ Three clean-room synthetic domain packs ship in [`fixtures/`](fixtures/) to demo
 
 ## Maturity & boundaries
 
-Graphula is currently **pre-release** (`M0`–`M5` verified locally on `main`; no tagged release, binary installer, PyPI wheel, or crates.io publish yet). See [ROADMAP.md](ROADMAP.md) for release lines, [docs/PHASES.md](docs/PHASES.md) for verified milestone evidence, and [docs/user/limitations.md](docs/user/limitations.md) for current fail-closed boundaries.
+Graphula **[v0.1.0](https://github.com/VeronAImars/graphula/releases/tag/v0.1.0)** ships milestones `M0`–`M5` (verified locally via `sh hack/ci.sh` and in GitHub Actions across Linux, macOS, and `wasm32`). No prebuilt binary installer, PyPI wheel, or crates.io package is published yet — build directly offline from source or explore the [live demos](https://veronaimars.github.io/graphula/). See [ROADMAP.md](ROADMAP.md) for milestone history, [docs/PHASES.md](docs/PHASES.md) for verified acceptance evidence, and [docs/user/limitations.md](docs/user/limitations.md) for current fail-closed boundaries.
 
 ## Contributing & license
 
