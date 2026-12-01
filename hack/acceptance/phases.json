@@ -41,5 +41,47 @@
     "requires": ["rust-toolchain", "python3", "c-compiler"],
     "manual": false,
     "skeleton": false
+  },
+  "M6": {
+    "gate": "hack/acceptance/m6.sh",
+    "tier": "e2e",
+    "requires": ["rust-toolchain", "python3"],
+    "manual": false,
+    "skeleton": true
+  },
+  "M7": {
+    "gate": "hack/acceptance/m7.sh",
+    "tier": "e2e",
+    "requires": ["rust-toolchain", "python3", "c-compiler"],
+    "manual": false,
+    "skeleton": true
+  },
+  "M8": {
+    "gate": "hack/acceptance/m8.sh",
+    "tier": "e2e",
+    "requires": ["rust-toolchain", "python3"],
+    "manual": false,
+    "skeleton": true
+  },
+  "M9": {
+    "gate": "hack/acceptance/m9.sh",
+    "tier": "e2e",
+    "requires": ["rust-toolchain", "python3"],
+    "manual": false,
+    "skeleton": true
+  },
+  "M10": {
+    "gate": "hack/acceptance/m10.sh",
+    "tier": "e2e",
+    "requires": ["rust-toolchain", "python3"],
+    "manual": false,
+    "skeleton": true
+  },
+  "M11": {
+    "gate": "hack/acceptance/m11.sh",
+    "tier": "e2e",
+    "requires": ["rust-toolchain", "python3"],
+    "manual": false,
+    "skeleton": true
   }
 }
