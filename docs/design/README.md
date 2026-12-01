@@ -7,3 +7,4 @@ Active subsystem designs:
 - [m1-polyhedral-discretization.md](m1-polyhedral-discretization.md) — exact 2D convex-polygon splitting and regime adjacency graph (governs M1.1)
 - [m1-oracle-modality.md](m1-oracle-modality.md) — differential verification and adaptive bisection over `graphula.witness/v1` (governs M1.2)
 - [m2-lever-optimization.md](m2-lever-optimization.md) — exact 1D/2D constrained per-regime optimization, weighted-L1 counterfactual flips, multi-period transitions, C/Python/WASM FFI, and zero-CDN HTML explorer (governs M2.1 + M2.2)
+- [m3-sensitivity-and-batch.md](m3-sensitivity-and-batch.md) — multi-axis sensitivity radar (`rank-axes`), deterministic JSONL batch policy auditing (`batch`), verified `--step` attained counterfactuals, human decimal UX, and SVG curve/arrow visual exports (governs M3.1 + M3.2)
