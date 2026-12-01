@@ -1,12 +1,394 @@
-"""Zero-dependency Python 3 ctypes wrapper for libgraphula_ffi."""
+"""Zero-dependency Python 3 SDK for Graphula: exact GraphBuilder DSL + ctypes FFI bindings."""
 from __future__ import annotations
 
 import ctypes
+from decimal import Decimal
+from fractions import Fraction
 import json
 import os
 from pathlib import Path
 import sys
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, Iterable, List, Optional, Sequence, Tuple, Union
+
+ExactScalar = Union[int, str, Decimal, Fraction]
+GraphInput = Union["GraphBuilder", Dict[str, Any], str]
+
+
+def exact(value: ExactScalar) -> str:
+    """Convert an exact Python scalar (int, str, Decimal, Fraction) to a Graphula rational string.
+
+    Raw Python `float` and `bool` are rejected fail-closed so IEEE-754 drift never enters a graph.
+    """
+    if isinstance(value, bool):
+        raise TypeError("bool is not a valid exact numeric scalar")
+    if isinstance(value, float):
+        raise TypeError(
+            f"floating-point value {value!r} is forbidden; pass str, int, Decimal, or Fraction"
+        )
+    if isinstance(value, int):
+        return str(value)
+    if isinstance(value, Fraction):
+        return str(value.numerator) if value.denominator == 1 else f"{value.numerator}/{value.denominator}"
+    if isinstance(value, Decimal):
+        if not value.is_finite():
+            raise ValueError(f"non-finite Decimal {value!r} is forbidden")
+        return format(value, "f")
+    if isinstance(value, str):
+        s = value.strip()
+        if not s:
+            raise ValueError("exact scalar string cannot be empty")
+        return s
+    raise TypeError(f"unsupported exact scalar type {type(value).__name__}")
+
+
+def _norm_params(params: Optional[Dict[str, Optional[ExactScalar]]]) -> Dict[str, Optional[str]]:
+    if not params:
+        return {}
+    out: Dict[str, Optional[str]] = {}
+    for k, v in params.items():
+        out[k] = None if v is None else exact(v)
+    return out
+
+
+def _norm_records(records: Sequence[Dict[str, Any]]) -> List[Dict[str, Any]]:
+    out: List[Dict[str, Any]] = []
+    for row in records:
+        item: Dict[str, Any] = {}
+        if "id" in row:
+            item["id"] = str(row["id"])
+        if "circumstances" in row and row["circumstances"] is not None:
+            item["circumstances"] = {str(k): str(v) for k, v in row["circumstances"].items()}
+        if "params" in row and row["params"] is not None:
+            item["params"] = _norm_params(row["params"])
+        if "expected" in row and row["expected"] is not None:
+            item["expected"] = row["expected"]
+        out.append(item)
+    return out
+
+
+def _to_graph_payload(graph: GraphInput) -> Union[Dict[str, Any], str]:
+    if isinstance(graph, GraphBuilder):
+        return graph.to_dict()
+    return graph
+
+
+# --- Ergonomic Zero-Dependency GraphBuilder DSL ---
+
+
+class Cond:
+    """Immutable `graphula/v1` condition AST node with `&`, `|`, and `~` combinators."""
+
+    def __init__(self, payload: Dict[str, Any]) -> None:
+        self._payload = payload
+
+    def to_dict(self) -> Dict[str, Any]:
+        return self._payload
+
+    def __and__(self, other: "Cond") -> "Cond":
+        if not isinstance(other, Cond):
+            return NotImplemented
+        return Cond({"op": "and", "args": [self._payload, other._payload]})
+
+    def __or__(self, other: "Cond") -> "Cond":
+        if not isinstance(other, Cond):
+            return NotImplemented
+        return Cond({"op": "or", "args": [self._payload, other._payload]})
+
+    def __invert__(self) -> "Cond":
+        return Cond({"op": "not", "cond": self._payload})
+
+
+def _as_expr(val: Union["Expr", ExactScalar]) -> "Expr":
+    if isinstance(val, Expr):
+        return val
+    return const(val)
+
+
+class Expr:
+    """Immutable `graphula/v1` expression AST node with exact arithmetic and comparison operators."""
+
+    def __init__(self, payload: Dict[str, Any]) -> None:
+        self._payload = payload
+
+    def to_dict(self) -> Dict[str, Any]:
+        return self._payload
+
+    def __add__(self, other: Union["Expr", ExactScalar]) -> "Expr":
+        return Expr({"op": "add", "lhs": self._payload, "rhs": _as_expr(other)._payload})
+
+    def __radd__(self, other: ExactScalar) -> "Expr":
+        return Expr({"op": "add", "lhs": _as_expr(other)._payload, "rhs": self._payload})
+
+    def __sub__(self, other: Union["Expr", ExactScalar]) -> "Expr":
+        return Expr({"op": "sub", "lhs": self._payload, "rhs": _as_expr(other)._payload})
+
+    def __rsub__(self, other: ExactScalar) -> "Expr":
+        return Expr({"op": "sub", "lhs": _as_expr(other)._payload, "rhs": self._payload})
+
+    def __mul__(self, other: Union["Expr", ExactScalar]) -> "Expr":
+        if isinstance(other, Expr):
+            return Expr({"op": "mul", "lhs": self._payload, "rhs": other._payload})
+        return Expr({"op": "scale", "factor": exact(other), "expr": self._payload})
+
+    def __rmul__(self, other: ExactScalar) -> "Expr":
+        return Expr({"op": "scale", "factor": exact(other), "expr": self._payload})
+
+    def __lt__(self, other: Union["Expr", ExactScalar]) -> Cond:
+        return Cond({"op": "cmp", "cmp": "<", "lhs": self._payload, "rhs": _as_expr(other)._payload})
+
+    def __le__(self, other: Union["Expr", ExactScalar]) -> Cond:
+        return Cond({"op": "cmp", "cmp": "<=", "lhs": self._payload, "rhs": _as_expr(other)._payload})
+
+    def __gt__(self, other: Union["Expr", ExactScalar]) -> Cond:
+        return Cond({"op": "cmp", "cmp": ">", "lhs": self._payload, "rhs": _as_expr(other)._payload})
+
+    def __ge__(self, other: Union["Expr", ExactScalar]) -> Cond:
+        return Cond({"op": "cmp", "cmp": ">=", "lhs": self._payload, "rhs": _as_expr(other)._payload})
+
+    def eq(self, other: Union["Expr", ExactScalar]) -> Cond:
+        """Exact numeric equality comparison (`lhs == rhs`)."""
+        return Cond({"op": "cmp", "cmp": "==", "lhs": self._payload, "rhs": _as_expr(other)._payload})
+
+    def sym_eq(self, value: str) -> Cond:
+        return Cond({"op": "sym_eq", "expr": self._payload, "value": value})
+
+    def sym_in(self, values: Sequence[str]) -> Cond:
+        return Cond({"op": "sym_in", "expr": self._payload, "values": list(values)})
+
+    def has_tag(self, tag: str) -> Cond:
+        return Cond({"op": "has_tag", "expr": self._payload, "tag": tag})
+
+    def scale(self, factor: ExactScalar) -> "Expr":
+        return Expr({"op": "scale", "factor": exact(factor), "expr": self._payload})
+
+    def clamp(self, min_val: ExactScalar, max_val: ExactScalar) -> "Expr":
+        return Expr({"op": "clamp", "expr": self._payload, "min": exact(min_val), "max": exact(max_val)})
+
+
+def const(value: ExactScalar) -> Expr:
+    return Expr({"op": "const", "value": exact(value)})
+
+
+def param(name: str) -> Expr:
+    return Expr({"op": "param", "name": name})
+
+
+def ref(node: str) -> Expr:
+    return Expr({"op": "ref", "node": node})
+
+
+def sym(value: str) -> Expr:
+    return Expr({"op": "sym", "value": value})
+
+
+def tags(*values: str) -> Expr:
+    return Expr({"op": "tags", "values": list(values)})
+
+
+def min_of(*args: Union[Expr, ExactScalar]) -> Expr:
+    return Expr({"op": "min", "args": [_as_expr(a)._payload for a in args]})
+
+
+def max_of(*args: Union[Expr, ExactScalar]) -> Expr:
+    return Expr({"op": "max", "args": [_as_expr(a)._payload for a in args]})
+
+
+def when(
+    cond: Cond,
+    then_expr: Union[Expr, ExactScalar],
+    else_expr: Union[Expr, ExactScalar],
+    label: Optional[str] = None,
+) -> Expr:
+    d: Dict[str, Any] = {
+        "op": "when",
+        "cond": cond.to_dict(),
+        "then": _as_expr(then_expr)._payload,
+        "else": _as_expr(else_expr)._payload,
+    }
+    if label is not None:
+        d["label"] = label
+    return Expr(d)
+
+
+def first_match(
+    cases: Sequence[Tuple[str, Cond, Union[Expr, ExactScalar]]],
+    default: Union[Expr, ExactScalar],
+    label: Optional[str] = None,
+) -> Expr:
+    d: Dict[str, Any] = {
+        "op": "first_match",
+        "cases": [
+            {"name": name, "cond": cond.to_dict(), "then": _as_expr(expr)._payload}
+            for name, cond, expr in cases
+        ],
+        "default": _as_expr(default)._payload,
+    }
+    if label is not None:
+        d["label"] = label
+    return Expr(d)
+
+
+def tag_if(cond: Cond, tag: str, label: Optional[str] = None) -> Expr:
+    d: Dict[str, Any] = {"op": "tag_if", "cond": cond.to_dict(), "tag": tag}
+    if label is not None:
+        d["label"] = label
+    return Expr(d)
+
+
+def set_union(*args: Expr) -> Expr:
+    return Expr({"op": "set_union", "args": [a._payload for a in args]})
+
+
+def set_diff(lhs: Expr, rhs: Expr) -> Expr:
+    return Expr({"op": "set_diff", "lhs": lhs._payload, "rhs": rhs._payload})
+
+
+def brackets(
+    input_expr: Union[Expr, ExactScalar],
+    tiers: Sequence[Tuple[Optional[ExactScalar], ExactScalar, Optional[str]]],
+    label: Optional[str] = None,
+) -> Expr:
+    tier_dicts = []
+    for up_to, rate, tlabel in tiers:
+        td: Dict[str, Any] = {"rate": exact(rate)}
+        if up_to is not None:
+            td["up_to"] = exact(up_to)
+        if tlabel is not None:
+            td["label"] = tlabel
+        tier_dicts.append(td)
+    d: Dict[str, Any] = {"op": "brackets", "input": _as_expr(input_expr)._payload, "tiers": tier_dicts}
+    if label is not None:
+        d["label"] = label
+    return Expr(d)
+
+
+def linear_phaseout(
+    base: Union[Expr, ExactScalar],
+    metric: Union[Expr, ExactScalar],
+    start: ExactScalar,
+    end: ExactScalar,
+    label: Optional[str] = None,
+) -> Expr:
+    d: Dict[str, Any] = {
+        "op": "linear_phaseout",
+        "base": _as_expr(base)._payload,
+        "metric": _as_expr(metric)._payload,
+        "start": exact(start),
+        "end": exact(end),
+    }
+    if label is not None:
+        d["label"] = label
+    return Expr(d)
+
+
+def circumstance_eq(name: str, value: str) -> Cond:
+    return Cond({"op": "circumstance_eq", "name": name, "value": value})
+
+
+def circumstance_in(name: str, values: Sequence[str]) -> Cond:
+    return Cond({"op": "circumstance_in", "name": name, "values": list(values)})
+
+
+def param_missing(name: str) -> Cond:
+    return Cond({"op": "param_missing", "name": name})
+
+
+def unresolved(missing: str) -> Expr:
+    return Expr({"op": "unresolved", "missing": missing})
+
+
+def outside_scope(boundary: str) -> Expr:
+    return Expr({"op": "outside_scope", "boundary": boundary})
+
+
+class GraphBuilder:
+    """Fluent builder for exact `graphula/v1` formula graphs in pure Python."""
+
+    def __init__(
+        self,
+        graph_id: str,
+        title: str,
+        description: Optional[str] = None,
+        domain: Optional[str] = None,
+    ) -> None:
+        self._id = graph_id
+        self._title = title
+        self._description = description
+        self._domain = domain
+        self._params: List[Dict[str, Any]] = []
+        self._circumstances: List[Dict[str, Any]] = []
+        self._nodes: List[Dict[str, Any]] = []
+
+    def param(
+        self,
+        name: str,
+        *,
+        min: Optional[ExactScalar] = None,
+        max: Optional[ExactScalar] = None,
+        default: Optional[ExactScalar] = None,
+        unit: Optional[str] = None,
+    ) -> Expr:
+        p: Dict[str, Any] = {"name": name}
+        if unit is not None:
+            p["unit"] = unit
+        if min is not None:
+            p["min"] = exact(min)
+        if max is not None:
+            p["max"] = exact(max)
+        if default is not None:
+            p["default"] = exact(default)
+        self._params.append(p)
+        return param(name)
+
+    def circumstance(
+        self,
+        name: str,
+        values: Sequence[str],
+        *,
+        default: Optional[str] = None,
+    ) -> str:
+        c: Dict[str, Any] = {"name": name, "values": list(values)}
+        if default is not None:
+            c["default"] = default
+        self._circumstances.append(c)
+        return name
+
+    def node(
+        self,
+        node_id: str,
+        expr: Union[Expr, ExactScalar],
+        *,
+        description: Optional[str] = None,
+        citations: Optional[Iterable[str]] = None,
+    ) -> Expr:
+        n: Dict[str, Any] = {"id": node_id, "expr": _as_expr(expr).to_dict()}
+        if description is not None:
+            n["description"] = description
+        if citations is not None:
+            n["citations"] = list(citations)
+        self._nodes.append(n)
+        return ref(node_id)
+
+    def to_dict(self) -> Dict[str, Any]:
+        doc: Dict[str, Any] = {
+            "schema": "graphula/v1",
+            "id": self._id,
+            "title": self._title,
+            "params": self._params,
+            "circumstances": self._circumstances,
+            "nodes": self._nodes,
+        }
+        if self._description is not None:
+            doc["description"] = self._description
+        if self._domain is not None:
+            doc["domain"] = self._domain
+        return doc
+
+    def to_json(self, indent: Optional[int] = 2) -> str:
+        return json.dumps(self.to_dict(), indent=indent)
+
+
+# --- Zero-Dependency ctypes FFI Wrapper ---
 
 
 def _default_lib_path() -> Path:
@@ -21,9 +403,25 @@ def _default_lib_path() -> Path:
 
 
 class GraphulaFFI:
-    """Thin ctypes binding around libgraphula_ffi JSON-in / JSON-out C ABI."""
+    """Thin zero-dependency ctypes binding around libgraphula_ffi JSON-in / JSON-out C ABI."""
 
-    def __init__(self, lib_path: Optional[str | Path] = None) -> None:
+    _JSON_ENDPOINTS = (
+        "graphula_validate_json",
+        "graphula_eval_json",
+        "graphula_atlas_json",
+        "graphula_atlas2d_json",
+        "graphula_optimize_json",
+        "graphula_flip2d_json",
+        "graphula_transition_json",
+        "graphula_rank_axes_json",
+        "graphula_batch_json",
+        "graphula_explain_json",
+        "graphula_calibrate_json",
+        "graphula_tune_json",
+        "graphula_export_html_json",
+    )
+
+    def __init__(self, lib_path: Optional[Union[str, Path]] = None) -> None:
         path = Path(lib_path) if lib_path is not None else _default_lib_path()
         self._lib = ctypes.CDLL(str(path))
         self._lib.graphula_version.argtypes = []
@@ -31,14 +429,7 @@ class GraphulaFFI:
         self._lib.graphula_free_string.argtypes = [ctypes.c_void_p]
         self._lib.graphula_free_string.restype = None
 
-        for fn_name in (
-            "graphula_validate_json",
-            "graphula_eval_json",
-            "graphula_atlas_json",
-            "graphula_optimize_json",
-            "graphula_flip2d_json",
-            "graphula_rank_axes_json",
-        ):
+        for fn_name in self._JSON_ENDPOINTS:
             fn = getattr(self._lib, fn_name)
             fn.argtypes = [ctypes.c_char_p]
             fn.restype = ctypes.c_void_p
@@ -58,120 +449,331 @@ class GraphulaFFI:
             self._lib.graphula_free_string(raw_ptr)
         return json.loads(text)
 
-    def validate(self, graph: Dict[str, Any] | str) -> Dict[str, Any]:
-        raw = graph if isinstance(graph, str) else json.dumps(graph, separators=(",", ":"))
+    def validate(self, graph: GraphInput) -> Dict[str, Any]:
+        g = _to_graph_payload(graph)
+        raw = g if isinstance(g, str) else json.dumps(g, separators=(",", ":"))
         return self._call("graphula_validate_json", raw)
 
     def eval_point(
         self,
-        graph: Dict[str, Any],
+        graph: GraphInput,
         circumstances: Optional[Dict[str, str]] = None,
-        params: Optional[Dict[str, Optional[str]]] = None,
+        params: Optional[Dict[str, Optional[ExactScalar]]] = None,
         outputs: Optional[List[str]] = None,
     ) -> Dict[str, Any]:
         req = {
-            "graph": graph,
+            "graph": _to_graph_payload(graph),
             "circumstances": circumstances or {},
-            "params": params or {},
+            "params": _norm_params(params),
             "outputs": outputs or [],
         }
         return self._call("graphula_eval_json", json.dumps(req, separators=(",", ":")))
 
     def atlas(
         self,
-        graph: Dict[str, Any],
+        graph: GraphInput,
         axis: str,
-        min_val: Optional[str] = None,
-        max_val: Optional[str] = None,
+        min_val: Optional[ExactScalar] = None,
+        max_val: Optional[ExactScalar] = None,
         circumstances: Optional[Dict[str, str]] = None,
-        params: Optional[Dict[str, Optional[str]]] = None,
+        params: Optional[Dict[str, Optional[ExactScalar]]] = None,
         outputs: Optional[List[str]] = None,
     ) -> Dict[str, Any]:
         req: Dict[str, Any] = {
-            "graph": graph,
+            "graph": _to_graph_payload(graph),
             "axis": axis,
             "circumstances": circumstances or {},
-            "params": params or {},
+            "params": _norm_params(params),
             "outputs": outputs or [],
         }
         if min_val is not None:
-            req["min"] = min_val
+            req["min"] = exact(min_val)
         if max_val is not None:
-            req["max"] = max_val
+            req["max"] = exact(max_val)
         return self._call("graphula_atlas_json", json.dumps(req, separators=(",", ":")))
+
+    def atlas2d(
+        self,
+        graph: GraphInput,
+        axis_x: str,
+        axis_y: str,
+        min_x: Optional[ExactScalar] = None,
+        max_x: Optional[ExactScalar] = None,
+        min_y: Optional[ExactScalar] = None,
+        max_y: Optional[ExactScalar] = None,
+        max_cells: Optional[int] = None,
+        circumstances: Optional[Dict[str, str]] = None,
+        params: Optional[Dict[str, Optional[ExactScalar]]] = None,
+        outputs: Optional[List[str]] = None,
+    ) -> Dict[str, Any]:
+        req: Dict[str, Any] = {
+            "graph": _to_graph_payload(graph),
+            "axis_x": axis_x,
+            "axis_y": axis_y,
+            "circumstances": circumstances or {},
+            "params": _norm_params(params),
+            "outputs": outputs or [],
+        }
+        if min_x is not None:
+            req["min_x"] = exact(min_x)
+        if max_x is not None:
+            req["max_x"] = exact(max_x)
+        if min_y is not None:
+            req["min_y"] = exact(min_y)
+        if max_y is not None:
+            req["max_y"] = exact(max_y)
+        if max_cells is not None:
+            req["max_cells"] = int(max_cells)
+        return self._call("graphula_atlas2d_json", json.dumps(req, separators=(",", ":")))
 
     def optimize(
         self,
-        graph: Dict[str, Any],
+        graph: GraphInput,
         axis: str,
         objective: str,
         direction: str,
         constraints: Optional[List[str]] = None,
-        min_val: Optional[str] = None,
-        max_val: Optional[str] = None,
+        min_val: Optional[ExactScalar] = None,
+        max_val: Optional[ExactScalar] = None,
         circumstances: Optional[Dict[str, str]] = None,
-        params: Optional[Dict[str, Optional[str]]] = None,
+        params: Optional[Dict[str, Optional[ExactScalar]]] = None,
         outputs: Optional[List[str]] = None,
     ) -> Dict[str, Any]:
         req: Dict[str, Any] = {
-            "graph": graph,
+            "graph": _to_graph_payload(graph),
             "axis": axis,
             "objective": objective,
             "direction": direction,
             "constraints": constraints or [],
             "circumstances": circumstances or {},
-            "params": params or {},
+            "params": _norm_params(params),
             "outputs": outputs or [],
         }
         if min_val is not None:
-            req["min"] = min_val
+            req["min"] = exact(min_val)
         if max_val is not None:
-            req["max"] = max_val
+            req["max"] = exact(max_val)
         return self._call("graphula_optimize_json", json.dumps(req, separators=(",", ":")))
 
     def flip2d(
         self,
-        graph: Dict[str, Any],
+        graph: GraphInput,
         axis_x: str,
         axis_y: str,
-        at_x: str,
-        at_y: str,
+        at_x: ExactScalar,
+        at_y: ExactScalar,
         targets: List[str],
-        weight_x: str = "1",
-        weight_y: str = "1",
-        step: Optional[str] = None,
+        weight_x: ExactScalar = "1",
+        weight_y: ExactScalar = "1",
+        step: Optional[ExactScalar] = None,
         circumstances: Optional[Dict[str, str]] = None,
-        params: Optional[Dict[str, Optional[str]]] = None,
+        params: Optional[Dict[str, Optional[ExactScalar]]] = None,
         outputs: Optional[List[str]] = None,
     ) -> Dict[str, Any]:
         req: Dict[str, Any] = {
-            "graph": graph,
+            "graph": _to_graph_payload(graph),
             "axis_x": axis_x,
             "axis_y": axis_y,
-            "at_x": at_x,
-            "at_y": at_y,
-            "weight_x": weight_x,
-            "weight_y": weight_y,
+            "at_x": exact(at_x),
+            "at_y": exact(at_y),
+            "weight_x": exact(weight_x),
+            "weight_y": exact(weight_y),
             "targets": targets,
             "circumstances": circumstances or {},
-            "params": params or {},
+            "params": _norm_params(params),
             "outputs": outputs or [],
         }
         if step is not None:
-            req["step"] = step
+            req["step"] = exact(step)
         return self._call("graphula_flip2d_json", json.dumps(req, separators=(",", ":")))
+
+    def transition(
+        self,
+        graph_a: GraphInput,
+        graph_b: GraphInput,
+        axis: str,
+        min_val: Optional[ExactScalar] = None,
+        max_val: Optional[ExactScalar] = None,
+        circumstances: Optional[Dict[str, str]] = None,
+        params: Optional[Dict[str, Optional[ExactScalar]]] = None,
+        outputs: Optional[List[str]] = None,
+    ) -> Dict[str, Any]:
+        req: Dict[str, Any] = {
+            "graph_a": _to_graph_payload(graph_a),
+            "graph_b": _to_graph_payload(graph_b),
+            "axis": axis,
+            "circumstances": circumstances or {},
+            "params": _norm_params(params),
+            "outputs": outputs or [],
+        }
+        if min_val is not None:
+            req["min"] = exact(min_val)
+        if max_val is not None:
+            req["max"] = exact(max_val)
+        return self._call("graphula_transition_json", json.dumps(req, separators=(",", ":")))
 
     def rank_axes(
         self,
-        graph: Dict[str, Any],
+        graph: GraphInput,
         circumstances: Optional[Dict[str, str]] = None,
-        params: Optional[Dict[str, Optional[str]]] = None,
+        params: Optional[Dict[str, Optional[ExactScalar]]] = None,
         outputs: Optional[List[str]] = None,
     ) -> Dict[str, Any]:
         req = {
-            "graph": graph,
+            "graph": _to_graph_payload(graph),
             "circumstances": circumstances or {},
-            "params": params or {},
+            "params": _norm_params(params),
             "outputs": outputs or [],
         }
         return self._call("graphula_rank_axes_json", json.dumps(req, separators=(",", ":")))
+
+    def batch(
+        self,
+        graph: GraphInput,
+        records: Optional[Sequence[Dict[str, Any]]] = None,
+        *,
+        jsonl: Optional[str] = None,
+        compare_graph: Optional[GraphInput] = None,
+        outputs: Optional[List[str]] = None,
+    ) -> Dict[str, Any]:
+        req: Dict[str, Any] = {
+            "graph": _to_graph_payload(graph),
+            "outputs": outputs or [],
+        }
+        if compare_graph is not None:
+            req["compare_graph"] = _to_graph_payload(compare_graph)
+        if jsonl is not None:
+            req["jsonl"] = jsonl
+        elif records is not None:
+            req["records"] = _norm_records(records)
+        else:
+            raise ValueError("batch requires either records or jsonl")
+        return self._call("graphula_batch_json", json.dumps(req, separators=(",", ":")))
+
+    def explain(
+        self,
+        graph: GraphInput,
+        circumstances: Optional[Dict[str, str]] = None,
+        params: Optional[Dict[str, Optional[ExactScalar]]] = None,
+        outputs: Optional[List[str]] = None,
+        targets: Optional[List[str]] = None,
+        step: Optional[ExactScalar] = None,
+    ) -> Dict[str, Any]:
+        req: Dict[str, Any] = {
+            "graph": _to_graph_payload(graph),
+            "circumstances": circumstances or {},
+            "params": _norm_params(params),
+            "outputs": outputs or [],
+            "targets": targets or [],
+        }
+        if step is not None:
+            req["step"] = exact(step)
+        return self._call("graphula_explain_json", json.dumps(req, separators=(",", ":")))
+
+    def calibrate(
+        self,
+        graph: GraphInput,
+        output: str,
+        records: Optional[Sequence[Dict[str, Any]]] = None,
+        *,
+        jsonl: Optional[str] = None,
+        positive: Optional[str] = None,
+        compare_graph: Optional[GraphInput] = None,
+    ) -> Dict[str, Any]:
+        req: Dict[str, Any] = {
+            "graph": _to_graph_payload(graph),
+            "output": output,
+        }
+        if positive is not None:
+            req["positive"] = positive
+        if compare_graph is not None:
+            req["compare_graph"] = _to_graph_payload(compare_graph)
+        if jsonl is not None:
+            req["jsonl"] = jsonl
+        elif records is not None:
+            req["records"] = _norm_records(records)
+        else:
+            raise ValueError("calibrate requires either records or jsonl")
+        return self._call("graphula_calibrate_json", json.dumps(req, separators=(",", ":")))
+
+    def tune(
+        self,
+        graph: GraphInput,
+        axis: str,
+        output: str,
+        positive: str,
+        records: Optional[Sequence[Dict[str, Any]]] = None,
+        *,
+        jsonl: Optional[str] = None,
+        min_val: Optional[ExactScalar] = None,
+        max_val: Optional[ExactScalar] = None,
+        objective: str = "f1",
+        fp_cost: ExactScalar = "1",
+        fn_cost: ExactScalar = "1",
+        max_fpr: Optional[ExactScalar] = None,
+        min_precision: Optional[ExactScalar] = None,
+        min_recall: Optional[ExactScalar] = None,
+    ) -> Dict[str, Any]:
+        req: Dict[str, Any] = {
+            "graph": _to_graph_payload(graph),
+            "axis": axis,
+            "output": output,
+            "positive": positive,
+            "objective": objective,
+            "fp_cost": exact(fp_cost),
+            "fn_cost": exact(fn_cost),
+        }
+        if min_val is not None:
+            req["min"] = exact(min_val)
+        if max_val is not None:
+            req["max"] = exact(max_val)
+        if max_fpr is not None:
+            req["max_fpr"] = exact(max_fpr)
+        if min_precision is not None:
+            req["min_precision"] = exact(min_precision)
+        if min_recall is not None:
+            req["min_recall"] = exact(min_recall)
+        if jsonl is not None:
+            req["jsonl"] = jsonl
+        elif records is not None:
+            req["records"] = _norm_records(records)
+        else:
+            raise ValueError("tune requires either records or jsonl")
+        return self._call("graphula_tune_json", json.dumps(req, separators=(",", ":")))
+
+    def export_html(
+        self,
+        mode: str,
+        graph: GraphInput,
+        **kwargs: Any,
+    ) -> Dict[str, Any]:
+        req: Dict[str, Any] = {"mode": mode, "graph": _to_graph_payload(graph)}
+        for k, v in kwargs.items():
+            if v is None:
+                continue
+            if k == "params":
+                req["params"] = _norm_params(v)
+            elif k == "records":
+                req["records"] = _norm_records(v)
+            elif k in (
+                "min",
+                "max",
+                "min_x",
+                "max_x",
+                "min_y",
+                "max_y",
+                "flip_at_x",
+                "flip_at_y",
+                "weight_x",
+                "weight_y",
+                "step",
+                "fp_cost",
+                "fn_cost",
+                "max_fpr",
+                "min_precision",
+                "min_recall",
+            ):
+                req[k] = exact(v)
+            else:
+                req[k] = v
+        return self._call("graphula_export_html_json", json.dumps(req, separators=(",", ":")))
