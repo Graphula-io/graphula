@@ -1,5 +1,5 @@
 use std::collections::BTreeMap;
-use std::fmt;
+use std::fmt::{self, Write};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum JsonValue {
@@ -30,6 +30,7 @@ impl std::error::Error for JsonError {}
 const MAX_DEPTH: usize = 128;
 
 struct Parser<'a> {
+    input: &'a str,
     bytes: &'a [u8],
     pos: usize,
 }
@@ -37,6 +38,7 @@ struct Parser<'a> {
 impl<'a> Parser<'a> {
     fn new(input: &'a str) -> Self {
         Self {
+            input,
             bytes: input.as_bytes(),
             pos: 0,
         }
@@ -95,12 +97,22 @@ impl<'a> Parser<'a> {
         }
         self.pos += 1;
         let mut out = String::new();
+        let mut chunk_start = self.pos;
         while self.pos < self.bytes.len() {
             let b = self.bytes[self.pos];
-            self.pos += 1;
             match b {
-                b'"' => return Ok(out),
+                b'"' => {
+                    if self.pos > chunk_start {
+                        out.push_str(&self.input[chunk_start..self.pos]);
+                    }
+                    self.pos += 1;
+                    return Ok(out);
+                }
                 b'\\' => {
+                    if self.pos > chunk_start {
+                        out.push_str(&self.input[chunk_start..self.pos]);
+                    }
+                    self.pos += 1;
                     if self.pos >= self.bytes.len() {
                         return Err(self.err("unterminated escape sequence"));
                     }
@@ -142,16 +154,14 @@ impl<'a> Parser<'a> {
                         }
                         _ => return Err(self.err("invalid escape sequence")),
                     }
+                    chunk_start = self.pos;
                 }
-                0x00..=0x1F => return Err(self.err("unescaped control character in string")),
+                0x00..=0x1F => {
+                    self.pos += 1;
+                    return Err(self.err("unescaped control character in string"));
+                }
                 _ => {
-                    // Decode UTF-8 safely from original str slice.
-                    let start = self.pos - 1;
-                    let rest = std::str::from_utf8(&self.bytes[start..])
-                        .map_err(|_| self.err("invalid UTF-8 in string"))?;
-                    let ch = rest.chars().next().unwrap();
-                    out.push(ch);
-                    self.pos = start + ch.len_utf8();
+                    self.pos += 1;
                 }
             }
         }
@@ -286,8 +296,7 @@ pub fn parse_json(input: &str) -> Result<JsonValue, JsonError> {
     Ok(val)
 }
 
-pub fn escape_json_string(s: &str) -> String {
-    let mut out = String::with_capacity(s.len() + 2);
+fn write_escaped_json_string(out: &mut String, s: &str) {
     out.push('"');
     for ch in s.chars() {
         match ch {
@@ -298,11 +307,18 @@ pub fn escape_json_string(s: &str) -> String {
             '\n' => out.push_str("\\n"),
             '\r' => out.push_str("\\r"),
             '\t' => out.push_str("\\t"),
-            c if (c as u32) < 0x20 => out.push_str(&format!("\\u{:04x}", c as u32)),
+            c if (c as u32) < 0x20 => {
+                let _ = write!(out, "\\u{:04x}", c as u32);
+            }
             c => out.push(c),
         }
     }
     out.push('"');
+}
+
+pub fn escape_json_string(s: &str) -> String {
+    let mut out = String::with_capacity(s.len() + 2);
+    write_escaped_json_string(&mut out, s);
     out
 }
 
@@ -317,9 +333,11 @@ impl JsonValue {
         match self {
             JsonValue::Null => out.push_str("null"),
             JsonValue::Bool(b) => out.push_str(if *b { "true" } else { "false" }),
-            JsonValue::Int(n) => out.push_str(&n.to_string()),
+            JsonValue::Int(n) => {
+                let _ = write!(out, "{}", n);
+            }
             JsonValue::Float(s) => out.push_str(s),
-            JsonValue::Str(s) => out.push_str(&escape_json_string(s)),
+            JsonValue::Str(s) => write_escaped_json_string(out, s),
             JsonValue::Array(items) => {
                 out.push('[');
                 for (idx, item) in items.iter().enumerate() {
@@ -336,7 +354,7 @@ impl JsonValue {
                     if idx > 0 {
                         out.push(',');
                     }
-                    out.push_str(&escape_json_string(k));
+                    write_escaped_json_string(out, k);
                     out.push(':');
                     v.write_compact(out);
                 }
@@ -355,9 +373,11 @@ impl JsonValue {
         match self {
             JsonValue::Null => out.push_str("null"),
             JsonValue::Bool(b) => out.push_str(if *b { "true" } else { "false" }),
-            JsonValue::Int(n) => out.push_str(&n.to_string()),
+            JsonValue::Int(n) => {
+                let _ = write!(out, "{}", n);
+            }
             JsonValue::Float(s) => out.push_str(s),
-            JsonValue::Str(s) => out.push_str(&escape_json_string(s)),
+            JsonValue::Str(s) => write_escaped_json_string(out, s),
             JsonValue::Array(items) => {
                 if items.is_empty() {
                     out.push_str("[]");
@@ -389,7 +409,7 @@ impl JsonValue {
                     for _ in 0..(indent + 2) {
                         out.push(' ');
                     }
-                    out.push_str(&escape_json_string(k));
+                    write_escaped_json_string(out, k);
                     out.push_str(": ");
                     v.write_pretty(out, indent + 2);
                     if idx + 1 < map.len() {
