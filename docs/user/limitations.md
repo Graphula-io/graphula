@@ -1,11 +1,11 @@
 # Limitations
 
-This page records what Graphula (`M0` + `M1`) does **not** do yet.
+This page records what Graphula (`M0`–`M4`) does **not** do yet.
 
-- **Up to 2D continuous sweeps today:** `atlas` discretizes 1D intervals and `atlas2d` discretizes exact 2D convex polygons (subject to `--max-cells`, default 2048). Higher-dimensional sweeps (3D+ polytopes) remain unimplemented; slice along 1–2 axes at a time around anchored cohorts.
-- **Affine expressions along active sweep axes:** Multiplying two expressions that both depend non-trivially on active sweep axes (quadratic or higher degree) returns an explicit `NonAffineSweep` error rather than silently approximating. Scaling by constants or off-axis parameters is exact.
+- **Up to 2D continuous sweeps today:** `atlas`, `optimize`, `flip`, `transition`, and `tune` operate exactly on 1D intervals, while `atlas2d`, `optimize2d`, and `flip2d` discretize exact 2D convex polygons (subject to `--max-cells`, default `2048`). Full 3D+ polyhedral sweeps remain unimplemented; use `rank-axes` to identify the top 1–2 sensitive signals and slice along those axes around anchored cohorts.
+- **Affine expressions along active sweep axes:** Multiplying two expressions that both depend non-trivially on active sweep axes (quadratic or higher degree) returns an explicit `NonAffineSweep` error rather than silently approximating. Multiplying an active sweep axis (such as a tunable feature weight `w`) by an off-axis fixed parameter (such as a record's score) is strictly affine and exact.
 - **Integer-backed rational bounds:** Exact arithmetic uses `i128` numerator/denominator with checked overflow detection (`ArithmeticOverflow` error). Arbitrary-precision `BigInt` fallback is deferred until a domain requires denominators exceeding `i128`.
-- **Oracle verification tested on synthetic stub:** `graphula verify` and `graphula probe` are proven against `hack/acceptance/craneq_oracle_stub.py` implementing `graphula.witness/v1` (with strict `usd_cents` vs `usd` unit parity); live differential verification against `craneq-io/engine` awaits a public `graphula.witness/v1` CLI entrypoint there.
-- **Lever optimization & WASM/FFI deferred to M2:** `graphula optimize` and WebAssembly/Python/C bindings are planned for M2.
-- **Synthetic fixtures only:** `fixtures/us-tax-2024.json` and `fixtures/derived-categorization.json` are clean-room educational/engineering demonstrations, not legal tax advice or production security policies.
-- **Pre-release status:** No tagged release, binary installer, or published crate exists yet.
+- **Oracle verification tested on synthetic stub:** `graphula verify` and `graphula probe` are proven against `hack/acceptance/craneq_oracle_stub.py` implementing `graphula.witness/v1` (with strict `usd_cents` vs `usd` unit parity, context gating, and `--grid` discrete probing); live differential verification against `craneq-io/engine` awaits a public `graphula.witness/v1` CLI entrypoint there.
+- **Single-parameter continuous tuning (`tune`):** `graphula tune` finds exact global optima across any single continuous threshold or feature weight over a labeled corpus; joint multi-parameter continuous tuning (2D threshold × weight surfaces) is future work.
+- **Synthetic fixtures only:** All graphs in `fixtures/` (`craneq-parity.json`, `us-tax-2024.json`, `us-tax-2025.json`, `derived-categorization.json`, `web-categorization*.json`, `brand-impersonation*.json`) are clean-room educational/engineering demonstrations, not legal tax advice or production security policies.
+- **Pre-release status:** No tagged release, binary installer, PyPI wheel, or published crate exists yet.

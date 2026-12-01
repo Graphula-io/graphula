@@ -38,3 +38,12 @@ Implemented and verified locally on `main` via `sh hack/ci.sh`:
 - **Deterministic JSONL batch evaluator & drift comparator (`batch [--compare]`):** evaluates JSONL corpora in one pass (rejecting floats fail-closed) and computes exact v1→v2 category migration matrices and max numeric drift.
 - **Actionable discrete counterfactuals & visual exports:** `--step <val>` verified attained counterfactual snapping, human decimal+exact CLI formatting, true 1D piecewise-linear SVG curves with cliff jump markers, and 2D counterfactual flip arrows.
 - **Clean-room 8-signal web categorization pack:** `fixtures/web-categorization.json`, `fixtures/web-categorization-v2.json`, `fixtures/web-categorization-sample.jsonl`, and `docs/user/web-categorization.md`.
+
+## v0.5 — Exact Corpus Calibration, Continuous 1D Tuning, Plain-English Explainability & Python SDK (M4 — verified locally on `main`, pre-release)
+
+Implemented and verified locally on `main` via `sh hack/ci.sh`:
+
+- **Ground-truth calibration & error forensics (`calibrate`):** exact rational confusion matrices, precision/recall/FPR/F1, active-branch FP/FN blame attribution, near-miss vs. override-locked error margin classification, and `--compare` fixed/regressed record diffs.
+- **Exact continuous 1D parameter & weight tuning (`tune [--html]`):** zero-grid event-line sweep over any continuous threshold or feature weight producing exact constant-confusion intervals, safety-width optimal midpoint witnesses, boundary flip record IDs, exact `(FPR, Recall)` Pareto frontiers, and zero-CDN interactive SVG step-curve HTML charts.
+- **Plain-English decision cards (`explain`):** human-readable stability verdicts (`LOCKED BY POLICY OVERRIDE`, `BORDERLINE`, `MODERATE MARGIN`, `STABLE`), closest tipping-point narratives, active rule descriptions/citations, and optional `--target` + `--step` recommendations.
+- **Full C/WASM FFI parity & Python `GraphBuilder` DSL (`crates/graphula-ffi`, `bindings/python/graphula.py`):** 13 C/WASM endpoints (`atlas2d`, `transition`, `batch`, `explain`, `calibrate`, `tune`, `export_html` added) plus a zero-dependency Python `GraphBuilder` DSL rejecting raw floats fail-closed, proven on the clean-room `fixtures/brand-impersonation*.json` pack.

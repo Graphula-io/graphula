@@ -1,9 +1,9 @@
 ---
 repo: graphula
 schema: phases/v1
-current_phase: M3-complete
+current_phase: M4-complete
 updated: 2026-11-30
-updated_by: M3 (human decimal UX, verified --step attained counterfactuals, 8-signal rank-axes sensitivity radar, batch JSONL policy drift auditing, SVG curve/arrow exports, clean-room web categorization pack) verified green under sh hack/ci.sh
+updated_by: M4 (exact ground-truth calibration & forensics, continuous 1D threshold/weight tuning + Pareto frontier + SVG step-curve HTML, plain-English explain cards, full C/WASM FFI parity, zero-dep Python GraphBuilder DSL, clean-room brand-impersonation pack) verified green under sh hack/ci.sh
 
 phases:
   - id: M0
@@ -168,6 +168,38 @@ phases:
             met: true
             check: hack/acceptance/m3.sh proves 8-signal rank-axes + blocklist zero-influence pruning across all 8 signals, 12-record batch --compare migration matrix + continuous transition flip fraction (1/10), Python FFI rank_axes, and float batch rejection (2026-11-30)
             method: e2e
+
+  - id: M4
+    title: Exact corpus calibration, continuous 1D threshold/weight tuning, plain-English explainability, and Python GraphBuilder SDK
+    status: done
+    completed: 2026-11-30
+    depends_on:
+      - M3
+    subphases:
+      - id: M4.1
+        title: Ground-truth calibration forensics, continuous 1D event-line tuning, plain-English explain, and step-curve HTML export
+        status: done
+        deliverables:
+          - id: M4.1-d1
+            done: true
+            desc: docs/design/m4-calibration-tuning-and-explain.md, crates/graphula-core/src/calibrate.rs (parse_labeled_jsonl, calibrate_corpus with branch blame & error margin forensics, tune_1d exact open/closed continuous sweep & Pareto frontier, explain_point plain-English cards), render_tune_html in html.rs, and crates/graphula-cli/src/m4.rs
+        acceptance:
+          - id: M4.1-a1
+            met: true
+            check: cargo test -p graphula-core proves exact (64, 72] threshold tuning with direct eval_point parity on every witness, exact feature-weight tuning (25, 100], branch blame, near-miss vs override-locked explainability, zero-CDN tune HTML, and float JSONL rejection (2026-11-30)
+            method: unit
+      - id: M4.2
+        title: Full C/WASM FFI parity, zero-dependency Python GraphBuilder DSL, and clean-room brand-impersonation reference pack
+        status: done
+        deliverables:
+          - id: M4.2-d1
+            done: true
+            desc: crates/graphula-ffi/src/m4.rs + include/graphula.h (atlas2d, transition, batch, explain, calibrate, tune, export_html C/WASM exports), bindings/python/graphula.py (GraphBuilder/Expr/Cond DSL + full ctypes parity rejecting raw Python floats), fixtures/brand-impersonation{,-v2}.json + labeled.jsonl, docs/user/brand-detection.md, and hack/acceptance/m4.sh
+        acceptance:
+          - id: M4.2-a1
+            met: true
+            check: hack/acceptance/m4.sh proves calibrate v1->v2 comparison (FP 1->0), exact threshold Pareto wall vs visual_weight breakthrough (16300/231, 100] achieving 100% F1, borderline vs verified-owner explain cards, zero-CDN tune HTML, compiled C ABI test (-Wall -Wextra -Werror), and live Python GraphBuilder + ctypes workflow (2026-11-30)
+            method: e2e
 ---
 
 # Graphula Delivery Ledger
@@ -175,6 +207,8 @@ phases:
 This document is the authoritative delivery ledger for Graphula. Milestone proofs are mapped in [hack/acceptance/phases.json](../hack/acceptance/phases.json) and executed through [hack/ci.sh](../hack/ci.sh).
 
 ## Evidence log
+
+- **2026-11-30 (M4 complete — exact calibration, continuous 1D tuning, plain-English explainability & Python SDK):** Added `calibrate` (exact rational confusion matrix, branch blame, error-margin forensics, `--compare`), `tune` (exact continuous 1D threshold & feature-weight event-line sweep with exact `(FPR, Recall)` Pareto frontier and zero-CDN `--html` step curves), `explain` (plain-English decision cards & stability verdicts), 7 new C/WASM FFI endpoints, zero-dependency Python `GraphBuilder` DSL rejecting floats fail-closed, and the clean-room synthetic `fixtures/brand-impersonation*.json` pack. `sh hack/ci.sh` GREEN (17/17 unit tests, `m0.sh` + `m1.sh` + `m2.sh` + `m3.sh` + `m4.sh` PASS).
 
 - **2026-11-30 (M3 complete — production UX & clean-room web categorization pack):** Added human decimal+exact formatting, `--step` verified attained counterfactuals, `rank-axes` multi-signal sensitivity radar, deterministic `batch [--compare]` corpus migration auditing, true 1D SVG piecewise-linear curve + cliff markers & 2D flip-arrow overlays in `export-html`, `graphula_rank_axes_json` C/Python/WASM FFI, and the clean-room 8-signal `fixtures/web-categorization*.json` pack. `sh hack/ci.sh` GREEN (16/16 unit tests, `m0.sh` + `m1.sh` + `m2.sh` + `m3.sh` PASS).
 

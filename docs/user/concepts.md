@@ -1,14 +1,26 @@
 # Core Concepts
 
+## Plain-English Summary
+
+Most rule systems (tax calculators, risk engines, web categorizers, brand-impersonation detectors) only answer one question at a time: *"What score did this single input get?"*
+
+**Graphula** reads the structure of your rules and turns them into an **exact map of every decision zone**:
+- **Where do the cliffs and tipping points sit?** (`atlas`, `atlas2d`, `cliffs`)
+- **Why did this single case get this verdict, and how close is it to flipping?** (`explain`, `rank-axes`, `flip`, `flip2d`)
+- **What input choice maximizes savings or clears a cliff legally?** (`optimize`, `optimize2d`)
+- **Which rule branch causes false alarms on labeled data, and what exact threshold or weight fixes it?** (`calibrate`, `tune`, `transition`, `batch`)
+
+Every computation uses exact rational arithmetic (zero floating-point drift, zero grid-sampling blind spots).
+
 ## 1. Formula Graph
 A Graphula model is a typed directed acyclic graph (DAG) of pure rules over two input classes:
-- **Ordered parameters** (`params`): exact rational quantities (dollars, cents, units, rates).
-- **Discrete circumstances** (`circumstances`): finite categorical states (`filing_status`, `basis_mode`, `tier`, `region`).
+- **Ordered parameters** (`params`): exact rational quantities (dollars, cents, scores, days, weights, thresholds).
+- **Discrete circumstances** (`circumstances`): finite categorical states (`filing_status`, `allowlist_status`, `tld_tier`, `content_availability`).
 
-Every node defines an expression and optional provenance citations.
+Nodes produce statically checked `Num`, `Sym` (categorical label), or `Set` (multi-label tag set) outputs and carry optional human descriptions and provenance citations.
 
 ## 2. Three-Valued Epistemic Outcomes
-Every formula evaluates to one of three explicit states (matching formal rule engines such as `craneq-io/engine`):
+Every formula evaluates to one of three explicit states (aligned with formal rule engines such as `craneq-io/engine`):
 - **`determined(value)`** — exact value or adapted closed-form formula.
 - **`unresolved(missing)`** — a required input fact was omitted (`null` / absent).
 - **`outsideScope(boundary)`** — an input falls outside the modeled legal or domain scope.
@@ -17,13 +29,13 @@ Every formula evaluates to one of three explicit states (matching formal rule en
 
 ## 3. Discretization Modalities
 Graphula treats parameter-space discretization as a pluggable modality:
-- **Structural exact discretization (M0):** extracts exact rational breakpoints from every `when`, `min`, `max`, `clamp`, `brackets`, and `linear_phaseout` operator, producing an exact interval partition with open/closed endpoint fidelity and zero grid-sampling blind spots.
-- **Circumstance stratification (M0):** partitions categorical state combinations and connects them through scenario transitions (`diff`).
-- **Adaptive oracle discretization (planned M1):** probes external compiled verifiers (e.g., Lean rule engines) to discover and verify regime boundaries automatically.
+- **1D & 2D Structural Exact Discretization (`atlas`, `atlas2d`):** extracts exact rational breakpoints and Sutherland-Hodgman convex-polygon half-spaces from `when`, `first_match`, `min`, `max`, `clamp`, `brackets`, and `linear_phaseout` operators with open/closed endpoint fidelity.
+- **Circumstance Stratification & Multi-Period Transitions (`diff`, `transition`):** compares categorical cohorts and policy revisions via exact common refinement.
+- **Adaptive Oracle Discretization (`verify`, `probe`):** differentially verifies discretized witness points or adaptively bisects external compiled verifiers over `graphula.witness/v1` (with optional `--grid` integer probing).
 
-## 4. Formulaic Graph Adaptation
+## 4. Formulaic Graph Adaptation, Calibration & Tuning
 Inside each discrete regime cell, Graphula specializes the graph:
-- Dead conditional branches are pruned.
-- Active affine chains collapse to `slope * x + intercept`, directly exposing the exact local marginal rate (`slope`).
-- Active branch tags and rule citations are preserved as the cell's provenance record.
-- Adjacent cells are inspected at their shared boundary for **kinks** (marginal slope jump) and **cliffs** (discontinuous value jump).
+- Dead conditional branches and policy-overridden subgraphs are pruned (cone-of-influence pruning).
+- Active affine chains collapse to `slope * x + intercept`, exposing exact local marginal rates (`slope`).
+- Adjacent cells expose exact **kinks** (slope jumps), **cliffs** (value jumps), and **`label_flip` / `tag_flip`** transitions.
+- Across a labeled JSONL corpus, `calibrate` attributes false positives/negatives to exact active rule branches and classifies near-miss vs. override-locked errors, while `tune` runs an exact continuous event-line sweep over any numeric threshold or feature weight to prove optimal intervals and exact `(FPR, Recall)` Pareto frontiers.
