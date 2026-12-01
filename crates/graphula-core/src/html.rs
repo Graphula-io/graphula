@@ -1,5 +1,6 @@
 use graphula_ir::{Outcome, Rational};
 
+use crate::calibrate::{format_pct, TuneReport};
 use crate::engine::{Atlas, BoundaryKind};
 use crate::optimize::{FlipReport2D, OptimizeReport1D, OptimizeReport2D};
 use crate::poly2d::{Atlas2D, CellFormula2D};
@@ -780,6 +781,330 @@ if (REGIMES.length > 0) selectRegime(0);
         banners = banners,
         svg_polys = svg_polys,
         overlay_svg = overlay_svg,
+        rows_html = rows_html,
+        detail_data = detail_data,
+    )
+}
+
+fn format_opt_pct(v: Option<Rational>) -> String {
+    match v {
+        Some(r) => format_pct(r),
+        None => "n/a".to_string(),
+    }
+}
+
+/// Renders a zero-CDN interactive HTML+SVG exact step-curve chart for 1D continuous tuning
+/// (`Precision`, `Recall`, `FPR` across exact rational threshold intervals).
+pub fn render_tune_html(report: &TuneReport) -> String {
+    let span = report
+        .hi
+        .checked_sub(report.lo)
+        .unwrap_or(Rational::from_int(1));
+    let px_lo: i128 = 84;
+    let px_span: i128 = 776;
+    let py_top: i128 = 36;
+    let py_bottom: i128 = 256;
+    let py_height: i128 = py_bottom - py_top;
+
+    let mut grid_svg = String::new();
+    for step_idx in 0..=4i128 {
+        let frac = Rational::new(step_idx, 4).unwrap_or(Rational::ZERO);
+        let y_px = project_y_inv(frac, Rational::ZERO, Rational::ONE, py_bottom, py_height);
+        let pct_lbl = format!("{}%", step_idx * 25);
+        grid_svg.push_str(&format!(
+            r##"<line x1="{px_lo}" y1="{y}" x2="{px_hi}" y2="{y}" stroke="#1e293b" stroke-width="1"/>"##,
+            px_lo = px_lo,
+            px_hi = px_lo + px_span,
+            y = y_px,
+        ));
+        grid_svg.push_str(&format!(
+            r##"<text x="{tx}" y="{y}" dy="4" fill="#94a3b8" font-size="11" font-family="monospace" text-anchor="end">{lbl}</text>"##,
+            tx = px_lo - 8,
+            y = y_px,
+            lbl = pct_lbl,
+        ));
+    }
+
+    let mut best_band_svg = String::new();
+    if let Some(best) = &report.best {
+        let x1 = project_x(best.interval.lo, report.lo, span, px_lo, px_span);
+        let w_rat = best
+            .interval
+            .hi
+            .checked_sub(best.interval.lo)
+            .and_then(|d| {
+                if span.is_zero() {
+                    Ok(Rational::ZERO)
+                } else {
+                    d.checked_div(span)
+                }
+            })
+            .and_then(|r| r.checked_mul(Rational::from_int(px_span)))
+            .unwrap_or(Rational::ZERO);
+        let w_px = if w_rat < Rational::from_int(4) {
+            "4.00".to_string()
+        } else {
+            w_rat.to_fixed_decimal(2)
+        };
+        let wx = project_x(best.witness, report.lo, span, px_lo, px_span);
+        best_band_svg.push_str(&format!(
+            r##"<rect x="{x1}" y="{py_top}" width="{w}" height="{py_height}" fill="#22c55e" fill-opacity="0.16" stroke="#22c55e" stroke-width="1.2" stroke-dasharray="4,3"/>"##,
+            x1 = x1,
+            py_top = py_top,
+            w = w_px,
+            py_height = py_height,
+        ));
+        best_band_svg.push_str(&format!(
+            r##"<line x1="{wx}" y1="{py_top}" x2="{wx}" y2="{py_bottom}" stroke="#22c55e" stroke-width="2" stroke-dasharray="4,2"/>"##,
+            wx = wx,
+            py_top = py_top,
+            py_bottom = py_bottom,
+        ));
+        best_band_svg.push_str(&format!(
+            r##"<text x="{wx}" y="22" fill="#86efac" font-size="11" font-family="monospace" font-weight="600" text-anchor="middle">Optimal witness = {wlbl}</text>"##,
+            wx = wx,
+            wlbl = html_escape(&format_human_rational(best.witness)),
+        ));
+    }
+
+    let mut constraint_svg = String::new();
+    if let Some(cap) = report.constraints.max_fpr {
+        let cy = project_y_inv(cap, Rational::ZERO, Rational::ONE, py_bottom, py_height);
+        constraint_svg.push_str(&format!(
+            r##"<line x1="{px_lo}" y1="{cy}" x2="{px_hi}" y2="{cy}" stroke="#f87171" stroke-width="1.5" stroke-dasharray="6,4"/>"##,
+            px_lo = px_lo,
+            px_hi = px_lo + px_span,
+            cy = cy,
+        ));
+        constraint_svg.push_str(&format!(
+            r##"<text x="{tx}" y="{cy}" dy="-4" fill="#fca5a5" font-size="10" font-family="monospace" text-anchor="end">max FPR = {lbl}</text>"##,
+            tx = px_lo + px_span - 4,
+            cy = cy,
+            lbl = html_escape(&format_pct(cap)),
+        ));
+    }
+
+    let mut series_svg = String::new();
+    let mut hit_rects_svg = String::new();
+    let mut rows_html = String::new();
+    let mut detail_json_items: Vec<String> = Vec::new();
+
+    for iv in &report.intervals {
+        let x1 = project_x(iv.interval.lo, report.lo, span, px_lo, px_span);
+        let x2 = project_x(iv.interval.hi, report.lo, span, px_lo, px_span);
+        let w_rat = iv
+            .width
+            .checked_div(if span.is_zero() { Rational::ONE } else { span })
+            .and_then(|r| r.checked_mul(Rational::from_int(px_span)))
+            .unwrap_or(Rational::ZERO);
+        let w_str = if w_rat < Rational::from_int(2) {
+            "2.00".to_string()
+        } else {
+            w_rat.to_fixed_decimal(2)
+        };
+
+        hit_rects_svg.push_str(&format!(
+            r##"<rect class="regime-cell" data-idx="{idx}" x="{x1}" y="{py_top}" width="{w}" height="{py_height}" fill="transparent" stroke="transparent"/>"##,
+            idx = iv.index,
+            x1 = x1,
+            py_top = py_top,
+            w = w_str,
+            py_height = py_height,
+        ));
+
+        let draw_step = |val_opt: Option<Rational>, color: &str, name: &str, out: &mut String| {
+            if let Some(v) = val_opt {
+                let y = project_y_inv(v, Rational::ZERO, Rational::ONE, py_bottom, py_height);
+                if iv.interval.is_point() {
+                    out.push_str(&format!(
+                        r##"<circle cx="{x1}" cy="{y}" r="3.5" fill="{color}"><title>{name}: {pct} at {iv}</title></circle>"##,
+                        x1 = x1,
+                        y = y,
+                        color = color,
+                        name = name,
+                        pct = html_escape(&format_pct(v)),
+                        iv = html_escape(&iv.interval.to_notation()),
+                    ));
+                } else {
+                    out.push_str(&format!(
+                        r##"<line x1="{x1}" y1="{y}" x2="{x2}" y2="{y}" stroke="{color}" stroke-width="3" stroke-linecap="round"><title>{name}: {pct} on {iv}</title></line>"##,
+                        x1 = x1,
+                        x2 = x2,
+                        y = y,
+                        color = color,
+                        name = name,
+                        pct = html_escape(&format_pct(v)),
+                        iv = html_escape(&iv.interval.to_notation()),
+                    ));
+                }
+            }
+        };
+
+        draw_step(iv.recall, "#22c55e", "Recall", &mut series_svg);
+        draw_step(iv.precision, "#3b82f6", "Precision", &mut series_svg);
+        draw_step(iv.fpr, "#ef4444", "FPR", &mut series_svg);
+
+        let is_best = report
+            .best
+            .as_ref()
+            .map(|b| b.index == iv.index)
+            .unwrap_or(false);
+        let tag = if is_best {
+            " <span style=\"color:#86efac;font-weight:700\">★ OPTIMAL</span>"
+        } else if !iv.feasible {
+            " <span style=\"color:#fca5a5\">(infeasible)</span>"
+        } else {
+            ""
+        };
+
+        rows_html.push_str(&format!(
+            r##"<tr class="regime-row" data-idx="{idx}"><td>#{idx} <code>{iv}</code>{tag}</td><td><code>{wit}</code></td><td>TP={tp} FP={fp} TN={tn} FN={fn_c}</td><td>{prec}</td><td>{rec}</td><td>{fpr}</td><td>{f1}</td></tr>"##,
+            idx = iv.index,
+            iv = html_escape(&iv.interval.to_notation()),
+            tag = tag,
+            wit = html_escape(&format_human_rational(iv.witness)),
+            tp = iv.tp,
+            fp = iv.fp,
+            tn = iv.tn,
+            fn_c = iv.fn_count,
+            prec = html_escape(&format_opt_pct(iv.precision)),
+            rec = html_escape(&format_opt_pct(iv.recall)),
+            fpr = html_escape(&format_opt_pct(iv.fpr)),
+            f1 = html_escape(&format_opt_pct(iv.f1)),
+        ));
+
+        detail_json_items.push(format!(
+            "{{\"index\":{},\"interval\":\"{}\",\"witness\":\"{}\",\"width\":\"{}\",\"counts\":\"TP={} FP={} TN={} FN={}\",\"metrics\":\"Precision={} | Recall={} | FPR={} | F1={}\",\"left_flips\":\"{}\",\"right_flips\":\"{}\",\"feasible\":{}}}",
+            iv.index,
+            json_escape(&iv.interval.to_notation()),
+            json_escape(&format_human_rational(iv.witness)),
+            json_escape(&format_human_rational(iv.width)),
+            iv.tp,
+            iv.fp,
+            iv.tn,
+            iv.fn_count,
+            json_escape(&format_opt_pct(iv.precision)),
+            json_escape(&format_opt_pct(iv.recall)),
+            json_escape(&format_opt_pct(iv.fpr)),
+            json_escape(&format_opt_pct(iv.f1)),
+            json_escape(&iv.left_flip_ids.join(", ")),
+            json_escape(&iv.right_flip_ids.join(", ")),
+            iv.feasible
+        ));
+    }
+
+    let best_banner = match &report.best {
+        Some(b) => format!(
+            r##"<div class="banner"><strong>Exact Optimal Interval ({obj}):</strong> <code>{axis} ∈ {iv}</code> &rarr; witness <code>{wit}</code> (safety width <code>{w}</code>) &middot; TP={tp} FP={fp} TN={tn} FN={fn_c} &middot; Precision={prec}, Recall={rec}, FPR={fpr}, F1={f1}</div>"##,
+            obj = html_escape(report.objective.as_str()),
+            axis = html_escape(&report.axis),
+            iv = html_escape(&b.interval.to_notation()),
+            wit = html_escape(&format_human_rational(b.witness)),
+            w = html_escape(&format_human_rational(b.width)),
+            tp = b.tp,
+            fp = b.fp,
+            tn = b.tn,
+            fn_c = b.fn_count,
+            prec = html_escape(&format_opt_pct(b.precision)),
+            rec = html_escape(&format_opt_pct(b.recall)),
+            fpr = html_escape(&format_opt_pct(b.fpr)),
+            f1 = html_escape(&format_opt_pct(b.f1)),
+        ),
+        None => r##"<div class="banner" style="background:#3b0f16;border-color:#7f1d1d;color:#fecaca"><strong>No feasible interval</strong> satisfies the requested constraints across this range.</div>"##.to_string(),
+    };
+
+    let detail_data = format!("[{}]", detail_json_items.join(","));
+
+    format!(
+        r##"<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8"/>
+<meta name="viewport" content="width=device-width, initial-scale=1"/>
+<title>Graphula Exact Tuning — {title} ({axis})</title>
+<style>
+  body {{ font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; margin: 0; padding: 24px; background: #0f172a; color: #e2e8f0; }}
+  h1 {{ margin: 0 0 6px; font-size: 20px; }}
+  .meta {{ color: #94a3b8; font-size: 13px; margin-bottom: 16px; }}
+  .banner {{ background: #052e16; border: 1px solid #166534; color: #bbf7d0; padding: 10px 14px; border-radius: 8px; margin-bottom: 16px; font-size: 13px; }}
+  .card {{ background: #1e293b; border: 1px solid #334155; border-radius: 10px; padding: 16px; margin-bottom: 16px; }}
+  .legend {{ display: flex; gap: 18px; font-size: 12px; color: #cbd5e1; margin-bottom: 10px; }}
+  .dot {{ display: inline-block; width: 10px; height: 10px; border-radius: 999px; margin-right: 6px; }}
+  svg {{ width: 100%; height: auto; display: block; }}
+  .regime-cell {{ cursor: pointer; }}
+  .regime-cell:hover, .regime-cell.active {{ fill: rgba(56, 189, 248, 0.12); }}
+  table {{ width: 100%; border-collapse: collapse; font-size: 13px; }}
+  th, td {{ text-align: left; padding: 8px 10px; border-bottom: 1px solid #334155; }}
+  th {{ color: #94a3b8; font-weight: 600; }}
+  .regime-row {{ cursor: pointer; }}
+  .regime-row:hover, .regime-row.active {{ background: #334155; }}
+  code {{ color: #38bdf8; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; }}
+  #inspector {{ font-size: 13px; line-height: 1.5; }}
+</style>
+</head>
+<body>
+  <h1>Graphula Exact Parameter Tuning: {title}</h1>
+  <div class="meta">Sweeping <code>{axis}</code> ∈ [{lo}, {hi}] for <code>{output} == "{pos}"</code> &middot; {n_rec} labeled records &middot; {n_iv} exact constant-confusion intervals</div>
+  {best_banner}
+  <div class="card">
+    <div class="legend">
+      <span><i class="dot" style="background:#22c55e"></i>Recall</span>
+      <span><i class="dot" style="background:#3b82f6"></i>Precision</span>
+      <span><i class="dot" style="background:#ef4444"></i>False Positive Rate (FPR)</span>
+    </div>
+    <svg viewBox="0 0 900 290" role="img" aria-label="Exact Continuous Tuning Step Curves">
+      {grid_svg}
+      {best_band_svg}
+      <line x1="84" y1="36" x2="84" y2="256" stroke="#475569" stroke-width="1.2"/>
+      <line x1="84" y1="256" x2="860" y2="256" stroke="#475569" stroke-width="1.2"/>
+      {constraint_svg}
+      {series_svg}
+      {hit_rects_svg}
+      <text x="84" y="276" fill="#94a3b8" font-size="11" font-family="monospace">{axis}: {lo}</text>
+      <text x="860" y="276" fill="#94a3b8" font-size="11" font-family="monospace" text-anchor="end">{hi}</text>
+    </svg>
+  </div>
+  <div class="card" id="inspector">Hover or click any threshold interval to inspect exact counts and which labeled records flip on its left/right edges.</div>
+  <div class="card">
+    <table>
+      <thead><tr><th>Exact Interval</th><th>Witness</th><th>Counts</th><th>Precision</th><th>Recall</th><th>FPR</th><th>F1</th></tr></thead>
+      <tbody>{rows_html}</tbody>
+    </table>
+  </div>
+<script>
+const INTERVALS = {detail_data};
+function selectInterval(idx) {{
+  document.querySelectorAll('.regime-cell, .regime-row').forEach(el => el.classList.toggle('active', Number(el.dataset.idx) === idx));
+  const r = INTERVALS[idx];
+  if (!r) return;
+  document.getElementById('inspector').innerHTML =
+    '<strong>Interval #' + r.index + '</strong> <code>' + r.interval + '</code> (width <code>' + r.width + '</code>, witness <code>' + r.witness + '</code>)<br/>' +
+    '<strong>Counts:</strong> ' + r.counts + ' &middot; ' + r.metrics + '<br/>' +
+    '<strong>Flips on left boundary:</strong> ' + (r.left_flips || 'none') + ' &middot; <strong>Flips on right boundary:</strong> ' + (r.right_flips || 'none');
+}}
+document.querySelectorAll('.regime-cell, .regime-row').forEach(el => {{
+  el.addEventListener('click', () => selectInterval(Number(el.dataset.idx)));
+  el.addEventListener('mouseenter', () => selectInterval(Number(el.dataset.idx)));
+}});
+if (INTERVALS.length > 0) selectInterval(0);
+</script>
+</body>
+</html>
+"##,
+        title = html_escape(&report.graph_id),
+        axis = html_escape(&report.axis),
+        lo = html_escape(&format_tick(report.lo)),
+        hi = html_escape(&format_tick(report.hi)),
+        output = html_escape(&report.output),
+        pos = html_escape(&report.positive_label),
+        n_rec = report.evaluated_records,
+        n_iv = report.intervals.len(),
+        best_banner = best_banner,
+        grid_svg = grid_svg,
+        best_band_svg = best_band_svg,
+        constraint_svg = constraint_svg,
+        series_svg = series_svg,
+        hit_rects_svg = hit_rects_svg,
         rows_html = rows_html,
         detail_data = detail_data,
     )

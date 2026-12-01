@@ -1,4 +1,5 @@
 pub mod analysis;
+pub mod calibrate;
 pub mod engine;
 pub mod html;
 pub mod optimize;
@@ -10,12 +11,21 @@ pub use analysis::{
     batch_eval, parse_batch_jsonl, rank_axes, AxisSensitivity, BatchEvalItem, BatchRecord,
     BatchReport, BoundaryJumpInfo, RankAxesReport,
 };
+pub use calibrate::{
+    calibrate_corpus, explain_point, format_pct, parse_labeled_jsonl, tune_1d,
+    ActionableRecommendation, ActiveRuleNote, BinaryMetrics, BranchBlame, CalibrateComparison,
+    CalibrateReport, ErrorForensic, ErrorKind, ExpectedValue, ExplainReport, LabeledRecord,
+    MarginClass, SingleCalibration, StabilityLevel, TuneConstraints, TuneInterval, TuneObjective,
+    TuneReport,
+};
 pub use engine::{
     analyze_cliffs, diff_scenarios, discretize_1d, eval_point, select_outputs, Atlas, Boundary,
     BoundaryKind, CliffProximity, CliffReport, PointEval, Regime, RegimeOutput, ScenarioDiff,
     StateInput,
 };
-pub use html::{format_human_rational, render_atlas_1d_html, render_atlas_2d_html};
+pub use html::{
+    format_human_rational, render_atlas_1d_html, render_atlas_2d_html, render_tune_html,
+};
 pub use optimize::{
     flip_1d, flip_2d, optimize_1d, optimize_2d, transition_1d, ActionableFlip1D, ActionableFlip2D,
     Constraint, FlipCandidate1D, FlipCandidate2D, FlipReport1D, FlipReport2D, MaxDivergence,
@@ -821,5 +831,205 @@ mod tests {
         let html = render_atlas_1d_html(&a1, None);
         assert!(html.contains("<svg") && html.contains("policy-v1"));
         assert!(!html.contains("https://") && !html.contains("http://"));
+    }
+
+    #[test]
+    fn calibrate_tune_and_explain_exact_parity() {
+        let json = r#"{
+            "schema": "graphula/v1",
+            "id": "tune-test",
+            "title": "Exact Threshold and Weight Tuning Test",
+            "params": [
+                {"name": "visual", "min": "0", "max": "100", "default": "50"},
+                {"name": "lexical", "min": "0", "max": "100", "default": "50"},
+                {"name": "w_visual", "min": "0", "max": "100", "default": "50"},
+                {"name": "cutoff", "min": "0", "max": "100", "default": "60"}
+            ],
+            "circumstances": [
+                {"name": "override", "values": ["none", "allowlist"], "default": "none"}
+            ],
+            "nodes": [
+                {
+                    "id": "score",
+                    "description": "Weighted visual and lexical lookalike score",
+                    "citations": ["TEST-SCORE-1"],
+                    "expr": {
+                        "op": "scale",
+                        "factor": "1/100",
+                        "expr": {
+                            "op": "add",
+                            "lhs": {"op": "mul", "lhs": {"op": "param", "name": "w_visual"}, "rhs": {"op": "param", "name": "visual"}},
+                            "rhs": {
+                                "op": "mul",
+                                "lhs": {"op": "sub", "lhs": {"op": "const", "value": "100"}, "rhs": {"op": "param", "name": "w_visual"}},
+                                "rhs": {"op": "param", "name": "lexical"}
+                            }
+                        }
+                    }
+                },
+                {
+                    "id": "verdict",
+                    "description": "Final alert verdict",
+                    "citations": ["TEST-VERDICT-1"],
+                    "expr": {
+                        "op": "first_match",
+                        "label": "verdict",
+                        "cases": [
+                            {
+                                "name": "allowlisted",
+                                "cond": {"op": "circumstance_eq", "name": "override", "value": "allowlist"},
+                                "then": {"op": "sym", "value": "benign"}
+                            },
+                            {
+                                "name": "alert_cut",
+                                "cond": {"op": "cmp", "cmp": ">=", "lhs": {"op": "ref", "node": "score"}, "rhs": {"op": "param", "name": "cutoff"}},
+                                "then": {"op": "sym", "value": "alert"}
+                            }
+                        ],
+                        "default": {"op": "sym", "value": "benign"}
+                    }
+                }
+            ]
+        }"#;
+        let graph = FormulaGraph::from_json_str(json).unwrap();
+        let jsonl = concat!(
+            r#"{"id":"p1","params":{"visual":"90","lexical":"70"},"expected":{"verdict":"alert"}}"#,
+            "\n",
+            r#"{"id":"p2","params":{"visual":"80","lexical":"64"},"expected":{"verdict":"alert"}}"#,
+            "\n",
+            r#"{"id":"n1","params":{"visual":"64","lexical":"64"},"expected":{"verdict":"benign"}}"#,
+            "\n",
+            r#"{"id":"n2","params":{"visual":"30","lexical":"70"},"expected":{"verdict":"benign"}}"#,
+            "\n"
+        );
+        let records = parse_labeled_jsonl(jsonl).unwrap();
+
+        // 1. Calibration at default cutoff=60 catches n1 as a near-miss FP (score=64 >= 60).
+        let cal = calibrate_corpus(&graph, None, &records, "verdict", Some("alert")).unwrap();
+        let bin = cal.primary.binary.as_ref().unwrap();
+        assert_eq!((bin.tp, bin.fp, bin.tn, bin.fn_count), (2, 1, 1, 0));
+        assert_eq!(cal.primary.error_forensics.len(), 1);
+        assert_eq!(cal.primary.error_forensics[0].id, "n1");
+        assert_eq!(
+            cal.primary.error_forensics[0].margin_class,
+            MarginClass::NearMiss
+        );
+        assert!(cal
+            .primary
+            .branch_blame
+            .iter()
+            .any(|b| b.branch_id == "verdict:alert_cut" && b.fp == 1));
+
+        // 2. Exact continuous threshold tuning on cutoff ∈ [0, 100]:
+        // Scores at w_visual=50 are p1=80, p2=72, n1=64, n2=50.
+        // Perfect separation occurs strictly on (64, 72] -> witness = 68, width = 8!
+        let tuned = tune_1d(
+            &graph,
+            "cutoff",
+            Rational::from_int(0),
+            Rational::from_int(100),
+            &records,
+            "verdict",
+            "alert",
+            TuneObjective::F1,
+            Rational::ONE,
+            Rational::ONE,
+            &TuneConstraints::default(),
+        )
+        .unwrap();
+        let best = tuned.best.as_ref().unwrap();
+        assert_eq!(best.interval.to_notation(), "(64, 72]");
+        assert_eq!(best.witness, Rational::from_int(68));
+        assert_eq!(best.width, Rational::from_int(8));
+        assert_eq!((best.tp, best.fp, best.tn, best.fn_count), (2, 0, 2, 0));
+        assert_eq!(best.f1, Some(Rational::ONE));
+        assert!(best.left_flip_ids.contains(&"n1".to_string()));
+        assert!(best.right_flip_ids.contains(&"p2".to_string()));
+
+        // Verify direct eval_point matches every interval's witness!
+        for iv in &tuned.intervals {
+            let mut tp = 0usize;
+            let mut fp = 0usize;
+            for rec in &records {
+                let mut st = rec.state.clone();
+                st.params.insert("cutoff".to_string(), Some(iv.witness));
+                let ev = eval_point(&graph, &st, None, &["verdict".to_string()]).unwrap();
+                let pred_pos =
+                    ev.outputs["verdict"] == Outcome::Determined(ScalarValue::Sym("alert".into()));
+                let truth_pos = rec.expected["verdict"].is_positive("alert");
+                if pred_pos && truth_pos {
+                    tp += 1;
+                } else if pred_pos && !truth_pos {
+                    fp += 1;
+                }
+            }
+            assert_eq!(
+                (tp, fp),
+                (iv.tp, iv.fp),
+                "witness parity at {}",
+                iv.interval
+            );
+        }
+
+        // 3. Exact continuous feature-weight tuning on w_visual ∈ [0, 100] at cutoff=60!
+        // p1: 70+0.2w >= 60 always; p2: 64+0.16w >= 60 always; n1: 64 >= 60 always;
+        // n2: 70 - 0.4w >= 60 <=> w <= 25 -> for w > 25, n2 becomes benign (FP drops 2 -> 1)!
+        let wtuned = tune_1d(
+            &graph,
+            "w_visual",
+            Rational::from_int(0),
+            Rational::from_int(100),
+            &records,
+            "verdict",
+            "alert",
+            TuneObjective::F1,
+            Rational::ONE,
+            Rational::ONE,
+            &TuneConstraints::default(),
+        )
+        .unwrap();
+        let wbest = wtuned.best.as_ref().unwrap();
+        assert_eq!(wbest.interval.to_notation(), "(25, 100]");
+        assert_eq!((wbest.tp, wbest.fp), (2, 1));
+
+        // 4. HTML step-curve rendering is strictly zero-CDN.
+        let tune_html = render_tune_html(&tuned);
+        assert!(tune_html.contains("<svg") && tune_html.contains("tune-test"));
+        assert!(!tune_html.contains("https://") && !tune_html.contains("http://"));
+
+        // 5. Plain-English explainability on borderline vs allowlist-locked state.
+        let mut st_border = StateInput::default();
+        st_border
+            .params
+            .insert("visual".to_string(), Some(Rational::from_int(64)));
+        st_border
+            .params
+            .insert("lexical".to_string(), Some(Rational::from_int(64)));
+        let target = vec![Constraint::parse_for_graph("verdict==benign", &graph).unwrap()];
+        let ex = explain_point(
+            &graph,
+            &st_border,
+            &["verdict".to_string()],
+            &target,
+            Some(Rational::ONE),
+        )
+        .unwrap();
+        assert_eq!(ex.stability, StabilityLevel::Borderline);
+        assert!(ex.recommendation.is_some());
+        assert!(ex.closest_tipping_point.is_some());
+
+        let mut st_locked = st_border.clone();
+        st_locked
+            .circumstances
+            .insert("override".to_string(), "allowlist".to_string());
+        let ex_locked =
+            explain_point(&graph, &st_locked, &["verdict".to_string()], &[], None).unwrap();
+        assert_eq!(ex_locked.stability, StabilityLevel::LockedByOverride);
+
+        // 6. Float rejection on labeled JSONL.
+        assert!(parse_labeled_jsonl(
+            r#"{"id":"bad","params":{"visual":64.5},"expected":{"verdict":"alert"}}"#
+        )
+        .is_err());
     }
 }
