@@ -59,9 +59,9 @@ def check_scope_2024(req):
     if not jur or not period:
         return {"status": "unresolved", "missing": "jurisdiction and taxable period"}
     if jur != "usFederal":
-        return {"status": "outsideScope", "boundary": "non-federal jurisdiction"}
+        return {"status": "outsideScope", "boundary": "jurisdiction"}
     if period != "calendarYear:2024":
-        return {"status": "outsideScope", "boundary": "taxable period outside 2024"}
+        return {"status": "outsideScope", "boundary": "taxable period"}
     return None
 
 
