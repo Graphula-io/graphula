@@ -7,10 +7,10 @@
 </p>
 
 <p align="center">
-  <a href="LICENSE"><img alt="License: Apache-2.0" src="https://img.shields.io/badge/license-Apache--2.0-F43F5E?style=flat-square"></a>
-  <a href="Cargo.toml"><img alt="Rust 2021 · Zero Dependencies" src="https://img.shields.io/badge/rust-0%20crate%20deps-14B8A6?style=flat-square"></a>
-  <a href="spec/graphula-v1.md"><img alt="IR: graphula/v1" src="https://img.shields.io/badge/IR-graphula%2Fv1-6366F1?style=flat-square"></a>
-  <a href="docs/PHASES.md"><img alt="Status: Pre-release M0–M4 verified" src="https://img.shields.io/badge/status-pre--release%20(M0--M4)-F59E0B?style=flat-square"></a>
+  <a href="LICENSE"><img alt="License: Apache-2.0" src="assets/badge-license.svg"></a>
+  <a href="Cargo.toml"><img alt="Rust 2021 · Zero Dependencies" src="assets/badge-deps.svg"></a>
+  <a href="spec/graphula-v1.md"><img alt="IR: graphula/v1" src="assets/badge-ir.svg"></a>
+  <a href="docs/PHASES.md"><img alt="Status: Pre-release M0–M4 verified" src="assets/badge-status.svg"></a>
 </p>
 
 <p align="center">

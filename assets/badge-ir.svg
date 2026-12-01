@@ -1,0 +1,14 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 135 24" width="135" height="24" role="img" aria-label="IR: graphula/v1">
+  <defs>
+    <clipPath id="b-clip">
+      <rect width="135" height="24" rx="5"/>
+    </clipPath>
+  </defs>
+  <g clip-path="url(#b-clip)">
+    <rect width="36" height="24" fill="#151E31"/>
+    <rect x="36" width="99" height="24" fill="#818CF8"/>
+    <text x="18.0" y="15.8" text-anchor="middle" font-family="'SF Mono', ui-monospace, 'JetBrains Mono', Menlo, Consolas, monospace" font-size="11" font-weight="600" fill="#E2E8F0">IR</text>
+    <text x="85.5" y="15.8" text-anchor="middle" font-family="'SF Mono', ui-monospace, 'JetBrains Mono', Menlo, Consolas, monospace" font-size="11" font-weight="700" fill="#090D16">graphula/v1</text>
+  </g>
+  <rect x="0.5" y="0.5" width="134" height="23" rx="5" fill="none" stroke="#334155" stroke-opacity="0.7" stroke-width="1"/>
+</svg>
