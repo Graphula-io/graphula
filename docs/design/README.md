@@ -13,3 +13,4 @@ Active subsystem designs:
 
 Proposed subsystem designs (not implemented):
 - [m6-randomized-differential-harness.md](m6-randomized-differential-harness.md): a seeded generator of formula graphs, a reference interpreter written from the specification, the properties that compare both production evaluators against it, and the fix for the boolean disagreement of finding R12 (governs M6.0 to M6.3)
+- [m7-arrangement-dual-graph-tuning.md](m7-arrangement-dual-graph-tuning.md): 2D tuning that classifies the corpus once and carries confusion counts across the edges of the arrangement's dual graph, a sweep construction whose own state is linear in the number of lines, regions of constant classification, and overflow-free sums (governs M7.1 to M7.4)
