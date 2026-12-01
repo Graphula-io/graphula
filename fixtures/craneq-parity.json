@@ -49,11 +49,35 @@
             "label": "basis_acquisition",
             "cond": { "op": "circumstance_eq", "name": "basis_mode", "value": "ordinary_purchase" },
             "then": {
-              "op": "add",
-              "lhs": { "op": "param", "name": "purchase_cost" },
-              "rhs": { "op": "param", "name": "capital_additions" }
+              "op": "when",
+              "label": "purchase_cost_known",
+              "cond": { "op": "param_missing", "name": "purchase_cost" },
+              "then": { "op": "unresolved", "missing": "purchase cost" },
+              "else": {
+                "op": "when",
+                "label": "capital_additions_known",
+                "cond": { "op": "param_missing", "name": "capital_additions" },
+                "then": { "op": "unresolved", "missing": "capital additions" },
+                "else": {
+                  "op": "add",
+                  "lhs": { "op": "param", "name": "purchase_cost" },
+                  "rhs": { "op": "param", "name": "capital_additions" }
+                }
+              }
             },
-            "else": { "op": "param", "name": "carryover_basis" }
+            "else": {
+              "op": "when",
+              "label": "carryover_basis_known",
+              "cond": { "op": "param_missing", "name": "carryover_basis" },
+              "then": { "op": "unresolved", "missing": "carryover basis" },
+              "else": {
+                "op": "when",
+                "label": "gift_fmv_known",
+                "cond": { "op": "param_missing", "name": "gift_fmv" },
+                "then": { "op": "unresolved", "missing": "gift-date fair market value" },
+                "else": { "op": "param", "name": "carryover_basis" }
+              }
+            }
           }
         }
       }
@@ -86,7 +110,13 @@
         "cond": {
           "op": "cmp",
           "cmp": ">",
-          "lhs": { "op": "param", "name": "proceeds" },
+          "lhs": {
+            "op": "when",
+            "label": "proceeds_known",
+            "cond": { "op": "param_missing", "name": "proceeds" },
+            "then": { "op": "unresolved", "missing": "amount realized" },
+            "else": { "op": "param", "name": "proceeds" }
+          },
           "rhs": { "op": "ref", "node": "gain_basis" }
         },
         "then": {
@@ -147,7 +177,13 @@
       "expr": {
         "op": "add",
         "lhs": { "op": "ref", "node": "basic_standard_deduction_2024" },
-        "rhs": { "op": "param", "name": "additional_deduction" }
+        "rhs": {
+          "op": "when",
+          "label": "additional_deduction_known",
+          "cond": { "op": "param_missing", "name": "additional_deduction" },
+          "then": { "op": "unresolved", "missing": "additional deduction amount" },
+          "else": { "op": "param", "name": "additional_deduction" }
+        }
       }
     }
   ]

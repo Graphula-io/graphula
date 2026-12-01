@@ -81,9 +81,9 @@ assert parity_atlas["regimes"][0]["outputs"]["realized_gain_loss"]["formula"]["e
 assert parity_atlas["regimes"][1]["outputs"]["realized_gain_loss"]["formula"]["expr"] == "0"
 assert parity_atlas["regimes"][2]["outputs"]["realized_gain_loss"]["formula"]["expr"] == "proceeds - 10000"
 
-# 2. 3-valued epistemic/scope outcomes
+# 2. 3-valued epistemic/scope outcomes (aligned to Lean PropertyBasis.lean statutory strings)
 assert parity_unres["outputs"]["realized_gain_loss"]["status"] == "unresolved"
-assert parity_unres["outputs"]["realized_gain_loss"]["missing"] == "carryover_basis"
+assert parity_unres["outputs"]["realized_gain_loss"]["missing"] == "carryover basis"
 assert parity_scope["outputs"]["realized_gain_loss"]["status"] == "outsideScope"
 assert parity_sec63["outputs"]["basic_standard_deduction_2024"]["value"] == "29200"
 assert parity_sec63["outputs"]["standard_deduction_2024"]["value"] == "30750"
