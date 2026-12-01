@@ -1,25 +1,156 @@
-# Graphula
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="assets/hero-dark.svg">
+    <source media="(prefers-color-scheme: light)" srcset="assets/hero-light.svg">
+    <img alt="Graphula — Exact geometry for rule engines" src="assets/hero-dark.svg" width="100%">
+  </picture>
+</p>
 
-**Graphula** (*graph + formula*) is a standalone **discretization modality for formulaic graph adaptation**.
+<p align="center">
+  <a href="LICENSE"><img alt="License: Apache-2.0" src="https://img.shields.io/badge/license-Apache--2.0-F43F5E?style=flat-square"></a>
+  <a href="Cargo.toml"><img alt="Rust 2021 · Zero Dependencies" src="https://img.shields.io/badge/rust-0%20crate%20deps-14B8A6?style=flat-square"></a>
+  <a href="spec/graphula-v1.md"><img alt="IR: graphula/v1" src="https://img.shields.io/badge/IR-graphula%2Fv1-6366F1?style=flat-square"></a>
+  <a href="docs/PHASES.md"><img alt="Status: Pre-release M0–M4 verified" src="https://img.shields.io/badge/status-pre--release%20(M0--M4)-F59E0B?style=flat-square"></a>
+</p>
 
-Instead of evaluating a piecewise rule graph at one point at a time or brute-forcing dense numeric grids, Graphula uses the structure of the formula graph itself to **partition continuous and categorical circumstance spaces into exact discrete regimes**, then **adapts the graph per regime** — pruning inactive rules, collapsing active branches into cell-local closed forms, computing exact marginal slopes and boundary cliff jumps, and tracking rule-level provenance across scenario transitions.
+<p align="center">
+  <a href="#see-what-graphula-sees">Showcase</a> ·
+  <a href="#60-second-tour">60-Second Tour</a> ·
+  <a href="#how-it-works">Architecture</a> ·
+  <a href="#quick-start">Quick Start</a> ·
+  <a href="#cli-reference">CLI</a> ·
+  <a href="docs/user/README.md">Docs</a> ·
+  <a href="ROADMAP.md">Roadmap</a>
+</p>
 
-The methodology and core engine are **domain-agnostic** — a single engine handles **numeric piecewise systems** (taxes, personal finance, pricing tiers, tariffs), **formula-driven web categorization**, and **brand-impersonation / risk scoring** with exact ground-truth calibration, continuous threshold & weight tuning, and plain-English decision cards. Three clean-room reference domain packs ship in `fixtures/`: **U.S. federal taxes & personal finance** (including a parity fixture aligned with [`craneq-io/engine`](https://github.com/craneq-io/engine)), **formulaic web categorization**, and **synthetic brand-impersonation detection**.
+---
 
-> **Maturity:** Pre-release (`M0`–`M4` verified locally on `main`, no tagged release yet). Exact 1D & 2D convex-polygon discretization (`atlas`, `atlas2d`), typed `Num`/`Sym`/`Set` outputs, `first_match` cone-of-influence pruning, cliff/kink/`label_flip` boundary detection, scenario & multi-period transition diffing (`diff`, `transition`), exact constrained 1D/2D lever optimization (`optimize`, `optimize2d`), exact weighted-L1 counterfactual flips with `--step` verified snapping (`flip`, `flip2d`), multi-axis sensitivity radar (`rank-axes`), deterministic JSONL batch auditing (`batch`), plain-English decision cards (`explain`), ground-truth corpus calibration with branch blame & error-margin forensics (`calibrate`), exact continuous 1D threshold & feature-weight tuning with Pareto frontiers (`tune`), differential oracle verification & integer-grid adaptive probing (`verify`, `probe`), zero-CDN interactive SVG curve/polygon/step-curve HTML export (`export-html`, `tune --html`), and full C/WASM FFI + zero-dependency Python `GraphBuilder` SDK (`crates/graphula-ffi`, `bindings/python/graphula.py`) all work today. See [ROADMAP.md](ROADMAP.md), [docs/user/brand-detection.md](docs/user/brand-detection.md), [docs/user/web-categorization.md](docs/user/web-categorization.md), and [docs/user/limitations.md](docs/user/limitations.md).
+Most rule engines, tax calculators, and risk classifiers are **pointwise black boxes** — they score one input at a time or brute-force numeric grids that miss narrow cliffs, sharp kinks, and optimal intervals.
 
-## In plain English (60 seconds)
+**Graphula** (*graph + formula*) is a standalone **discretization modality for formulaic graph adaptation**. Instead of sampling points, it reads your piecewise formula DAG directly and partitions continuous and categorical spaces into **exact 1D intervals and 2D convex polygons** using checked `i128` rational arithmetic — then adapts the graph inside every regime to prune dead branches, collapse closed-form marginal slopes, locate cliffs, solve non-convex optima, and prove continuous tuning bounds.
 
-Most calculators and classifiers are black boxes that only score one row at a time. Graphula reads your formula rules directly and answers four questions with exact rational math (zero floats, zero grid-search guesswork):
+**Zero floats. Zero grid search. Zero external crate dependencies.**
 
-1. **Explain one decision (`explain`):** *"Why did this candidate trigger an alert, which rule fired, and what's the smallest change that flips it?"*
-2. **Find hidden cliffs & best levers (`atlas`, `optimize`, `flip2d`):** *"Where are the exact tax cliffs or category boundaries, and what choice maximizes savings or clears a cliff?"*
-3. **Debug false alarms (`calibrate`):** *"On my labeled dataset, which exact rule branch caused false positives, and were they near-miss threshold errors or override-locked?"*
-4. **Tune thresholds & weights continuously (`tune`):** *"Across the entire continuous range of a cutoff or signal weight, what exact safe interval maximizes F1 or recall under `FPR <= cap` — with no grid blind spots?"*
+## See what Graphula sees
 
-## What Graphula produces
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="assets/showcase-dark.svg">
+    <source media="(prefers-color-scheme: light)" srcset="assets/showcase-light.svg">
+    <img alt="Graphula exact geometry showcase: non-convex cliff optimization, 2D convex polytopes with weighted-L1 counterfactual flip, and continuous feature-weight tuning" src="assets/showcase-dark.svg" width="100%">
+  </picture>
+</p>
 
-Given a `graphula/v1` formula graph, one command extracts the exact regime atlas instead of sampling thousands of points:
+> Every interval, cliff jump, convex polygon vertex, counterfactual vector, and tuning bound above is computed directly from the clean-room synthetic graphs in [`fixtures/`](fixtures/).
+
+## Why teams use Graphula
+
+| Question | What Graphula proves (with exact rationals) | Commands |
+|---|---|---|
+| **Why did this case get flagged?** | Plain-English decision card with stability verdict (`LOCKED` / `BORDERLINE` / `STABLE`), closest tipping point, active rule citations, and smallest verified flip | `explain`, `rank-axes`, `flip`, `flip2d` |
+| **Where are the hidden cliffs & best levers?** | Exact 1D intervals & 2D Sutherland-Hodgman convex polygons, exact marginal slopes, discontinuous cliff jumps, and global non-convex constrained optima | `atlas`, `atlas2d`, `cliffs`, `optimize`, `optimize2d` |
+| **Which rule causes false alarms — and what fixes it?** | Exact rational confusion matrices, active-branch FP/FN blame, near-miss vs. override-locked forensics, and continuous event-line sweeps over thresholds or signal weights | `calibrate`, `tune`, `batch`, `transition` |
+| **Does our rule graph match a formal verifier?** | Batch JSONL differential verification and adaptive black-box bisection over [`graphula.witness/v1`](spec/graphula-witness-v1.md) (aligned with [`craneq-io/engine`](https://github.com/craneq-io/engine)) | `verify`, `probe` |
+
+## 60-second tour
+
+### 1. Explain a borderline decision & find the smallest verified flip
+
+```sh
+cargo run --release -p graphula-cli -- explain fixtures/brand-impersonation.json \
+  --param visual_similarity=44 --param lexical_similarity=86 \
+  --param login_form_score=72 --param domain_age_days=45 \
+  --param cert_age_days=12 --param hosting_trust=15 \
+  --output composite_risk --output verdict \
+  --target "verdict==benign" --step 1
+```
+
+```text
+Decision: composite_risk = 64.75, verdict = "impersonation" (BORDERLINE)
+
+Stability: Decision is borderline: a small movement (<= 10% of range) on a single signal flips the outcome.
+Closest tipping point: raising cert_age_days by 2 (from 12 to 14) flips verdict from "impersonation" to "suspicious" (0.55% of full [0, 365] range).
+
+How to change the outcome:
+  -> To achieve verdict == "benign", lower lexical_similarity by 83 (from 86 to 3; exact boundary 3.27 (exact: 36/11), step 1 verified).
+```
+
+### 2. Sweep a feature weight continuously — zero grid search
+
+When sweeping a cutoff hits a hard precision/recall wall, sweep the formula's signal weight across the entire continuous interval `[0, 100]`:
+
+```sh
+cargo run --release -p graphula-cli -- tune fixtures/brand-impersonation.json \
+  --input fixtures/brand-impersonation-labeled.jsonl \
+  --param visual_weight --output verdict --positive impersonation \
+  --objective f1 --html tune-weight.html
+```
+
+```text
+Exact 1D Parameter Tune: brand-impersonation-v1-synthetic | visual_weight ∈ [0, 100] | verdict == "impersonation" | objective=f1
+Evaluated 20 labeled records (0 skipped) -> 4 exact constant-confusion intervals
+
+OPTIMAL INTERVAL: visual_weight ∈ (16300/231, 100]  (width 29.44 (exact: 6800/231), witness 85.28 (exact: 19700/231))
+  Counts: TP=8 FP=0 TN=10 FN=0 (unresolved=1, outsideScope=1)
+  Metrics: Precision=100.00% (1) | Recall=100.00% (1) | FPR=0.00% (0) | F1=100.00% (1) | Cost=0
+  Boundary records: left=[cand-09] | right=[]
+```
+
+### 3. Author & tune directly from Python (zero `pip` dependencies)
+
+Build `libgraphula_ffi` once (`cargo build --release -p graphula-ffi`), then drive Graphula in-process with stdlib Python 3 (`bindings/python/graphula.py`):
+
+```python
+from fractions import Fraction
+from graphula import GraphBuilder, GraphulaFFI, sym, first_match, circumstance_eq
+
+g = GraphBuilder("brand-rules", "Brand Lookalike Rules")
+vis = g.param("visual_sim", min=0, max=100, default=50)
+lex = g.param("lexical_sim", min=0, max=100, default=50)
+w   = g.param("visual_weight", min=0, max=100, default=50)
+cut = g.param("cutoff", min=20, max=90, default=65)
+g.circumstance("allowlist", ["none", "owner"], default="none")
+
+blend = g.node("blend", Fraction(1, 100) * (w * vis + (100 - w) * lex))
+g.node("verdict", first_match([
+    ("owner", circumstance_eq("allowlist", "owner"), sym("benign")),
+    ("alert", blend >= cut, sym("impersonation")),
+], sym("benign"), label="verdict"))
+
+ffi = GraphulaFFI()
+tuned = ffi.tune(g, axis="visual_weight", output="verdict", positive="impersonation", records=rows)
+print(tuned["best"]["interval"], tuned["best"]["witness"], tuned["best"]["f1"])
+```
+
+Raw Python `float` values are rejected fail-closed (`TypeError`) — pass `int`, `str`, `Decimal`, or `Fraction`.
+
+## How it works
+
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="assets/architecture-dark.svg">
+    <source media="(prefers-color-scheme: light)" srcset="assets/architecture-light.svg">
+    <img alt="Graphula 4-stage architecture: Author, Discretize, Solve and Prove, Ship Anywhere" src="assets/architecture-dark.svg" width="100%">
+  </picture>
+</p>
+
+Four engineering guarantees sit at the core of Graphula:
+
+- **Domain-agnostic core:** `graphula-ir`, `graphula-core`, `graphula-cli`, and `graphula-ffi` know nothing about taxes, phishing, or web policy. Every domain lives purely in data (`graphula/v1` graphs).
+- **Exact `i128` rational arithmetic:** Every threshold, slope, polygon vertex, area fraction, and Pareto coordinate is exact with checked overflow detection — zero IEEE-754 threshold drift.
+- **Three-valued epistemic outcomes:** Every expression evaluates to `outsideScope` > `unresolved` > `determined`, so missing facts and out-of-scope inputs never silently coerce to zero.
+- **Cone-of-influence pruning:** Policy overrides (verified owners, blocklists, eligibility exclusions) prune unreachable subgraphs automatically and prove zero sensitivity on masked axes.
+
+## Quick start
+
+Requires Rust (`rustc` / `cargo`, edition 2021). Graphula has **zero external crate dependencies** and builds completely offline:
+
+```sh
+cargo build --workspace
+sh hack/ci.sh
+```
+
+Extract a full exact 1D tax regime atlas in one command:
 
 ```sh
 cargo run -p graphula-cli -- atlas fixtures/us-tax-2024.json \
@@ -29,70 +160,94 @@ cargo run -p graphula-cli -- atlas fixtures/us-tax-2024.json \
   --output total_tax --output roth_ira_limit --output net_cash
 ```
 
-Every resulting regime carries:
-- Its exact rational interval (with open/closed endpoint semantics)
-- Each requested output's collapsed affine formula (`slope * x + intercept`), exact marginal rate (`slope`), and boundary values
-- The adapted active rule subgraph (active branch IDs and statutory/domain citations)
-- Exact boundary transitions classified as **kinks** (marginal slope jumps) or **cliffs** (discontinuous value jumps)
+Every analysis command accepts `--json` for canonical machine-readable output. See [docs/user/quickstart.md](docs/user/quickstart.md) for end-to-end walkthroughs.
 
-## CLI commands
+## Built-in reference packs
 
-| Command | What it does |
+Three clean-room synthetic domain packs ship in [`fixtures/`](fixtures/) to demonstrate cross-domain generality with zero core coupling:
+
+| Domain pack | Fixtures | Walkthrough |
+|---|---|---|
+| **U.S. Federal Tax & Personal Finance** | `us-tax-2024.json`, `us-tax-2025.json`, `craneq-parity.json` | [Quickstart](docs/user/quickstart.md) |
+| **Formulaic Web Categorization (8-signal)** | `web-categorization.json`, `web-categorization-v2.json`, `web-categorization-sample.jsonl` | [Web Categorization Guide](docs/user/web-categorization.md) |
+| **Brand-Impersonation Detection & Tuning** | `brand-impersonation.json`, `brand-impersonation-v2.json`, `brand-impersonation-labeled.jsonl` | [Brand Detection Guide](docs/user/brand-detection.md) |
+
+## CLI reference
+
+<details open>
+<summary><strong>Discretize, explain &amp; inspect</strong></summary>
+
+| Command | Purpose |
 |---|---|
-| `graphula validate <graph.json>` | Validate schema version, acyclic DAG ordering, static value types (`Num`/`Sym`/`Set`), and exact rationals |
+| `graphula validate <graph.json>` | Validate `graphula/v1` schema, DAG acyclicity, static `Num`/`Sym`/`Set` types, and exact rationals |
 | `graphula eval <graph.json> ...` | Evaluate one state with active regime bounds, marginal slope, active branches, and citations |
+| `graphula explain <graph.json> ...` | Plain-English decision card: stability verdict, closest tipping point, active rules, and `--target` flip plan |
 | `graphula atlas <graph.json> ...` | Exact 1D structural discretization across `[min, max]` for a circumstance stratum |
-| `graphula atlas2d <graph.json> ...` | Exact 2D convex-polygon discretization across `[x_min, x_max] × [y_min, y_max]` with exact areas, centroid witnesses, and adjacency graph |
-| `graphula cliffs <graph.json> ...` | List every kink, cliff, and `label_flip` boundary (with value jumps, slope jumps, tag/label flips, and rule diffs), plus proximity from `--at <value>` |
-| `graphula diff <graph.json> ...` | Compare two scenarios (parameter and/or circumstance changes) with exact numeric deltas, label/tag flips, and active-rule diffs |
-| `graphula verify <graph.json> --oracle ...` | Differentially verify discretized witness points against any external `graphula.witness/v1` oracle process |
-| `graphula probe --oracle ...` | Adaptively bisect a black-box external oracle across `[min, max]` (with optional `--grid <step>` for integer-domain oracles) |
-| `graphula optimize <graph.json> ...` | Exact 1D constrained per-regime optimization (`--maximize`/`--minimize` + `--where` numeric, symbolic, and tag constraints) |
+| `graphula atlas2d <graph.json> ...` | Exact 2D convex-polygon discretization across `[x_min, x_max] × [y_min, y_max]` with exact areas & adjacency |
+| `graphula cliffs <graph.json> ...` | Enumerate every kink, cliff, and `label_flip` boundary with exact jump magnitudes and `--at` proximity |
+| `graphula rank-axes <graph.json> ...` | Sweep every bounded numeric axis to rank flip margins, local slopes, and pruned zero-influence signals |
+
+</details>
+
+<details>
+<summary><strong>Optimize &amp; counterfactuals</strong></summary>
+
+| Command | Purpose |
+|---|---|
+| `graphula optimize <graph.json> ...` | Exact 1D constrained per-regime optimization (`--maximize`/`--minimize` + `--where` constraints) |
 | `graphula optimize2d <graph.json> ...` | Exact 2D constrained polyhedral vertex optimization across convex regimes |
 | `graphula flip <graph.json> ...` | Exact 1D minimal-perturbation counterfactual solver (`--target`, optional `--step` verified snapping) |
-| `graphula flip2d <graph.json> ...` | Exact 2D weighted-L1 counterfactual solver via 4-quadrant affine polygon splitting (`--step` verified snapping) |
-| `graphula transition <a.json> <b.json> ...` | Exact common-refinement policy/period transition diff with max-divergence witnesses and label-flip fractions |
-| `graphula rank-axes <graph.json> ...` | Sweep every bounded numeric axis to rank normalized flip margins, local slopes, and pruned zero-influence axes |
+| `graphula flip2d <graph.json> ...` | Exact 2D weighted-L1 counterfactual solver via 4-quadrant affine polygon splitting |
+
+</details>
+
+<details>
+<summary><strong>Calibrate, tune, compare &amp; audit</strong></summary>
+
+| Command | Purpose |
+|---|---|
+| `graphula diff <graph.json> ...` | Compare two parameter/circumstance scenarios with exact deltas, label/tag flips, and rule diffs |
+| `graphula transition <a.json> <b.json> ...` | Exact common-refinement policy/period transition diff with max-divergence witnesses & flip fractions |
 | `graphula batch <graph.json> --input ...` | Deterministic JSONL batch evaluator with `--compare <b.json>` category migration matrix and drift ledger |
-| `graphula explain <graph.json> ...` | Plain-English decision card: verdict, stability (`LOCKED` / `BORDERLINE` / `STABLE`), closest tipping point, active rules, and optional `--target` recommendation |
-| `graphula calibrate <graph.json> --input ...` | Ground-truth JSONL confusion matrix, exact precision/recall/FPR/F1, rule-branch FP/FN blame, error-margin forensics, and `--compare` regression diff |
-| `graphula tune <graph.json> --input ...` | Exact continuous 1D sweep over any threshold or feature weight to prove optimal safe intervals, `(FPR, Recall)` Pareto frontier, and optional `--html` step chart |
-| `graphula export-html <graph.json> ...` | Generate a zero-CDN single-file interactive HTML+SVG explorer (1D curve+cliff plot, 2D polygons, optimum & flip-arrow overlays) |
+| `graphula calibrate <graph.json> --input ...` | Ground-truth JSONL confusion matrix, branch FP/FN blame, error-margin forensics, and `--compare` diff |
+| `graphula tune <graph.json> --input ...` | Exact continuous 1D sweep over any threshold or weight for optimal safe intervals, Pareto frontier & `--html` |
+
+</details>
+
+<details>
+<summary><strong>Verify, visualize &amp; tooling</strong></summary>
+
+| Command | Purpose |
+|---|---|
+| `graphula verify <graph.json> --oracle ...` | Differentially verify discretized witness points against any external `graphula.witness/v1` oracle |
+| `graphula probe --oracle ...` | Adaptively bisect a black-box external oracle across `[min, max]` (with optional `--grid <step>`) |
+| `graphula export-html <graph.json> ...` | Export a zero-CDN single-file interactive HTML+SVG explorer (1D curve+cliffs, 2D polygons, flip arrows) |
 | `graphula version` | Print Graphula version and supported IR / witness schemas |
 
-All analysis commands accept `--json` for machine-readable output.
-
-## Quick start
-
-Requires Rust (`rustc` / `cargo`, zero external crate dependencies — builds completely offline):
-
-```sh
-cargo build --workspace
-sh hack/ci.sh
-```
-
-See [docs/user/quickstart.md](docs/user/quickstart.md) for worked examples on both `fixtures/craneq-parity.json` and `fixtures/us-tax-2024.json`.
+</details>
 
 ## Repository map
 
 | Path | Responsibility |
 |---|---|
-| [spec/graphula-v1.md](spec/graphula-v1.md) | Language-neutral `graphula/v1` Formula Graph IR and Adapted Scenario Graph contract |
+| [`spec/graphula-v1.md`](spec/graphula-v1.md) | Language-neutral `graphula/v1` Formula Graph IR and Adapted Scenario Graph contract |
+| [`spec/graphula-witness-v1.md`](spec/graphula-witness-v1.md) | Decoupled JSONL differential witness & oracle protocol |
 | `crates/graphula-ir/` | Zero-dependency exact `i128` rational arithmetic, 3-valued `Outcome`, IR types, validator, JSON codec |
-| `crates/graphula-core/` | Structural 1D & 2D piecewise-affine discretizer, graph adaptation, optimizer, counterfactual flips, transitions, oracle client, and HTML exporter |
-| `crates/graphula-cli/` | `graphula` CLI binary (`validate`, `eval`, `atlas`, `atlas2d`, `cliffs`, `diff`, `verify`, `probe`, `optimize`, `optimize2d`, `flip`, `flip2d`, `transition`, `rank-axes`, `batch`, `explain`, `calibrate`, `tune`, `export-html`, `version`) |
-| `crates/graphula-ffi/` | Zero-dependency C ABI (`include/graphula.h`) and `wasm32` linear-memory exports across all analysis, calibration, tuning, and HTML commands |
+| `crates/graphula-core/` | 1D & 2D piecewise-affine discretizer, optimizer, counterfactuals, transitions, calibration, tuning, oracle client, HTML export |
+| `crates/graphula-cli/` | `graphula` CLI binary (20 commands, human decimal+exact formatting, canonical `--json`) |
+| `crates/graphula-ffi/` | Zero-dependency C ABI (`include/graphula.h`) and `wasm32` linear-memory exports across 13 JSON endpoints |
 | `bindings/python/` | Zero-dependency Python 3 `GraphBuilder` DSL + `ctypes` FFI wrapper (`graphula.py`) |
-| `fixtures/` | Synthetic reference graphs (`craneq-parity.json`, `us-tax-2024.json`, `us-tax-2025.json`, `derived-categorization.json`, `web-categorization*.json`, `brand-impersonation*.json`) |
-| [docs/DESIGN.md](docs/DESIGN.md) | Authoritative engineering design (sections §1–§10) |
-| [docs/PHASES.md](docs/PHASES.md) | Authoritative delivery ledger (`phases/v1`) |
-| [docs/setup-review.md](docs/setup-review.md) | Setup parity comparison record |
-| [docs/user/](docs/user/README.md) | User documentation, quickstart, concepts, and limitations |
-| [hack/ci.sh](hack/ci.sh) | Single local commit gate (format, tests, manifest check, M0 acceptance, DCO check) |
+| `fixtures/` | Synthetic reference domain packs (taxes/CraneQ parity, 8-signal web categorization, brand impersonation) |
+| [`docs/`](docs/user/README.md) | User guides ([quickstart](docs/user/quickstart.md), [concepts](docs/user/concepts.md), [limitations](docs/user/limitations.md)), [DESIGN.md](docs/DESIGN.md), and [PHASES.md](docs/PHASES.md) |
+| [`hack/ci.sh`](hack/ci.sh) | Single local proof-of-record commit gate (`cargo fmt`, `cargo test`, `M0`–`M4` acceptance gates, DCO) |
 
-## Contributing & governance
+## Maturity & boundaries
 
-- Read [CONTRIBUTING.md](CONTRIBUTING.md) before opening a pull request.
-- All commits require a [DCO](DCO) sign-off (`git commit -s`) and Conventional Commit formatting.
-- Maintainers and decision rules live in [MAINTAINERS.md](MAINTAINERS.md) and [GOVERNANCE.md](GOVERNANCE.md).
-- Licensed under [Apache-2.0](LICENSE).
+Graphula is currently **pre-release** (`M0`–`M4` verified locally on `main`; no tagged release, binary installer, PyPI wheel, or crates.io publish yet). See [ROADMAP.md](ROADMAP.md) for release lines, [docs/PHASES.md](docs/PHASES.md) for verified milestone evidence, and [docs/user/limitations.md](docs/user/limitations.md) for current fail-closed boundaries.
+
+## Contributing & license
+
+- Read [CONTRIBUTING.md](CONTRIBUTING.md) before opening a pull request and run `sh hack/ci.sh` locally.
+- Every commit requires a [DCO](DCO) sign-off (`git commit -s`) and Conventional Commit formatting.
+- Maintainers, governance, and security reporting live in [MAINTAINERS.md](MAINTAINERS.md), [GOVERNANCE.md](GOVERNANCE.md), and [SECURITY.md](SECURITY.md).
+- Licensed under the [Apache License, Version 2.0](LICENSE) — see [NOTICE](NOTICE) for attribution requirements.
