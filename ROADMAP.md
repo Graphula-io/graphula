@@ -47,3 +47,10 @@ Implemented and verified locally on `main` via `sh hack/ci.sh`:
 - **Exact continuous 1D parameter & weight tuning (`tune [--html]`):** zero-grid event-line sweep over any continuous threshold or feature weight producing exact constant-confusion intervals, safety-width optimal midpoint witnesses, boundary flip record IDs, exact `(FPR, Recall)` Pareto frontiers, and zero-CDN interactive SVG step-curve HTML charts.
 - **Plain-English decision cards (`explain`):** human-readable stability verdicts (`LOCKED BY POLICY OVERRIDE`, `BORDERLINE`, `MODERATE MARGIN`, `STABLE`), closest tipping-point narratives, active rule descriptions/citations, and optional `--target` + `--step` recommendations.
 - **Full C/WASM FFI parity & Python `GraphBuilder` DSL (`crates/graphula-ffi`, `bindings/python/graphula.py`):** 13 C/WASM endpoints (`atlas2d`, `transition`, `batch`, `explain`, `calibrate`, `tune`, `export_html` added) plus a zero-dependency Python `GraphBuilder` DSL rejecting raw floats fail-closed, proven on the clean-room `fixtures/brand-impersonation*.json` pack.
+
+## v0.6 — Exact 2D Joint Tuning & Release Throughput Benchmarks (M5 — verified locally on `main`, pre-release)
+
+Implemented and verified locally on `main` via `sh hack/ci.sh` and `sh hack/bench.sh`:
+
+- **Exact 2D joint parameter tuning (`tune2d [--html]`):** overlays canonical separating half-spaces across a labeled corpus via exact Sutherland-Hodgman polygon splitting, conserving exact total area, selecting the largest-area optimal safe polygon with interior centroid witness, computing exact optimal plateau area fractions and `(FPR, Recall)` Pareto frontiers, and exporting zero-CDN interactive 2D SVG polygon heatmaps across CLI, C/WASM FFI (`graphula_tune2d_json`), and Python (`ffi.tune2d`).
+- **Hot-loop performance & deterministic release benchmark (`PointCtx`, linear-time JSON parser, `hack/bench.sh`):** direct exact scalar evaluation in `eval_point` plus linear-time JSON string parsing deliver ~49.7k rows/sec Python `ctypes` batch throughput and ~31k rows/sec calibration throughput with zero floats and zero external dependencies.

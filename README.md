@@ -10,7 +10,7 @@
   <a href="LICENSE"><img alt="License: Apache-2.0" src="assets/badge-license.svg"></a>
   <a href="Cargo.toml"><img alt="Rust 2021 · Zero Dependencies" src="assets/badge-deps.svg"></a>
   <a href="spec/graphula-v1.md"><img alt="IR: graphula/v1" src="assets/badge-ir.svg"></a>
-  <a href="docs/PHASES.md"><img alt="Status: Pre-release M0–M4 verified" src="assets/badge-status.svg"></a>
+  <a href="docs/PHASES.md"><img alt="Status: Pre-release M0–M5 verified" src="assets/badge-status.svg"></a>
 </p>
 
 <p align="center">
@@ -49,7 +49,7 @@ Most rule engines, tax calculators, and risk classifiers are **pointwise black b
 |---|---|---|
 | **Why did this case get flagged?** | Plain-English decision card with stability verdict (`LOCKED` / `BORDERLINE` / `STABLE`), closest tipping point, active rule citations, and smallest verified flip | `explain`, `rank-axes`, `flip`, `flip2d` |
 | **Where are the hidden cliffs & best levers?** | Exact 1D intervals & 2D Sutherland-Hodgman convex polygons, exact marginal slopes, discontinuous cliff jumps, and global non-convex constrained optima | `atlas`, `atlas2d`, `cliffs`, `optimize`, `optimize2d` |
-| **Which rule causes false alarms — and what fixes it?** | Exact rational confusion matrices, active-branch FP/FN blame, near-miss vs. override-locked forensics, and continuous event-line sweeps over thresholds or signal weights | `calibrate`, `tune`, `batch`, `transition` |
+| **Which rule causes false alarms — and what fixes it?** | Exact rational confusion matrices, active-branch FP/FN blame, near-miss vs. override-locked forensics, and continuous 1D/2D sweeps over thresholds & signal weights | `calibrate`, `tune`, `tune2d`, `batch`, `transition` |
 | **Does our rule graph match a formal verifier?** | Batch JSONL differential verification and adaptive black-box bisection over [`graphula.witness/v1`](spec/graphula-witness-v1.md) (aligned with [`craneq-io/engine`](https://github.com/craneq-io/engine)) | `verify`, `probe` |
 
 ## 60-second tour
@@ -211,6 +211,7 @@ Three clean-room synthetic domain packs ship in [`fixtures/`](fixtures/) to demo
 | `graphula batch <graph.json> --input ...` | Deterministic JSONL batch evaluator with `--compare <b.json>` category migration matrix and drift ledger |
 | `graphula calibrate <graph.json> --input ...` | Ground-truth JSONL confusion matrix, branch FP/FN blame, error-margin forensics, and `--compare` diff |
 | `graphula tune <graph.json> --input ...` | Exact continuous 1D sweep over any threshold or weight for optimal safe intervals, Pareto frontier & `--html` |
+| `graphula tune2d <graph.json> --input ...` | Exact 2D joint parameter arrangement (e.g. threshold × weight) with optimal safe polygons, Pareto frontier & `--html` heatmap |
 
 </details>
 
@@ -234,16 +235,16 @@ Three clean-room synthetic domain packs ship in [`fixtures/`](fixtures/) to demo
 | [`spec/graphula-witness-v1.md`](spec/graphula-witness-v1.md) | Decoupled JSONL differential witness & oracle protocol |
 | `crates/graphula-ir/` | Zero-dependency exact `i128` rational arithmetic, 3-valued `Outcome`, IR types, validator, JSON codec |
 | `crates/graphula-core/` | 1D & 2D piecewise-affine discretizer, optimizer, counterfactuals, transitions, calibration, tuning, oracle client, HTML export |
-| `crates/graphula-cli/` | `graphula` CLI binary (20 commands, human decimal+exact formatting, canonical `--json`) |
-| `crates/graphula-ffi/` | Zero-dependency C ABI (`include/graphula.h`) and `wasm32` linear-memory exports across 13 JSON endpoints |
+| `crates/graphula-cli/` | `graphula` CLI binary (21 commands, human decimal+exact formatting, canonical `--json`) |
+| `crates/graphula-ffi/` | Zero-dependency C ABI (`include/graphula.h`) and `wasm32` linear-memory exports across 14 JSON endpoints |
 | `bindings/python/` | Zero-dependency Python 3 `GraphBuilder` DSL + `ctypes` FFI wrapper (`graphula.py`) |
 | `fixtures/` | Synthetic reference domain packs (taxes/CraneQ parity, 8-signal web categorization, brand impersonation) |
 | [`docs/`](docs/user/README.md) | User guides ([quickstart](docs/user/quickstart.md), [concepts](docs/user/concepts.md), [limitations](docs/user/limitations.md)), [DESIGN.md](docs/DESIGN.md), and [PHASES.md](docs/PHASES.md) |
-| [`hack/ci.sh`](hack/ci.sh) | Single local proof-of-record commit gate (`cargo fmt`, `cargo test`, `M0`–`M4` acceptance gates, DCO) |
+| [`hack/ci.sh`](hack/ci.sh) | Single local proof-of-record commit gate (`cargo fmt`, `cargo test`, `M0`–`M5` acceptance gates, DCO) plus [`hack/bench.sh`](hack/bench.sh) release benchmarks |
 
 ## Maturity & boundaries
 
-Graphula is currently **pre-release** (`M0`–`M4` verified locally on `main`; no tagged release, binary installer, PyPI wheel, or crates.io publish yet). See [ROADMAP.md](ROADMAP.md) for release lines, [docs/PHASES.md](docs/PHASES.md) for verified milestone evidence, and [docs/user/limitations.md](docs/user/limitations.md) for current fail-closed boundaries.
+Graphula is currently **pre-release** (`M0`–`M5` verified locally on `main`; no tagged release, binary installer, PyPI wheel, or crates.io publish yet). See [ROADMAP.md](ROADMAP.md) for release lines, [docs/PHASES.md](docs/PHASES.md) for verified milestone evidence, and [docs/user/limitations.md](docs/user/limitations.md) for current fail-closed boundaries.
 
 ## Contributing & license
 
