@@ -801,7 +801,7 @@ fn print_single_cal(label: &str, c: &SingleCalibration) {
         c.outside_scope_records
     );
     println!(
-        "  Accuracy: {} ({}/{})",
+        "  Accuracy: {} ({}/{} determined)",
         fmt_opt_pct(c.accuracy),
         c.correct_records,
         c.determined_records
