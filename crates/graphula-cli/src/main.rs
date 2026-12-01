@@ -1,6 +1,7 @@
 mod m2;
 mod m3;
 mod m4;
+mod m5;
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::env;
@@ -86,6 +87,12 @@ fn usage() -> &'static str {
                 [--objective f1|cost|recall|precision|accuracy]
                 [--fp-cost 1] [--fn-cost 1] [--max-fpr q] [--min-precision q] [--min-recall q]
                 [--html file.html] [--json]
+  graphula tune2d <graph.json> --input <file.jsonl|-> --param-x <ax> [--min-x lo] [--max-x hi]
+                  --param-y <ay> [--min-y lo] [--max-y hi] [--max-cells N]
+                  --output <node> --positive <label>
+                  [--objective f1|cost|recall|precision|accuracy]
+                  [--fp-cost 1] [--fn-cost 1] [--max-fpr q] [--min-precision q] [--min-recall q]
+                  [--html file.html] [--json]
   graphula export-html <graph.json> (--axis name [--min lo] [--max hi] |
                        --axis-x name [--min-x lo] [--max-x hi] --axis-y name [--min-y lo] [--max-y hi])
                        [--maximize node | --minimize node] [--where expr]...
@@ -119,6 +126,7 @@ fn run(args: &[String]) -> Result<i32, String> {
         "explain" => m4::cmd_explain(&args[1..]).map(|()| 0),
         "calibrate" => m4::cmd_calibrate(&args[1..]).map(|()| 0),
         "tune" => m4::cmd_tune(&args[1..]),
+        "tune2d" => m5::cmd_tune2d(&args[1..]),
         "export-html" => m2::cmd_export_html(&args[1..]).map(|()| 0),
         other => Err(format!("unknown subcommand '{}'\n\n{}", other, usage())),
     }
