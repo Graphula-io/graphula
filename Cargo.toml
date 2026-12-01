@@ -4,6 +4,7 @@ members = [
     "crates/graphula-ir",
     "crates/graphula-core",
     "crates/graphula-cli",
+    "crates/graphula-ffi",
 ]
 
 [workspace.package]

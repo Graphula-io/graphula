@@ -18,5 +18,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "graphula-ffi"
+version = "0.1.0-dev"
+dependencies = [
+ "graphula-core",
+ "graphula-ir",
+]
+
+[[package]]
 name = "graphula-ir"
 version = "0.1.0-dev"

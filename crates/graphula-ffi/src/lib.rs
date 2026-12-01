@@ -1,0 +1,663 @@
+use std::collections::BTreeMap;
+use std::ffi::{CStr, CString};
+use std::os::raw::c_char;
+
+use graphula_core::{
+    discretize_1d, eval_point, flip_2d, optimize_1d, CellFormula, Constraint, OptDirection,
+    Point2D, ScalarValue, StateInput, DEFAULT_MAX_CELLS_2D,
+};
+use graphula_ir::{parse_json, FormulaGraph, JsonValue, Outcome, Rational};
+
+const VERSION_CSTR: &[u8] = concat!(env!("CARGO_PKG_VERSION"), "\0").as_bytes();
+
+fn err_json(msg: &str) -> String {
+    let mut m = BTreeMap::new();
+    m.insert("ok".to_string(), JsonValue::Bool(false));
+    m.insert("error".to_string(), JsonValue::Str(msg.to_string()));
+    JsonValue::Object(m).to_compact_string()
+}
+
+fn outcome_scalar_json(o: &Outcome<ScalarValue>) -> JsonValue {
+    let mut obj = BTreeMap::new();
+    match o {
+        Outcome::Determined(ScalarValue::Num(r)) => {
+            obj.insert(
+                "status".to_string(),
+                JsonValue::Str("determined".to_string()),
+            );
+            obj.insert("type".to_string(), JsonValue::Str("num".to_string()));
+            obj.insert("value".to_string(), JsonValue::Str(r.to_exact_string()));
+        }
+        Outcome::Determined(ScalarValue::Sym(s)) => {
+            obj.insert(
+                "status".to_string(),
+                JsonValue::Str("determined".to_string()),
+            );
+            obj.insert("type".to_string(), JsonValue::Str("sym".to_string()));
+            obj.insert("sym".to_string(), JsonValue::Str(s.clone()));
+        }
+        Outcome::Determined(ScalarValue::Set(set)) => {
+            obj.insert(
+                "status".to_string(),
+                JsonValue::Str("determined".to_string()),
+            );
+            obj.insert("type".to_string(), JsonValue::Str("set".to_string()));
+            obj.insert(
+                "tags".to_string(),
+                JsonValue::Array(set.iter().map(|s| JsonValue::Str(s.clone())).collect()),
+            );
+        }
+        Outcome::Unresolved(m) => {
+            obj.insert(
+                "status".to_string(),
+                JsonValue::Str("unresolved".to_string()),
+            );
+            obj.insert("missing".to_string(), JsonValue::Str(m.clone()));
+        }
+        Outcome::OutsideScope(b) => {
+            obj.insert(
+                "status".to_string(),
+                JsonValue::Str("outsideScope".to_string()),
+            );
+            obj.insert("boundary".to_string(), JsonValue::Str(b.clone()));
+        }
+    }
+    JsonValue::Object(obj)
+}
+
+fn parse_state(obj: &BTreeMap<String, JsonValue>) -> Result<StateInput, String> {
+    let mut state = StateInput::default();
+    if let Some(JsonValue::Object(cm)) = obj.get("circumstances") {
+        for (k, v) in cm {
+            match v {
+                JsonValue::Str(s) => {
+                    state.circumstances.insert(k.clone(), s.clone());
+                }
+                _ => return Err(format!("circumstance '{}' must be a string", k)),
+            }
+        }
+    }
+    if let Some(JsonValue::Object(pm)) = obj.get("params") {
+        for (k, v) in pm {
+            match v {
+                JsonValue::Null => {
+                    state.params.insert(k.clone(), None);
+                }
+                JsonValue::Str(s) => {
+                    let r = Rational::parse_exact(s).map_err(|e| e.to_string())?;
+                    state.params.insert(k.clone(), Some(r));
+                }
+                JsonValue::Int(n) => {
+                    state.params.insert(k.clone(), Some(Rational::from_int(*n)));
+                }
+                JsonValue::Float(raw) => {
+                    return Err(format!(
+                        "floating-point param '{}' = {} is forbidden; pass exact string",
+                        k, raw
+                    ))
+                }
+                _ => return Err(format!("invalid param value for '{}'", k)),
+            }
+        }
+    }
+    Ok(state)
+}
+
+fn parse_string_list(obj: &BTreeMap<String, JsonValue>, key: &str) -> Result<Vec<String>, String> {
+    match obj.get(key) {
+        None | Some(JsonValue::Null) => Ok(Vec::new()),
+        Some(JsonValue::Array(arr)) => {
+            let mut out = Vec::with_capacity(arr.len());
+            for v in arr {
+                match v {
+                    JsonValue::Str(s) => out.push(s.clone()),
+                    _ => return Err(format!("'{}' entries must be strings", key)),
+                }
+            }
+            Ok(out)
+        }
+        _ => Err(format!("'{}' must be an array of strings", key)),
+    }
+}
+
+fn get_req_str<'a>(obj: &'a BTreeMap<String, JsonValue>, key: &str) -> Result<&'a str, String> {
+    match obj.get(key) {
+        Some(JsonValue::Str(s)) => Ok(s.as_str()),
+        _ => Err(format!("missing required string field '{}'", key)),
+    }
+}
+
+fn get_opt_rat(obj: &BTreeMap<String, JsonValue>, key: &str) -> Result<Option<Rational>, String> {
+    match obj.get(key) {
+        None | Some(JsonValue::Null) => Ok(None),
+        Some(JsonValue::Str(s)) => Ok(Some(Rational::parse_exact(s).map_err(|e| e.to_string())?)),
+        Some(JsonValue::Int(n)) => Ok(Some(Rational::from_int(*n))),
+        Some(JsonValue::Float(raw)) => Err(format!(
+            "floating-point literal '{}' is forbidden for '{}'",
+            raw, key
+        )),
+        _ => Err(format!("invalid exact rational field '{}'", key)),
+    }
+}
+
+fn parse_graph_field(obj: &BTreeMap<String, JsonValue>) -> Result<FormulaGraph, String> {
+    let gval = obj
+        .get("graph")
+        .ok_or_else(|| "missing required field 'graph'".to_string())?;
+    let gstr = match gval {
+        JsonValue::Str(s) => s.clone(),
+        JsonValue::Object(_) => gval.to_compact_string(),
+        _ => return Err("'graph' must be a graphula/v1 JSON object or JSON string".to_string()),
+    };
+    FormulaGraph::from_json_str(&gstr).map_err(|e| e.to_string())
+}
+
+fn resolve_bounds(
+    graph: &FormulaGraph,
+    axis: &str,
+    min_opt: Option<Rational>,
+    max_opt: Option<Rational>,
+) -> Result<(Rational, Rational), String> {
+    let pdef = graph
+        .param_def(axis)
+        .ok_or_else(|| format!("unknown sweep axis '{}'", axis))?;
+    let lo = min_opt
+        .or(pdef.min)
+        .ok_or_else(|| format!("missing min bound for axis '{}'", axis))?;
+    let hi = max_opt
+        .or(pdef.max)
+        .ok_or_else(|| format!("missing max bound for axis '{}'", axis))?;
+    Ok((lo, hi))
+}
+
+pub fn dispatch_validate(graph_json: &str) -> String {
+    match FormulaGraph::from_json_str(graph_json) {
+        Ok(g) => {
+            let mut m = BTreeMap::new();
+            m.insert("ok".to_string(), JsonValue::Bool(true));
+            m.insert("id".to_string(), JsonValue::Str(g.id));
+            m.insert("nodes".to_string(), JsonValue::Int(g.nodes.len() as i128));
+            JsonValue::Object(m).to_compact_string()
+        }
+        Err(e) => err_json(&e.to_string()),
+    }
+}
+
+pub fn dispatch_eval(req_json: &str) -> String {
+    let run = || -> Result<JsonValue, String> {
+        let root = parse_json(req_json).map_err(|e| e.to_string())?;
+        let obj = match &root {
+            JsonValue::Object(m) => m,
+            _ => return Err("request must be a JSON object".to_string()),
+        };
+        let graph = parse_graph_field(obj)?;
+        let state = parse_state(obj)?;
+        let outputs = parse_string_list(obj, "outputs")?;
+        let ev = eval_point(&graph, &state, None, &outputs).map_err(|e| e.to_string())?;
+        let mut out = BTreeMap::new();
+        out.insert("ok".to_string(), JsonValue::Bool(true));
+        out.insert("graph_id".to_string(), JsonValue::Str(ev.graph_id));
+        out.insert(
+            "outputs".to_string(),
+            JsonValue::Object(
+                ev.outputs
+                    .iter()
+                    .map(|(k, v)| (k.clone(), outcome_scalar_json(v)))
+                    .collect(),
+            ),
+        );
+        Ok(JsonValue::Object(out))
+    };
+    match run() {
+        Ok(v) => v.to_compact_string(),
+        Err(e) => err_json(&e),
+    }
+}
+
+pub fn dispatch_atlas(req_json: &str) -> String {
+    let run = || -> Result<JsonValue, String> {
+        let root = parse_json(req_json).map_err(|e| e.to_string())?;
+        let obj = match &root {
+            JsonValue::Object(m) => m,
+            _ => return Err("request must be a JSON object".to_string()),
+        };
+        let graph = parse_graph_field(obj)?;
+        let axis = get_req_str(obj, "axis")?;
+        let (lo, hi) = resolve_bounds(
+            &graph,
+            axis,
+            get_opt_rat(obj, "min")?,
+            get_opt_rat(obj, "max")?,
+        )?;
+        let state = parse_state(obj)?;
+        let outputs = parse_string_list(obj, "outputs")?;
+        let atlas =
+            discretize_1d(&graph, axis, lo, hi, &state, &outputs).map_err(|e| e.to_string())?;
+
+        let regimes = atlas
+            .regimes
+            .iter()
+            .map(|r| {
+                let mut rm = BTreeMap::new();
+                rm.insert("index".to_string(), JsonValue::Int(r.index as i128));
+                rm.insert(
+                    "interval".to_string(),
+                    JsonValue::Str(r.interval.to_notation()),
+                );
+                let mut outs = BTreeMap::new();
+                for (oid, ro) in &r.outputs {
+                    let formula_str = match &ro.formula {
+                        Outcome::Determined(CellFormula::Num(a)) => a.to_formula_string(axis),
+                        Outcome::Determined(f) => f.to_formula_string(axis),
+                        other => other.to_string(),
+                    };
+                    outs.insert(oid.clone(), JsonValue::Str(formula_str));
+                }
+                rm.insert("formulas".to_string(), JsonValue::Object(outs));
+                JsonValue::Object(rm)
+            })
+            .collect();
+
+        let boundaries = atlas
+            .boundaries
+            .iter()
+            .map(|b| {
+                let mut bm = BTreeMap::new();
+                bm.insert("at".to_string(), JsonValue::Str(b.at.to_exact_string()));
+                bm.insert(
+                    "kind".to_string(),
+                    JsonValue::Str(b.kind.as_str().to_string()),
+                );
+                JsonValue::Object(bm)
+            })
+            .collect();
+
+        let mut out = BTreeMap::new();
+        out.insert("ok".to_string(), JsonValue::Bool(true));
+        out.insert("graph_id".to_string(), JsonValue::Str(atlas.graph_id));
+        out.insert("axis".to_string(), JsonValue::Str(atlas.axis));
+        out.insert("regimes".to_string(), JsonValue::Array(regimes));
+        out.insert("boundaries".to_string(), JsonValue::Array(boundaries));
+        Ok(JsonValue::Object(out))
+    };
+    match run() {
+        Ok(v) => v.to_compact_string(),
+        Err(e) => err_json(&e),
+    }
+}
+
+pub fn dispatch_optimize(req_json: &str) -> String {
+    let run = || -> Result<JsonValue, String> {
+        let root = parse_json(req_json).map_err(|e| e.to_string())?;
+        let obj = match &root {
+            JsonValue::Object(m) => m,
+            _ => return Err("request must be a JSON object".to_string()),
+        };
+        let graph = parse_graph_field(obj)?;
+        let axis = get_req_str(obj, "axis")?;
+        let (lo, hi) = resolve_bounds(
+            &graph,
+            axis,
+            get_opt_rat(obj, "min")?,
+            get_opt_rat(obj, "max")?,
+        )?;
+        let objective = get_req_str(obj, "objective")?;
+        let dir = match get_req_str(obj, "direction")? {
+            "maximize" | "max" => OptDirection::Maximize,
+            "minimize" | "min" => OptDirection::Minimize,
+            other => {
+                return Err(format!(
+                    "unknown direction '{}' (expected 'maximize' or 'minimize')",
+                    other
+                ))
+            }
+        };
+        let raw_constraints = parse_string_list(obj, "constraints")?;
+        let mut constraints = Vec::with_capacity(raw_constraints.len());
+        for rc in &raw_constraints {
+            constraints.push(Constraint::parse_for_graph(rc, &graph).map_err(|e| e.to_string())?);
+        }
+        let state = parse_state(obj)?;
+        let outputs = parse_string_list(obj, "outputs")?;
+        let rep = optimize_1d(
+            &graph,
+            axis,
+            lo,
+            hi,
+            &state,
+            objective,
+            dir,
+            &constraints,
+            &outputs,
+        )
+        .map_err(|e| e.to_string())?;
+
+        let mut out = BTreeMap::new();
+        out.insert("ok".to_string(), JsonValue::Bool(true));
+        out.insert(
+            "feasible_regimes".to_string(),
+            JsonValue::Int(rep.feasible_regimes as i128),
+        );
+        out.insert(
+            "best".to_string(),
+            match rep.best {
+                None => JsonValue::Null,
+                Some(b) => {
+                    let mut bm = BTreeMap::new();
+                    bm.insert(
+                        "regime_index".to_string(),
+                        JsonValue::Int(b.regime_index as i128),
+                    );
+                    bm.insert(
+                        "optimal_at".to_string(),
+                        JsonValue::Str(b.optimal_at.to_exact_string()),
+                    );
+                    bm.insert(
+                        "objective_value".to_string(),
+                        JsonValue::Str(b.objective_value.to_exact_string()),
+                    );
+                    bm.insert("attained".to_string(), JsonValue::Bool(b.attained));
+                    bm.insert(
+                        "outputs".to_string(),
+                        JsonValue::Object(
+                            b.outputs_at_optimum
+                                .iter()
+                                .map(|(k, v)| (k.clone(), outcome_scalar_json(v)))
+                                .collect(),
+                        ),
+                    );
+                    JsonValue::Object(bm)
+                }
+            },
+        );
+        Ok(JsonValue::Object(out))
+    };
+    match run() {
+        Ok(v) => v.to_compact_string(),
+        Err(e) => err_json(&e),
+    }
+}
+
+pub fn dispatch_flip2d(req_json: &str) -> String {
+    let run = || -> Result<JsonValue, String> {
+        let root = parse_json(req_json).map_err(|e| e.to_string())?;
+        let obj = match &root {
+            JsonValue::Object(m) => m,
+            _ => return Err("request must be a JSON object".to_string()),
+        };
+        let graph = parse_graph_field(obj)?;
+        let axis_x = get_req_str(obj, "axis_x")?;
+        let axis_y = get_req_str(obj, "axis_y")?;
+        let (x_lo, x_hi) = resolve_bounds(
+            &graph,
+            axis_x,
+            get_opt_rat(obj, "min_x")?,
+            get_opt_rat(obj, "max_x")?,
+        )?;
+        let (y_lo, y_hi) = resolve_bounds(
+            &graph,
+            axis_y,
+            get_opt_rat(obj, "min_y")?,
+            get_opt_rat(obj, "max_y")?,
+        )?;
+        let at_x = get_opt_rat(obj, "at_x")?
+            .ok_or_else(|| "missing required rational 'at_x'".to_string())?;
+        let at_y = get_opt_rat(obj, "at_y")?
+            .ok_or_else(|| "missing required rational 'at_y'".to_string())?;
+        let weight_x = get_opt_rat(obj, "weight_x")?.unwrap_or(Rational::ONE);
+        let weight_y = get_opt_rat(obj, "weight_y")?.unwrap_or(Rational::ONE);
+        let raw_targets = parse_string_list(obj, "targets")?;
+        let mut targets = Vec::with_capacity(raw_targets.len());
+        for rt in &raw_targets {
+            targets.push(Constraint::parse_for_graph(rt, &graph).map_err(|e| e.to_string())?);
+        }
+        let state = parse_state(obj)?;
+        let outputs = parse_string_list(obj, "outputs")?;
+        let rep = flip_2d(
+            &graph,
+            axis_x,
+            x_lo,
+            x_hi,
+            axis_y,
+            y_lo,
+            y_hi,
+            Point2D { x: at_x, y: at_y },
+            weight_x,
+            weight_y,
+            &state,
+            &targets,
+            &outputs,
+            DEFAULT_MAX_CELLS_2D,
+        )
+        .map_err(|e| e.to_string())?;
+
+        let mut out = BTreeMap::new();
+        out.insert("ok".to_string(), JsonValue::Bool(true));
+        out.insert(
+            "already_satisfied".to_string(),
+            JsonValue::Bool(rep.already_satisfied),
+        );
+        out.insert(
+            "best".to_string(),
+            match rep.best {
+                None => JsonValue::Null,
+                Some(b) => {
+                    let mut bm = BTreeMap::new();
+                    bm.insert(
+                        "delta_x".to_string(),
+                        JsonValue::Str(b.delta_x.to_exact_string()),
+                    );
+                    bm.insert(
+                        "delta_y".to_string(),
+                        JsonValue::Str(b.delta_y.to_exact_string()),
+                    );
+                    bm.insert(
+                        "weighted_l1_distance".to_string(),
+                        JsonValue::Str(b.weighted_l1_distance.to_exact_string()),
+                    );
+                    bm.insert(
+                        "target_x".to_string(),
+                        JsonValue::Str(b.target_at.x.to_exact_string()),
+                    );
+                    bm.insert(
+                        "target_y".to_string(),
+                        JsonValue::Str(b.target_at.y.to_exact_string()),
+                    );
+                    bm.insert("attained".to_string(), JsonValue::Bool(b.attained));
+                    JsonValue::Object(bm)
+                }
+            },
+        );
+        Ok(JsonValue::Object(out))
+    };
+    match run() {
+        Ok(v) => v.to_compact_string(),
+        Err(e) => err_json(&e),
+    }
+}
+
+// --- C ABI Exports ---
+
+fn to_c_string_ptr(s: String) -> *mut c_char {
+    let clean = s.replace('\0', "");
+    match CString::new(clean) {
+        Ok(cs) => cs.into_raw(),
+        Err(_) => std::ptr::null_mut(),
+    }
+}
+
+unsafe fn from_c_str<'a>(ptr: *const c_char) -> Result<&'a str, String> {
+    if ptr.is_null() {
+        return Err("null C string pointer".to_string());
+    }
+    CStr::from_ptr(ptr)
+        .to_str()
+        .map_err(|e| format!("invalid UTF-8 input: {}", e))
+}
+
+#[no_mangle]
+pub extern "C" fn graphula_version() -> *const c_char {
+    VERSION_CSTR.as_ptr() as *const c_char
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn graphula_validate_json(graph_json: *const c_char) -> *mut c_char {
+    let res = match from_c_str(graph_json) {
+        Ok(s) => dispatch_validate(s),
+        Err(e) => err_json(&e),
+    };
+    to_c_string_ptr(res)
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn graphula_eval_json(request_json: *const c_char) -> *mut c_char {
+    let res = match from_c_str(request_json) {
+        Ok(s) => dispatch_eval(s),
+        Err(e) => err_json(&e),
+    };
+    to_c_string_ptr(res)
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn graphula_atlas_json(request_json: *const c_char) -> *mut c_char {
+    let res = match from_c_str(request_json) {
+        Ok(s) => dispatch_atlas(s),
+        Err(e) => err_json(&e),
+    };
+    to_c_string_ptr(res)
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn graphula_optimize_json(request_json: *const c_char) -> *mut c_char {
+    let res = match from_c_str(request_json) {
+        Ok(s) => dispatch_optimize(s),
+        Err(e) => err_json(&e),
+    };
+    to_c_string_ptr(res)
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn graphula_flip2d_json(request_json: *const c_char) -> *mut c_char {
+    let res = match from_c_str(request_json) {
+        Ok(s) => dispatch_flip2d(s),
+        Err(e) => err_json(&e),
+    };
+    to_c_string_ptr(res)
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn graphula_free_string(ptr: *mut c_char) {
+    if !ptr.is_null() {
+        let _ = CString::from_raw(ptr);
+    }
+}
+
+// --- Zero-Dependency WebAssembly Linear-Memory Exports ---
+
+#[cfg(target_arch = "wasm32")]
+mod wasm_abi {
+    use super::*;
+
+    fn pack_result(s: String) -> u64 {
+        let mut bytes = s.into_bytes();
+        bytes.shrink_to_fit();
+        let ptr = bytes.as_mut_ptr() as u32;
+        let len = bytes.len() as u32;
+        std::mem::forget(bytes);
+        ((ptr as u64) << 32) | (len as u64)
+    }
+
+    unsafe fn read_slice(ptr: *const u8, len: usize) -> Result<&'static str, String> {
+        let slice = std::slice::from_raw_parts(ptr, len);
+        std::str::from_utf8(slice).map_err(|e| format!("invalid UTF-8: {}", e))
+    }
+
+    #[no_mangle]
+    pub extern "C" fn graphula_wasm_alloc(len: usize) -> *mut u8 {
+        let mut buf = Vec::<u8>::with_capacity(len);
+        let ptr = buf.as_mut_ptr();
+        std::mem::forget(buf);
+        ptr
+    }
+
+    #[no_mangle]
+    pub unsafe extern "C" fn graphula_wasm_free(ptr: *mut u8, len: usize) {
+        if !ptr.is_null() {
+            let _ = Vec::from_raw_parts(ptr, len, len);
+        }
+    }
+
+    #[no_mangle]
+    pub unsafe extern "C" fn graphula_wasm_validate(ptr: *const u8, len: usize) -> u64 {
+        let out = match read_slice(ptr, len) {
+            Ok(s) => dispatch_validate(s),
+            Err(e) => err_json(&e),
+        };
+        pack_result(out)
+    }
+
+    #[no_mangle]
+    pub unsafe extern "C" fn graphula_wasm_eval(ptr: *const u8, len: usize) -> u64 {
+        let out = match read_slice(ptr, len) {
+            Ok(s) => dispatch_eval(s),
+            Err(e) => err_json(&e),
+        };
+        pack_result(out)
+    }
+
+    #[no_mangle]
+    pub unsafe extern "C" fn graphula_wasm_atlas(ptr: *const u8, len: usize) -> u64 {
+        let out = match read_slice(ptr, len) {
+            Ok(s) => dispatch_atlas(s),
+            Err(e) => err_json(&e),
+        };
+        pack_result(out)
+    }
+
+    #[no_mangle]
+    pub unsafe extern "C" fn graphula_wasm_optimize(ptr: *const u8, len: usize) -> u64 {
+        let out = match read_slice(ptr, len) {
+            Ok(s) => dispatch_optimize(s),
+            Err(e) => err_json(&e),
+        };
+        pack_result(out)
+    }
+
+    #[no_mangle]
+    pub unsafe extern "C" fn graphula_wasm_flip2d(ptr: *const u8, len: usize) -> u64 {
+        let out = match read_slice(ptr, len) {
+            Ok(s) => dispatch_flip2d(s),
+            Err(e) => err_json(&e),
+        };
+        pack_result(out)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn ffi_dispatch_validates_optimizes_and_flips() {
+        let tax = include_str!("../../../fixtures/us-tax-2024.json");
+        let v = parse_json(&dispatch_validate(tax)).unwrap();
+        assert_eq!(
+            match &v {
+                JsonValue::Object(m) => m.get("ok"),
+                _ => None,
+            },
+            Some(&JsonValue::Bool(true))
+        );
+
+        let opt_req = format!(
+            r#"{{"graph":{},"axis":"pretax_401k","min":"0","max":"23000","objective":"total_tax","direction":"minimize","constraints":["net_cash>=32600"],"circumstances":{{"filing_status":"single","qualifying_children":"0"}},"params":{{"salary":"42000"}},"outputs":["savers_credit_cliff"]}}"#,
+            tax
+        );
+        let opt_res = dispatch_optimize(&opt_req);
+        assert!(
+            opt_res.contains("\"optimal_at\":\"83275/22\""),
+            "got: {}",
+            opt_res
+        );
+    }
+}
