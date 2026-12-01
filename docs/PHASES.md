@@ -1,9 +1,9 @@
 ---
 repo: graphula
 schema: phases/v1
-current_phase: M2
-updated: 2026-11-29
-updated_by: M1 (typed Num/Sym/Set rules, exact 2D polytopes, differential/adaptive oracle, derived categorization pack) verified green under sh hack/ci.sh
+current_phase: M2-complete
+updated: 2026-11-30
+updated_by: M2 (exact 1D/2D constrained optimizer, L1 counterfactual flips, multi-period transitions, C/Python/WASM FFI, zero-CDN HTML explorer) verified green under sh hack/ci.sh
 
 phases:
   - id: M0
@@ -106,34 +106,35 @@ phases:
             method: e2e
 
   - id: M2
-    title: Per-regime lever optimization, multi-period transitions, and WASM/FFI bindings
-    status: planned
+    title: Per-regime lever optimization, multi-period transitions, and C/Python/WASM bindings
+    status: done
+    completed: 2026-11-30
     depends_on:
       - M1
     subphases:
       - id: M2.1
-        title: Per-regime lever optimizer and multi-period transition engine
-        status: planned
+        title: Per-regime lever optimizer, counterfactual flips, and multi-period transition engine
+        status: done
         deliverables:
           - id: M2.1-d1
-            done: false
-            desc: docs/design/m2-lever-optimization.md reviewed; optimize command solving exact per-cell optima across reachable regimes
+            done: true
+            desc: docs/design/m2-lever-optimization.md, crates/graphula-core/src/optimize.rs (optimize_1d, optimize_2d, flip_1d, flip_2d, transition_1d), CLI subcommands optimize/optimize2d/flip/flip2d/transition, and fixtures/us-tax-2025.json
         acceptance:
           - id: M2.1-a1
-            met: false
-            check: hack/acceptance/m2.sh proves exact optimal pre-tax/Roth allocation across a synthetic tax cliff
+            met: true
+            check: hack/acceptance/m2.sh proves non-convex Saver's Credit cliff optimization (83275/22), Roth full-eligibility optimization (9000), 2D FICA+Roth optimization (146000, 0), weighted-L1 2D categorization flips (-135/13 and +135/7), and 2024->2025 transition diff (1/50 Roth flip fraction) (2026-11-30)
             method: e2e
       - id: M2.2
-        title: WebAssembly and C/Python bindings
-        status: planned
+        title: C/Python/WASM FFI bindings and zero-CDN interactive static HTML regime explorer
+        status: done
         deliverables:
           - id: M2.2-d1
-            done: false
-            desc: wasm32 build of graphula-core plus interactive static HTML regime explorer and C ABI header
+            done: true
+            desc: crates/graphula-ffi (zero-dep C ABI + include/graphula.h + wasm32 linear-memory exports), bindings/python/graphula.py (stdlib ctypes), and crates/graphula-core/src/html.rs + graphula export-html
         acceptance:
           - id: M2.2-a1
-            met: false
-            check: hack/acceptance/m2.sh builds and verifies the WASM/FFI artifact
+            met: true
+            check: hack/acceptance/m2.sh compiles & runs a C test with cc -Wall -Wextra -Werror against libgraphula_ffi, verifies Python ctypes FFI + float rejection, and validates zero-CDN 1D/2D interactive HTML+SVG explorers (wasm32 target built conditionally when rustup wasm32-unknown-unknown is installed) (2026-11-30)
             method: e2e
 ---
 
@@ -143,4 +144,5 @@ This document is the authoritative delivery ledger for Graphula. Milestone proof
 
 ## Evidence log
 
+- **2026-11-30 (M2 complete + CraneQ witness alignment):** Added exact rational `--grid` discrete probing and optional `engine_revision` to `graphula.witness/v1`, aligned `fixtures/craneq-parity.json` & stub to Lean's verbatim `unresolved` strings and `Framework.lean` context gating, and completed M2 (`optimize`, `optimize2d`, `flip`, `flip2d`, `transition`, `export-html`, `crates/graphula-ffi` C/Python/WASM ABI, `fixtures/us-tax-2025.json`). `sh hack/ci.sh` GREEN (15/15 unit tests, `m0.sh` + `m1.sh` + `m2.sh` PASS).
 - **2026-11-29 (M1 hardened after cross-track review):** Enforced mandatory `unit` parity (`usd_cents` vs `usd`, zero implicit conversion) on both sides of `graphula.witness/v1`, aligned `fixtures/craneq-parity.json` to `usd_cents` for `PropertyBasis` and `usd` for `Section63`, added `--inject-unit-bug` check to `m1.sh`, added fail-closed 2D cell-limit and bilinear tests, and ran the 8-hyperplane prime-slope `i128` stress spike (30 regimes, 50 adjacencies, `max_vertex_den=1,909,809`, checked LCM area-sum overflow cleanly trapped). `sh hack/ci.sh` GREEN (11/11 unit tests, `m0.sh` + `m1.sh` PASS, `m2.sh` skeleton unmet).

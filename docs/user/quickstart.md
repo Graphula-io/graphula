@@ -89,20 +89,55 @@ cargo run -p graphula-cli -- atlas2d fixtures/derived-categorization.json \
 
 ```sh
 cargo run -p graphula-cli -- verify fixtures/craneq-parity.json \
-  --oracle "python3 hack/acceptance/craneq_oracle_stub.py" \
+  --oracle "python3 hack/acceptance/craneq_oracle_stub.py --strict-nat" \
   --rule us.irc.property_basis.realized2024 \
-  --unit usd_cents \
+  --unit usd_cents --grid 1 \
+  --context jurisdiction=usFederal --context period=calendarYear:2024 \
   --axis proceeds --min 0 --max 20000 \
   --circumstance basis_mode=outright_gift --param carryover_basis=10000 --param gift_fmv=8000 \
   --output realized_gain_loss
 
 cargo run -p graphula-cli -- probe \
-  --oracle "python3 hack/acceptance/craneq_oracle_stub.py" \
+  --oracle "python3 hack/acceptance/craneq_oracle_stub.py --strict-nat" \
   --rule us.irc.property_basis.realized2024 \
-  --unit usd_cents \
+  --unit usd_cents --grid 1 \
+  --context jurisdiction=usFederal --context period=calendarYear:2024 \
   --axis proceeds --min 0 --max 20000 \
   --circumstance basis_mode=outright_gift --param carryover_basis=10000 --param gift_fmv=8000 \
   --max-depth 12 --min-span 10
 ```
 
-Add `--json` to any command for canonical JSON output.
+## 8. Optimize levers across non-convex cliffs & solve counterfactual flips
+
+Jump a disconnected tax cliff (`net_cash >= 32600` across the \$200 Saver's Credit cliff):
+
+```sh
+cargo run -p graphula-cli -- optimize fixtures/us-tax-2024.json \
+  --axis pretax_401k --min 0 --max 23000 \
+  --minimize total_tax --where "net_cash>=32600" \
+  --circumstance filing_status=single --param salary=42000 \
+  --output savers_credit_cliff
+```
+
+Find the exact minimum weighted-L1 feature perturbation to flip a categorization verdict:
+
+```sh
+cargo run -p graphula-cli -- flip2d fixtures/derived-categorization.json \
+  --axis-x anomaly_score --min-x 0 --max-x 100 --at-x 75 \
+  --axis-y trust_score --min-y 0 --max-y 100 --at-y 20 \
+  --target "verdict==allow" --output composite_risk
+```
+
+Compare two tax years and export a zero-CDN interactive HTML+SVG explorer:
+
+```sh
+cargo run -p graphula-cli -- transition fixtures/us-tax-2024.json fixtures/us-tax-2025.json \
+  --axis salary --min 0 --max 400000 --output total_tax --output roth_eligibility_tier
+
+cargo run -p graphula-cli -- export-html fixtures/derived-categorization.json \
+  --axis-x anomaly_score --min-x 0 --max-x 100 \
+  --axis-y trust_score --min-y 0 --max-y 100 \
+  --output verdict --out categorization-2d.html
+```
+
+Add `--json` to any analysis command for canonical JSON output.

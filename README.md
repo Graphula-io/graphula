@@ -6,7 +6,7 @@ Instead of evaluating a piecewise rule graph at one point at a time or brute-for
 
 The methodology and core engine are **domain-agnostic** — a single engine handles both **numeric piecewise systems** (taxes, personal finance, pricing tiers, tariffs) and **formula-driven categorization** (replacing opaque prompt heuristics with deterministic derived rules, multi-label tag sets, priority `first_match` overrides, and exact category flip margins). Two reference domain packs ship in `fixtures/`: **U.S. federal taxes & personal finance** (including a parity fixture aligned with [`craneq-io/engine`](https://github.com/craneq-io/engine)) and **clean-room derived-rule categorization**.
 
-> **Maturity:** Pre-release (`M0` and `M1` verified locally on `main`, no tagged release yet). 1D exact discretization, exact 2D convex-polygon discretization (`atlas2d`), typed `Num`/`Sym`/`Set` outputs, `first_match` cone-of-influence pruning, cliff/kink/`label_flip` boundary detection, scenario diffing, differential oracle verification (`verify`), and adaptive black-box probing (`probe`) work today. Per-regime lever optimization and WebAssembly/FFI packaging (`M2`) are planned. See [ROADMAP.md](ROADMAP.md) and [docs/user/limitations.md](docs/user/limitations.md).
+> **Maturity:** Pre-release (`M0`, `M1`, and `M2` verified locally on `main`, no tagged release yet). Exact 1D & 2D convex-polygon discretization (`atlas`, `atlas2d`), typed `Num`/`Sym`/`Set` outputs, `first_match` cone-of-influence pruning, cliff/kink/`label_flip` boundary detection, scenario & multi-period transition diffing (`diff`, `transition`), exact constrained 1D/2D lever optimization (`optimize`, `optimize2d`), exact weighted-L1 counterfactual flips (`flip`, `flip2d`), differential oracle verification & integer-grid adaptive probing (`verify`, `probe`), zero-CDN interactive HTML+SVG export (`export-html`), and C/Python/WASM FFI bindings (`crates/graphula-ffi`, `bindings/python/graphula.py`) all work today. See [ROADMAP.md](ROADMAP.md) and [docs/user/limitations.md](docs/user/limitations.md).
 
 ## What Graphula produces
 
@@ -37,7 +37,13 @@ Every resulting regime carries:
 | `graphula cliffs <graph.json> ...` | List every kink, cliff, and `label_flip` boundary (with value jumps, slope jumps, tag/label flips, and rule diffs), plus proximity from `--at <value>` |
 | `graphula diff <graph.json> ...` | Compare two scenarios (parameter and/or circumstance changes) with exact numeric deltas, label/tag flips, and active-rule diffs |
 | `graphula verify <graph.json> --oracle ...` | Differentially verify discretized witness points against any external `graphula.witness/v1` oracle process |
-| `graphula probe --oracle ...` | Adaptively bisect a black-box external oracle across `[min, max]` to discover regimes and exact boundaries automatically |
+| `graphula probe --oracle ...` | Adaptively bisect a black-box external oracle across `[min, max]` (with optional `--grid <step>` for integer-domain oracles) |
+| `graphula optimize <graph.json> ...` | Exact 1D constrained per-regime optimization (`--maximize`/`--minimize` + `--where` numeric, symbolic, and tag constraints) |
+| `graphula optimize2d <graph.json> ...` | Exact 2D constrained polyhedral vertex optimization across convex regimes |
+| `graphula flip <graph.json> ...` | Exact 1D minimal-perturbation counterfactual solver to reach `--target` conditions |
+| `graphula flip2d <graph.json> ...` | Exact 2D weighted-L1 counterfactual perturbation solver via 4-quadrant affine polygon splitting |
+| `graphula transition <a.json> <b.json> ...` | Exact common-refinement policy/period transition diff with max-divergence witnesses and label-flip fractions |
+| `graphula export-html <graph.json> ...` | Generate a zero-CDN single-file interactive HTML+SVG explorer for 1D or 2D atlases and optima |
 | `graphula version` | Print Graphula version and supported IR / witness schemas |
 
 All analysis commands accept `--json` for machine-readable output.
@@ -59,9 +65,11 @@ See [docs/user/quickstart.md](docs/user/quickstart.md) for worked examples on bo
 |---|---|
 | [spec/graphula-v1.md](spec/graphula-v1.md) | Language-neutral `graphula/v1` Formula Graph IR and Adapted Scenario Graph contract |
 | `crates/graphula-ir/` | Zero-dependency exact `i128` rational arithmetic, 3-valued `Outcome`, IR types, validator, JSON codec |
-| `crates/graphula-core/` | Structural 1D piecewise-affine discretizer, graph adaptation, boundary/cliff analyzer, scenario diff |
-| `crates/graphula-cli/` | `graphula` CLI binary (`validate`, `eval`, `atlas`, `cliffs`, `diff`, `version`) |
-| `fixtures/` | Synthetic reference graphs (`craneq-parity.json`, `us-tax-2024.json`) |
+| `crates/graphula-core/` | Structural 1D & 2D piecewise-affine discretizer, graph adaptation, optimizer, counterfactual flips, transitions, oracle client, and HTML exporter |
+| `crates/graphula-cli/` | `graphula` CLI binary (`validate`, `eval`, `atlas`, `atlas2d`, `cliffs`, `diff`, `verify`, `probe`, `optimize`, `optimize2d`, `flip`, `flip2d`, `transition`, `export-html`, `version`) |
+| `crates/graphula-ffi/` | Zero-dependency C ABI (`include/graphula.h`) and `wasm32` linear-memory exports |
+| `bindings/python/` | Zero-dependency Python 3 `ctypes` wrapper (`graphula.py`) |
+| `fixtures/` | Synthetic reference graphs (`craneq-parity.json`, `us-tax-2024.json`, `us-tax-2025.json`, `derived-categorization.json`) |
 | [docs/DESIGN.md](docs/DESIGN.md) | Authoritative engineering design (sections §1–§10) |
 | [docs/PHASES.md](docs/PHASES.md) | Authoritative delivery ledger (`phases/v1`) |
 | [docs/setup-review.md](docs/setup-review.md) | Setup parity comparison record |
