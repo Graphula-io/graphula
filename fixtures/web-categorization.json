@@ -1,0 +1,367 @@
+{
+  "schema": "graphula/v1",
+  "id": "web-categorization-v1-synthetic",
+  "title": "Clean-Room Formulaic Web Categorization (v1, 8-Signal Derived Rules)",
+  "description": "Domain-agnostic synthetic web-page categorization formula graph replacing opaque LLM prompt heuristics with exact rational feature scoring, multi-label derived signals, priority first_match category & action routing, cone-of-influence override pruning, and 3-valued scope/missing-signal gating.",
+  "domain": "web-categorization-synthetic",
+  "params": [
+    { "name": "lexical_entropy", "unit": "points", "min": "0", "max": "100", "default": "30" },
+    { "name": "domain_age_days", "unit": "days", "min": "0", "max": "3650", "default": "180" },
+    { "name": "brand_similarity", "unit": "points", "min": "0", "max": "100", "default": "10" },
+    { "name": "outbound_link_ratio", "unit": "percent", "min": "0", "max": "100", "default": "20" },
+    { "name": "commerce_signal", "unit": "points", "min": "0", "max": "100", "default": "15" },
+    { "name": "editorial_signal", "unit": "points", "min": "0", "max": "100", "default": "25" },
+    { "name": "script_obfuscation", "unit": "points", "min": "0", "max": "100", "default": "10" },
+    { "name": "reputation_score", "unit": "points", "min": "0", "max": "100", "default": "60" }
+  ],
+  "circumstances": [
+    {
+      "name": "scheme_supported",
+      "values": ["http_https", "unsupported"],
+      "default": "http_https"
+    },
+    {
+      "name": "has_credential_form",
+      "values": ["false", "true"],
+      "default": "false"
+    },
+    {
+      "name": "known_publisher",
+      "values": ["false", "true"],
+      "default": "false"
+    },
+    {
+      "name": "policy_override",
+      "values": ["none", "allowlist", "blocklist"],
+      "default": "none"
+    }
+  ],
+  "nodes": [
+    {
+      "id": "freshness_penalty",
+      "description": "Risk additive for domains registered fewer than 30 days ago (gated on supported URL scheme and known age)",
+      "citations": ["webcat.policy/v1#fresh-domain"],
+      "expr": {
+        "op": "when",
+        "label": "scheme_gate",
+        "cond": { "op": "circumstance_eq", "name": "scheme_supported", "value": "unsupported" },
+        "then": { "op": "outside_scope", "boundary": "unsupported URL scheme" },
+        "else": {
+          "op": "when",
+          "label": "age_known",
+          "cond": { "op": "param_missing", "name": "domain_age_days" },
+          "then": { "op": "unresolved", "missing": "domain_age_days" },
+          "else": {
+            "op": "when",
+            "label": "fresh_domain_cutoff",
+            "cond": {
+              "op": "cmp",
+              "cmp": "<",
+              "lhs": { "op": "param", "name": "domain_age_days" },
+              "rhs": { "op": "const", "value": "30" }
+            },
+            "then": { "op": "const", "value": "20" },
+            "else": { "op": "const", "value": "0" }
+          }
+        }
+      }
+    },
+    {
+      "id": "credential_penalty",
+      "description": "Risk additive for unverified pages presenting a credential login form",
+      "citations": ["webcat.policy/v1#credential-surface"],
+      "expr": {
+        "op": "when",
+        "label": "unverified_credential_form",
+        "cond": {
+          "op": "and",
+          "args": [
+            { "op": "circumstance_eq", "name": "has_credential_form", "value": "true" },
+            { "op": "circumstance_eq", "name": "known_publisher", "value": "false" }
+          ]
+        },
+        "then": { "op": "const", "value": "15" },
+        "else": { "op": "const", "value": "0" }
+      }
+    },
+    {
+      "id": "risk_score",
+      "description": "Clamped [0, 100] exact rational web risk score",
+      "citations": ["webcat.scoring/v1#risk-score"],
+      "expr": {
+        "op": "clamp",
+        "expr": {
+          "op": "add",
+          "lhs": {
+            "op": "add",
+            "lhs": {
+              "op": "add",
+              "lhs": { "op": "scale", "factor": "0.25", "expr": { "op": "param", "name": "lexical_entropy" } },
+              "rhs": { "op": "scale", "factor": "0.35", "expr": { "op": "param", "name": "brand_similarity" } }
+            },
+            "rhs": {
+              "op": "sub",
+              "lhs": { "op": "scale", "factor": "0.25", "expr": { "op": "param", "name": "script_obfuscation" } },
+              "rhs": { "op": "scale", "factor": "0.30", "expr": { "op": "param", "name": "reputation_score" } }
+            }
+          },
+          "rhs": {
+            "op": "add",
+            "lhs": { "op": "ref", "node": "freshness_penalty" },
+            "rhs": { "op": "ref", "node": "credential_penalty" }
+          }
+        },
+        "min": "0",
+        "max": "100"
+      }
+    },
+    {
+      "id": "signals",
+      "description": "Multi-label derived web classification tags",
+      "citations": ["webcat.signals/v1"],
+      "expr": {
+        "op": "when",
+        "label": "signals_scheme_gate",
+        "cond": { "op": "circumstance_eq", "name": "scheme_supported", "value": "unsupported" },
+        "then": { "op": "outside_scope", "boundary": "unsupported URL scheme" },
+        "else": {
+          "op": "set_union",
+          "args": [
+            {
+              "op": "tag_if",
+              "label": "sig_fresh_domain",
+              "cond": {
+                "op": "cmp",
+                "cmp": "<",
+                "lhs": { "op": "param", "name": "domain_age_days" },
+                "rhs": { "op": "const", "value": "30" }
+              },
+              "tag": "fresh_domain"
+            },
+            {
+              "op": "tag_if",
+              "label": "sig_brand_impersonation",
+              "cond": {
+                "op": "and",
+                "args": [
+                  { "op": "circumstance_eq", "name": "known_publisher", "value": "false" },
+                  {
+                    "op": "cmp",
+                    "cmp": ">=",
+                    "lhs": { "op": "param", "name": "brand_similarity" },
+                    "rhs": { "op": "const", "value": "65" }
+                  }
+                ]
+              },
+              "tag": "brand_impersonation"
+            },
+            {
+              "op": "tag_if",
+              "label": "sig_credential_harvest",
+              "cond": {
+                "op": "and",
+                "args": [
+                  { "op": "circumstance_eq", "name": "has_credential_form", "value": "true" },
+                  { "op": "circumstance_eq", "name": "known_publisher", "value": "false" },
+                  {
+                    "op": "cmp",
+                    "cmp": ">=",
+                    "lhs": { "op": "ref", "node": "risk_score" },
+                    "rhs": { "op": "const", "value": "50" }
+                  }
+                ]
+              },
+              "tag": "credential_harvest_risk"
+            },
+            {
+              "op": "tag_if",
+              "label": "sig_obfuscated_js",
+              "cond": {
+                "op": "cmp",
+                "cmp": ">=",
+                "lhs": { "op": "param", "name": "script_obfuscation" },
+                "rhs": { "op": "const", "value": "60" }
+              },
+              "tag": "obfuscated_js"
+            },
+            {
+              "op": "tag_if",
+              "label": "sig_verified_publisher",
+              "cond": { "op": "circumstance_eq", "name": "known_publisher", "value": "true" },
+              "tag": "verified_publisher"
+            },
+            {
+              "op": "tag_if",
+              "label": "sig_commercial",
+              "cond": {
+                "op": "cmp",
+                "cmp": ">=",
+                "lhs": { "op": "param", "name": "commerce_signal" },
+                "rhs": { "op": "const", "value": "60" }
+              },
+              "tag": "high_commercial_intent"
+            },
+            {
+              "op": "tag_if",
+              "label": "sig_editorial",
+              "cond": {
+                "op": "cmp",
+                "cmp": ">=",
+                "lhs": { "op": "param", "name": "editorial_signal" },
+                "rhs": { "op": "const", "value": "55" }
+              },
+              "tag": "editorial_content"
+            },
+            {
+              "op": "tag_if",
+              "label": "sig_parked",
+              "cond": {
+                "op": "and",
+                "args": [
+                  {
+                    "op": "cmp",
+                    "cmp": ">=",
+                    "lhs": { "op": "param", "name": "outbound_link_ratio" },
+                    "rhs": { "op": "const", "value": "75" }
+                  },
+                  {
+                    "op": "cmp",
+                    "cmp": "<",
+                    "lhs": { "op": "param", "name": "editorial_signal" },
+                    "rhs": { "op": "const", "value": "20" }
+                  },
+                  {
+                    "op": "cmp",
+                    "cmp": "<",
+                    "lhs": { "op": "param", "name": "commerce_signal" },
+                    "rhs": { "op": "const", "value": "20" }
+                  }
+                ]
+              },
+              "tag": "parked_candidate"
+            }
+          ]
+        }
+      }
+    },
+    {
+      "id": "content_category",
+      "description": "Primary derived web category assigned via ordered first_match rules",
+      "citations": ["webcat.taxonomy/v1#primary-category"],
+      "expr": {
+        "op": "first_match",
+        "label": "category_chain",
+        "cases": [
+          {
+            "name": "unsupported_scheme",
+            "cond": { "op": "circumstance_eq", "name": "scheme_supported", "value": "unsupported" },
+            "then": { "op": "outside_scope", "boundary": "unsupported URL scheme" }
+          },
+          {
+            "name": "phishing_credential_or_brand",
+            "cond": {
+              "op": "or",
+              "args": [
+                { "op": "has_tag", "expr": { "op": "ref", "node": "signals" }, "tag": "credential_harvest_risk" },
+                {
+                  "op": "and",
+                  "args": [
+                    { "op": "has_tag", "expr": { "op": "ref", "node": "signals" }, "tag": "brand_impersonation" },
+                    { "op": "cmp", "cmp": ">=", "lhs": { "op": "ref", "node": "risk_score" }, "rhs": { "op": "const", "value": "55" } }
+                  ]
+                }
+              ]
+            },
+            "then": { "op": "sym", "value": "phishing_suspect" }
+          },
+          {
+            "name": "malware_obfuscated_high_risk",
+            "cond": {
+              "op": "and",
+              "args": [
+                { "op": "has_tag", "expr": { "op": "ref", "node": "signals" }, "tag": "obfuscated_js" },
+                { "op": "cmp", "cmp": ">=", "lhs": { "op": "ref", "node": "risk_score" }, "rhs": { "op": "const", "value": "65" } }
+              ]
+            },
+            "then": { "op": "sym", "value": "malware_suspect" }
+          },
+          {
+            "name": "ecommerce_primary",
+            "cond": {
+              "op": "and",
+              "args": [
+                { "op": "cmp", "cmp": ">=", "lhs": { "op": "param", "name": "commerce_signal" }, "rhs": { "op": "const", "value": "60" } },
+                { "op": "cmp", "cmp": ">=", "lhs": { "op": "param", "name": "commerce_signal" }, "rhs": { "op": "param", "name": "editorial_signal" } }
+              ]
+            },
+            "then": { "op": "sym", "value": "ecommerce" }
+          },
+          {
+            "name": "news_editorial_primary",
+            "cond": { "op": "cmp", "cmp": ">=", "lhs": { "op": "param", "name": "editorial_signal" }, "rhs": { "op": "const", "value": "55" } },
+            "then": { "op": "sym", "value": "news_editorial" }
+          },
+          {
+            "name": "parked_page",
+            "cond": { "op": "has_tag", "expr": { "op": "ref", "node": "signals" }, "tag": "parked_candidate" },
+            "then": { "op": "sym", "value": "parked_low_content" }
+          }
+        ],
+        "default": { "op": "sym", "value": "general_web" }
+      }
+    },
+    {
+      "id": "action",
+      "description": "Policy enforcement action with override cone-of-influence pruning",
+      "citations": ["webcat.policy/v1#action-routing"],
+      "expr": {
+        "op": "first_match",
+        "label": "action_policy",
+        "cases": [
+          {
+            "name": "unsupported_scheme",
+            "cond": { "op": "circumstance_eq", "name": "scheme_supported", "value": "unsupported" },
+            "then": { "op": "outside_scope", "boundary": "unsupported URL scheme" }
+          },
+          {
+            "name": "blocklist_override",
+            "cond": { "op": "circumstance_eq", "name": "policy_override", "value": "blocklist" },
+            "then": { "op": "sym", "value": "block" }
+          },
+          {
+            "name": "allowlist_override",
+            "cond": { "op": "circumstance_eq", "name": "policy_override", "value": "allowlist" },
+            "then": { "op": "sym", "value": "allow" }
+          },
+          {
+            "name": "block_malicious_category_or_risk",
+            "cond": {
+              "op": "or",
+              "args": [
+                {
+                  "op": "sym_in",
+                  "expr": { "op": "ref", "node": "content_category" },
+                  "values": ["phishing_suspect", "malware_suspect"]
+                },
+                { "op": "cmp", "cmp": ">=", "lhs": { "op": "ref", "node": "risk_score" }, "rhs": { "op": "const", "value": "70" } }
+              ]
+            },
+            "then": { "op": "sym", "value": "block" }
+          },
+          {
+            "name": "warn_elevated_or_parked",
+            "cond": {
+              "op": "or",
+              "args": [
+                { "op": "cmp", "cmp": ">=", "lhs": { "op": "ref", "node": "risk_score" }, "rhs": { "op": "const", "value": "40" } },
+                { "op": "sym_eq", "expr": { "op": "ref", "node": "content_category" }, "value": "parked_low_content" }
+              ]
+            },
+            "then": { "op": "sym", "value": "warn" }
+          }
+        ],
+        "default": { "op": "sym", "value": "allow" }
+      }
+    }
+  ]
+}
