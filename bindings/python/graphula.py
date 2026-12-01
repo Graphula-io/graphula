@@ -418,6 +418,7 @@ class GraphulaFFI:
         "graphula_explain_json",
         "graphula_calibrate_json",
         "graphula_tune_json",
+        "graphula_tune2d_json",
         "graphula_export_html_json",
     )
 
@@ -740,6 +741,64 @@ class GraphulaFFI:
         else:
             raise ValueError("tune requires either records or jsonl")
         return self._call("graphula_tune_json", json.dumps(req, separators=(",", ":")))
+
+    def tune2d(
+        self,
+        graph: GraphInput,
+        axis_x: str,
+        axis_y: str,
+        output: str,
+        positive: str,
+        records: Optional[Sequence[Dict[str, Any]]] = None,
+        *,
+        jsonl: Optional[str] = None,
+        min_x: Optional[ExactScalar] = None,
+        max_x: Optional[ExactScalar] = None,
+        min_y: Optional[ExactScalar] = None,
+        max_y: Optional[ExactScalar] = None,
+        max_cells: Optional[int] = None,
+        objective: str = "f1",
+        fp_cost: ExactScalar = "1",
+        fn_cost: ExactScalar = "1",
+        max_fpr: Optional[ExactScalar] = None,
+        min_precision: Optional[ExactScalar] = None,
+        min_recall: Optional[ExactScalar] = None,
+    ) -> Dict[str, Any]:
+        req: Dict[str, Any] = {
+            "graph": _to_graph_payload(graph),
+            "axis_x": axis_x,
+            "axis_y": axis_y,
+            "output": output,
+            "positive": positive,
+            "objective": objective,
+            "fp_cost": exact(fp_cost),
+            "fn_cost": exact(fn_cost),
+        }
+        if min_x is not None:
+            req["min_x"] = exact(min_x)
+        if max_x is not None:
+            req["max_x"] = exact(max_x)
+        if min_y is not None:
+            req["min_y"] = exact(min_y)
+        if max_y is not None:
+            req["max_y"] = exact(max_y)
+        if max_cells is not None:
+            if isinstance(max_cells, bool) or not isinstance(max_cells, int):
+                raise TypeError(f"max_cells must be an int, got {type(max_cells).__name__}")
+            req["max_cells"] = max_cells
+        if max_fpr is not None:
+            req["max_fpr"] = exact(max_fpr)
+        if min_precision is not None:
+            req["min_precision"] = exact(min_precision)
+        if min_recall is not None:
+            req["min_recall"] = exact(min_recall)
+        if jsonl is not None:
+            req["jsonl"] = jsonl
+        elif records is not None:
+            req["records"] = _norm_records(records)
+        else:
+            raise ValueError("tune2d requires either records or jsonl")
+        return self._call("graphula_tune2d_json", json.dumps(req, separators=(",", ":")))
 
     def export_html(
         self,
