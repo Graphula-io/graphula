@@ -1,3 +1,5 @@
+mod m2;
+
 use std::collections::{BTreeMap, BTreeSet};
 use std::env;
 use std::fs;
@@ -50,7 +52,30 @@ fn usage() -> &'static str {
                   [--circumstance k=v]... [--param k=v|missing]... [--json]
   graphula probe --oracle <cmd> --rule <rule_id> --axis name --min lo --max hi
                  [--max-depth 8] [--min-span 1] [--grid step] [--unit usd] [--context k=v]...
-                 [--circumstance k=v]... [--param k=v|missing]... [--json]"
+                 [--circumstance k=v]... [--param k=v|missing]... [--json]
+  graphula optimize <graph.json> --axis name [--min lo] [--max hi]
+                    (--maximize node | --minimize node) [--where expr]...
+                    [--circumstance k=v]... [--param k=v|missing]... [--output id]... [--json]
+  graphula optimize2d <graph.json> --axis-x name [--min-x lo] [--max-x hi]
+                      --axis-y name [--min-y lo] [--max-y hi] [--max-cells N]
+                      (--maximize node | --minimize node) [--where expr]...
+                      [--circumstance k=v]... [--param k=v|missing]... [--output id]... [--json]
+  graphula flip <graph.json> --axis name [--min lo] [--max hi] --at val --target expr...
+                [--circumstance k=v]... [--param k=v|missing]... [--output id]... [--json]
+  graphula flip2d <graph.json> --axis-x name [--min-x lo] [--max-x hi] --at-x val
+                  --axis-y name [--min-y lo] [--max-y hi] --at-y val
+                  [--weight-x 1] [--weight-y 1] [--max-cells N] --target expr...
+                  [--circumstance k=v]... [--param k=v|missing]... [--output id]... [--json]
+  graphula transition <graph_a.json> <graph_b.json> --axis name [--min lo] [--max hi]
+                      [--circumstance k=v]... [--param k=v|missing]...
+                      [--a-circumstance k=v]... [--a-param k=v|missing]...
+                      [--b-circumstance k=v]... [--b-param k=v|missing]...
+                      [--output id]... [--json]
+  graphula export-html <graph.json> (--axis name [--min lo] [--max hi] |
+                       --axis-x name [--min-x lo] [--max-x hi] --axis-y name [--min-y lo] [--max-y hi])
+                       [--maximize node | --minimize node] [--where expr]...
+                       [--circumstance k=v]... [--param k=v|missing]... [--output id]...
+                       [--out file.html]"
 }
 
 fn run(args: &[String]) -> Result<i32, String> {
@@ -68,22 +93,28 @@ fn run(args: &[String]) -> Result<i32, String> {
         "diff" => cmd_diff(&args[1..]).map(|()| 0),
         "verify" => cmd_verify(&args[1..]),
         "probe" => cmd_probe(&args[1..]).map(|()| 0),
+        "optimize" => m2::cmd_optimize(&args[1..]),
+        "optimize2d" => m2::cmd_optimize2d(&args[1..]),
+        "flip" => m2::cmd_flip(&args[1..]),
+        "flip2d" => m2::cmd_flip2d(&args[1..]),
+        "transition" => m2::cmd_transition(&args[1..]).map(|()| 0),
+        "export-html" => m2::cmd_export_html(&args[1..]).map(|()| 0),
         other => Err(format!("unknown subcommand '{}'\n\n{}", other, usage())),
     }
 }
 
-fn load_graph(path: &str) -> Result<FormulaGraph, String> {
+pub(crate) fn load_graph(path: &str) -> Result<FormulaGraph, String> {
     let text = fs::read_to_string(path).map_err(|e| format!("failed to read '{}': {}", path, e))?;
     FormulaGraph::from_json_str(&text).map_err(|e| e.to_string())
 }
 
-fn parse_kv(raw: &str, flag: &str) -> Result<(String, String), String> {
+pub(crate) fn parse_kv(raw: &str, flag: &str) -> Result<(String, String), String> {
     raw.split_once('=')
         .map(|(k, v)| (k.trim().to_string(), v.trim().to_string()))
         .ok_or_else(|| format!("{} expects key=value, got '{}'", flag, raw))
 }
 
-fn parse_param_val(v: &str) -> Result<Option<Rational>, String> {
+pub(crate) fn parse_param_val(v: &str) -> Result<Option<Rational>, String> {
     if v.eq_ignore_ascii_case("missing")
         || v.eq_ignore_ascii_case("null")
         || v.eq_ignore_ascii_case("none")
@@ -96,7 +127,7 @@ fn parse_param_val(v: &str) -> Result<Option<Rational>, String> {
     }
 }
 
-fn resolve_axis_bounds(
+pub(crate) fn resolve_axis_bounds(
     graph: &FormulaGraph,
     axis: &str,
     min_opt: Option<Rational>,
@@ -114,7 +145,11 @@ fn resolve_axis_bounds(
     Ok((lo, hi))
 }
 
-fn next_arg<'a>(args: &'a [String], idx: &mut usize, flag: &str) -> Result<&'a str, String> {
+pub(crate) fn next_arg<'a>(
+    args: &'a [String],
+    idx: &mut usize,
+    flag: &str,
+) -> Result<&'a str, String> {
     *idx += 1;
     args.get(*idx)
         .map(|s| s.as_str())
@@ -743,18 +778,18 @@ fn cmd_probe(args: &[String]) -> Result<(), String> {
 
 // --- JSON serialization helpers ---
 
-fn set_to_json(set: &BTreeSet<String>) -> JsonValue {
+pub(crate) fn set_to_json(set: &BTreeSet<String>) -> JsonValue {
     JsonValue::Array(set.iter().map(|s| JsonValue::Str(s.clone())).collect())
 }
 
-fn point2d_to_json(p: Point2D) -> JsonValue {
+pub(crate) fn point2d_to_json(p: Point2D) -> JsonValue {
     let mut obj = BTreeMap::new();
     obj.insert("x".to_string(), JsonValue::Str(p.x.to_exact_string()));
     obj.insert("y".to_string(), JsonValue::Str(p.y.to_exact_string()));
     JsonValue::Object(obj)
 }
 
-fn interval_to_json(i: Interval) -> JsonValue {
+pub(crate) fn interval_to_json(i: Interval) -> JsonValue {
     let mut obj = BTreeMap::new();
     obj.insert("lo".to_string(), JsonValue::Str(i.lo.to_exact_string()));
     obj.insert("lo_inclusive".to_string(), JsonValue::Bool(i.lo_inc));
@@ -764,7 +799,7 @@ fn interval_to_json(i: Interval) -> JsonValue {
     JsonValue::Object(obj)
 }
 
-fn outcome_scalar_to_json(o: &Outcome<ScalarValue>) -> JsonValue {
+pub(crate) fn outcome_scalar_to_json(o: &Outcome<ScalarValue>) -> JsonValue {
     let mut obj = BTreeMap::new();
     match o {
         Outcome::Determined(ScalarValue::Num(r)) => {
@@ -809,7 +844,7 @@ fn outcome_scalar_to_json(o: &Outcome<ScalarValue>) -> JsonValue {
     JsonValue::Object(obj)
 }
 
-fn outcome_formula_to_json(o: &Outcome<CellFormula>, axis: &str) -> JsonValue {
+pub(crate) fn outcome_formula_to_json(o: &Outcome<CellFormula>, axis: &str) -> JsonValue {
     let mut obj = BTreeMap::new();
     match o {
         Outcome::Determined(CellFormula::Num(aff)) => {
