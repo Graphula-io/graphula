@@ -46,10 +46,10 @@ fn usage() -> &'static str {
                 [--b-circumstance k=v]... [--b-param k=v|missing]...
                 [--output id]... [--json]
   graphula verify <graph.json> --oracle <cmd> --rule <rule_id> --axis name [--min lo] [--max hi]
-                  --output <node> [--unit usd] [--context k=v]...
+                  --output <node> [--unit usd] [--grid step] [--context k=v]...
                   [--circumstance k=v]... [--param k=v|missing]... [--json]
   graphula probe --oracle <cmd> --rule <rule_id> --axis name --min lo --max hi
-                 [--max-depth 8] [--min-span 1] [--unit usd] [--context k=v]...
+                 [--max-depth 8] [--min-span 1] [--grid step] [--unit usd] [--context k=v]...
                  [--circumstance k=v]... [--param k=v|missing]... [--json]"
 }
 
@@ -559,6 +559,7 @@ fn cmd_verify(args: &[String]) -> Result<i32, String> {
     let mut max_val: Option<Rational> = None;
     let mut output: Option<String> = None;
     let mut unit = "usd".to_string();
+    let mut grid: Option<Rational> = None;
     let mut context = BTreeMap::new();
     let mut state = StateInput::default();
     let mut json = false;
@@ -583,6 +584,12 @@ fn cmd_verify(args: &[String]) -> Result<i32, String> {
             }
             "--output" | "-o" => output = Some(next_arg(args, &mut i, "--output")?.to_string()),
             "--unit" => unit = next_arg(args, &mut i, "--unit")?.to_string(),
+            "--grid" => {
+                grid = Some(
+                    Rational::parse_exact(next_arg(args, &mut i, "--grid")?)
+                        .map_err(|e| e.to_string())?,
+                )
+            }
             "--context" => {
                 let (k, v) = parse_kv(next_arg(args, &mut i, "--context")?, "--context")?;
                 context.insert(k, v);
@@ -626,6 +633,7 @@ fn cmd_verify(args: &[String]) -> Result<i32, String> {
         &output,
         &unit,
         &context,
+        grid,
     )
     .map_err(|e| e.to_string())?;
 
@@ -645,6 +653,7 @@ fn cmd_probe(args: &[String]) -> Result<(), String> {
     let mut max_val: Option<Rational> = None;
     let mut max_depth: usize = 8;
     let mut min_span: Rational = Rational::ONE;
+    let mut grid: Option<Rational> = None;
     let mut unit = "usd".to_string();
     let mut context = BTreeMap::new();
     let mut circumstances = BTreeMap::new();
@@ -677,6 +686,12 @@ fn cmd_probe(args: &[String]) -> Result<(), String> {
             "--min-span" => {
                 min_span = Rational::parse_exact(next_arg(args, &mut i, "--min-span")?)
                     .map_err(|e| e.to_string())?;
+            }
+            "--grid" => {
+                grid = Some(
+                    Rational::parse_exact(next_arg(args, &mut i, "--grid")?)
+                        .map_err(|e| e.to_string())?,
+                )
             }
             "--unit" => unit = next_arg(args, &mut i, "--unit")?.to_string(),
             "--context" => {
@@ -715,6 +730,7 @@ fn cmd_probe(args: &[String]) -> Result<(), String> {
         &context,
         max_depth,
         min_span,
+        grid,
     )
     .map_err(|e| e.to_string())?;
     if json {

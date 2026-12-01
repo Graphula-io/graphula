@@ -24,6 +24,7 @@ pub struct WitnessResponse {
     pub unit: String,
     pub outcome: Outcome<ScalarValue>,
     pub source_revision: Option<String>,
+    pub engine_revision: Option<String>,
     pub citations: Vec<String>,
 }
 
@@ -252,6 +253,10 @@ fn parse_response_line(line: &str) -> Result<WitnessResponse, CoreError> {
         Some(JsonValue::Str(s)) => Some(s.clone()),
         _ => None,
     };
+    let engine_revision = match obj.get("engine_revision") {
+        Some(JsonValue::Str(s)) => Some(s.clone()),
+        _ => None,
+    };
     let mut citations = Vec::new();
     if let Some(JsonValue::Array(arr)) = obj.get("citations") {
         for item in arr {
@@ -266,6 +271,7 @@ fn parse_response_line(line: &str) -> Result<WitnessResponse, CoreError> {
         unit,
         outcome,
         source_revision,
+        engine_revision,
         citations,
     })
 }
@@ -346,6 +352,34 @@ pub fn invoke_oracle_batch(
     Ok(responses)
 }
 
+fn is_on_grid(x: Rational, origin: Rational, step: Rational) -> Result<bool, CoreError> {
+    let offset = x.checked_sub(origin)?.checked_div(step)?;
+    Ok(offset.den() == 1)
+}
+
+fn snap_interior_grid(
+    lo_intv: Rational,
+    hi_intv: Rational,
+    origin: Rational,
+    step: Rational,
+) -> Result<Option<Rational>, CoreError> {
+    let mid = lo_intv
+        .checked_add(hi_intv)?
+        .checked_div(Rational::from_int(2))?;
+    if is_on_grid(mid, origin, step)? {
+        return Ok(Some(mid));
+    }
+    let q = mid.checked_sub(origin)?.checked_div(step)?;
+    let floor_k = q.num().div_euclid(q.den());
+    for k in [floor_k, floor_k + 1] {
+        let cand = origin.checked_add(Rational::from_int(k).checked_mul(step)?)?;
+        if cand > lo_intv && cand < hi_intv {
+            return Ok(Some(cand));
+        }
+    }
+    Ok(None)
+}
+
 /// Differentially verifies Graphula's exact 1D discretization against an external oracle process.
 #[allow(clippy::too_many_arguments)]
 pub fn verify_against_oracle(
@@ -359,15 +393,39 @@ pub fn verify_against_oracle(
     output_node: &str,
     unit: &str,
     context: &BTreeMap<String, String>,
+    grid: Option<Rational>,
 ) -> Result<VerifyReport, CoreError> {
+    if let Some(step) = grid {
+        if !step.is_positive() {
+            return Err(CoreError::InvalidRange(format!(
+                "verify --grid must be strictly positive, got {}",
+                step
+            )));
+        }
+    }
     let atlas = discretize_1d(graph, axis, lo, hi, state, &[output_node.to_string()])?;
 
     // Collect deterministic witness points: every regime's lo, midpoint, and hi (deduplicated).
     let mut probe_pts: BTreeSet<Rational> = BTreeSet::new();
     for r in &atlas.regimes {
-        probe_pts.insert(r.interval.lo);
-        probe_pts.insert(r.interval.midpoint()?);
-        probe_pts.insert(r.interval.hi);
+        match grid {
+            None => {
+                probe_pts.insert(r.interval.lo);
+                probe_pts.insert(r.interval.midpoint()?);
+                probe_pts.insert(r.interval.hi);
+            }
+            Some(step) => {
+                if is_on_grid(r.interval.lo, lo, step)? {
+                    probe_pts.insert(r.interval.lo);
+                }
+                if let Some(mid) = snap_interior_grid(r.interval.lo, r.interval.hi, lo, step)? {
+                    probe_pts.insert(mid);
+                }
+                if is_on_grid(r.interval.hi, lo, step)? {
+                    probe_pts.insert(r.interval.hi);
+                }
+            }
+        }
     }
 
     let mut requests = Vec::with_capacity(probe_pts.len());
@@ -540,6 +598,10 @@ fn eval_probe_batch(
 }
 
 /// Adaptive 1D black-box oracle discretization via batched exact-rational bisection.
+///
+/// When `grid` is `Some(step)`, every queried axis point and refined intersection root is
+/// restricted to exact integer multiples of `step` from `lo` (preventing fractional queries
+/// against integer-domain oracles such as USD-cent `Nat` rules).
 #[allow(clippy::too_many_arguments)]
 pub fn probe_oracle_1d(
     oracle_cmd: &str,
@@ -553,12 +615,29 @@ pub fn probe_oracle_1d(
     context: &BTreeMap<String, String>,
     max_depth: usize,
     min_span: Rational,
+    grid: Option<Rational>,
 ) -> Result<ProbeReport, CoreError> {
     if lo >= hi {
         return Err(CoreError::InvalidRange(format!(
             "probe requires min ({}) < max ({})",
             lo, hi
         )));
+    }
+    if let Some(step) = grid {
+        if !step.is_positive() {
+            return Err(CoreError::InvalidRange(format!(
+                "probe --grid must be strictly positive, got {}",
+                step
+            )));
+        }
+        let span_steps = hi.checked_sub(lo)?.checked_div(step)?;
+        if span_steps.den() != 1 || span_steps.num() < 1 {
+            return Err(CoreError::InvalidRange(format!(
+                "probe range width ({}) must be a positive integer multiple of --grid ({})",
+                hi.checked_sub(lo)?,
+                step
+            )));
+        }
     }
     let mut cache: BTreeMap<Rational, Outcome<ScalarValue>> = BTreeMap::new();
     let mut total_queries = 0usize;
@@ -567,15 +646,89 @@ pub fn probe_oracle_1d(
     let mut frontier: Vec<(Rational, Rational, usize)> = vec![(lo, hi, 0)];
     let mut resolved: Vec<(Interval, ProbedModel)> = Vec::new();
 
+    enum SpanPlan {
+        Continuous {
+            a: Rational,
+            q1: Rational,
+            m: Rational,
+            q3: Rational,
+            b: Rational,
+            depth: usize,
+        },
+        GridShort {
+            a: Rational,
+            b: Rational,
+            pts: Vec<Rational>,
+            split_at: Option<Rational>,
+            depth: usize,
+        },
+    }
+
     while !frontier.is_empty() {
         let mut batch_pts = Vec::new();
         let mut spans = Vec::with_capacity(frontier.len());
         for (a, b, depth) in &frontier {
-            let m = a.checked_add(*b)?.checked_div(two)?;
-            let q1 = a.checked_add(m)?.checked_div(two)?;
-            let q3 = m.checked_add(*b)?.checked_div(two)?;
-            batch_pts.extend([*a, q1, m, q3, *b]);
-            spans.push((*a, q1, m, q3, *b, *depth));
+            if let Some(step) = grid {
+                let k_rat = b.checked_sub(*a)?.checked_div(step)?;
+                let k = k_rat.num();
+                if k >= 4 {
+                    let m = a.checked_add(Rational::from_int(k / 2).checked_mul(step)?)?;
+                    let q1 = a.checked_add(Rational::from_int(k / 4).checked_mul(step)?)?;
+                    let q3 = a.checked_add(Rational::from_int((3 * k) / 4).checked_mul(step)?)?;
+                    batch_pts.extend([*a, q1, m, q3, *b]);
+                    spans.push(SpanPlan::Continuous {
+                        a: *a,
+                        q1,
+                        m,
+                        q3,
+                        b: *b,
+                        depth: *depth,
+                    });
+                } else if k == 3 {
+                    let p1 = a.checked_add(step)?;
+                    let p2 = p1.checked_add(step)?;
+                    batch_pts.extend([*a, p1, p2, *b]);
+                    spans.push(SpanPlan::GridShort {
+                        a: *a,
+                        b: *b,
+                        pts: vec![*a, p1, p2, *b],
+                        split_at: Some(p1),
+                        depth: *depth,
+                    });
+                } else if k == 2 {
+                    let m = a.checked_add(step)?;
+                    batch_pts.extend([*a, m, *b]);
+                    spans.push(SpanPlan::GridShort {
+                        a: *a,
+                        b: *b,
+                        pts: vec![*a, m, *b],
+                        split_at: None,
+                        depth: *depth,
+                    });
+                } else {
+                    batch_pts.extend([*a, *b]);
+                    spans.push(SpanPlan::GridShort {
+                        a: *a,
+                        b: *b,
+                        pts: vec![*a, *b],
+                        split_at: None,
+                        depth: *depth,
+                    });
+                }
+            } else {
+                let m = a.checked_add(*b)?.checked_div(two)?;
+                let q1 = a.checked_add(m)?.checked_div(two)?;
+                let q3 = m.checked_add(*b)?.checked_div(two)?;
+                batch_pts.extend([*a, q1, m, q3, *b]);
+                spans.push(SpanPlan::Continuous {
+                    a: *a,
+                    q1,
+                    m,
+                    q3,
+                    b: *b,
+                    depth: *depth,
+                });
+            }
         }
         eval_probe_batch(
             oracle_cmd,
@@ -591,31 +744,66 @@ pub fn probe_oracle_1d(
         )?;
 
         let mut next_frontier = Vec::new();
-        for (a, q1, m, q3, b, depth) in spans {
-            let samples = [
-                (a, &cache[&a]),
-                (q1, &cache[&q1]),
-                (m, &cache[&m]),
-                (q3, &cache[&q3]),
-                (b, &cache[&b]),
-            ];
-            if let Some(model) = fit_collinear_model(&samples)? {
-                resolved.push((Interval::closed(a, b)?, model));
-            } else if depth < max_depth && b.checked_sub(a)? > min_span {
-                next_frontier.push((a, m, depth + 1));
-                next_frontier.push((m, b, depth + 1));
-            } else {
-                let left_samples = [(a, &cache[&a]), (q1, &cache[&q1]), (m, &cache[&m])];
-                let right_samples = [(m, &cache[&m]), (q3, &cache[&q3]), (b, &cache[&b])];
-                if let Some(lm) = fit_collinear_model(&left_samples)? {
-                    resolved.push((Interval::closed(a, m)?, lm));
-                } else {
-                    resolved.push((Interval::closed(a, m)?, ProbedModel::UnresolvedSplit));
+        for plan in spans {
+            match plan {
+                SpanPlan::Continuous {
+                    a,
+                    q1,
+                    m,
+                    q3,
+                    b,
+                    depth,
+                } => {
+                    let samples = [
+                        (a, &cache[&a]),
+                        (q1, &cache[&q1]),
+                        (m, &cache[&m]),
+                        (q3, &cache[&q3]),
+                        (b, &cache[&b]),
+                    ];
+                    if let Some(model) = fit_collinear_model(&samples)? {
+                        resolved.push((Interval::closed(a, b)?, model));
+                    } else if depth < max_depth && b.checked_sub(a)? > min_span {
+                        next_frontier.push((a, m, depth + 1));
+                        next_frontier.push((m, b, depth + 1));
+                    } else {
+                        let left_samples = [(a, &cache[&a]), (q1, &cache[&q1]), (m, &cache[&m])];
+                        let right_samples = [(m, &cache[&m]), (q3, &cache[&q3]), (b, &cache[&b])];
+                        if let Some(lm) = fit_collinear_model(&left_samples)? {
+                            resolved.push((Interval::closed(a, m)?, lm));
+                        } else {
+                            resolved.push((Interval::closed(a, m)?, ProbedModel::UnresolvedSplit));
+                        }
+                        if let Some(rm) = fit_collinear_model(&right_samples)? {
+                            resolved.push((Interval::closed(m, b)?, rm));
+                        } else {
+                            resolved.push((Interval::closed(m, b)?, ProbedModel::UnresolvedSplit));
+                        }
+                    }
                 }
-                if let Some(rm) = fit_collinear_model(&right_samples)? {
-                    resolved.push((Interval::closed(m, b)?, rm));
-                } else {
-                    resolved.push((Interval::closed(m, b)?, ProbedModel::UnresolvedSplit));
+                SpanPlan::GridShort {
+                    a,
+                    b,
+                    pts,
+                    split_at,
+                    depth,
+                } => {
+                    let samples: Vec<(Rational, &Outcome<ScalarValue>)> =
+                        pts.iter().map(|p| (*p, &cache[p])).collect();
+                    if samples.len() >= 3 {
+                        if let Some(model) = fit_collinear_model(&samples)? {
+                            resolved.push((Interval::closed(a, b)?, model));
+                            continue;
+                        }
+                    }
+                    if let Some(sp) = split_at {
+                        if depth < max_depth && b.checked_sub(a)? > min_span {
+                            next_frontier.push((a, sp, depth + 1));
+                            next_frontier.push((sp, b, depth + 1));
+                            continue;
+                        }
+                    }
+                    resolved.push((Interval::closed(a, b)?, ProbedModel::UnresolvedSplit));
                 }
             }
         }
@@ -646,7 +834,11 @@ pub fn probe_oracle_1d(
                 if !diff.slope.is_zero() {
                     let root = diff.intercept.checked_neg()?.checked_div(diff.slope)?;
                     let bracket = coalesced[idx + 1].0;
-                    if root >= bracket.lo && root <= bracket.hi {
+                    let grid_ok = match grid {
+                        Some(step) => is_on_grid(root, lo, step)?,
+                        None => true,
+                    };
+                    if grid_ok && root >= bracket.lo && root <= bracket.hi {
                         eval_probe_batch(
                             oracle_cmd,
                             rule,

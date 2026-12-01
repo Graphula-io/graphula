@@ -36,18 +36,22 @@
   "unit": "usd_cents",
   "outcome": { "status": "determined", "value": "0" },
   "source_revision": "54739fc202d8c5f8fb1ad5659bb578067a6c188c",
+  "engine_revision": "208ef96",
   "citations": ["26 USC 1001(a)", "26 USC 1015(a)"]
 }
 ```
 
 - **`unit` is required on both request and response** and MUST match identically (no implicit unit conversion between `usd` and `usd_cents`). Graphula fails closed if `response.unit != request.unit`, even when the numeric value is `"0"`.
+- **`context` is explicit and fail-closed**: an oracle MUST NOT silently default a missing `jurisdiction` or `period` when its rule requires scope context; callers pass `--context jurisdiction=... --context period=...`.
+- **`engine_revision` is optional** alongside `source_revision` so an oracle can report both its statutory source pin and its own engine commit/version.
+- **Integer-grid probing (`--grid <step>`)**: for external oracles whose domain is discrete (for example integer USD cents `Nat`), `graphula probe --grid 1` restricts every bisection sample and root refinement query to exact integer multiples of `<step>` relative to `--min`, ensuring no off-grid fractional queries are ever emitted.
 
 ### Supported `outcome` shapes
 
 | Outcome | Numeric (`Num`) | Symbolic (`Sym`) | Tag Set (`Set`) |
 |---|---|---|---|
 | `determined` | `{"status":"determined","value":"-10"}` | `{"status":"determined","sym":"block"}` | `{"status":"determined","tags":["a","b"]}` |
-| `unresolved` | `{"status":"unresolved","missing":"carryover_basis"}` | same | same |
+| `unresolved` | `{"status":"unresolved","missing":"carryover basis"}` | same | same |
 | `outsideScope` | `{"status":"outsideScope","boundary":"special basis or adjustment rule"}` | same | same |
 
 ## 4. Verification Contract
