@@ -1,16 +1,24 @@
 # Core Concepts
 
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="../../assets/architecture-dark.svg">
+    <source media="(prefers-color-scheme: light)" srcset="../../assets/architecture-light.svg">
+    <img alt="Graphula 4-stage architecture" src="../../assets/architecture-dark.svg" width="100%">
+  </picture>
+</p>
+
 ## Plain-English Summary
 
 Most rule systems (tax calculators, risk engines, web categorizers, brand-impersonation detectors) only answer one question at a time: *"What score did this single input get?"*
 
-**Graphula** reads the structure of your rules and turns them into an **exact map of every decision zone**:
+**Graphula** reads the structure of your rules directly and turns them into an **exact geometric map of every decision zone**:
 - **Where do the cliffs and tipping points sit?** (`atlas`, `atlas2d`, `cliffs`)
 - **Why did this single case get this verdict, and how close is it to flipping?** (`explain`, `rank-axes`, `flip`, `flip2d`)
-- **What input choice maximizes savings or clears a cliff legally?** (`optimize`, `optimize2d`)
+- **What input choice maximizes savings or clears a non-convex cliff?** (`optimize`, `optimize2d`)
 - **Which rule branch causes false alarms on labeled data, and what exact threshold or weight fixes it?** (`calibrate`, `tune`, `transition`, `batch`)
 
-Every computation uses exact rational arithmetic (zero floating-point drift, zero grid-sampling blind spots).
+Every computation uses checked `i128` rational arithmetic — zero floating-point drift, zero grid-sampling blind spots.
 
 ## 1. Formula Graph
 A Graphula model is a typed directed acyclic graph (DAG) of pure rules over two input classes:
