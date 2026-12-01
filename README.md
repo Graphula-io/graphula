@@ -7,6 +7,7 @@
 </p>
 
 <p align="center">
+  <a href="https://github.com/VeronAImars/graphula/actions/workflows/ci.yml"><img alt="CI" src="https://github.com/VeronAImars/graphula/actions/workflows/ci.yml/badge.svg"></a>
   <a href="LICENSE"><img alt="License: Apache-2.0" src="assets/badge-license.svg"></a>
   <a href="Cargo.toml"><img alt="Rust 2021 · Zero Dependencies" src="assets/badge-deps.svg"></a>
   <a href="spec/graphula-v1.md"><img alt="IR: graphula/v1" src="assets/badge-ir.svg"></a>
@@ -14,22 +15,22 @@
 </p>
 
 <p align="center">
-  <a href="#see-what-graphula-sees">Showcase</a> ·
+  <strong><a href="https://veronaimars.github.io/graphula/">Live Interactive Demos ↗</a></strong> ·
+  <strong><a href="docs/case-study-pareto-wall.md">Case Study: Breaking a Pareto Wall</a></strong> ·
   <a href="#60-second-tour">60-Second Tour</a> ·
   <a href="#how-it-works">Architecture</a> ·
   <a href="#quick-start">Quick Start</a> ·
   <a href="#cli-reference">CLI</a> ·
-  <a href="docs/user/README.md">Docs</a> ·
-  <a href="ROADMAP.md">Roadmap</a>
+  <a href="docs/user/README.md">Docs</a>
 </p>
 
 ---
 
-Most rule engines, tax calculators, and risk classifiers are **pointwise black boxes** — they score one input at a time or brute-force numeric grids that miss narrow cliffs, sharp kinks, and optimal intervals.
+**Graphula** reads the rules inside tax engines, policy classifiers, and risk scorers and gives you **exact answers** — where every cliff sits, which rule branch caused a false alarm, what input change flips a verdict, and what exact threshold or signal weight maximizes accuracy — **without guessing on a grid or losing precision to floating-point rounding.**
 
-**Graphula** (*graph + formula*) is a standalone **discretization modality for formulaic graph adaptation**. Instead of sampling points, it reads your piecewise formula DAG directly and partitions continuous and categorical spaces into **exact 1D intervals and 2D convex polygons** using checked `i128` rational arithmetic — then adapts the graph inside every regime to prune dead branches, collapse closed-form marginal slopes, locate cliffs, solve non-convex optima, and prove continuous tuning bounds.
+Most calculators and rule engines are black boxes that only score one row at a time. Graphula parses your piecewise formula graph directly and carves continuous and categorical input spaces into **exact 1D intervals and 2D convex polygons** using checked `i128` rational math — written in **zero-dependency Rust** with C, WebAssembly, and stdlib Python bindings.
 
-**Zero floats. Zero grid search. Zero external crate dependencies.**
+> **Try it in your browser (zero install):** Click through 4 live zero-CDN interactive outputs — joint 2D threshold × weight tuning heatmaps, 1D cliff jumps, 2D polytope flips, and continuous Pareto step curves — at **[veronaimars.github.io/graphula](https://veronaimars.github.io/graphula/)**, or read the 2-minute **[Pareto-Wall Case Study](docs/case-study-pareto-wall.md)**.
 
 ## See what Graphula sees
 
@@ -134,7 +135,7 @@ Raw Python `float` values are rejected fail-closed (`TypeError`) — pass `int`,
   </picture>
 </p>
 
-Four engineering guarantees sit at the core of Graphula:
+Four engineering guarantees sit at the core of Graphula's architecture (formally, a **standalone discretization modality for formulaic graph adaptation**):
 
 - **Domain-agnostic core:** `graphula-ir`, `graphula-core`, `graphula-cli`, and `graphula-ffi` know nothing about taxes, phishing, or web policy. Every domain lives purely in data (`graphula/v1` graphs).
 - **Exact `i128` rational arithmetic:** Every threshold, slope, polygon vertex, area fraction, and Pareto coordinate is exact with checked overflow detection — zero IEEE-754 threshold drift.
@@ -239,8 +240,8 @@ Three clean-room synthetic domain packs ship in [`fixtures/`](fixtures/) to demo
 | `crates/graphula-ffi/` | Zero-dependency C ABI (`include/graphula.h`) and `wasm32` linear-memory exports across 14 JSON endpoints |
 | `bindings/python/` | Zero-dependency Python 3 `GraphBuilder` DSL + `ctypes` FFI wrapper (`graphula.py`) |
 | `fixtures/` | Synthetic reference domain packs (taxes/CraneQ parity, 8-signal web categorization, brand impersonation) |
-| [`docs/`](docs/user/README.md) | User guides ([quickstart](docs/user/quickstart.md), [concepts](docs/user/concepts.md), [limitations](docs/user/limitations.md)), [DESIGN.md](docs/DESIGN.md), and [PHASES.md](docs/PHASES.md) |
-| [`hack/ci.sh`](hack/ci.sh) | Single local proof-of-record commit gate (`cargo fmt`, `cargo test`, `M0`–`M5` acceptance gates, DCO) plus [`hack/bench.sh`](hack/bench.sh) release benchmarks |
+| [`docs/`](docs/user/README.md) | [Pareto-Wall Case Study](docs/case-study-pareto-wall.md), user guides ([quickstart](docs/user/quickstart.md), [concepts](docs/user/concepts.md), [limitations](docs/user/limitations.md)), [DESIGN.md](docs/DESIGN.md), and [PHASES.md](docs/PHASES.md) |
+| [`hack/ci.sh`](hack/ci.sh) | Single commit gate (`cargo fmt`, `cargo test`, `M0`–`M5` acceptance gates, DCO) mirrored by [`.github/workflows/ci.yml`](.github/workflows/ci.yml), plus [`hack/bench.sh`](hack/bench.sh) release benchmarks |
 
 ## Maturity & boundaries
 
