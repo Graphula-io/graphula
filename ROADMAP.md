@@ -21,8 +21,20 @@ Implemented and verified locally on `main` via `sh hack/ci.sh`:
 - **Decoupled oracle modality (`spec/graphula-witness-v1.md`, `graphula verify`, `graphula probe`):** batch JSONL differential verification (enforcing strict `unit` parity on requests and responses) and black-box adaptive bisection, proven against a synthetic CraneQ reference oracle stub (awaiting a public `graphula.witness/v1` CLI entrypoint in `craneq-io/engine`).
 - **Dual reference domain packs:** upgraded `fixtures/us-tax-2024.json` (adding derived `roth_eligibility_tier` and `required_forms`) alongside clean-room `fixtures/derived-categorization.json` proving zero domain coupling in core crates.
 
-## v0.3 — Lever Optimization, Temporal Transitions & Interactive WebAssembly Explorer (M2 — planned)
+## v0.3 — Lever Optimization, Temporal Transitions & FFI/HTML Explorer (M2 — verified locally on `main`, pre-release)
 
-- **Per-regime lever optimization:** solve controllable decisions (e.g., optimal pre-tax vs. Roth split, deduction bunching, gain harvesting) by optimizing each cell's adapted closed form and selecting the global optimum across reachable regimes.
-- **Multi-period state transitions:** chain annual/event transitions across time horizons with carryover state.
-- **WASM + Python/C bindings:** compile `graphula-core` to WebAssembly for interactive browser graph visualization and expose Python (`PyO3`) / C ABI bindings.
+Implemented and verified locally on `main` via `sh hack/ci.sh`:
+
+- **Exact 1D & 2D constrained lever optimization (`optimize`, `optimize2d`):** solves non-convex disconnected tax cliffs and 2D convex-polygon optima across numeric, symbolic, and tag constraints.
+- **Exact minimal-perturbation counterfactuals (`flip`, `flip2d`):** 1D exact boundary distance and 2D weighted-L1 counterfactual perturbation via 4-quadrant affine polygon splitting.
+- **Multi-period & policy transitions (`transition`):** common-refinement exact delta curves, max-divergence witnesses, and exact rational label-flip fractions across two graph versions.
+- **Zero-dependency C/Python/WASM bindings & HTML explorer (`crates/graphula-ffi`, `bindings/python/graphula.py`, `export-html`):** C ABI + stdlib Python `ctypes` + `wasm32` linear-memory exports + zero-CDN static HTML+SVG explorers.
+
+## v0.4 — Multi-Signal Sensitivity, Batch Policy Auditing & Formulaic Web Categorization (M3 — verified locally on `main`, pre-release)
+
+Implemented and verified locally on `main` via `sh hack/ci.sh`:
+
+- **Multi-axis sensitivity radar (`rank-axes`):** sweeps all declared bounded numeric axes around a state, ranks normalized flip margins and local slopes, and identifies cone-of-influence pruned zero-influence axes.
+- **Deterministic JSONL batch evaluator & drift comparator (`batch [--compare]`):** evaluates JSONL corpora in one pass (rejecting floats fail-closed) and computes exact v1→v2 category migration matrices and max numeric drift.
+- **Actionable discrete counterfactuals & visual exports:** `--step <val>` verified attained counterfactual snapping, human decimal+exact CLI formatting, true 1D piecewise-linear SVG curves with cliff jump markers, and 2D counterfactual flip arrows.
+- **Clean-room 8-signal web categorization pack:** `fixtures/web-categorization.json`, `fixtures/web-categorization-v2.json`, `fixtures/web-categorization-sample.jsonl`, and `docs/user/web-categorization.md`.

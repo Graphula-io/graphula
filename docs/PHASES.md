@@ -1,9 +1,9 @@
 ---
 repo: graphula
 schema: phases/v1
-current_phase: M2-complete
+current_phase: M3-complete
 updated: 2026-11-30
-updated_by: M2 (exact 1D/2D constrained optimizer, L1 counterfactual flips, multi-period transitions, C/Python/WASM FFI, zero-CDN HTML explorer) verified green under sh hack/ci.sh
+updated_by: M3 (human decimal UX, verified --step attained counterfactuals, 8-signal rank-axes sensitivity radar, batch JSONL policy drift auditing, SVG curve/arrow exports, clean-room web categorization pack) verified green under sh hack/ci.sh
 
 phases:
   - id: M0
@@ -136,6 +136,38 @@ phases:
             met: true
             check: hack/acceptance/m2.sh compiles & runs a C test with cc -Wall -Wextra -Werror against libgraphula_ffi, verifies Python ctypes FFI + float rejection, and validates zero-CDN 1D/2D interactive HTML+SVG explorers (wasm32 target built conditionally when rustup wasm32-unknown-unknown is installed) (2026-11-30)
             method: e2e
+
+  - id: M3
+    title: Multi-signal sensitivity radar, batch policy auditing, attained counterfactuals, and visual curve exports
+    status: done
+    completed: 2026-11-30
+    depends_on:
+      - M2
+    subphases:
+      - id: M3.1
+        title: Human decimal formatting, verified --step counterfactual snapping, and SVG curve/arrow explorers
+        status: done
+        deliverables:
+          - id: M3.1-d1
+            done: true
+            desc: docs/design/m3-sensitivity-and-batch.md, ActionableFlip1D/ActionableFlip2D (--step snapping), format_human_rational human CLI UX, true piecewise-linear 1D SVG curve + cliff arrows and 2D counterfactual flip arrow in crates/graphula-core/src/html.rs
+        acceptance:
+          - id: M3.1-a1
+            met: true
+            check: hack/acceptance/m3.sh verifies decimal+exact human formatting (3785.23), verified --step 1 (64,20) and --step 0.01 (64.61) attained counterfactuals, and zero-CDN 1D SVG curve/cliff + 2D flip-arrow HTML outputs (2026-11-30)
+            method: e2e
+      - id: M3.2
+        title: Multi-axis rank-axes radar, deterministic JSONL batch evaluator/comparator, and clean-room web categorization pack
+        status: done
+        deliverables:
+          - id: M3.2-d1
+            done: true
+            desc: crates/graphula-core/src/analysis.rs (rank_axes, parse_batch_jsonl, batch_eval), CLI rank-axes and batch commands, FFI graphula_rank_axes_json + Python ctypes rank_axes, fixtures/web-categorization{,-v2}.json + sample.jsonl, docs/user/web-categorization.md
+        acceptance:
+          - id: M3.2-a1
+            met: true
+            check: hack/acceptance/m3.sh proves 8-signal rank-axes + blocklist zero-influence pruning across all 8 signals, 12-record batch --compare migration matrix + continuous transition flip fraction (1/10), Python FFI rank_axes, and float batch rejection (2026-11-30)
+            method: e2e
 ---
 
 # Graphula Delivery Ledger
@@ -143,6 +175,8 @@ phases:
 This document is the authoritative delivery ledger for Graphula. Milestone proofs are mapped in [hack/acceptance/phases.json](../hack/acceptance/phases.json) and executed through [hack/ci.sh](../hack/ci.sh).
 
 ## Evidence log
+
+- **2026-11-30 (M3 complete — production UX & clean-room web categorization pack):** Added human decimal+exact formatting, `--step` verified attained counterfactuals, `rank-axes` multi-signal sensitivity radar, deterministic `batch [--compare]` corpus migration auditing, true 1D SVG piecewise-linear curve + cliff markers & 2D flip-arrow overlays in `export-html`, `graphula_rank_axes_json` C/Python/WASM FFI, and the clean-room 8-signal `fixtures/web-categorization*.json` pack. `sh hack/ci.sh` GREEN (16/16 unit tests, `m0.sh` + `m1.sh` + `m2.sh` + `m3.sh` PASS).
 
 - **2026-11-30 (M2 complete + CraneQ witness alignment):** Added exact rational `--grid` discrete probing and optional `engine_revision` to `graphula.witness/v1`, aligned `fixtures/craneq-parity.json` & stub to Lean's verbatim `unresolved` strings and `Framework.lean` context gating, and completed M2 (`optimize`, `optimize2d`, `flip`, `flip2d`, `transition`, `export-html`, `crates/graphula-ffi` C/Python/WASM ABI, `fixtures/us-tax-2025.json`). `sh hack/ci.sh` GREEN (15/15 unit tests, `m0.sh` + `m1.sh` + `m2.sh` PASS).
 - **2026-11-29 (M1 hardened after cross-track review):** Enforced mandatory `unit` parity (`usd_cents` vs `usd`, zero implicit conversion) on both sides of `graphula.witness/v1`, aligned `fixtures/craneq-parity.json` to `usd_cents` for `PropertyBasis` and `usd` for `Section63`, added `--inject-unit-bug` check to `m1.sh`, added fail-closed 2D cell-limit and bilinear tests, and ran the 8-hyperplane prime-slope `i128` stress spike (30 regimes, 50 adjacencies, `max_vertex_den=1,909,809`, checked LCM area-sum overflow cleanly trapped). `sh hack/ci.sh` GREEN (11/11 unit tests, `m0.sh` + `m1.sh` PASS, `m2.sh` skeleton unmet).

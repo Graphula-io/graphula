@@ -6,7 +6,7 @@ Instead of evaluating a piecewise rule graph at one point at a time or brute-for
 
 The methodology and core engine are **domain-agnostic** — a single engine handles both **numeric piecewise systems** (taxes, personal finance, pricing tiers, tariffs) and **formula-driven categorization** (replacing opaque prompt heuristics with deterministic derived rules, multi-label tag sets, priority `first_match` overrides, and exact category flip margins). Two reference domain packs ship in `fixtures/`: **U.S. federal taxes & personal finance** (including a parity fixture aligned with [`craneq-io/engine`](https://github.com/craneq-io/engine)) and **clean-room derived-rule categorization**.
 
-> **Maturity:** Pre-release (`M0`, `M1`, and `M2` verified locally on `main`, no tagged release yet). Exact 1D & 2D convex-polygon discretization (`atlas`, `atlas2d`), typed `Num`/`Sym`/`Set` outputs, `first_match` cone-of-influence pruning, cliff/kink/`label_flip` boundary detection, scenario & multi-period transition diffing (`diff`, `transition`), exact constrained 1D/2D lever optimization (`optimize`, `optimize2d`), exact weighted-L1 counterfactual flips (`flip`, `flip2d`), differential oracle verification & integer-grid adaptive probing (`verify`, `probe`), zero-CDN interactive HTML+SVG export (`export-html`), and C/Python/WASM FFI bindings (`crates/graphula-ffi`, `bindings/python/graphula.py`) all work today. See [ROADMAP.md](ROADMAP.md) and [docs/user/limitations.md](docs/user/limitations.md).
+> **Maturity:** Pre-release (`M0`, `M1`, `M2`, and `M3` verified locally on `main`, no tagged release yet). Exact 1D & 2D convex-polygon discretization (`atlas`, `atlas2d`), typed `Num`/`Sym`/`Set` outputs, `first_match` cone-of-influence pruning, cliff/kink/`label_flip` boundary detection, scenario & multi-period transition diffing (`diff`, `transition`), exact constrained 1D/2D lever optimization (`optimize`, `optimize2d`), exact weighted-L1 counterfactual flips with `--step` verified snapping (`flip`, `flip2d`), multi-axis sensitivity radar (`rank-axes`), deterministic JSONL batch auditing & v1→v2 migration matrices (`batch`), differential oracle verification & integer-grid adaptive probing (`verify`, `probe`), zero-CDN interactive SVG curve/polygon/flip-arrow HTML export (`export-html`), and C/Python/WASM FFI bindings (`crates/graphula-ffi`, `bindings/python/graphula.py`) all work today. See [ROADMAP.md](ROADMAP.md), [docs/user/web-categorization.md](docs/user/web-categorization.md), and [docs/user/limitations.md](docs/user/limitations.md).
 
 ## What Graphula produces
 
@@ -40,10 +40,12 @@ Every resulting regime carries:
 | `graphula probe --oracle ...` | Adaptively bisect a black-box external oracle across `[min, max]` (with optional `--grid <step>` for integer-domain oracles) |
 | `graphula optimize <graph.json> ...` | Exact 1D constrained per-regime optimization (`--maximize`/`--minimize` + `--where` numeric, symbolic, and tag constraints) |
 | `graphula optimize2d <graph.json> ...` | Exact 2D constrained polyhedral vertex optimization across convex regimes |
-| `graphula flip <graph.json> ...` | Exact 1D minimal-perturbation counterfactual solver to reach `--target` conditions |
-| `graphula flip2d <graph.json> ...` | Exact 2D weighted-L1 counterfactual perturbation solver via 4-quadrant affine polygon splitting |
+| `graphula flip <graph.json> ...` | Exact 1D minimal-perturbation counterfactual solver (`--target`, optional `--step` verified snapping) |
+| `graphula flip2d <graph.json> ...` | Exact 2D weighted-L1 counterfactual solver via 4-quadrant affine polygon splitting (`--step` verified snapping) |
 | `graphula transition <a.json> <b.json> ...` | Exact common-refinement policy/period transition diff with max-divergence witnesses and label-flip fractions |
-| `graphula export-html <graph.json> ...` | Generate a zero-CDN single-file interactive HTML+SVG explorer for 1D or 2D atlases and optima |
+| `graphula rank-axes <graph.json> ...` | Sweep every bounded numeric axis to rank normalized flip margins, local slopes, and pruned zero-influence axes |
+| `graphula batch <graph.json> --input ...` | Deterministic JSONL batch evaluator with `--compare <b.json>` category migration matrix and drift ledger |
+| `graphula export-html <graph.json> ...` | Generate a zero-CDN single-file interactive HTML+SVG explorer (1D curve+cliff plot, 2D polygons, optimum & flip-arrow overlays) |
 | `graphula version` | Print Graphula version and supported IR / witness schemas |
 
 All analysis commands accept `--json` for machine-readable output.
