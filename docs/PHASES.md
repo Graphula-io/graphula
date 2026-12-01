@@ -1,9 +1,9 @@
 ---
 repo: graphula
 schema: phases/v1
-current_phase: M5-complete
+current_phase: M6-open
 updated: 2026-12-01
-updated_by: M5 (exact joint 2D convex-polygon parameter/weight tuning, zero-CDN 2D polygon heatmap HTML, direct exact scalar point evaluator, linear-time JSON parser, tune2d CLI/C/WASM/Python parity, deterministic release throughput benchmark) verified green under sh hack/ci.sh and sh hack/bench.sh
+updated_by: v0.2.0 plan opened (M6 to M11) from the v0.1.0 review in docs/DESIGN.md §3; no deliverable of M6 to M11 is done; M0 to M5 stay verified under sh hack/ci.sh
 
 phases:
   - id: M0
@@ -232,13 +232,319 @@ phases:
             met: true
             check: hack/acceptance/m5.sh proves CLI tune2d exact area conservation (7500), optimal plateau fraction (5329/136125), direct CLI eval parity across all 20 records, zero-CDN 2D SVG heatmap, Python FFI tune2d + float rejection, compiled C ABI test (-Wall -Wextra -Werror), fail-closed --max-cells overflow, and infeasible exit code 2; sh hack/bench.sh verifies release throughput across all 5 workloads (2026-12-01)
             method: e2e
+
+  - id: M6
+    title: Randomized differential harness over generated formula graphs
+    status: open
+    depends_on:
+      - M5
+    design: docs/DESIGN.md §7 (M6), docs/design/m6-randomized-differential-harness.md
+    subphases:
+      - id: M6.0
+        title: Both evaluators agree on a boolean condition whose later operand is not determined (finding R12)
+        status: open
+        deliverables:
+          - id: M6.0-d1
+            done: false
+            desc: spec/graphula-v1.md states how conditions propagate outcomes, the regime engine evaluates and/or left to right in 1D and 2D as the point evaluator does, and crates/graphula-core/tests/condition_agreement.rs pins the reproduction
+        acceptance:
+          - id: M6.0-a1
+            met: false
+            check: cargo test -p graphula-core --test condition_agreement passes over both boolean operators, two sweep windows and the 1D and 2D engines
+            method: integration
+      - id: M6.1
+        title: Seeded generator, reference interpreter written from spec/graphula-v1.md, and the 1D properties
+        status: open
+        deliverables:
+          - id: M6.1-d1
+            done: false
+            desc: spec/graphula-v1.md states how expressions propagate outcomes, crates/graphula-core/tests/support holds SplitMix64 draws, the graph generator and the reference interpreter, and crates/graphula-core/tests/differential_1d.rs checks properties P1 to P6
+        acceptance:
+          - id: M6.1-a1
+            met: false
+            check: cargo test -p graphula-core --test differential_1d passes P1 to P6 on the fixed seeds with the regime engine, eval_point and the reference interpreter in exact agreement, and every generated graph with a non-affine node is refused with NonAffineSweep
+            method: integration
+      - id: M6.2
+        title: 2D and tuning properties over generated graphs and labeled corpora
+        status: open
+        deliverables:
+          - id: M6.2-d1
+            done: false
+            desc: spec/graphula-v1.md states the 2D contract of finding R13, crates/graphula-core/tests/differential_2d.rs checks P7 to P9 and crates/graphula-core/tests/differential_tune.rs checks P10 to P13, with a labeled-corpus generator in tests/support
+        acceptance:
+          - id: M6.2-a1
+            met: false
+            check: cargo test -p graphula-core --test differential_2d --test differential_tune passes P7 to P11 on the fixed seeds and P12 and P13 with the accounting the design gives for cells whose witness is not in general position, with exact area conservation, brute-force confusion counts at every drawn point in general position, and printed counts of the points and cells set aside
+            method: integration
+      - id: M6.3
+        title: Proof that the harness can fail, reproduction from a seed, and the soak run
+        status: open
+        deliverables:
+          - id: M6.3-d1
+            done: false
+            desc: mutant reference interpreter with one comparison flipped, seed and graph dump on failure, hack/soak.sh, and hack/acceptance/m6.sh, which also copies the harness into a temporary checkout of the tag v0.1.0 and runs it there
+        acceptance:
+          - id: M6.3-a1
+            met: false
+            check: hack/acceptance/m6.sh passes the fixed-seed run, fails the mutant reference on P3, reproduces one case from its printed seed, prints a case count per operator with none at zero, shows the tests of M6.0 and the pinned seeds failing against the v0.1.0 sources, and completes sh hack/soak.sh at the case count that script fixes
+            method: e2e
+
+  - id: M7
+    title: 2D tuning that carries confusion counts across the arrangement's dual graph
+    status: open
+    depends_on:
+      - M6
+    design: docs/DESIGN.md §7 (M7), docs/design/m7-arrangement-dual-graph-tuning.md
+    subphases:
+      - id: M7.1
+        title: Tracer bullet, owner entries and a breadth-first walk over an explicit dual graph on the M5 cell construction
+        status: open
+        deliverables:
+          - id: M7.1-d1
+            done: false
+            desc: owner entries per separating line, dual graph keyed by shared cell edges, one classification of the corpus from regime classes, delta walk with the conservative check on unused edges, report counters, and the M5 evaluation loop retained in crates/graphula-core/src/tune2d.rs as a public, undocumented reference for the integration test
+        acceptance:
+          - id: M7.1-a1
+            met: false
+            check: cargo test -p graphula-core --test tune2d_paths proves on every fixture and on the M6 generated corpora that each difference between the walk and the retained M5 path is explained by an M5 witness on a locus of finding R13, that the reports are equal otherwise, and that counters.record_classifications equals evaluated_records with counters.point_evaluations at zero
+            method: integration
+      - id: M7.2
+        title: Steel thread, plane-sweep construction whose own state is linear in the number of lines
+        status: open
+        deliverables:
+          - id: M7.2-d1
+            done: false
+            desc: sheared plane sweep with exact event ordering and grouped handling of several lines through one point, streamed cells, a listing limit separate from the fail-closed cell budget, and the seeded corpus generator of hack/bench.sh extended to corpora of increasing size that print the counters
+        acceptance:
+          - id: M7.2-a1
+            met: false
+            check: cargo test -p graphula-core --test tune2d_paths proves the sweep and the M7.1 path return equal reports wherever both run, with counters.peak_active_cells at most the number of lines plus one and counters.peak_queued_events within its recorded bound, and sh hack/bench.sh completes its largest generated corpus
+            method: e2e
+      - id: M7.3
+        title: Regions of constant classification and boundaries labeled with the records that change class
+        status: open
+        deliverables:
+          - id: M7.3-d1
+            done: false
+            desc: union-find over cells across phantom edges, regions in the report with tuple, exact area, piece count and labeled neighbor boundaries, selection by region, and parity across CLI, C, WASM, Python and the HTML export
+        acceptance:
+          - id: M7.3-a1
+            met: false
+            check: hack/acceptance/m7.sh proves region areas sum exactly to the box area, each region's tuple equals the tuple built from regime classes at a point inside it, and no two regions sharing an edge have the same class for every record
+            method: e2e
+      - id: M7.4
+        title: Cross-cell sums that cannot overflow
+        status: open
+        deliverables:
+          - id: M7.4-d1
+            done: false
+            desc: wide exact accumulator in crates/graphula-ir used for sums over cells and comparisons of those sums, reported as an exact rational string when the result exceeds i128
+        acceptance:
+          - id: M7.4-a1
+            met: false
+            check: cargo test -p graphula-core --test tune2d_paths proves that a stress case in which a partial sum of cell areas overflows i128 under the M5 summation returns the exact total, the box area, where the M5 path returns RationalError::Overflow
+            method: integration
+
+  - id: M8
+    title: Margin of a tuned region and its performance on records it did not see
+    status: open
+    depends_on:
+      - M7
+    design: docs/DESIGN.md §7 (M8); subsystem design due before M8.1 merges
+    subphases:
+      - id: M8.1
+        title: Max-margin witness and a minimum-margin constraint in 1D and 2D
+        status: open
+        deliverables:
+          - id: M8.1-d1
+            done: false
+            desc: docs/design/m8-margin-and-held-out-evidence.md defining the margin of a point in a region as the largest box centred on it, with half-widths in proportion to the swept ranges, that fits inside the region; the point of largest margin as the reported witness; and a minimum-margin constraint on tune and tune2d
+        acceptance:
+          - id: M8.1-a1
+            met: false
+            check: hack/acceptance/m8.sh proves on every fixture and on the M6 generated cases that the reported witness has a margin at least that of every M5 witness inside the same region and at least that of every point of a fixed grid drawn in the region, and that a minimum margin no region meets exits 2
+            method: e2e
+      - id: M8.2
+        title: Held-out and k-fold evaluation with the exact intersection of per-fold optimal sets
+        status: open
+        deliverables:
+          - id: M8.2-d1
+            done: false
+            desc: a held-out corpus option and a deterministic k-fold option on tune and tune2d, reporting tuned and held-out confusion counts side by side and the exact set of parameter values optimal on every fold
+        acceptance:
+          - id: M8.2-a1
+            met: false
+            check: hack/acceptance/m8.sh proves held-out counts equal graphula calibrate at the witness on the held-out file, and the reported consensus set equals the intersection of the per-fold optimal sets computed separately
+            method: e2e
+      - id: M8.3
+        title: Case study rewritten on a generated corpus with a held-out split
+        status: open
+        deliverables:
+          - id: M8.3-d1
+            done: false
+            desc: a checked-in deterministic corpus generator, and docs/case-study-pareto-wall.md rewritten to report tuned and held-out results with the margin of the chosen region
+        acceptance:
+          - id: M8.3-a1
+            met: false
+            check: every number in the case study is asserted by a command in hack/acceptance/m8.sh
+            method: e2e
+
+  - id: M9
+    title: Exact line search along any direction through any number of parameters
+    status: open
+    depends_on:
+      - M6
+    design: docs/DESIGN.md §7 (M9); subsystem design due before M9.1 merges
+    subphases:
+      - id: M9.1
+        title: Exact 1D sweep along a rational direction
+        status: open
+        deliverables:
+          - id: M9.1-d1
+            done: false
+            desc: docs/design/m9-exact-line-search.md, and a direction option on tune that makes several parameters affine in one sweep variable and fails closed with NonAffineSweep when two of them are multiplied
+        acceptance:
+          - id: M9.1-a1
+            met: false
+            check: cargo test -p graphula-core --test differential_tune proves that a sweep along a coordinate direction returns the same intervals as tune on that parameter, and that sweeps along generated directions pass properties P10 and P11
+            method: integration
+      - id: M9.2
+        title: Deterministic descent built from exact line searches, ending with a stated certificate
+        status: open
+        deliverables:
+          - id: M9.2-d1
+            done: false
+            desc: a descent command that repeats exact line searches over a fixed direction set from seeded start points and reports, for its final point, that no searched direction improves the objective
+        acceptance:
+          - id: M9.2-a1
+            met: false
+            check: hack/acceptance/m9.sh proves on a four-parameter pack that every step equals a standalone line search, the certificate holds at the final point, and the same seed gives the same path
+            method: e2e
+      - id: M9.3
+        title: The documented limit
+        status: open
+        deliverables:
+          - id: M9.3-d1
+            done: false
+            desc: the descent report labels its result as optimal along the searched directions, and docs/user/limitations.md and docs/user/concepts.md state that each line and each 2D slice is exact and that a global optimum over more than two parameters is not claimed, with the reason
+        acceptance:
+          - id: M9.3-a1
+            met: false
+            check: hack/acceptance/m9.sh asserts that the label is present in the descent report and that both documents carry the statement
+            method: e2e
+
+  - id: M10
+    title: Cited reference pack verified against a live external oracle
+    status: open
+    depends_on:
+      - M6
+    design: docs/DESIGN.md §7 (M10); subsystem design due before M10.1 merges
+    subphases:
+      - id: M10.1
+        title: A domain pack in which every figure cites its published source
+        status: open
+        deliverables:
+          - id: M10.1-d1
+            done: false
+            desc: docs/design/m10-cited-reference-pack.md, a fixture pack built from published figures with a citation on every node and constant, its exact atlas with a citation on every regime, and a sentence in AGENTS.md rule 5 saying that published reference figures are not personal records and that the scenarios evaluated against them stay synthetic
+        acceptance:
+          - id: M10.1-a1
+            met: false
+            check: hack/acceptance/m10.sh proves every node and constant in the pack carries a citation and the atlas reproduces a checked-in list of witnesses, each with its source
+            method: e2e
+      - id: M10.2
+        title: Differential verification against a compiled external rule engine
+        status: blocked
+        blocked_on: an external engine exposing a graphula.witness/v1 runner; M1.2 verifies against a stub
+        deliverables:
+          - id: M10.2-d1
+            done: false
+            desc: graphula verify and graphula probe run against a compiled external engine for the M10.1 pack, with the engine revision recorded in the evidence log
+        acceptance:
+          - id: M10.2-a1
+            met: false
+            check: graphula verify --oracle passes every witness of the M10.1 pack against the compiled engine and fails on an injected one-unit discrepancy
+            method: manual
+      - id: M10.3
+        title: A boundary that a fixed grid misses
+        status: open
+        deliverables:
+          - id: M10.3-d1
+            done: false
+            desc: a comparison on the M10.1 pack between a fixed grid of point evaluations and the exact atlas
+        acceptance:
+          - id: M10.3-a1
+            met: false
+            check: hack/acceptance/m10.sh shows a grid of stated spacing reports no change across an interval where the atlas reports a boundary, and point evaluations on each side of that boundary confirm the atlas
+            method: e2e
+
+  - id: M11
+    title: Lineage and the v0.2.0 release
+    status: open
+    depends_on:
+      - M8
+      - M9
+    design: docs/DESIGN.md §7 (M11)
+    subphases:
+      - id: M11.1
+        title: Lineage page separating established technique from what Graphula adds
+        status: open
+        deliverables:
+          - id: M11.1-d1
+            done: false
+            desc: docs/lineage.md covering discretization and tuning, with each citation recording where and when it was checked against its source, linked from docs/DESIGN.md §1
+        acceptance:
+          - id: M11.1-a1
+            met: false
+            check: every citation on the page names its source and the date it was checked, and a maintainer has read each one against that source
+            method: manual
+      - id: M11.2
+        title: One plain sentence saying what the tool does, and refreshed limitations
+        status: open
+        deliverables:
+          - id: M11.2-d1
+            done: false
+            desc: README.md and the project site open with one sentence a reader new to the project can follow, and docs/user/limitations.md matches the shipped behavior of M6 to M9
+        acceptance:
+          - id: M11.2-a1
+            met: false
+            check: hack/acceptance/m11.sh reproduces every limitation listed and runs every command shown in README.md as written
+            method: e2e
+          - id: M11.2-a2
+            met: false
+            check: a maintainer who did not write the sentence confirms that a reader new to the project can say from it what the tool does
+            method: manual
+      - id: M11.3
+        title: Tagged release v0.2.0
+        status: open
+        deliverables:
+          - id: M11.3-d1
+            done: false
+            desc: workspace version 0.2.0, CHANGELOG.md, and the tag
+        acceptance:
+          - id: M11.3-a1
+            met: false
+            check: sh hack/ci.sh is green on the hosted runners and sh hack/bench.sh is green locally, both at the tagged commit
+            method: e2e
 ---
 
 # Graphula Delivery Ledger
 
 This document is the authoritative delivery ledger for Graphula. Milestone proofs are mapped in [hack/acceptance/phases.json](../hack/acceptance/phases.json) and executed through [hack/ci.sh](../hack/ci.sh).
 
+## Open work
+
+M6 to M11 are the plan for `v0.2.0`. They carry no dates; order and exits are the plan.
+
+- **Status words:** `done`, `active`, `open`, `blocked`. A subphase is `done` when its acceptance check passes under the command it names, and not before. A check marked `manual` passes when a maintainer records its result in the evidence log.
+- **Two terms:** a *tracer bullet* is the thinnest end-to-end version of a slice, built to show that the path exists and expected to be replaced. A *steel thread* is the version that stays.
+- **How to pick work:** take the lowest-numbered `open` subphase whose milestone dependencies are `done`. M6.0 is first: it fixes a wrong result. M9 and M10 depend only on M6, so they can proceed beside M7 and M8.
+- **Design first:** M6 and M7 have subsystem designs in [docs/design/](design/README.md). M8, M9 and M10 name a design document as their first deliverable; it is reviewed before the code it governs merges.
+- **Blocked:** M10.2 waits on something outside this repository. It does not hold the release; M11 depends on M8 and M9.
+
 ## Evidence log
+
+- **2026-12-01 (v0.2.0 plan opened):** Opened M6 to M11 from the `v0.1.0` review recorded in [docs/DESIGN.md](DESIGN.md) §3 (findings R5 to R13). No deliverable of M6 to M11 is done.
 
 - **2026-12-01 (M5 complete — exact 2D joint parameter tuning, heatmap explorer & release throughput benchmarks):** Added `tune_2d` (exact 2D convex-polygon separating-hyperplane arrangement, interior centroid witness evaluation, exact `optimal_area_fraction`, and `(FPR, Recall)` Pareto frontier), zero-CDN interactive 2D SVG heatmap `render_tune_2d_html`, direct exact scalar `PointCtx` evaluator in `engine.rs`, linear-time JSON string scanner in `graphula-ir`, `graphula tune2d` CLI, `graphula_tune2d_json` / `graphula_wasm_tune2d` / `export_html(mode="tune2d")` C/WASM FFI, Python `ffi.tune2d(...)` with strict float rejection, deterministic release throughput benchmark `hack/bench.sh`, and `hack/acceptance/m5.sh`. On `fixtures/brand-impersonation.json` (`impersonation_threshold × visual_weight`), exact 2D tuning finds 11 separating lines -> 22 convex polygons conserving exact area `7500`, isolating the unique `F1 = 1` (`TP=8, FP=0, TN=10, FN=0`) optimal polygon `#C5` covering exact area fraction `5329/136125` (`3.91%`) with centroid witness `(3364/55, 94300/1089)`. `sh hack/ci.sh` GREEN (19/19 unit tests, `m0.sh`..`m5.sh` PASS) and `sh hack/bench.sh` GREEN (50k+ rows/sec via Python release FFI batch).
 
