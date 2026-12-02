@@ -1,6 +1,6 @@
 # M5 Design — Exact 2D Joint Parameter Tuning, Heatmap Visualization, and Throughput Benchmarks
 
-> Status: Proposed / In Progress, 2026-12-01. Covers Milestone M5 (`M5.1` + `M5.2`) in [docs/PHASES.md](../PHASES.md).
+> Status: Implemented, 2026-12-01. Covers Milestone M5 (`M5.1` + `M5.2`) in [docs/PHASES.md](../PHASES.md).
 
 ## 1. Motivation
 
