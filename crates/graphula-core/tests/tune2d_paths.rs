@@ -1,5 +1,5 @@
-//! The three ways `graphula-core` can tune two parameters, compared: slices M7.1, M7.2 and M7.4
-//! of `docs/design/m7-arrangement-dual-graph-tuning.md`.
+//! The three ways `graphula-core` can tune two parameters, compared: slices M7.1 to M7.4 of
+//! `docs/design/m7-arrangement-dual-graph-tuning.md`.
 //!
 //! - `tune_2d` sweeps a line across the arrangement, holds only the cells that line crosses, and
 //!   gives each new cell its counts from a neighbor (M7.2).
@@ -21,8 +21,12 @@
 //!   corpus or on the pinned seeds, and at most one in ten on a generated range of 200 cases or
 //!   more. So every difference between the counts of `tune_2d` and of M5 that the test can decide
 //!   is explained by a witness on a locus.
-//! - When no cell of a case differs, the reports of `tune_2d` and of M5 are equal in every field
-//!   but the counters.
+//! - When no point evaluation of a case is off its regime class, the reports of `tune_2d` and of
+//!   M5 are equal in every field but the counters, regions included. Each path finds the regions
+//!   in its own way: the sweep with a tracker that follows it, the walk from owner entries on its
+//!   dual graph, and M5 from its point evaluations.
+//! - The regions `tune_2d` reports hold against classes this test recomputes and shared edges it
+//!   finds from the vertices of the cells; `check_regions` lists what is required.
 //! - The reports of `tune_2d` and of the walk are equal in every field but the counters, and the
 //!   two count the same cells, shared edges, owner entries applied and records read. A case in
 //!   which the walk alone leaves `i128` is counted and not compared: none is allowed on the
@@ -56,15 +60,16 @@
 
 mod support;
 
+use std::cmp::Ordering;
 use std::collections::{BTreeMap, BTreeSet};
 
 use graphula_core::{
-    discretize_2d, eval_point, parse_labeled_jsonl, tune_2d, tune_2d_by_evaluation,
-    tune_2d_by_walk, tune_2d_listing, Atlas2D, CoreError, ExpectedValue, LabeledRecord, Point2D,
-    Polygon, StateInput, TuneCell2D, TuneConstraints, TuneCounters2D, TuneObjective, TuneReport2D,
-    DEFAULT_MAX_CELLS_2D, MAX_LISTED_TUNE_CELLS_2D,
+    compare_objective_2d, discretize_2d, eval_point, parse_labeled_jsonl, tune_2d,
+    tune_2d_by_evaluation, tune_2d_by_walk, tune_2d_listing, Atlas2D, CoreError, ExpectedValue,
+    LabeledRecord, Point2D, Polygon, StateInput, TuneCell2D, TuneConstraints, TuneCounters2D,
+    TuneObjective, TuneRegion2D, TuneReport2D, DEFAULT_MAX_CELLS_2D, MAX_LISTED_TUNE_CELLS_2D,
 };
-use graphula_ir::{FormulaGraph, Rational, RationalError};
+use graphula_ir::{FormulaGraph, Rational, RationalError, WideSum};
 
 use support::common::{dump_graph, env_u64, fail, guarded, ties_that_do_not_persist, Failure};
 use support::confusion::{class_of, Class, Tuple};
@@ -79,6 +84,12 @@ use support::reference::{RefError, Reference};
 /// same generated corpora.
 const DEFAULT_FIRST_SEED: u64 = TUNE_2D_FIRST_SEED;
 const DEFAULT_CASES: u64 = TUNE_2D_CASES;
+
+/// Seeds on which the counting of M5 failed while its regions followed regime classes: a witness
+/// on a locus lay in a cell that shares a region with another cell, so two cells of one region
+/// had different counts. Its regions now follow its own point evaluations, and it must answer
+/// on these. What is asserted is that it answers and that every differing cell is explained.
+const REGION_ON_LOCUS_SEEDS: [u64; 2] = [0x6772_6170_6875_5045, 0x6772_6170_6875_89A8];
 
 /// The seeds `differential_tune2d.rs` pins for finding R13. On each, the reference path counts at
 /// least one cell from a witness on a locus, so the two reports must differ there.
@@ -155,6 +166,19 @@ struct Stats {
     adjacencies_checked: usize,
     record_classifications: usize,
     point_evaluations: usize,
+    /// Regions checked by brute force, and the cases they came from.
+    regions: usize,
+    cases_with_regions_checked: usize,
+    /// Cases with a region of more than one cell, and the most cells in one region.
+    cases_with_a_region_of_several_cells: usize,
+    most_cells_in_a_region: usize,
+    /// Shared edges on which no record changes class, and the others.
+    phantom_edges: usize,
+    real_edges: usize,
+    /// Pairs of neighboring regions whose listed boundary was compared with the classes.
+    boundaries_checked: usize,
+    /// The most sets of joined cells the sweep held open at once in any case.
+    peak_open_regions: usize,
 }
 
 /// The signature `tune_2d` and `tune_2d_by_evaluation` share.
@@ -434,7 +458,8 @@ fn compare_with_walk(case: &Case, swept: &TuneReport2D, stats: &mut Stats) -> Re
         w.record_classifications,
     ) || w.peak_active_cells != 0
         || w.peak_queued_events != 0
-        || w.wide_sums != 0
+        || w.peak_open_regions != 0
+        || (w.regions, w.phantom_edges) != (c.regions, c.phantom_edges)
     {
         return fail(
             "counters",
@@ -498,6 +523,343 @@ fn compare_with_default_listing(
                 default.cells.len()
             ),
         );
+    }
+    Ok(())
+}
+
+fn class_name(class: Class) -> &'static str {
+    match class {
+        Class::Positive => "positive",
+        Class::Negative => "negative",
+        Class::Unresolved => "unresolved",
+        Class::OutsideScope => "outside_scope",
+    }
+}
+
+/// The order in which `tune_2d` prefers regions, restated: the better objective value, the
+/// greater area, fewer false positives, more true positives, the lesser witness.
+fn compare_regions(a: &TuneRegion2D, b: &TuneRegion2D, objective: TuneObjective) -> Ordering {
+    let (ca, cb) = (&a.largest_cell, &b.largest_cell);
+    compare_objective_2d(ca, cb, objective)
+        .then_with(|| b.area.cmp(&a.area))
+        .then_with(|| ca.fp.cmp(&cb.fp))
+        .then_with(|| cb.tp.cmp(&ca.tp))
+        .then_with(|| ca.witness.cmp(&cb.witness))
+}
+
+/// The regions of a report against the classes the test recomputed: M7.3 of the design.
+///
+/// `classes[i]` holds the regime class of every labeled record at the witness of cell `i`, or
+/// nothing when the test could not recompute it. `shared` are the pairs of cells that share an
+/// edge, found by the test from the vertices of the cells. Neither comes from the engine.
+///
+/// - Every cell is in exactly one region, and a region has as many cells as it says.
+/// - Every record has one class at the witnesses of all the cells of a region.
+/// - Two cells that share an edge are in one region exactly when no record's class differs
+///   between them. So no region can be made larger, and no two neighboring regions agree on
+///   every record.
+/// - Two regions list each other as neighbors exactly when two of their cells share an edge,
+///   and the boundary names the records whose class differs, with the class on each side.
+/// - A region's area is the exact sum of the areas of its cells, and the areas of all the cells
+///   sum to the area of the box.
+/// - Its largest cell is the cell of greatest area, the least witness among equals, and the
+///   counts of all its cells are equal.
+/// - The best region, the number of regions that share its objective value and the cells of the
+///   frontier are the ones the order above gives.
+fn check_regions(
+    case: &Case,
+    report: &TuneReport2D,
+    classes: &[Option<Vec<Class>>],
+    shared: &[(usize, usize)],
+    ids: &[&str],
+    stats: &mut Stats,
+) -> Result<(), Failure> {
+    let regions = &report.regions;
+    let n_cells = report.cells.len();
+    let c = report.counters;
+    if report.regions_count != regions.len() || c.regions != regions.len() {
+        return fail(
+            "regions",
+            format!(
+                "{} regions listed, {} reported, {} counted",
+                regions.len(),
+                report.regions_count,
+                c.regions
+            ),
+        );
+    }
+    if c.peak_open_regions > c.peak_active_cells || (n_cells > 0 && c.peak_open_regions == 0) {
+        return fail(
+            "regions",
+            format!(
+                "the sweep held {} sets of joined cells open while its line crossed at most {} cells",
+                c.peak_open_regions, c.peak_active_cells
+            ),
+        );
+    }
+    stats.peak_open_regions = stats.peak_open_regions.max(c.peak_open_regions);
+
+    // A partition of the cells.
+    let mut region_of: Vec<Option<usize>> = vec![None; n_cells];
+    for (index, region) in regions.iter().enumerate() {
+        if region.index != index || region.pieces != region.cells.len() || region.cells.is_empty() {
+            return fail(
+                "regions",
+                format!(
+                    "region {} is listed at {} with {} pieces and {} cells",
+                    region.index,
+                    index,
+                    region.pieces,
+                    region.cells.len()
+                ),
+            );
+        }
+        if index > 0 && regions[index - 1].largest_cell.witness >= region.largest_cell.witness {
+            return fail(
+                "regions",
+                "the regions are not in order of witness".to_string(),
+            );
+        }
+        for &cell in &region.cells {
+            if cell >= n_cells || region_of[cell].replace(index).is_some() {
+                return fail(
+                    "regions",
+                    format!("cell {} is in two regions or is not a cell", cell),
+                );
+            }
+        }
+    }
+    if region_of.iter().any(|r| r.is_none()) {
+        return fail("regions", "a cell is in no region".to_string());
+    }
+    let region_of: Vec<usize> = region_of.into_iter().flatten().collect();
+
+    // Areas, the largest cell, and one tuple for the whole region.
+    let mut whole = WideSum::new();
+    for cell in &report.cells {
+        whole.add(cell.area);
+    }
+    if whole.total() != report.total_area {
+        return fail(
+            "regions",
+            "the areas of the cells do not sum to the box".to_string(),
+        );
+    }
+    for region in regions {
+        let mut area = WideSum::new();
+        let mut largest = &report.cells[region.cells[0]];
+        for &i in &region.cells {
+            let cell = &report.cells[i];
+            area.add(cell.area);
+            if cell.area > largest.area
+                || (cell.area == largest.area && cell.witness < largest.witness)
+            {
+                largest = cell;
+            }
+            if Tuple::of_cell(cell) != Tuple::of_cell(&region.largest_cell) {
+                return fail(
+                    "regions",
+                    format!("region {} holds cells of different counts", region.index),
+                );
+            }
+        }
+        if area.total() != region.area || *largest != region.largest_cell {
+            return fail(
+                "regions",
+                format!(
+                    "region {}: its area or its largest cell is not that of its cells",
+                    region.index
+                ),
+            );
+        }
+        stats.most_cells_in_a_region = stats.most_cells_in_a_region.max(region.cells.len());
+    }
+    if regions.iter().any(|r| r.cells.len() > 1) {
+        stats.cases_with_a_region_of_several_cells += 1;
+    }
+
+    // One class for every record throughout a region.
+    let mut every_cell_recomputed = true;
+    for region in regions {
+        let mut first: Option<&Vec<Class>> = None;
+        for &i in &region.cells {
+            match (&classes[i], first) {
+                (None, _) => every_cell_recomputed = false,
+                (Some(here), None) => first = Some(here),
+                (Some(here), Some(held)) => {
+                    if here != held {
+                        return fail(
+                            "regions",
+                            format!("a record has two classes inside region {}", region.index),
+                        );
+                    }
+                }
+            }
+        }
+    }
+
+    // Across every shared edge: one region exactly when no record changes class.
+    let mut neighbors: BTreeSet<(usize, usize)> = BTreeSet::new();
+    let (mut phantom, mut real) = (0usize, 0usize);
+    for &(a, b) in shared {
+        let (ra, rb) = (region_of[a], region_of[b]);
+        if ra == rb {
+            phantom += 1;
+        } else {
+            real += 1;
+            neighbors.insert((ra, rb));
+            neighbors.insert((rb, ra));
+        }
+        let (Some(ca), Some(cb)) = (&classes[a], &classes[b]) else {
+            continue;
+        };
+        if (ca == cb) != (ra == rb) {
+            return fail(
+                "regions",
+                format!(
+                    "cells {} and {} share an edge, are in regions {} and {}, and their classes are {}",
+                    a,
+                    b,
+                    ra,
+                    rb,
+                    if ca == cb { "equal" } else { "different" }
+                ),
+            );
+        }
+    }
+    if c.phantom_edges != phantom || phantom + real != c.dual_edges {
+        return fail(
+            "regions",
+            format!(
+                "tune_2d counts {} phantom edges of {}; the cells share {} edges inside one region and {} between two",
+                c.phantom_edges, c.dual_edges, phantom, real
+            ),
+        );
+    }
+    stats.phantom_edges += phantom;
+    stats.real_edges += real;
+
+    // The boundaries listed are the pairs of regions that share an edge, with the records that
+    // differ and the class of each on either side.
+    let mut listed: BTreeSet<(usize, usize)> = BTreeSet::new();
+    for region in regions {
+        let mut last: Option<usize> = None;
+        for boundary in &region.boundaries {
+            if last.is_some_and(|n| n >= boundary.neighbor)
+                || !listed.insert((region.index, boundary.neighbor))
+            {
+                return fail(
+                    "regions",
+                    format!(
+                        "region {} lists its neighbors out of order or twice",
+                        region.index
+                    ),
+                );
+            }
+            last = Some(boundary.neighbor);
+            let other = &regions[boundary.neighbor];
+            let (Some(here), Some(there)) = (&classes[region.cells[0]], &classes[other.cells[0]])
+            else {
+                continue;
+            };
+            let expected: Vec<(&str, &str, &str)> = (0..ids.len())
+                .filter(|r| here[*r] != there[*r])
+                .map(|r| (ids[r], class_name(here[r]), class_name(there[r])))
+                .collect();
+            let got: Vec<(&str, &str, &str)> = boundary
+                .changes
+                .iter()
+                .map(|ch| (ch.id.as_str(), ch.from, ch.to))
+                .collect();
+            if got != expected || got.is_empty() {
+                return fail(
+                    "regions",
+                    format!(
+                        "the boundary of region {} with region {} lists {:?}; the classes differ in {:?}",
+                        region.index, boundary.neighbor, got, expected
+                    ),
+                );
+            }
+            stats.boundaries_checked += 1;
+        }
+    }
+    if listed != neighbors {
+        return fail(
+            "regions",
+            "the neighbors listed are not the regions that share an edge".to_string(),
+        );
+    }
+
+    // The selection.
+    let objective = case.objective;
+    let best = regions
+        .iter()
+        .filter(|r| r.largest_cell.feasible)
+        .min_by(|a, b| compare_regions(a, b, objective));
+    if best != report.best_region.as_ref() || best.map(|r| &r.largest_cell) != report.best.as_ref()
+    {
+        return fail(
+            "regions",
+            "the best region is not the one the order of preference gives".to_string(),
+        );
+    }
+    let sharing = match best {
+        None => 0,
+        Some(b) => regions
+            .iter()
+            .filter(|r| {
+                r.largest_cell.feasible
+                    && compare_objective_2d(&r.largest_cell, &b.largest_cell, objective)
+                        == Ordering::Equal
+            })
+            .count(),
+    };
+    if sharing != report.optimal_regions_count {
+        return fail(
+            "regions",
+            format!(
+                "{} regions share the best objective value; tune_2d says {}",
+                sharing, report.optimal_regions_count
+            ),
+        );
+    }
+    // The frontier: at every point no other dominates, the largest cell of the largest region.
+    let mut at_point: BTreeMap<(Rational, Rational), &TuneRegion2D> = BTreeMap::new();
+    for region in regions {
+        let cell = &region.largest_cell;
+        if let (Some(fpr), Some(recall)) = (cell.fpr, cell.recall) {
+            let keep = match at_point.get(&(fpr, recall)) {
+                None => true,
+                Some(held) => {
+                    region.area > held.area
+                        || (region.area == held.area && cell.witness < held.largest_cell.witness)
+                }
+            };
+            if keep {
+                at_point.insert((fpr, recall), region);
+            }
+        }
+    }
+    let mut frontier: Vec<&TuneCell2D> = Vec::new();
+    for ((fpr, recall), region) in &at_point {
+        let dominated = at_point
+            .keys()
+            .any(|(f, r)| f <= fpr && r >= recall && (f < fpr || r > recall));
+        if !dominated {
+            frontier.push(&region.largest_cell);
+        }
+    }
+    if frontier != report.pareto_frontier.iter().collect::<Vec<_>>() {
+        return fail(
+            "regions",
+            "the frontier is not the largest cell of the largest region at each of its points"
+                .to_string(),
+        );
+    }
+
+    stats.regions += regions.len();
+    if every_cell_recomputed {
+        stats.cases_with_regions_checked += 1;
     }
     Ok(())
 }
@@ -630,7 +992,7 @@ fn check_case(case: &Case, stats: &mut Stats) -> Result<Option<usize>, Failure> 
             || rc.cells != n_cells
             || rc.dual_edges != 0
             || rc.owner_updates != 0
-            || rc.wide_sums != 0
+            || rc.peak_open_regions != 0
         {
             return fail(
                 "counters",
@@ -656,6 +1018,8 @@ fn check_case(case: &Case, stats: &mut Stats) -> Result<Option<usize>, Failure> 
     // Both tuples at every cell, by brute force, and every record's regime class there.
     let mut classes: Vec<Option<Vec<Class>>> = Vec::with_capacity(n_cells);
     let mut differing = 0usize;
+    // Records whose point evaluation at some witness of this case is not their regime class.
+    let mut off_class = 0usize;
     for cell in &swept.cells {
         let mut by_regime = Tuple::default();
         let mut by_point = Tuple::default();
@@ -690,6 +1054,7 @@ fn check_case(case: &Case, stats: &mut Stats) -> Result<Option<usize>, Failure> 
                 continue;
             }
             stats.records_on_locus += 1;
+            off_class += 1;
             match on_locus(case, rec, &cell.polygon, cell.witness)? {
                 Some(true) => {}
                 None => stats.records_undecided += 1,
@@ -782,15 +1147,32 @@ fn check_case(case: &Case, stats: &mut Stats) -> Result<Option<usize>, Failure> 
     stats.owner_updates += c.owner_updates;
     stats.record_classifications += c.record_classifications;
 
+    let ids: Vec<&str> = labeled.iter().map(|(rec, _, _)| rec.id.as_str()).collect();
+    check_regions(case, &swept, &classes, &shared, &ids, stats)?;
+
     let Some(reference) = reference else {
         return Ok(None);
     };
     stats.compared += 1;
     stats.point_evaluations += reference.counters.point_evaluations;
-    if differing == 0 && without_counters(&swept) != without_counters(&reference) {
+    // The counting of M5 builds its regions from its own point evaluations. Where every one of
+    // them is the regime class, its report must be that of the sweep. Where one is not, its
+    // counts and its regions can both differ, and the witness was shown above to be on a locus.
+    if off_class == 0 && without_counters(&swept) != without_counters(&reference) {
         return fail(
             "paths",
-            "no cell differs and the two reports are not equal".to_string(),
+            "no point evaluation is off its regime class and the two reports are not equal"
+                .to_string(),
+        );
+    }
+    let rc = reference.counters;
+    if off_class == 0 && (rc.regions, rc.phantom_edges) != (c.regions, c.phantom_edges) {
+        return fail(
+            "counters",
+            format!(
+                "no point evaluation is off its regime class: the sweep counted {} regions and {} phantom edges, the reference path {} and {}",
+                c.regions, c.phantom_edges, rc.regions, rc.phantom_edges
+            ),
         );
     }
     Ok(Some(differing))
@@ -964,6 +1346,23 @@ fn tune_2d_agrees_with_both_references_on_generated_corpora() {
     report("generated corpora", &stats);
 
     // The pinned seeds are counted apart, so that the totals above describe the drawn range.
+    for seed in REGION_ON_LOCUS_SEEDS {
+        let mut pinned = Stats::default();
+        let differing = check_seed(seed, &mut pinned);
+        assert!(
+            matches!(differing, Some(n) if n > 0)
+                && pinned.records_on_locus > 0
+                && pinned.records_undecided == 0,
+            "pinned seed {}: the reference path no longer counts a cell of a shared region from a witness on a locus",
+            seed
+        );
+        println!(
+            "tune2d_paths: pinned seed {}: {} of {} cells differ, each explained by a witness on a locus, and the reference path answers",
+            seed,
+            differing.unwrap_or(0),
+            pinned.cells
+        );
+    }
     for seed in R13_SEEDS {
         let mut pinned = Stats::default();
         let differing = check_seed(seed, &mut pinned);
@@ -1159,7 +1558,7 @@ fn tune_2d_agrees_with_both_references_on_dense_arrangements() {
 
 fn report(what: &str, s: &Stats) {
     println!(
-        "tune2d_paths: {}: {} cases: {} compared, {} refused alike, {} where tune_2d alone overflowed, {} where the reference path alone overflowed, {} where the walk alone overflowed, {} compared with the walk; {} cells, {} skipped, {} differing; {} record evaluations off their regime class, {} undecided; {} dual edges, {} checked for conservation, {} owner entries applied and compared in {} cases; {} atlas adjacencies with their direction checked; {} record classifications by tune_2d against {} point evaluations by the reference path",
+        "tune2d_paths: {}: {} cases: {} compared, {} refused alike, {} where tune_2d alone overflowed, {} where the reference path alone overflowed, {} where the walk alone overflowed, {} compared with the walk; {} cells, {} skipped, {} differing; {} record evaluations off their regime class, {} undecided; {} dual edges, {} checked for conservation, {} owner entries applied and compared in {} cases; {} atlas adjacencies with their direction checked; {} record classifications by tune_2d against {} point evaluations by the reference path; {} regions checked against recomputed classes, in {} cases with every cell recomputed, {} cases with a region of several cells and at most {} cells in one region; {} shared edges inside a region and {} between two regions; {} boundaries compared with the classes; at most {} sets of joined cells held open at once",
         what,
         s.cases,
         s.compared,
@@ -1179,7 +1578,15 @@ fn report(what: &str, s: &Stats) {
         s.owner_counts_checked,
         s.adjacencies_checked,
         s.record_classifications,
-        s.point_evaluations
+        s.point_evaluations,
+        s.regions,
+        s.cases_with_regions_checked,
+        s.cases_with_a_region_of_several_cells,
+        s.most_cells_in_a_region,
+        s.phantom_edges,
+        s.real_edges,
+        s.boundaries_checked,
+        s.peak_open_regions
     );
 }
 
