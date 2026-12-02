@@ -42,7 +42,7 @@ Given `graph`, numeric parameter `axis ∈ [lo, hi]`, labeled corpus `records`, 
    - Open interval cells `(e_k, e_{k+1})` for `k = 0..K`
    Walk one monotone cursor per record across the elementary cells to compute exact `(tp, fp, tn, fn, unresolved, outside_scope)` on every cell in `O(N * K)` time.
 4. **Canonical merging:** Merge adjacent elementary cells that carry identical `(tp, fp, tn, fn, unresolved, outside_scope)` counts into maximal exact intervals (`[a, b]`, `(a, b]`, `[a, b)`, `(a, b)`, `[a, a]`). Preserve the exact IDs of records whose classification changes across each boundary (`left_flip_ids`, `right_flip_ids`).
-5. **Exact feasible optimization:** Filter intervals satisfying `max_fpr`, `min_precision`, and `min_recall`. Maximize exact objective (`f1`, `recall`, `precision`, `accuracy`) or minimize `fp_cost * fp + fn_cost * fn`. Deterministic tie-breaking:
+5. **Exact feasible optimization:** Filter intervals satisfying `max_fpr`, `min_precision`, and `min_recall`. An interval whose rate is undefined, because its denominator is zero, meets `max_fpr` and fails `min_precision` and `min_recall`. Maximize exact objective (`f1`, `recall`, `precision`, `accuracy`) or minimize `fp_cost * fp + fn_cost * fn`. Deterministic tie-breaking:
    1. Wider stability width (`hi - lo` desc) — prefers the safest interior threshold margin
    2. Lower `fp` (asc)
    3. Higher `tp` (desc)
