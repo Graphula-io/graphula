@@ -4,7 +4,7 @@ use std::fmt;
 use graphula_ir::{CmpOp, Condition, Expr, FormulaGraph, MatchCase, Outcome, Rational};
 
 use crate::engine::{select_outputs, BoundaryKind, StateInput};
-use crate::pwa::{short_circuit_step, CellVal, CoreError, ScalarValue};
+use crate::pwa::{first_refusal, is_refusal, prunes, settle_step, CellVal, CoreError, ScalarValue};
 
 pub const DEFAULT_MAX_CELLS_2D: usize = 2048;
 
@@ -675,6 +675,43 @@ impl<'a> Eval2DCtx<'a> {
         }]
     }
 
+    /// An `and` (`settles` is `false`) or an `or` (`settles` is `true`) over all its operands,
+    /// with the same result at every point in whatever order they were written.
+    ///
+    /// An operand that settles the condition over the whole box and cites nothing prunes the
+    /// others: they are not overlaid, and a refusal met in one of them is dropped. Otherwise
+    /// every operand is overlaid, and a refusal in any of them is the result.
+    fn settle(&self, args: &[Condition], settles: bool) -> Result<Pwa2DBool, CoreError> {
+        let mut values: Vec<Pwa2DBool> = Vec::with_capacity(args.len());
+        let mut refusals: Vec<CoreError> = Vec::new();
+        for c in args {
+            match self.eval_cond(c) {
+                Ok(v) if v.iter().all(|cell| prunes(&cell.value, settles)) => {
+                    return Ok(self.const_bool(settles));
+                }
+                Ok(v) => values.push(v),
+                Err(e) if is_refusal(&e) => refusals.push(e),
+                Err(e) => return Err(e),
+            }
+        }
+        if let Some(e) = first_refusal(refusals) {
+            return Err(e);
+        }
+        let mut operands = values.into_iter();
+        let mut acc = operands
+            .next()
+            .ok_or_else(|| CoreError::Internal("a condition has no operand".to_string()))?;
+        for next in operands {
+            acc = combine_2d(&acc, &next, self.max_cells, |poly, va, vb| {
+                Ok(vec![PolyCell {
+                    polygon: poly,
+                    value: settle_step(va, vb, settles),
+                }])
+            })?;
+        }
+        Ok(acc)
+    }
+
     fn eval_cond(&self, cond: &Condition) -> Result<Pwa2DBool, CoreError> {
         match cond {
             Condition::Cmp { op, lhs, rhs } => {
@@ -856,38 +893,8 @@ impl<'a> Eval2DCtx<'a> {
                 };
                 Ok(self.const_bool(missing))
             }
-            Condition::And(args) => {
-                let mut acc = self.eval_cond(&args[0])?;
-                for c in &args[1..] {
-                    if !has_true_2d(&acc) {
-                        break;
-                    }
-                    let next = self.eval_cond(c)?;
-                    acc = combine_2d(&acc, &next, self.max_cells, |poly, va, vb| {
-                        Ok(vec![PolyCell {
-                            polygon: poly,
-                            value: short_circuit_step(va, vb, true),
-                        }])
-                    })?;
-                }
-                Ok(acc)
-            }
-            Condition::Or(args) => {
-                let mut acc = self.eval_cond(&args[0])?;
-                for c in &args[1..] {
-                    if !has_false_2d(&acc) {
-                        break;
-                    }
-                    let next = self.eval_cond(c)?;
-                    acc = combine_2d(&acc, &next, self.max_cells, |poly, va, vb| {
-                        Ok(vec![PolyCell {
-                            polygon: poly,
-                            value: short_circuit_step(va, vb, false),
-                        }])
-                    })?;
-                }
-                Ok(acc)
-            }
+            Condition::And(args) => self.settle(args, false),
+            Condition::Or(args) => self.settle(args, true),
             Condition::Not(inner) => {
                 let v = self.eval_cond(inner)?;
                 Ok(v.into_iter()

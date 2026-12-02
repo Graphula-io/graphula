@@ -901,43 +901,121 @@ pub fn pwa_tag_if(cond: &PwaBool, label: Option<&str>, tag: &str) -> PwaVal {
     .coalesce()
 }
 
-/// One step of a left-to-right `and` (`continue_on = true`) or `or` (`continue_on = false`).
+/// One step of an `and` (`settles` is `false`) or of an `or` (`settles` is `true`) over two
+/// operands. It gives the same result whichever operand comes first, and folding it over any
+/// number of operands gives the same result in any order and any grouping.
 ///
-/// Where the operands so far are `Determined(continue_on)` the next operand decides, and its
-/// provenance is added. Everywhere else the result so far stands and the next operand is not
-/// consulted: an operand that is unresolved or out of scope cannot override an earlier operand
-/// that already decided the result, and it cannot be reached past one that left it undetermined.
-/// This is what the direct point evaluator does, so both give the same answer at every point
-/// whatever window is swept.
-pub(crate) fn short_circuit_step(
-    so_far: &CellVal<bool>,
-    next: &CellVal<bool>,
-    continue_on: bool,
-) -> CellVal<bool> {
-    if matches!(so_far.outcome, Outcome::Determined(v) if v == continue_on) {
-        let (branches, citations) = merge_meta(so_far, next);
-        CellVal::with_provenance(next.outcome.clone(), branches, citations)
-    } else {
-        so_far.clone()
+/// The outcome is that of [`settle_outcome`]. What the result cites depends on whether an
+/// operand settled it:
+///
+/// - Where an operand settles the condition, the other operands change nothing, and the result
+///   carries the active branches and citations of one settling operand and of no other. Of two
+///   that settle it is the one [`reads_less`] prefers, so that a condition settled by a fact that
+///   cites nothing cites nothing, whatever else it was written with.
+/// - Where no operand settles, every operand was needed to reach the outcome, and the result
+///   carries the active branches and citations of both.
+pub(crate) fn settle_step(a: &CellVal<bool>, b: &CellVal<bool>, settles: bool) -> CellVal<bool> {
+    let settled = Outcome::Determined(settles);
+    match (a.outcome == settled, b.outcome == settled) {
+        (true, true) => {
+            if reads_less(b, a) {
+                b.clone()
+            } else {
+                a.clone()
+            }
+        }
+        (true, false) => a.clone(),
+        (false, true) => b.clone(),
+        (false, false) => {
+            let (branches, citations) = merge_meta(a, b);
+            CellVal::with_provenance(
+                settle_outcome(&a.outcome, &b.outcome, settles),
+                branches,
+                citations,
+            )
+        }
     }
 }
 
-/// Left-to-right conjunction of `a` then `b`; see [`short_circuit_step`].
+/// Whether `a` is preferred to `b` as the operand that explains a settled condition: the one
+/// with fewer active branches and citations taken together, and of two with as many the one
+/// whose active branches sort first, then the one whose citations do. The order looks at what
+/// the operands cite and never at where they were written.
+fn reads_less(a: &CellVal<bool>, b: &CellVal<bool>) -> bool {
+    let key = |v: &CellVal<bool>| v.branches.len() + v.citations.len();
+    (key(a), &a.branches, &a.citations) < (key(b), &b.branches, &b.citations)
+}
+
+/// Whether a value settles an `and` (`settles` is `false`) or an `or` (`settles` is `true`) and
+/// cites nothing. No other operand can then change the outcome of the condition or what it
+/// cites: the outcome is settled, and nothing reads less than nothing.
+pub(crate) fn prunes(v: &CellVal<bool>, settles: bool) -> bool {
+    v.outcome == Outcome::Determined(settles) && v.branches.is_empty() && v.citations.is_empty()
+}
+
+/// The refusal to report when several operands of one condition were refused: the same one in
+/// whatever order the operands were written.
+pub(crate) fn first_refusal(mut refusals: Vec<CoreError>) -> Option<CoreError> {
+    let rank = |e: &CoreError| match e {
+        CoreError::NonAffineSweep(_) => 0,
+        CoreError::CellLimitExceeded(_) => 1,
+        _ => 2,
+    };
+    refusals.sort_by_key(|e| (rank(e), e.to_string()));
+    refusals.into_iter().next()
+}
+
+/// Whether an error is a refusal: the engine declining an input it cannot answer exactly. An
+/// operand that was refused is set aside until it is known whether another operand prunes it.
+pub(crate) fn is_refusal(e: &CoreError) -> bool {
+    matches!(
+        e,
+        CoreError::Rational(_) | CoreError::NonAffineSweep(_) | CoreError::CellLimitExceeded(_)
+    )
+}
+
+/// The outcome of an `and` (`settles` is `false`) or of an `or` (`settles` is `true`) of two
+/// operands.
+///
+/// An operand that is determined and equal to `settles` settles the outcome whatever the other
+/// operand is: an `and` with a `false` operand is `false`, and an `or` with a `true` operand is
+/// `true`. Otherwise the outcome that is not determined is reported, `outside_scope` before
+/// `unresolved`, and of two of one kind the one whose text sorts first. With both operands
+/// determined and neither settling, the outcome is the other value.
+pub(crate) fn settle_outcome(a: &Outcome<bool>, b: &Outcome<bool>, settles: bool) -> Outcome<bool> {
+    let settled = Outcome::Determined(settles);
+    if *a == settled || *b == settled {
+        return settled;
+    }
+    match (a, b) {
+        (Outcome::OutsideScope(m), Outcome::OutsideScope(n)) => {
+            Outcome::OutsideScope(m.min(n).clone())
+        }
+        (Outcome::OutsideScope(m), _) | (_, Outcome::OutsideScope(m)) => {
+            Outcome::OutsideScope(m.clone())
+        }
+        (Outcome::Unresolved(m), Outcome::Unresolved(n)) => Outcome::Unresolved(m.min(n).clone()),
+        (Outcome::Unresolved(m), _) | (_, Outcome::Unresolved(m)) => Outcome::Unresolved(m.clone()),
+        (Outcome::Determined(_), Outcome::Determined(_)) => Outcome::Determined(!settles),
+    }
+}
+
+/// Conjunction of `a` and `b`, in either order; see [`settle_step`].
 pub fn pwa_bool_and(a: &PwaBool, b: &PwaBool) -> Result<PwaBool, CoreError> {
     combine_pwa(a, b, |atom, va, vb| {
         Ok(vec![Segment {
             interval: atom,
-            value: short_circuit_step(va, vb, true),
+            value: settle_step(va, vb, false),
         }])
     })
 }
 
-/// Left-to-right disjunction of `a` then `b`; see [`short_circuit_step`].
+/// Disjunction of `a` and `b`, in either order; see [`settle_step`].
 pub fn pwa_bool_or(a: &PwaBool, b: &PwaBool) -> Result<PwaBool, CoreError> {
     combine_pwa(a, b, |atom, va, vb| {
         Ok(vec![Segment {
             interval: atom,
-            value: short_circuit_step(va, vb, false),
+            value: settle_step(va, vb, true),
         }])
     })
 }
@@ -1288,4 +1366,258 @@ pub fn refine_outputs(
         merged.push((intv, map));
     }
     Ok(merged)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn t() -> Outcome<bool> {
+        Outcome::Determined(true)
+    }
+    fn f() -> Outcome<bool> {
+        Outcome::Determined(false)
+    }
+    fn unresolved(m: &str) -> Outcome<bool> {
+        Outcome::Unresolved(m.to_string())
+    }
+    fn outside(m: &str) -> Outcome<bool> {
+        Outcome::OutsideScope(m.to_string())
+    }
+
+    /// Both determined values, and two outcomes of each kind that is not determined.
+    fn outcomes() -> Vec<Outcome<bool>> {
+        vec![
+            t(),
+            f(),
+            unresolved("m"),
+            unresolved("n"),
+            outside("p"),
+            outside("q"),
+        ]
+    }
+
+    #[test]
+    fn a_false_operand_makes_an_and_false_whatever_the_other_is() {
+        for other in outcomes() {
+            assert_eq!(settle_outcome(&f(), &other, false), f(), "{:?}", other);
+            assert_eq!(settle_outcome(&other, &f(), false), f(), "{:?}", other);
+        }
+    }
+
+    #[test]
+    fn a_true_operand_makes_an_or_true_whatever_the_other_is() {
+        for other in outcomes() {
+            assert_eq!(settle_outcome(&t(), &other, true), t(), "{:?}", other);
+            assert_eq!(settle_outcome(&other, &t(), true), t(), "{:?}", other);
+        }
+    }
+
+    #[test]
+    fn with_no_operand_settling_the_outcome_follows_the_precedence() {
+        // `and`, in which `true` settles nothing.
+        assert_eq!(settle_outcome(&t(), &t(), false), t());
+        assert_eq!(
+            settle_outcome(&t(), &unresolved("m"), false),
+            unresolved("m")
+        );
+        assert_eq!(settle_outcome(&t(), &outside("p"), false), outside("p"));
+        assert_eq!(
+            settle_outcome(&unresolved("m"), &outside("p"), false),
+            outside("p")
+        );
+        // `or`, in which `false` settles nothing.
+        assert_eq!(settle_outcome(&f(), &f(), true), f());
+        assert_eq!(
+            settle_outcome(&f(), &unresolved("m"), true),
+            unresolved("m")
+        );
+        assert_eq!(settle_outcome(&f(), &outside("p"), true), outside("p"));
+        assert_eq!(
+            settle_outcome(&unresolved("m"), &outside("p"), true),
+            outside("p")
+        );
+    }
+
+    #[test]
+    fn of_two_outcomes_of_one_kind_the_text_that_sorts_first_is_reported() {
+        for settles in [false, true] {
+            assert_eq!(
+                settle_outcome(&unresolved("n"), &unresolved("m"), settles),
+                unresolved("m")
+            );
+            assert_eq!(
+                settle_outcome(&outside("q"), &outside("p"), settles),
+                outside("p")
+            );
+        }
+    }
+
+    #[test]
+    fn the_step_gives_the_same_outcome_in_any_order_and_any_grouping() {
+        let all = outcomes();
+        for settles in [false, true] {
+            for a in &all {
+                for b in &all {
+                    assert_eq!(
+                        settle_outcome(a, b, settles),
+                        settle_outcome(b, a, settles),
+                        "{:?} {:?}",
+                        a,
+                        b
+                    );
+                    for c in &all {
+                        let left = settle_outcome(&settle_outcome(a, b, settles), c, settles);
+                        let right = settle_outcome(a, &settle_outcome(b, c, settles), settles);
+                        assert_eq!(left, right, "{:?} {:?} {:?}", a, b, c);
+                    }
+                }
+            }
+        }
+    }
+
+    fn set(items: &[&str]) -> BTreeSet<String> {
+        items.iter().map(|s| s.to_string()).collect()
+    }
+
+    fn val(outcome: Outcome<bool>, branches: &[&str], citations: &[&str]) -> CellVal<bool> {
+        CellVal::with_provenance(outcome, set(branches), set(citations))
+    }
+
+    #[test]
+    fn of_two_texts_the_one_with_the_lesser_code_point_first_is_reported() {
+        // An upper case letter before a lower case one, a digit by its own value and not by the
+        // number it starts, and a letter with an accent after every letter without.
+        for (first, second) in [("Z", "a"), ("p10", "p9"), ("z", "\u{e9}t\u{e9}")] {
+            for settles in [false, true] {
+                for (a, b) in [(first, second), (second, first)] {
+                    assert_eq!(
+                        settle_outcome(&unresolved(a), &unresolved(b), settles),
+                        unresolved(first)
+                    );
+                    assert_eq!(
+                        settle_outcome(&outside(a), &outside(b), settles),
+                        outside(first)
+                    );
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn an_operand_that_settles_explains_the_condition_alone() {
+        // `a` settles the `and`. `b` is not determined and changes nothing, so it is not cited.
+        let a = val(f(), &["a:then"], &["cite-a"]);
+        let b = val(unresolved("m"), &["b:else"], &["cite-b"]);
+        for (x, y) in [(&a, &b), (&b, &a)] {
+            assert_eq!(settle_step(x, y, false), a);
+        }
+        // The same for an operand that is determined and does not settle.
+        let c = val(t(), &["c:then"], &["cite-c"]);
+        for (x, y) in [(&a, &c), (&c, &a)] {
+            assert_eq!(settle_step(x, y, false), a);
+        }
+    }
+
+    #[test]
+    fn of_two_operands_that_settle_the_one_that_reads_less_explains() {
+        let nothing = val(f(), &[], &[]);
+        let one = val(f(), &["b:x"], &[]);
+        let two = val(f(), &["a:x"], &["cite"]);
+        let also_one = val(f(), &["a:x"], &[]);
+        let one_citation = val(f(), &[], &["cite"]);
+        // (preferred, other): fewer branches and citations together, then the lesser branches,
+        // then the lesser citations. An operand that cites nothing is preferred to any other.
+        for (preferred, other) in [
+            (&nothing, &one),
+            (&nothing, &two),
+            (&one, &two),
+            (&also_one, &one),
+            (&one_citation, &one),
+        ] {
+            assert_eq!(settle_step(preferred, other, false), *preferred);
+            assert_eq!(settle_step(other, preferred, false), *preferred);
+        }
+    }
+
+    #[test]
+    fn where_no_operand_settles_every_operand_is_cited() {
+        let a = val(t(), &["a:then"], &["cite-a"]);
+        let b = val(t(), &["b:else"], &["cite-b"]);
+        let c = val(unresolved("m"), &["c:then"], &["cite-c"]);
+        for (x, y) in [(&a, &b), (&b, &a)] {
+            let both = settle_step(x, y, false);
+            assert_eq!(both, val(t(), &["a:then", "b:else"], &["cite-a", "cite-b"]));
+        }
+        for (x, y) in [(&a, &c), (&c, &a)] {
+            assert_eq!(
+                settle_step(x, y, false),
+                val(
+                    unresolved("m"),
+                    &["a:then", "c:then"],
+                    &["cite-a", "cite-c"]
+                )
+            );
+        }
+    }
+
+    #[test]
+    fn the_step_gives_the_same_value_in_any_order_and_any_grouping() {
+        // Every outcome with nothing cited, with one branch, and with another branch and a
+        // citation: the whole value, provenance included, must not depend on order or grouping.
+        let mut all: Vec<CellVal<bool>> = Vec::new();
+        for outcome in outcomes() {
+            all.push(val(outcome.clone(), &[], &[]));
+            all.push(val(outcome.clone(), &["k:on"], &[]));
+            all.push(val(outcome, &["j:off"], &["cite"]));
+        }
+        for settles in [false, true] {
+            for a in &all {
+                for b in &all {
+                    assert_eq!(
+                        settle_step(a, b, settles),
+                        settle_step(b, a, settles),
+                        "{:?} {:?}",
+                        a,
+                        b
+                    );
+                    for c in &all {
+                        let left = settle_step(&settle_step(a, b, settles), c, settles);
+                        let right = settle_step(a, &settle_step(b, c, settles), settles);
+                        assert_eq!(left, right, "{:?} {:?} {:?}", a, b, c);
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn only_a_settling_value_that_cites_nothing_prunes() {
+        assert!(prunes(&val(f(), &[], &[]), false));
+        assert!(prunes(&val(t(), &[], &[]), true));
+        // The value that does not settle, a value that cites something, a value not determined.
+        assert!(!prunes(&val(t(), &[], &[]), false));
+        assert!(!prunes(&val(f(), &["k:on"], &[]), false));
+        assert!(!prunes(&val(f(), &[], &["cite"]), false));
+        assert!(!prunes(&val(unresolved("m"), &[], &[]), false));
+    }
+
+    #[test]
+    fn the_refusal_reported_does_not_depend_on_the_order_of_the_operands() {
+        let overflow = || CoreError::Rational(graphula_ir::RationalError::Overflow);
+        let non_affine = || CoreError::NonAffineSweep("x * x".to_string());
+        let budget = || CoreError::CellLimitExceeded(8);
+        for refusals in [
+            vec![overflow(), non_affine(), budget()],
+            vec![budget(), overflow(), non_affine()],
+            vec![non_affine(), budget(), overflow()],
+        ] {
+            assert!(refusals.iter().all(is_refusal));
+            assert_eq!(first_refusal(refusals), Some(non_affine()));
+        }
+        assert_eq!(first_refusal(Vec::new()), None);
+        // An error that is not a refusal is never set aside.
+        assert!(!is_refusal(&CoreError::Internal("broken".to_string())));
+        assert!(!is_refusal(&CoreError::InvalidInput("bad".to_string())));
+    }
 }

@@ -35,8 +35,8 @@ const DEFAULT_CASES: u64 = 1500;
 /// only while the generator is unchanged; the hand-written test for this one is in
 /// `tests/condition_agreement.rs`.
 ///
-/// - `0x6772_6170_6875_708E`: `discretize_2d` combined a later boolean operand into cells where an earlier
-///   operand had already decided the result (finding R12).
+/// - `0x6772_6170_6875_708E`: `discretize_2d` reported the outcome of a later boolean operand in cells where
+///   an earlier operand had already decided the result (finding R12).
 const PINNED_SEEDS: [u64; 1] = [0x6772_6170_6875_708E];
 
 #[derive(Default)]

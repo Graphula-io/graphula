@@ -34,8 +34,9 @@ const DEFAULT_CASES: u64 = 2000;
 /// A seed reproduces its defect only while the generator is unchanged, so each defect also has a
 /// hand-written test; the one below is pinned in `tests/condition_agreement.rs`.
 ///
-/// - `0x6772_6170_6875_7053`: the regime engine combined a later `and`/`or` operand into intervals
-///   where an earlier operand had already decided the result (fixed with `short_circuit_step`).
+/// - `0x6772_6170_6875_7053`: the regime engine and the point evaluator gave an `and`/`or` different
+///   outcomes where an operand was not determined (finding R12, fixed in M6.0). Since M6.4 both
+///   follow one rule that does not depend on the order of the operands (`settle_step`).
 const PINNED_SEEDS: [u64; 1] = [0x6772_6170_6875_7053];
 
 #[derive(Default)]

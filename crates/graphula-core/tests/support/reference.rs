@@ -2,7 +2,9 @@
 //!
 //! It answers for one point at a time. It builds no regimes, prunes nothing and tracks no
 //! provenance. With the code under test it shares only `Rational`, `Outcome` and the IR types.
-//! Where the specification says an operand is not consulted, this interpreter does not evaluate it.
+//! It does not evaluate the branch of a `when` that is not taken, nor a case of a `first_match`
+//! after the one that matches. It evaluates every operand of an `and` or an `or`, including one
+//! that another operand prunes, and where that arithmetic leaves `i128` it has no answer.
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -304,28 +306,43 @@ impl<'a> Reference<'a> {
                     name
                 ))),
             },
-            // Left to right. The first operand that is not `true` is the answer; later ones are not consulted.
-            Condition::And(args) => {
-                for a in args {
-                    let v = self.cond(a)?;
-                    if v != Outcome::Determined(true) {
-                        return Ok(v);
-                    }
-                }
-                Ok(Outcome::Determined(true))
-            }
-            // Left to right. The first operand that is not `false` is the answer.
-            Condition::Or(args) => {
-                for a in args {
-                    let v = self.cond(a)?;
-                    if v != Outcome::Determined(false) {
-                        return Ok(v);
-                    }
-                }
-                Ok(Outcome::Determined(false))
-            }
+            // Every operand is evaluated, and their order does not matter.
+            Condition::And(args) => self.settle(args, false),
+            Condition::Or(args) => self.settle(args, true),
             Condition::Not(inner) => Ok(self.cond(inner)?.map(|b| !b)),
         }
+    }
+
+    /// An `and` (`settles` is `false`) or an `or` (`settles` is `true`) over all its operands.
+    ///
+    /// An operand equal to `settles` decides: one `false` makes an `and` false, one `true` makes
+    /// an `or` true. With none, an operand that is out of scope makes the result out of scope,
+    /// and otherwise an unresolved one makes it unresolved; of several of one kind, the message
+    /// that sorts first is reported. With every operand determined and none deciding, the
+    /// result is the other value.
+    fn settle(&mut self, args: &[Condition], settles: bool) -> Res<bool> {
+        let mut outcomes = Vec::with_capacity(args.len());
+        for a in args {
+            outcomes.push(self.cond(a)?);
+        }
+        if outcomes.contains(&Outcome::Determined(settles)) {
+            return Ok(Outcome::Determined(settles));
+        }
+        let outside = outcomes.iter().filter_map(|o| match o {
+            Outcome::OutsideScope(m) => Some(m),
+            _ => None,
+        });
+        if let Some(m) = outside.min() {
+            return Ok(Outcome::OutsideScope(m.clone()));
+        }
+        let unresolved = outcomes.iter().filter_map(|o| match o {
+            Outcome::Unresolved(m) => Some(m),
+            _ => None,
+        });
+        if let Some(m) = unresolved.min() {
+            return Ok(Outcome::Unresolved(m.clone()));
+        }
+        Ok(Outcome::Determined(!settles))
     }
 
     fn circumstance(&self, name: &str) -> Result<&'a String, RefError> {

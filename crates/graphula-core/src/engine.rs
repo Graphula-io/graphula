@@ -3,10 +3,11 @@ use std::collections::{BTreeMap, BTreeSet};
 use graphula_ir::{CmpOp, Condition, Expr, FormulaGraph, MatchCase, Outcome, Rational};
 
 use crate::pwa::{
-    pwa_add, pwa_bool_and, pwa_bool_not, pwa_bool_or, pwa_brackets, pwa_cmp, pwa_has_tag,
-    pwa_linear_phaseout, pwa_minmax, pwa_mul, pwa_num_to_val, pwa_scale, pwa_set_diff,
-    pwa_set_union, pwa_sub, pwa_sym_pred, pwa_tag_if, pwa_val_as_num, pwa_when_val, refine_outputs,
-    Affine, CellFormula, CellVal, CoreError, Interval, Pwa, PwaBool, PwaVal, ScalarValue,
+    first_refusal, is_refusal, prunes, pwa_add, pwa_bool_and, pwa_bool_not, pwa_bool_or,
+    pwa_brackets, pwa_cmp, pwa_has_tag, pwa_linear_phaseout, pwa_minmax, pwa_mul, pwa_num_to_val,
+    pwa_scale, pwa_set_diff, pwa_set_union, pwa_sub, pwa_sym_pred, pwa_tag_if, pwa_val_as_num,
+    pwa_when_val, refine_outputs, settle_step, Affine, CellFormula, CellVal, CoreError, Interval,
+    Pwa, PwaBool, PwaVal, ScalarValue,
 };
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -251,30 +252,50 @@ impl<'a> EvalCtx<'a> {
                 };
                 Pwa::constant_over(self.lo, self.hi, CellVal::new(Outcome::Determined(missing)))
             }
-            Condition::And(args) => {
-                let mut acc = self.eval_cond(&args[0])?;
-                for c in &args[1..] {
-                    if !has_true(&acc) {
-                        break;
-                    }
-                    let next = self.eval_cond(c)?;
-                    acc = pwa_bool_and(&acc, &next)?;
-                }
-                Ok(acc)
-            }
-            Condition::Or(args) => {
-                let mut acc = self.eval_cond(&args[0])?;
-                for c in &args[1..] {
-                    if !has_false(&acc) {
-                        break;
-                    }
-                    let next = self.eval_cond(c)?;
-                    acc = pwa_bool_or(&acc, &next)?;
-                }
-                Ok(acc)
-            }
+            Condition::And(args) => self.settle(args, false),
+            Condition::Or(args) => self.settle(args, true),
             Condition::Not(inner) => Ok(pwa_bool_not(&self.eval_cond(inner)?)),
         }
+    }
+
+    /// An `and` (`settles` is `false`) or an `or` (`settles` is `true`) over all its operands,
+    /// with the same result in whatever order they were written.
+    ///
+    /// An operand that settles the condition over the whole window and cites nothing prunes the
+    /// others: they are not combined, and a refusal met in one of them is dropped. Otherwise
+    /// every operand is combined, and a refusal in any of them is the result.
+    fn settle(&self, args: &[Condition], settles: bool) -> Result<PwaBool, CoreError> {
+        let mut values: Vec<PwaBool> = Vec::with_capacity(args.len());
+        let mut refusals: Vec<CoreError> = Vec::new();
+        for c in args {
+            match self.eval_cond(c) {
+                Ok(v) if v.segments.iter().all(|s| prunes(&s.value, settles)) => {
+                    return Pwa::constant_over(
+                        self.lo,
+                        self.hi,
+                        CellVal::new(Outcome::Determined(settles)),
+                    );
+                }
+                Ok(v) => values.push(v),
+                Err(e) if is_refusal(&e) => refusals.push(e),
+                Err(e) => return Err(e),
+            }
+        }
+        if let Some(e) = first_refusal(refusals) {
+            return Err(e);
+        }
+        let mut operands = values.into_iter();
+        let mut acc = operands
+            .next()
+            .ok_or_else(|| CoreError::Internal("a condition has no operand".to_string()))?;
+        for next in operands {
+            acc = if settles {
+                pwa_bool_or(&acc, &next)?
+            } else {
+                pwa_bool_and(&acc, &next)?
+            };
+        }
+        Ok(acc)
     }
 
     fn eval_expr(&self, expr: &Expr) -> Result<PwaVal, CoreError> {
@@ -847,6 +868,33 @@ impl<'a> PointCtx<'a> {
         Ok(cell)
     }
 
+    /// An `and` (`settles` is `false`) or an `or` (`settles` is `true`) over all its operands at
+    /// this point, as the regime engine combines them. An operand that settles the condition and
+    /// cites nothing prunes the others, with any refusal met in them.
+    fn settle(&mut self, args: &[Condition], settles: bool) -> Result<CellVal<bool>, CoreError> {
+        let mut values: Vec<CellVal<bool>> = Vec::with_capacity(args.len());
+        let mut refusals: Vec<CoreError> = Vec::new();
+        for c in args {
+            match self.eval_cond(c) {
+                Ok(v) if prunes(&v, settles) => return Ok(v),
+                Ok(v) => values.push(v),
+                Err(e) if is_refusal(&e) => refusals.push(e),
+                Err(e) => return Err(e),
+            }
+        }
+        if let Some(e) = first_refusal(refusals) {
+            return Err(e);
+        }
+        let mut operands = values.into_iter();
+        let mut acc = operands
+            .next()
+            .ok_or_else(|| CoreError::Internal("a condition has no operand".to_string()))?;
+        for next in operands {
+            acc = settle_step(&acc, &next, settles);
+        }
+        Ok(acc)
+    }
+
     fn eval_cond(&mut self, cond: &Condition) -> Result<CellVal<bool>, CoreError> {
         match cond {
             Condition::Cmp { op, lhs, rhs } => {
@@ -924,36 +972,8 @@ impl<'a> PointCtx<'a> {
                 let missing = self.params.get(name).copied().flatten().is_none();
                 Ok(CellVal::new(Outcome::Determined(missing)))
             }
-            Condition::And(args) => {
-                let mut acc = self.eval_cond(&args[0])?;
-                for c in &args[1..] {
-                    if !matches!(acc.outcome, Outcome::Determined(true)) {
-                        break;
-                    }
-                    let next = self.eval_cond(c)?;
-                    acc.branches.extend(next.branches);
-                    acc.citations.extend(next.citations);
-                    acc.outcome = Outcome::combine(acc.outcome, next.outcome, |x, y| {
-                        Ok::<bool, CoreError>(x && y)
-                    })?;
-                }
-                Ok(acc)
-            }
-            Condition::Or(args) => {
-                let mut acc = self.eval_cond(&args[0])?;
-                for c in &args[1..] {
-                    if !matches!(acc.outcome, Outcome::Determined(false)) {
-                        break;
-                    }
-                    let next = self.eval_cond(c)?;
-                    acc.branches.extend(next.branches);
-                    acc.citations.extend(next.citations);
-                    acc.outcome = Outcome::combine(acc.outcome, next.outcome, |x, y| {
-                        Ok::<bool, CoreError>(x || y)
-                    })?;
-                }
-                Ok(acc)
-            }
+            Condition::And(args) => self.settle(args, false),
+            Condition::Or(args) => self.settle(args, true),
             Condition::Not(inner) => {
                 let mut v = self.eval_cond(inner)?;
                 v.outcome = v.outcome.map(|b| !b);
