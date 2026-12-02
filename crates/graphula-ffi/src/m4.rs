@@ -941,8 +941,28 @@ pub fn dispatch_tune2d(req_json: &str) -> String {
         );
         out.insert(
             "cells_count".to_string(),
-            JsonValue::Int(rep.cells.len() as i128),
+            JsonValue::Int(rep.cells_count as i128),
         );
+        out.insert(
+            "cells_listed".to_string(),
+            JsonValue::Bool(rep.cells_listed),
+        );
+        let mut counters = BTreeMap::new();
+        for (name, count) in [
+            (
+                "record_classifications",
+                rep.counters.record_classifications,
+            ),
+            ("point_evaluations", rep.counters.point_evaluations),
+            ("cells", rep.counters.cells),
+            ("dual_edges", rep.counters.dual_edges),
+            ("owner_updates", rep.counters.owner_updates),
+            ("peak_active_cells", rep.counters.peak_active_cells),
+            ("peak_queued_events", rep.counters.peak_queued_events),
+        ] {
+            counters.insert(name.to_string(), JsonValue::Int(count as i128));
+        }
+        out.insert("counters".to_string(), JsonValue::Object(counters));
         out.insert(
             "optimal_area_fraction".to_string(),
             JsonValue::Str(rep.optimal_area_fraction.to_exact_string()),
