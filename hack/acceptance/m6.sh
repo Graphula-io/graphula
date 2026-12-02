@@ -95,7 +95,7 @@ must_pass "$TMPDIR_M6/repro-true.log" env GRAPHULA_CHECK_SEED="$SEED" GRAPHULA_C
   "$CARGO" test -p graphula-core --test differential_1d regimes_agree
 echo "[m6]    seed $SEED fails P3 against the wrong reference and passes against the true one"
 
-echo "[m6] 4. the M6.0 tests and the seeds pinned for finding R12 fail against the v0.1.0 sources"
+echo "[m6] 4. the tests of and/or and the seeds pinned for finding R12 fail against the v0.1.0 sources"
 git rev-parse -q --verify 'refs/tags/v0.1.0^{commit}' >/dev/null \
   || fail "tag v0.1.0 is not present; fetch tags from the upstream repository before running this gate"
 OLD="$TMPDIR_M6/v0.1.0"
@@ -120,11 +120,19 @@ old_test() {
 
 if old_test "$TMPDIR_M6/old-agreement.log" default --test condition_agreement; then
   cat "$TMPDIR_M6/old-agreement.log" >&2
-  fail "the M6.0 tests pass against v0.1.0"
+  fail "the hand-written tests of and/or pass against v0.1.0"
 fi
-grep -q 'test result: FAILED. 0 passed; 4 failed' "$TMPDIR_M6/old-agreement.log" \
-  || { cat "$TMPDIR_M6/old-agreement.log" >&2; fail "expected all four M6.0 tests to fail against v0.1.0"; }
-echo "[m6]    condition_agreement: 4 of 4 fail against v0.1.0"
+# Two of the eighteen state what v0.1.0 did as well: a condition that no operand settles cites every
+# operand, and operands beside a guard that settles nothing cut the sweep. Those two must pass
+# there and the other sixteen must fail.
+grep -q 'test result: FAILED. 2 passed; 16 failed' "$TMPDIR_M6/old-agreement.log" \
+  || { cat "$TMPDIR_M6/old-agreement.log" >&2; fail "expected sixteen of the eighteen hand-written tests of and/or to fail against v0.1.0"; }
+for control in a_condition_that_no_operand_settles_cites_every_operand \
+  without_the_guard_the_same_operands_cut_the_sweep; do
+  grep -q "test $control \.\.\. ok" "$TMPDIR_M6/old-agreement.log" \
+    || { cat "$TMPDIR_M6/old-agreement.log" >&2; fail "expected $control to pass against v0.1.0"; }
+done
+echo "[m6]    condition_agreement: 16 of 18 fail against v0.1.0, and the two that state what it also did pass"
 
 for pair in differential_1d:P3 differential_2d:P7 differential_tune:P10; do
   target="${pair%%:*}"
