@@ -1733,6 +1733,128 @@ mod tests {
         );
     }
 
+    /// The same corpora through the sweep: the tuple of every cell, in the order the sweep line
+    /// leaves the cells.
+    fn swept(corpus: &Corpus) -> Result<Vec<Tuple>, CoreError> {
+        let mut tuples = Vec::new();
+        crate::sweep2d::sweep_cells(
+            corpus,
+            int(0),
+            int(2),
+            int(0),
+            int(2),
+            64,
+            &mut TuneCounters2D::default(),
+            &mut |_, tuple| {
+                tuples.push(tuple);
+                Ok(())
+            },
+        )?;
+        Ok(tuples)
+    }
+
+    #[test]
+    fn the_sweep_moves_one_record_across_a_consistent_class_change() {
+        let c = corpus(
+            1,
+            &[x1()],
+            vec![class_edge(0, pt(1, 0), pt(1, 2), Negative, Positive)],
+        );
+        let mut tn = Tuple::default();
+        tn.0[TN] = 1;
+        let mut fp = Tuple::default();
+        fp.0[FP] = 1;
+        // The sweep line leaves the cell with x < 1 first.
+        assert_eq!(swept(&c).unwrap(), vec![tn, fp]);
+    }
+
+    #[test]
+    fn the_sweep_rejects_two_routes_that_disagree() {
+        let c = corpus(
+            2,
+            &[x1(), y1()],
+            vec![
+                class_edge(0, pt(1, 0), pt(1, 1), Negative, Positive),
+                class_edge(1, pt(0, 1), pt(2, 1), Positive, Negative),
+            ],
+        );
+        let message = internal_error(swept(&c));
+        assert!(
+            message.contains("two routes give different counts"),
+            "{}",
+            message
+        );
+    }
+
+    #[test]
+    fn the_sweep_rejects_a_class_boundary_that_ends_inside_an_edge() {
+        let c = corpus(
+            1,
+            &[x1()],
+            vec![class_edge(0, pt(1, 0), pt(1, 1), Negative, Positive)],
+        );
+        let message = internal_error(swept(&c));
+        assert!(message.contains("ends inside an edge"), "{}", message);
+    }
+
+    #[test]
+    fn the_sweep_rejects_a_class_boundary_that_starts_inside_an_edge() {
+        let c = corpus(
+            1,
+            &[x1()],
+            vec![class_edge(0, pt(1, 1), pt(1, 2), Negative, Positive)],
+        );
+        let message = internal_error(swept(&c));
+        assert!(message.contains("starts inside an edge"), "{}", message);
+    }
+
+    #[test]
+    fn the_sweep_rejects_a_count_that_leaves_its_range() {
+        let c = corpus(
+            1,
+            &[x1()],
+            vec![class_edge(0, pt(1, 0), pt(1, 2), Positive, Negative)],
+        );
+        let message = internal_error(swept(&c));
+        assert!(message.contains("a count leaves its range"), "{}", message);
+    }
+
+    #[test]
+    fn the_sweep_rejects_a_separating_line_with_no_owner_entry() {
+        let c = corpus(1, &[x1()], Vec::new());
+        let message = internal_error(swept(&c));
+        assert!(message.contains("has no owner entry"), "{}", message);
+    }
+
+    #[test]
+    fn the_sweep_stops_at_its_cell_budget() {
+        // Two lines make four cells.
+        let c = corpus(
+            2,
+            &[x1(), y1()],
+            vec![
+                class_edge(0, pt(1, 0), pt(1, 2), Negative, Positive),
+                class_edge(1, pt(0, 1), pt(2, 1), Positive, Negative),
+            ],
+        );
+        let mut seen = 0usize;
+        let result = crate::sweep2d::sweep_cells(
+            &c,
+            int(0),
+            int(2),
+            int(0),
+            int(2),
+            3,
+            &mut TuneCounters2D::default(),
+            &mut |_, _| {
+                seen += 1;
+                Ok(())
+            },
+        );
+        assert!(matches!(result, Err(CoreError::CellLimitExceeded(3))));
+        assert!(seen < 4);
+    }
+
     #[test]
     fn regimes_of_two_classes_at_one_point_are_an_error() {
         let regions = vec![
