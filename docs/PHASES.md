@@ -1,9 +1,9 @@
 ---
 repo: graphula
 schema: phases/v1
-current_phase: M7.3-complete
+current_phase: M6.5-complete
 updated: 2026-12-02
-updated_by: M7.3 (2D tuning reports its regions and chooses among them), which completes M7, verified green under sh hack/ci.sh
+updated_by: M6.5 (the point evaluator settles a condition without copying its operands, with every output unchanged), verified green under sh hack/ci.sh
 
 phases:
   - id: M0
@@ -302,6 +302,19 @@ phases:
             check: cargo test -p graphula-core passes with the three evaluators agreeing on generated graphs under the new rule and with O1 to O5 holding for every node of a generated graph that reads an and/or when the operands are reversed and rotated, and hack/acceptance/m6.sh shows the hand-written tests and properties O1 and O4 failing against the v0.1.0 sources (16 of 18 hand-written tests failing there and the two that state what v0.1.0 also did passing; 2155 atlases of one parameter and 1166 pairs of atlases of two parameters compared; active branches and citations compared with the point evaluator at 7381 points and 1826 witnesses; left to right answers the two orders differently in 39 of the 2155; 2026-12-02)
             method: integration
 
+      - id: M6.5
+        title: The point evaluator settles a condition without copying its operands
+        status: done
+        deliverables:
+          - id: M6.5-d1
+            done: true
+            desc: the point evaluator folds the operands of an and/or as it evaluates them and moves the operand it keeps (settle_owned in crates/graphula-core/src/pwa.rs), where it collected them in a list and copied the one it kept with its branches and citations; no output changes
+        acceptance:
+          - id: M6.5-a1
+            met: true
+            check: cargo test -p graphula-core passes with settle_owned equal to settle_step on 1800 pairs of operands, with the three evaluators still agreeing on generated graphs and with O1 to O5 still holding, and the output of graphula batch on 1,000,000 generated records is equal byte for byte before and after
+            method: integration
+
   - id: M7
     title: 2D tuning that carries confusion counts across the arrangement's dual graph
     status: done
@@ -548,7 +561,7 @@ This document is the authoritative delivery ledger for Graphula. Milestone proof
 
 ## Open work
 
-M6 to M11 are the plan for `v0.2.0`. M6 and M7 are done, and M8 is next. M7.4 was taken ahead of M7.3 because the regions of M7.3 sum cell areas, and M7.2 showed such sums leaving `i128`. M6.4 was added to M6 on 2026-12-02 and taken before M7.3 as well: it changes a rule of the specification that every later slice reads. The others carry no dates; order and exits are the plan.
+M6 to M11 are the plan for `v0.2.0`. M6 and M7 are done, and M8 is next. M7.4 was taken ahead of M7.3 because the regions of M7.3 sum cell areas, and M7.2 showed such sums leaving `i128`. M6.4 was added to M6 on 2026-12-02 and taken before M7.3 as well: it changes a rule of the specification that every later slice reads. M6.5 was added the same day, after the batch of the benchmark was measured against `v0.1.0`: it takes back the part of the time M6.4 cost that was copying. The others carry no dates; order and exits are the plan.
 
 - **Status words:** `done`, `active`, `open`, `blocked`. A subphase is `done` when its acceptance check passes under the command it names, and not before. A check marked `manual` passes when a maintainer records its result in the evidence log.
 - **Two terms:** a *tracer bullet* is the thinnest end-to-end version of a slice, built to show that the path exists and expected to be replaced. A *steel thread* is the version that stays.
@@ -557,6 +570,14 @@ M6 to M11 are the plan for `v0.2.0`. M6 and M7 are done, and M8 is next. M7.4 wa
 - **Blocked:** M10.2 waits on something outside this repository. It does not hold the release; M11 depends on M8 and M9.
 
 ## Evidence log
+
+- **2026-12-02 (M6.5 complete: the point evaluator settles a condition without copying its operands):** M6.4 made the point evaluator evaluate every operand of an `and` or an `or` unless one prunes. Measured against `v0.1.0` on the 10,000-record batch of its own benchmark, that took 15.4% longer through the CLI and 14.1% longer through the Python binding. Most of it was not the rule: the evaluator kept the operands in a list and combined them by copying the one it kept, with its sets of branches and citations.
+  - *What changed.* The point evaluator folds the operands as it evaluates them and moves the one it keeps. `settle_owned` in `pwa.rs` gives what `settle_step` gives for two operands it owns. Where no operand settles it still copies the text of an outcome that is not determined, and it moves the second operand's branches and citations into the sets of the first. No output changes.
+  - *Measured.* The 10,000-record batch of `hack/bench.sh` as `v0.1.0` generated it, each binary started once before it is timed, medians of fifteen runs on one laptop: `graphula batch --json`, 172.9 ms in `v0.1.0`, 199.6 ms at M6.4 and 181.1 ms now; `ffi.batch` through the Python binding, 173.8 ms, 198.3 ms and 180.8 ms. Of the other workloads of that benchmark, run nine times through the script, `calibrate` and `tune` moved by about one percent either way, and `tune2d` on the labeled fixture takes 4.95 ms where `v0.1.0` took 7.14 ms. Twenty-six commands of the acceptance gates of `v0.1.0`, run fifteen times each, have medians of 1.89 to 5.66 ms in `v0.1.0` and of 1.90 to 4.10 ms now. None takes more than 6.6% longer, on times that are mostly the start of the process.
+  - *The benchmark was misleading.* `hack/bench.sh` builds the binary and then timed its first workload, the CLI batch, from the first start of that new file, which costs 200 to 300 ms on the laptop used here. Through the script the three builds read 394.2, 426.5 and 404.3 ms, which hid half of what M6.4 cost and half of how fast the path is. The script now starts the binary once before it times anything, and prints about 183 ms for that workload.
+  - *Checked by.* A unit test compares `settle_owned` with `settle_step` on 1800 pairs of operands, every pairing of six outcomes and five sets of branches and citations for both kinds of condition. The properties of M6.4 over generated graphs still hold. The output of `graphula batch` on 1,000,000 generated records, 971,373,490 bytes, is equal byte for byte before and after.
+  - *Able to fail.* Six deliberate breakages were tried: four of `settle_owned`, each caught by the comparison, and two of the fold in the point evaluator, each caught by the batch audit of the web-categorization fixture.
+  - *Not done.* The batch is still 4.7% slower than `v0.1.0` through the CLI and 4.0% slower through the Python binding. That is the operands evaluation from left to right skipped, and it is the cost of the rule. `batch` still holds its whole input and its whole result in memory, about 10 KB for every record of the 1,000,000 measured, as it did in `v0.1.0`.
 
 - **2026-12-02 (M7.3 complete, and M7 with it: 2D tuning reports its regions and chooses among them):** A separating line is extended across the whole box, so it also cuts cells that no record tells apart (finding R6). An edge between two cells is real when some record changes class across it and phantom when none does, and a region is a largest set of cells joined through phantom edges. `tune_2d` now finds the regions as its sweep goes, reports them, and chooses the best region where it chose the best cell.
   - *How.* The sweep numbers its cells and hands over each cell opening, each edge between two open cells with the records that change class on it, and each cell closing (`crates/graphula-core/src/sweep2d.rs`). `crates/graphula-core/src/regions2d.rs` joins two open cells on a phantom edge in a union-find forest, adds a closing cell to its set, and hands a set over as a finished region when its last open cell closes. A cell opens beside open cells only, so nothing can join a region after that, and the tracker holds the sums and the largest cell of the regions the sweep line is crossing only. Behind the line it keeps one number and one flag per cell, and what it holds for listing the regions it lets go once there are too many cells to list. Two partly summed regions that join add their areas with `WideSum::absorb`, new in `graphula-ir`.
