@@ -1,9 +1,9 @@
 ---
 repo: graphula
 schema: phases/v1
-current_phase: M7.1-complete
+current_phase: M7.2-complete
 updated: 2026-12-01
-updated_by: M7.1 (2D tuning counts cells by one classification of the corpus and a walk over the dual graph) verified green under sh hack/ci.sh
+updated_by: M7.2 (2D tuning builds its cells by a plane sweep and streams them) verified green under sh hack/ci.sh and sh hack/bench.sh
 
 phases:
   - id: M0
@@ -311,15 +311,15 @@ phases:
             method: integration
       - id: M7.2
         title: Steel thread, plane-sweep construction whose own state is linear in the number of lines
-        status: open
+        status: done
         deliverables:
           - id: M7.2-d1
-            done: false
+            done: true
             desc: sheared plane sweep with exact event ordering and grouped handling of several lines through one point, streamed cells, a listing limit separate from the fail-closed cell budget, and the seeded corpus generator of hack/bench.sh extended to corpora of increasing size that print the counters
         acceptance:
           - id: M7.2-a1
-            met: false
-            check: cargo test -p graphula-core --test tune2d_paths proves the sweep and the M7.1 path return equal reports wherever both run, with counters.peak_active_cells at most the number of lines plus one and counters.peak_queued_events within its recorded bound, and sh hack/bench.sh completes its largest generated corpus
+            met: true
+            check: cargo test -p graphula-core --test tune2d_paths proves the sweep and the M7.1 path return equal reports wherever both run, apart from the counters, with counters.peak_active_cells at most the number of lines plus one and counters.peak_queued_events at most three times the number of lines plus twelve, and sh hack/bench.sh completes its largest generated corpus (136 fixture cases, 200 generated cases and 39 dense arrangements of up to 128 lines compared with the walk and equal; at most 76 cells crossed at once and 195 points queued; the benchmark completes 3200 records with 1606 lines and 291761 cells; 2026-12-01)
             method: e2e
       - id: M7.3
         title: Regions of constant classification and boundaries labeled with the records that change class
@@ -535,7 +535,7 @@ This document is the authoritative delivery ledger for Graphula. Milestone proof
 
 ## Open work
 
-M6 to M11 are the plan for `v0.2.0`. M6 is done and M7 is active, with M7.1 done. The others carry no dates; order and exits are the plan.
+M6 to M11 are the plan for `v0.2.0`. M6 is done and M7 is active, with M7.1 and M7.2 done. The others carry no dates; order and exits are the plan.
 
 - **Status words:** `done`, `active`, `open`, `blocked`. A subphase is `done` when its acceptance check passes under the command it names, and not before. A check marked `manual` passes when a maintainer records its result in the evidence log.
 - **Two terms:** a *tracer bullet* is the thinnest end-to-end version of a slice, built to show that the path exists and expected to be replaced. A *steel thread* is the version that stays.
@@ -544,6 +544,8 @@ M6 to M11 are the plan for `v0.2.0`. M6 is done and M7 is active, with M7.1 done
 - **Blocked:** M10.2 waits on something outside this repository. It does not hold the release; M11 depends on M8 and M9.
 
 ## Evidence log
+
+- **2026-12-01 (M7.2 complete: the cells are built by a plane sweep):** `tune_2d` now sweeps a line across the box in `crates/graphula-core/src/sweep2d.rs`. The sweep runs in sheared coordinates so that no line is vertical, holds the segments its line crosses and one active cell between each consecutive pair, handles all segments through one point together, and keeps in its queue only the ends of segments and the crossings of segments that are neighbors now. It classifies the corpus once at a point of the first cell, gives each new cell its counts from a neighboring cell, and at every event with a cell on both sides requires the counts carried across the top segment to be those of the cell above. Each line's owner entries are followed along the line, so an edge costs the entries that start or end at its first point. Cells are handed over as the sweep line leaves them, and the optimum, the plateau and the frontier are chosen as they arrive. A report lists its cells when there are at most 2048, the default budget of `v0.1.0`, and says in `cells_listed` when it does not. The default cell budget of 2D tuning is 1048576. Every cell's vertex list now starts at its least vertex. The walk of M7.1 is kept as `tune_2d_by_walk`, hidden from the documentation. Acceptance M7.2-a1: `cargo test -p graphula-core --test tune2d_paths` runs the sweep, the walk and the counting of M5 on every case and requires the reports of the sweep and of the walk to be equal in every field but the counters: 136 fixture cases with 3546 cells, 200 generated cases with 967 cells, and 39 generated arrangements of 6 to 128 lines with 8739 cells, of which 19 have a point where three or more lines meet, 30 a line through a corner of the box, and 1 more cells than a report lists. Over those arrangements the sweep line crossed at most 76 cells at once and the queue held at most 195 points; for 128 lines the bounds are 129 and 396. A run of 20000 generated cases in the release profile compared all of them with the walk and with M5, with 98169 cells and no path overflowing alone. `sh hack/bench.sh` runs `tune2d` on generated corpora of 50, 200, 800 and 3200 records, asserts the same bounds and that the C ABI gives the counters the CLI gives, and completes the largest, with 1606 lines and 291761 cells, where `v0.1.0` under its default budget refused anything above 2048 cells. Fourteen unit tests hand the sweep and the selection hand-built input, six of them to make an internal error of the sweep fire. A second reader's own stress, reported as about 94000 cases, found no wrong result from the sweep and one regression in the selection, which summed the areas of plateaus that a better cell replaced and so overflowed on input the walk answers; it was fixed before this slice was published, and on 4000 cases of that stress the sweep alone then overflowed in none, where it had in 223 (counts from that reader's harness, which is not in the repository; a unit test pins the case). Checked by hand that the comparison test fails when the sweep is broken in each of four ways, among them never dropping a crossing from the queue, which the sweep's own count of queued crossings catches. Not in this slice: regions (M7.3), sums that cannot overflow (M7.4), and `hack/acceptance/m7.sh`, which stays a skeleton until M7 is done. Full gate: `sh hack/ci.sh`.
 
 - **2026-12-01 (M7.1 complete: one classification and a walk over the dual graph):** `tune_2d` in `crates/graphula-core/src/tune2d.rs` now keeps, for every record, the polygon and class of each regime of its own atlas and every edge across which it changes class; builds the cells as M5 did; joins two cells when they have an edge with the same two ends; classifies the corpus once at the first cell; and carries the confusion counts breadth-first across shared edges, changing only the records whose class boundary covers the edge crossed. It returns an internal error and no report if a class boundary ends inside a cell edge, if a count leaves its range, if two routes to a cell disagree, or if a cell cannot be reached. Ten unit tests in the same file each make one of the walk's internal errors fire on hand-built input, and an eleventh runs a consistent case. The report gains `counters`. The counting of M5 is kept as `tune_2d_by_evaluation`, hidden from the documentation. Acceptance M7.1-a1, `cargo test -p graphula-core --test tune2d_paths`, recomputes every cell at its witness by brute force from regime classes and from `eval_point`: on the labeled fixture corpus (36 parameter pairs, 2 graphs, 2 labels) 136 of 144 cases were compared and 8 were refused by both paths as non-affine, with 3546 cells and none differing, 2720 record classifications against 70920 point evaluations; on the 200 generated cases, 967 cells and none differing; on the two seeds pinned for finding R13, 1 of 1 and 7 of 7 cells differ, each with the M5 witness on a locus. A record for which the test cannot decide within `i128` whether the witness is on a locus is counted as undecided, and there was none. The same test finds the shared edges from the cells alone, checks Euler's formula, and requires the owner entries applied to equal the class changes across shared edges. A run of 20000 generated cases in the release profile gave 98169 cells, 47 differing, every one on a locus, and no case where one path alone overflowed. `crates/graphula-core/tests/differential_tune2d.rs` no longer sets a cell aside for a witness on a locus; run by hand against the sources of `v0.1.0` it fails P12 on the first pinned seed. The acceptance text said "every fixture"; it now says "the labeled fixture corpus", because one fixture corpus carries labels. Not in this slice: the CLI and the bindings do not print the counters, every cell is still split by every line, and `hack/acceptance/m7.sh` stays a skeleton until M7 is done. Full gate: `sh hack/ci.sh`.
 
