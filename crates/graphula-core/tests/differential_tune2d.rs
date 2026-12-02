@@ -28,20 +28,21 @@ use support::common::{
     dump_graph, env_u64, fail, guarded, ties_that_do_not_persist, to_scalar, Failure,
 };
 use support::confusion::{class_of, metrics, same_metrics, strictly_better, Tuple};
-use support::generator::{generate_tune_2d, TuneCase2D};
+use support::generator::{
+    generate_tune_2d, TuneCase2D, TUNE_2D_CASES, TUNE_2D_FIRST_SEED, TUNE_2D_R13_SEEDS,
+};
 use support::geometry::{nearby, points_for, strictly_inside};
 use support::reference::{RefError, Reference};
 
-/// A first seed of its own. The seed ranges of the tests overlap all the same; their cases differ
-/// because each test has its own generator.
-const DEFAULT_FIRST_SEED: u64 = 0x6772_6170_6875_6C61 ^ 0x2D7E;
-const DEFAULT_CASES: u64 = 200;
+/// `tests/tune2d_paths.rs` reads the same cases.
+const DEFAULT_FIRST_SEED: u64 = TUNE_2D_FIRST_SEED;
+const DEFAULT_CASES: u64 = TUNE_2D_CASES;
 
 /// Seeds whose report has at least one cell with its witness on a locus (finding R13). While
 /// `tune_2d` counted a cell by evaluating every record at its witness, each of them failed P12:
 /// the count held only on a line. They run on every invocation and must pass, with the witness
 /// still on a locus.
-const R13_SEEDS: [u64; 2] = [0x6772_6170_6875_42A0, 0x6772_6170_6875_457A];
+const R13_SEEDS: [u64; 2] = TUNE_2D_R13_SEEDS;
 
 #[derive(Default)]
 struct Stats {

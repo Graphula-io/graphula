@@ -11,7 +11,8 @@ fn r(n: i128, d: i128) -> Rational {
 }
 
 /// `(b - a) x (p - a)`: positive when `p` is to the left of the directed line from `a` to `b`.
-fn cross(a: Point2D, b: Point2D, p: Point2D) -> Option<Rational> {
+/// `None` on overflow.
+pub fn cross(a: Point2D, b: Point2D, p: Point2D) -> Option<Rational> {
     let abx = b.x.checked_sub(a.x).ok()?;
     let aby = b.y.checked_sub(a.y).ok()?;
     let apx = p.x.checked_sub(a.x).ok()?;

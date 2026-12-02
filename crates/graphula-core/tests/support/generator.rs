@@ -1241,6 +1241,16 @@ pub struct TuneCase2D {
     pub ops: BTreeMap<&'static str, usize>,
 }
 
+/// The first seed and the case count of the tests that read 2D tuning cases. The seed ranges of
+/// the differential tests overlap; their cases differ because each kind of case has its own
+/// generator.
+pub const TUNE_2D_FIRST_SEED: u64 = 0x6772_6170_6875_6C61 ^ 0x2D7E;
+pub const TUNE_2D_CASES: u64 = 200;
+
+/// Seeds whose 2D tuning case has at least one cell with its witness on a locus where the count
+/// taken at that witness is not the count of the cell (finding R13).
+pub const TUNE_2D_R13_SEEDS: [u64; 2] = [0x6772_6170_6875_42A0, 0x6772_6170_6875_457A];
+
 pub fn generate_tune_2d(seed: u64) -> TuneCase2D {
     let mut rng = Rng::new(seed);
 
