@@ -13,8 +13,8 @@
 //! and the largest cell of the regions the sweep line is crossing only, and of those only the
 //! ones that an edge has joined: a cell that closes without having been joined to another is a
 //! region by itself and is handed over at once. Of what lies behind the line it keeps one
-//! number and one flag for every cell, and, while its caller still means to list the regions,
-//! one entry of a map for every region.
+//! 32-bit number for every cell, and, while its caller still means to list the regions, one
+//! entry of a map for every region.
 
 use std::collections::BTreeMap;
 
@@ -75,11 +75,14 @@ pub(crate) struct RegionCounts {
     pub(crate) peak_open_regions: usize,
 }
 
+/// The bit of a cell's entry that says the sweep line has left the cell. The rest of the entry
+/// is the cell's parent in the forest, so a sweep can number its cells up to this bit.
+const CLOSED: u32 = 1 << 31;
+
 pub(crate) struct RegionTracker {
-    /// A union-find forest over the numbers of the cells.
-    parent: Vec<usize>,
-    /// Whether the sweep line has left the cell.
-    closed: Vec<bool>,
+    /// A union-find forest over the numbers of the cells: for every cell its parent, and
+    /// [`CLOSED`] once the sweep line has left the cell.
+    entries: Vec<u32>,
     /// The regions the sweep line is crossing that an edge has joined, by the representative
     /// of their cells. An open cell that no edge has joined to another has no entry.
     live: BTreeMap<usize, Live>,
@@ -100,8 +103,7 @@ fn internal<T>(message: &str) -> Result<T, CoreError> {
 impl RegionTracker {
     pub(crate) fn new() -> Self {
         RegionTracker {
-            parent: Vec::new(),
-            closed: Vec::new(),
+            entries: Vec::new(),
             live: BTreeMap::new(),
             open_cells: 0,
             open_sets: 0,
@@ -111,22 +113,30 @@ impl RegionTracker {
     }
 
     /// The representative of the cells joined with `id` so far.
+    fn parent(&self, id: usize) -> usize {
+        (self.entries[id] & !CLOSED) as usize
+    }
+
+    fn set_parent(&mut self, id: usize, parent: usize) {
+        self.entries[id] = (self.entries[id] & CLOSED) | parent as u32;
+    }
+
     fn find(&mut self, id: usize) -> usize {
         let mut root = id;
-        while self.parent[root] != root {
-            root = self.parent[root];
+        while self.parent(root) != root {
+            root = self.parent(root);
         }
         let mut at = id;
-        while self.parent[at] != root {
-            let next = self.parent[at];
-            self.parent[at] = root;
+        while self.parent(at) != root {
+            let next = self.parent(at);
+            self.set_parent(at, root);
             at = next;
         }
         root
     }
 
     fn is_open(&self, id: usize) -> bool {
-        id < self.parent.len() && !self.closed[id]
+        id < self.entries.len() && self.entries[id] & CLOSED == 0
     }
 
     /// The record of the region whose representative is `root`, taken out of the map. A cell
@@ -146,11 +156,13 @@ impl RegionTracker {
 
     /// A cell opens. The sweep numbers its cells from zero in the order in which they open.
     pub(crate) fn open(&mut self, id: usize) -> Result<(), CoreError> {
-        if id != self.parent.len() {
+        if id != self.entries.len() {
             return internal("the cells of the sweep do not open in the order of their numbers");
         }
-        self.parent.push(id);
-        self.closed.push(false);
+        if id >= CLOSED as usize {
+            return internal("the sweep opened more cells than the regions can number");
+        }
+        self.entries.push(id as u32);
         self.open_cells += 1;
         self.open_sets += 1;
         self.counts.peak_open_regions = self.counts.peak_open_regions.max(self.open_sets);
@@ -189,7 +201,7 @@ impl RegionTracker {
         } else {
             (rb, ra, y, x)
         };
-        self.parent[child] = root;
+        self.set_parent(child, root);
         self.open_sets -= 1;
         kept.open += gone.open;
         kept.least = kept.least.min(gone.least);
@@ -215,7 +227,7 @@ impl RegionTracker {
         if !self.is_open(id) {
             return internal("the sweep closed a cell that is not open");
         }
-        self.closed[id] = true;
+        self.entries[id] |= CLOSED;
         self.open_cells -= 1;
         let root = self.find(id);
         let Some(live) = self.live.get_mut(&root) else {
@@ -276,7 +288,7 @@ impl RegionTracker {
 
     /// The key of the region a cell ended in. Meaningful once the cell's region is handed over.
     pub(crate) fn region_key(&mut self, id: usize) -> Result<usize, CoreError> {
-        if id >= self.parent.len() {
+        if id >= self.entries.len() {
             return internal("a cell number the sweep never gave out");
         }
         let root = self.find(id);
@@ -291,7 +303,7 @@ impl RegionTracker {
 
     /// Stops keeping which region each finished cell ended in. A caller that will not list the
     /// regions calls it, and `region_key` is an error from then on. What is left behind the
-    /// sweep line is one number and one flag for every cell.
+    /// sweep line is one 32-bit number for every cell.
     pub(crate) fn forget_finished(&mut self) {
         self.key_of = None;
     }
@@ -467,6 +479,42 @@ mod tests {
             message(t.finish()),
             "the sweep ended with a region still open"
         );
+    }
+
+    #[test]
+    fn a_closed_cell_stays_closed_when_its_path_in_the_forest_is_shortened() {
+        // Cells 0 and 1 are joined, then 3 and 4, then the two pairs, so that cell 4 hangs two
+        // steps below the representative. Closing it shortens its path, which rewrites its
+        // entry, and the entry must still say that the cell is closed.
+        let mut t = RegionTracker::new();
+        for id in 0..5 {
+            t.open(id).unwrap();
+        }
+        t.edge(0, 1, false).unwrap();
+        t.edge(3, 4, false).unwrap();
+        t.edge(1, 4, false).unwrap();
+        assert!(t
+            .close(piece(4, slab(4, 0, 1)), tuple(0))
+            .unwrap()
+            .is_none());
+        assert_eq!(
+            message(t.close(piece(4, slab(4, 0, 1)), tuple(0))),
+            "the sweep closed a cell that is not open"
+        );
+        assert_eq!(
+            message(t.edge(2, 4, true)),
+            "an edge of the arrangement does not lie between two open cells"
+        );
+        for id in [0, 1, 3] {
+            t.close(piece(id, slab(id as i128, 0, 1)), tuple(0))
+                .unwrap();
+        }
+        t.close(piece(2, slab(2, 0, 1)), tuple(0)).unwrap().unwrap();
+        t.finish().unwrap();
+        assert_eq!(t.counts.regions, 2);
+        for id in [0, 1, 3, 4] {
+            assert_eq!(t.region_key(id).unwrap(), 0);
+        }
     }
 
     #[test]
