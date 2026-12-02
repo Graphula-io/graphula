@@ -113,7 +113,7 @@ Jump a disconnected tax cliff (`net_cash >= 32600` across the \$200 Saver's Cred
 
 ```sh
 cargo run -p graphula-cli -- optimize fixtures/us-tax-2024.json \
-  --axis pretax_401k --min 0 --max 23000 \
+  --axis pretax_401k --min 0 --max 8000 \
   --minimize total_tax --where "net_cash>=32600" \
   --circumstance filing_status=single --param salary=42000 \
   --output savers_credit_cliff
