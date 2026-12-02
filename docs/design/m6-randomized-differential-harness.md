@@ -1,6 +1,6 @@
 # M6 Design: Randomized Differential Harness
 
-> Status: implemented and verified 2026-12-01 (`hack/acceptance/m6.sh`). Governs milestone M6 (`M6.0`–`M6.4`) in [docs/PHASES.md](../PHASES.md). M6.4, the rule for `and` and `or` that does not depend on operand order, was added and verified 2026-12-02 (§4.4). Answers findings R9 and R12 in [docs/DESIGN.md](../DESIGN.md) §3 and writes down the 2D contract of R13.
+> Status: implemented and verified 2026-12-01 (`hack/acceptance/m6.sh`). Governs milestone M6 (`M6.0`–`M6.5`) in [docs/PHASES.md](../PHASES.md). M6.4, the rule for `and` and `or` that does not depend on operand order, was added and verified 2026-12-02 (§4.4), and M6.5, which stops the point evaluator copying the operands of a condition, the same day. Answers findings R9 and R12 in [docs/DESIGN.md](../DESIGN.md) §3 and writes down the 2D contract of R13.
 
 ## 1. What the harness establishes
 
@@ -158,6 +158,17 @@ The reference interpreter follows the new rule for outcomes, so P3, P7 and the t
 The reference also keeps a left-to-right switch, used for one thing: the 1D test counts the comparisons in which left to right answers differently for the two orders, and requires a floor on that count. Without it a generator that never drew an operand that is not determined beside one that settles would pass O1 and O2 on nothing. The generator draws few of them, and the floor is one comparison in two hundred.
 
 In two dimensions the engine overlays the cells of the operands. A cut made by one operand often separates nothing, because another operand has settled the result on both sides. The overlay keeps a cell of either operand whole when all its pieces received one value, and uses whichever side leaves fewer cells. Its cell budget is on the pieces, which are all held at once, and not on the cells that remain. Clipping one cell by another does different arithmetic from clipping the other by the one, so where one leaves `i128` the overlay tries the other. The hand-written tests in `tests/condition_agreement.rs` include a box that must stay one cell in either order, the budget, and a pair of half-planes that overflows one way round.
+
+**What the rule costs at a point (M6.5).** Left to right, the point evaluator stopped at the first operand that settled a condition. Under the rule above it evaluates every operand unless one prunes, because a later operand can settle the condition and cite less. That is work `v0.1.0` did not do, on the path `batch`, `calibrate` and the C interface take for every record. As M6.4 left it, the evaluator also kept the operands in a list and combined them by copying the one it kept, with its sets of branches and citations. M6.5 folds the operands as they are evaluated and moves the one it keeps, so no operand is copied; `settle_owned` in `pwa.rs` is checked against `settle_step` on 1800 pairs of operands. The 10,000-record batch of `hack/bench.sh`, each binary started once before it is timed, medians of fifteen runs on one laptop:
+
+| Path | `v0.1.0` | M6.4 | M6.5 |
+|---|---|---|---|
+| `graphula batch --json`, three outputs | 172.9 ms | 199.6 ms, 15.4% more | 181.1 ms, 4.7% more |
+| `ffi.batch` through the Python binding | 173.8 ms | 198.3 ms, 14.1% more | 180.8 ms, 4.0% more |
+
+The output of `batch` on 1,000,000 generated records is equal byte for byte before and after M6.5. What is left over `v0.1.0` is the operands that evaluation from left to right skipped. It is the price of an answer that does not depend on the order in which a condition was written, and it is paid only by a condition whose first settling operand cites something.
+
+Until M6.5 `hack/bench.sh` timed its first workload, the CLI batch, from the first start of a binary it had just built, which costs 200 to 300 ms on the laptop these were measured on. It printed about 25,000 records a second for a path that runs at about 55,000. The script now starts the binary once before it times anything.
 
 ## 5. Discriminating failure
 
