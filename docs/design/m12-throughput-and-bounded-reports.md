@@ -19,7 +19,9 @@ All figures are from release builds on one laptop (arm64 macOS, 12 performance c
 | The same report with at most 16 records named on a border, in a scratch build | 3,763,385 bytes (3.6 MB) and 158 MB |
 | `tune2d` on 291,761 cells that are each a region (M7.5) | 3.08 s and 31.7 MB, against 2.99 s and 27.8 MB without regions |
 | One record against a generated graph of `n` threshold rules and their count, every rule read by the output | 0.19 ms for 100 rules, 5.13 ms for 1,000, 378.8 ms for 10,000, and 40.9 s for 100,000 |
-| The same in a scratch build that finds a node through an index | 1.63 ms for 1,000 rules, 22.5 ms for 10,000, 259 ms for 100,000, with equal output where both were run |
+| One record against a graph of `n` match rules in one set-valued output, each rule a guard and two thresholds | 0.006 ms for 10 rules, 0.037 ms for 100, 0.379 ms for 1,000, 4.70 ms for 10,000: about 0.4 microseconds for a rule |
+| The output of that batch for 1,000 rules | 20.1 KB for every record, which matched 17 rules in 1,000 on average: every record lists every rule as on or off |
+| The threshold-rule graph in a scratch build that finds a node through an index | 1.63 ms for 1,000 rules, 22.5 ms for 10,000, 259 ms for 100,000, with equal output where both were run |
 
 Three things follow. A decision on a small graph is fast: about 18 microseconds for a record, and a few milliseconds for a command with its start. A decision on a large graph is not: ten times the rules cost about 74 times the time between 1,000 and 10,000 rules, because a node is found by a search through all nodes every time it is read. What is slow or large is what surrounds the decision: a batch that reads its whole input, holds every result and builds one document from them, a report that lists without a bound, and memory that is allocated and freed for strings that never change.
 
@@ -115,6 +117,20 @@ Three things follow. A decision on a small graph is fast: about 18 microseconds 
 
 **Checked by.** The comparison of three ways of finding regions in `tests/tune2d_paths.rs`, unchanged. A unit test in which the tracker's state after any number of cells that opened and closed is no more than its state at the most cells open at once.
 
+### 3.7 A result that lists only what fired
+
+**The problem.** A graph can hold many rules of which a record matches few: `n` rules that each add a tag to one set-valued output when a guard and its thresholds hold. Evaluation is then linear in the rules, about 0.4 microseconds for a rule and a record. But the result of every record names every rule, as `label:on` or `label:off` among its active branches. For 1,000 rules that is 20.1 KB for a record that matched 17 of them on average, and 100,000,000 such records would be about 1.9 TB of output that says mostly what did not happen.
+
+**The proposal.** A form of the result, chosen by a flag, in which the active branches of a record hold only the branches that contributed to an output: the tag rules that fired and the branches on the way to a value. A rule that did not fire leaves nothing. The full form stays the default, since it is what says why a rule did not fire.
+
+**For a user.** Results sized by what matched and not by how many rules there are. The outputs themselves are unchanged. To learn why one record did not match one rule, the full form or `explain` on that record still answers.
+
+**Expected, not measured.** Output near the size of the matches. Some time as well, since the label of a rule that does not fire is made, kept in a set and printed today.
+
+**Checked by.** The sparse form equals the full form with the branches of rules that did not fire removed, on fixtures and on generated graphs. A count of branch labels made for a record that matches nothing is zero.
+
+**Open.** The exact statement of which branches contribute, for `when` and `first_match` as well as for `tag_if`. Whether a record that matches nothing may be left out of the output altogether.
+
 ## 4. What is not proposed
 
 - Arithmetic in floating point for any comparison. Every decision stays exact.
@@ -124,9 +140,9 @@ Three things follow. A decision on a small graph is fast: about 18 microseconds 
 
 ## 5. An order
 
-By what was measured, the gains for a user are of two kinds. For many records on a small graph they are in §3.1 and §3.2: a batch that fits in memory at any length, then one that uses the cores. For a large graph they are in §3.3, and nothing else here helps: the index alone is worth 17 times at 10,000 rules, and it is the smallest part of that proposal. §3.5 is small to build and removes the one report that grew by a factor of 300. §3.4 gives the least and touches the rule that was hardest to get right. §3.6 is the smallest gain.
+By what was measured, the gains for a user are of two kinds. For many records on a small graph they are in §3.1 and §3.2: a batch that fits in memory at any length, then one that uses the cores. For a large graph of nodes that read one another they are in §3.3, and nothing else here helps: the index alone is worth 17 times at 10,000 rules, and it is the smallest part of that proposal. For many rules of which few match, the time is already linear and the size of the result is what stops a large run, which is §3.7. §3.5 is small to build and removes the one report that grew by a factor of 300. §3.4 gives the least and touches the rule that was hardest to get right. §3.6 is the smallest gain.
 
-Proposed order: §3.1, the index of §3.3 as a slice of its own, §3.5, §3.2, the rest of §3.3, then §3.6, with §3.4 decided on its own.
+Proposed order: §3.1, §3.7, the index of §3.3 as a slice of its own, §3.5, §3.2, the rest of §3.3, then §3.6, with §3.4 decided on its own.
 
 ## 6. Decisions the owner takes
 
@@ -135,3 +151,4 @@ Proposed order: §3.1, the index of §3.3 as a slice of its own, §3.5, §3.2, t
 3. For §3.1, the name of the flag and whether lines become the default form of `batch` at some release.
 4. For §3.4, whether the rule for what a settled condition cites changes, stays, or gains a mode without citations.
 5. For §3.5, the value of `K`.
+6. For §3.7, which branches count as contributing, and whether records that match nothing are written.
