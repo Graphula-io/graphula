@@ -660,7 +660,14 @@ fn settle_2d(
     let mut pieces = 0usize;
     for (i, ca) in a.iter().enumerate() {
         for (j, cb) in b.iter().enumerate() {
-            if let Some(inter) = ca.polygon.intersect(&cb.polygon)? {
+            // Clipping one polygon by the other does different arithmetic from clipping the
+            // other by the one, and one can leave `i128` where the other does not. Trying both
+            // keeps the answer from depending on which operand was written first.
+            let inter = match ca.polygon.intersect(&cb.polygon) {
+                Err(CoreError::Rational(_)) => cb.polygon.intersect(&ca.polygon)?,
+                other => other?,
+            };
+            if let Some(inter) = inter {
                 let value = settle_step(&ca.value, &cb.value, settles);
                 by_a[i].push((j, inter.clone(), value.clone()));
                 by_b[j].push((i, inter, value));
