@@ -234,7 +234,7 @@ Three clean-room synthetic domain packs ship in [`fixtures/`](fixtures/) to demo
 |---|---|
 | [`spec/graphula-v1.md`](spec/graphula-v1.md) | Language-neutral `graphula/v1` Formula Graph IR and Adapted Scenario Graph contract |
 | [`spec/graphula-witness-v1.md`](spec/graphula-witness-v1.md) | Decoupled JSONL differential witness & oracle protocol |
-| `crates/graphula-ir/` | Zero-dependency exact `i128` rational arithmetic, 3-valued `Outcome`, IR types, validator, JSON codec |
+| `crates/graphula-ir/` | Zero-dependency exact `i128` rational arithmetic, exact sums of any size (`WideSum`), 3-valued `Outcome`, IR types, validator, JSON codec |
 | `crates/graphula-core/` | 1D & 2D piecewise-affine discretizer, optimizer, counterfactuals, transitions, calibration, tuning, oracle client, HTML export |
 | `crates/graphula-cli/` | `graphula` CLI binary (21 commands, human decimal+exact formatting, canonical `--json`) |
 | `crates/graphula-ffi/` | Zero-dependency C ABI (`include/graphula.h`) and `wasm32` linear-memory exports across 14 JSON endpoints |

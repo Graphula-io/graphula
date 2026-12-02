@@ -1,9 +1,9 @@
 ---
 repo: graphula
 schema: phases/v1
-current_phase: M7.2-complete
+current_phase: M7.4-complete
 updated: 2026-12-01
-updated_by: M7.2 (2D tuning builds its cells by a plane sweep and streams them) verified green under sh hack/ci.sh and sh hack/bench.sh
+updated_by: M7.4 (the plateau of 2D tuning is summed in integers of any size), done ahead of M7.3, verified green under sh hack/ci.sh
 
 phases:
   - id: M0
@@ -335,15 +335,15 @@ phases:
             method: e2e
       - id: M7.4
         title: Cross-cell sums that cannot overflow
-        status: open
+        status: done
         deliverables:
           - id: M7.4-d1
-            done: false
-            desc: wide exact accumulator in crates/graphula-ir used for sums over cells and comparisons of those sums, reported as an exact rational string when the result exceeds i128
+            done: true
+            desc: wide exact accumulator in crates/graphula-ir used for the sum over cells that a report takes, the area of the optimal plateau, with comparison of such sums implemented for the regions of M7.3, and reported as an exact rational string when the result exceeds i128
         acceptance:
           - id: M7.4-a1
-            met: false
-            check: cargo test -p graphula-core --test tune2d_paths proves that a stress case in which a partial sum of cell areas overflows i128 under the M5 summation returns the exact total, the box area, where the M5 path returns RationalError::Overflow
+            met: true
+            check: cargo test -p graphula-core --test tune2d_paths proves that a stress case in which a partial sum of cell areas overflows i128 under the M5 summation returns the exact total, the box area, where the M5 path returns RationalError::Overflow (25 of 40 generated arrangements of 14 and 22 lines are such cases, and in the other 15 every path sums the plateau; in 22 the sum of tune_2d itself went on in wide integers; the cell areas sum to the box modulo five primes in all 40; 2026-12-01)
             method: integration
 
   - id: M8
@@ -535,15 +535,17 @@ This document is the authoritative delivery ledger for Graphula. Milestone proof
 
 ## Open work
 
-M6 to M11 are the plan for `v0.2.0`. M6 is done and M7 is active, with M7.1 and M7.2 done. The others carry no dates; order and exits are the plan.
+M6 to M11 are the plan for `v0.2.0`. M6 is done and M7 is active, with M7.1, M7.2 and M7.4 done and M7.3 open. M7.4 was taken ahead of M7.3 because the regions of M7.3 sum cell areas, and M7.2 showed such sums leaving `i128`. The others carry no dates; order and exits are the plan.
 
 - **Status words:** `done`, `active`, `open`, `blocked`. A subphase is `done` when its acceptance check passes under the command it names, and not before. A check marked `manual` passes when a maintainer records its result in the evidence log.
 - **Two terms:** a *tracer bullet* is the thinnest end-to-end version of a slice, built to show that the path exists and expected to be replaced. A *steel thread* is the version that stays.
-- **How to pick work:** take the lowest-numbered `open` subphase whose milestone dependencies are `done`. M9 and M10 depend only on M6, which is done, so they can proceed beside M7 and M8.
+- **How to pick work:** take the lowest-numbered `open` subphase whose milestone dependencies are `done`, unless a later subphase removes a failure the earlier one would add, as M7.4 did for M7.3. M9 and M10 depend only on M6, which is done, so they can proceed beside M7 and M8.
 - **Design first:** M6 and M7 have subsystem designs in [docs/design/](design/README.md). M8, M9 and M10 name a design document as their first deliverable; it is reviewed before the code it governs merges.
 - **Blocked:** M10.2 waits on something outside this repository. It does not hold the release; M11 depends on M8 and M9.
 
 ## Evidence log
+
+- **2026-12-01 (M7.4 complete, ahead of M7.3: sums over cells that cannot overflow):** `crates/graphula-ir/src/wide.rs` adds `WideSum`, a running sum of rationals that adds with the checked addition of `Rational` while that succeeds and goes on in integers of any size from the first addition that fails, and `WideRational`, its total: a `Rational` when it fits and an exact `numerator/denominator` when it does not. The big integers underneath are private to the module and use no external crate. The selection of the sweep adds each cell of the plateau to a `WideSum`, so `TuneReport2D.optimal_area_fraction` is a `WideRational` and the selection no longer keeps the witness and area of the plateau's cells. The walk and the counting of M5 still sum in `i128`. The order was changed because the regions of M7.3 are sums of cell areas, and the second reader's stress of M7.2 had shown the plateau, a sum of the same kind, leaving `i128` on input the walk answers. Acceptance M7.4-a1: `cargo test -p graphula-core --test tune2d_paths` generates 40 arrangements of 14 and of 22 lines with prime coefficients through points with prime denominators, with zero costs so that every cell is optimal. `tune_2d` reports the whole box in all 40. In 25 the balanced `i128` sum of M5 overflows, and there the walk and the counting of M5 both fail with an overflow; in 15 every path sums the plateau. The new counter `wide_sums` shows the sum of `tune_2d` itself going on in wide integers in 22 cases, 20 of them among the 25, and the test requires at least 10. The cell areas sum to the box modulo each of the five largest primes below 2^61 in all 40, a check that uses no big integer. Unit tests in `graphula-ir` cover the big integers against `u128` and across whole limbs, the two ends of `i128`, signs and zero, a partial sum that overflows on the way to a total of 2 in four orders, and the harmonic sum to 1/120 taken up and down. `crates/graphula-ir/tests/wide_vectors.rs` checks `WideSum` against 68 sums that `hack/wide-vectors.py` computed with Python's exact integers, 30 of them with totals beyond `i128`. A second reader checked the same code against Python on its own, reported as 240000 sums, and found that `to_rational` refused every number whose numerator is the least `i128`, although such a number fits; that is fixed and pinned. The same reader found eleven deliberate breakages of `wide.rs` that the tests then missed; each now fails a test. On the 800-record corpus of `hack/bench.sh` with zero costs `tune2d` reports a share of one over 20395 cells, where the code before this slice stops with an overflow. The deliverable's wording was narrowed: the accumulator is used for the one sum over cells a report takes today, and comparison of sums, implemented and tested, has its first use in M7.3. Full gate: `sh hack/ci.sh`.
 
 - **2026-12-01 (M7.2 complete: the cells are built by a plane sweep):** `tune_2d` now sweeps a line across the box in `crates/graphula-core/src/sweep2d.rs`. The sweep runs in sheared coordinates so that no line is vertical, holds the segments its line crosses and one active cell between each consecutive pair, handles all segments through one point together, and keeps in its queue only the ends of segments and the crossings of segments that are neighbors now. It classifies the corpus once at a point of the first cell, gives each new cell its counts from a neighboring cell, and at every event with a cell on both sides requires the counts carried across the top segment to be those of the cell above. Each line's owner entries are followed along the line, so an edge costs the entries that start or end at its first point. Cells are handed over as the sweep line leaves them, and the optimum, the plateau and the frontier are chosen as they arrive. A report lists its cells when there are at most 2048, the default budget of `v0.1.0`, and says in `cells_listed` when it does not. The default cell budget of 2D tuning is 1048576. Every cell's vertex list now starts at its least vertex. The walk of M7.1 is kept as `tune_2d_by_walk`, hidden from the documentation. Acceptance M7.2-a1: `cargo test -p graphula-core --test tune2d_paths` runs the sweep, the walk and the counting of M5 on every case and requires the reports of the sweep and of the walk to be equal in every field but the counters: 136 fixture cases with 3546 cells, 200 generated cases with 967 cells, and 39 generated arrangements of 6 to 128 lines with 8739 cells, of which 19 have a point where three or more lines meet, 30 a line through a corner of the box, and 1 more cells than a report lists. Over those arrangements the sweep line crossed at most 76 cells at once and the queue held at most 195 points; for 128 lines the bounds are 129 and 396. A run of 20000 generated cases in the release profile compared all of them with the walk and with M5, with 98169 cells and no path overflowing alone. `sh hack/bench.sh` runs `tune2d` on generated corpora of 50, 200, 800 and 3200 records, asserts the same bounds and that the C ABI gives the counters the CLI gives, and completes the largest, with 1606 lines and 291761 cells, where `v0.1.0` under its default budget refused anything above 2048 cells. Fourteen unit tests hand the sweep and the selection hand-built input, six of them to make an internal error of the sweep fire. A second reader's own stress, reported as about 94000 cases, found no wrong result from the sweep and one regression in the selection, which summed the areas of plateaus that a better cell replaced and so overflowed on input the walk answers; it was fixed before this slice was published, and on 4000 cases of that stress the sweep alone then overflowed in none, where it had in 223 (counts from that reader's harness, which is not in the repository; a unit test pins the case). Checked by hand that the comparison test fails when the sweep is broken in each of four ways, among them never dropping a crossing from the queue, which the sweep's own count of queued crossings catches. Not in this slice: regions (M7.3), sums that cannot overflow (M7.4), and `hack/acceptance/m7.sh`, which stays a skeleton until M7 is done. Full gate: `sh hack/ci.sh`.
 
