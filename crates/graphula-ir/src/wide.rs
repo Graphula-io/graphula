@@ -565,6 +565,43 @@ impl WideSum {
         }
     }
 
+    /// Adds every term of `other` to this sum. The total is the one this sum would have had if
+    /// each of those terms had been added to it one by one.
+    pub fn absorb(&mut self, other: &WideSum) {
+        let (other_negative, other_num, other_den) = match &other.state {
+            SumState::Small(sum) => return self.add(*sum),
+            SumState::Wide { negative, num, den } => (*negative, num, den),
+        };
+        if let SumState::Small(sum) = &self.state {
+            self.state = SumState::Wide {
+                negative: sum.is_negative(),
+                num: BigUint::from_u128(sum.num().unsigned_abs()),
+                den: BigUint::from_u128(sum.den().unsigned_abs()),
+            };
+        }
+        let SumState::Wide { negative, num, den } = &mut self.state else {
+            unreachable!("the sum was made wide above");
+        };
+        // Bring both sums to the least common denominator of the two.
+        let g = BigUint::gcd(den, other_den);
+        let (widen, _) = other_den.divrem(&g);
+        let (other_widen, _) = den.divrem(&g);
+        let sum_num = num.mul(&widen);
+        let term_num = other_num.mul(&other_widen);
+        if *negative == other_negative {
+            *num = sum_num.add(&term_num);
+        } else if sum_num.cmp_magnitude(&term_num) != Ordering::Less {
+            *num = sum_num.sub(&term_num);
+        } else {
+            *num = term_num.sub(&sum_num);
+            *negative = other_negative;
+        }
+        *den = den.mul(&widen);
+        if num.is_zero() {
+            *negative = false;
+        }
+    }
+
     /// The sum of the terms added so far, in lowest terms.
     pub fn total(&self) -> WideRational {
         match &self.state {
