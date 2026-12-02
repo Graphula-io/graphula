@@ -10,9 +10,11 @@
 //! between them, adds each cell to its region when the sweep line leaves the cell, and hands a
 //! region over when the sweep line has left its last cell. A cell opens beside open cells only,
 //! so no later cell can join a region that has none open. The tracker therefore holds the sums
-//! and the largest cell of the regions the sweep line is crossing only. Of what lies behind the
-//! line it keeps one number and one flag for every cell, and, while its caller still means to
-//! list the regions, one entry of a map for every region.
+//! and the largest cell of the regions the sweep line is crossing only, and of those only the
+//! ones that an edge has joined: a cell that closes without having been joined to another is a
+//! region by itself and is handed over at once. Of what lies behind the line it keeps one
+//! number and one flag for every cell, and, while its caller still means to list the regions,
+//! one entry of a map for every region.
 
 use std::collections::BTreeMap;
 
@@ -78,8 +80,13 @@ pub(crate) struct RegionTracker {
     parent: Vec<usize>,
     /// Whether the sweep line has left the cell.
     closed: Vec<bool>,
-    /// The regions the sweep line is crossing, by the representative of their cells.
+    /// The regions the sweep line is crossing that an edge has joined, by the representative
+    /// of their cells. An open cell that no edge has joined to another has no entry.
     live: BTreeMap<usize, Live>,
+    /// How many cells are open.
+    open_cells: usize,
+    /// How many sets of joined cells have a cell open.
+    open_sets: usize,
     /// For the representative of a region handed over, the key of that region, while the caller
     /// still means to ask for it.
     key_of: Option<BTreeMap<usize, usize>>,
@@ -96,6 +103,8 @@ impl RegionTracker {
             parent: Vec::new(),
             closed: Vec::new(),
             live: BTreeMap::new(),
+            open_cells: 0,
+            open_sets: 0,
             key_of: Some(BTreeMap::new()),
             counts: RegionCounts::default(),
         }
@@ -120,6 +129,21 @@ impl RegionTracker {
         id < self.parent.len() && !self.closed[id]
     }
 
+    /// The record of the region whose representative is `root`, taken out of the map. A cell
+    /// that no edge has joined to another has none yet, and gets the record of a region of one
+    /// open cell with nothing summed.
+    fn take_live(&mut self, root: usize) -> Live {
+        self.live.remove(&root).unwrap_or(Live {
+            open: 1,
+            least: root,
+            size: 1,
+            tuple: None,
+            area: WideSum::new(),
+            pieces: 0,
+            largest: None,
+        })
+    }
+
     /// A cell opens. The sweep numbers its cells from zero in the order in which they open.
     pub(crate) fn open(&mut self, id: usize) -> Result<(), CoreError> {
         if id != self.parent.len() {
@@ -127,19 +151,9 @@ impl RegionTracker {
         }
         self.parent.push(id);
         self.closed.push(false);
-        self.live.insert(
-            id,
-            Live {
-                open: 1,
-                least: id,
-                size: 1,
-                tuple: None,
-                area: WideSum::new(),
-                pieces: 0,
-                largest: None,
-            },
-        );
-        self.counts.peak_open_regions = self.counts.peak_open_regions.max(self.live.len());
+        self.open_cells += 1;
+        self.open_sets += 1;
+        self.counts.peak_open_regions = self.counts.peak_open_regions.max(self.open_sets);
         Ok(())
     }
 
@@ -163,9 +177,7 @@ impl RegionTracker {
         if ra == rb {
             return Ok(());
         }
-        let (Some(x), Some(y)) = (self.live.remove(&ra), self.live.remove(&rb)) else {
-            return internal("an open cell belongs to a region that was handed over");
-        };
+        let (x, y) = (self.take_live(ra), self.take_live(rb));
         let tuple = match (x.tuple, y.tuple) {
             (Some(s), Some(t)) if s != t => {
                 return internal("no record changes class between two cells with different counts")
@@ -178,6 +190,7 @@ impl RegionTracker {
             (rb, ra, y, x)
         };
         self.parent[child] = root;
+        self.open_sets -= 1;
         kept.open += gone.open;
         kept.least = kept.least.min(gone.least);
         kept.size += gone.size;
@@ -203,9 +216,27 @@ impl RegionTracker {
             return internal("the sweep closed a cell that is not open");
         }
         self.closed[id] = true;
+        self.open_cells -= 1;
         let root = self.find(id);
         let Some(live) = self.live.get_mut(&root) else {
-            return internal("an open cell belongs to a region that was handed over");
+            // No edge joined the cell to another, so it is a region by itself, complete now.
+            if root != id {
+                return internal("an open cell belongs to a region that was handed over");
+            }
+            if let Some(keys) = &mut self.key_of {
+                keys.insert(root, id);
+            }
+            self.open_sets -= 1;
+            self.counts.regions += 1;
+            let mut area = WideSum::new();
+            area.add(piece.cell.area);
+            return Ok(Some(ClosedRegion {
+                key: id,
+                tuple,
+                area,
+                pieces: 1,
+                largest: piece,
+            }));
         };
         match live.tuple {
             Some(t) if t != tuple => {
@@ -232,6 +263,7 @@ impl RegionTracker {
         if let Some(keys) = &mut self.key_of {
             keys.insert(root, done.least);
         }
+        self.open_sets -= 1;
         self.counts.regions += 1;
         Ok(Some(ClosedRegion {
             key: done.least,
@@ -266,7 +298,7 @@ impl RegionTracker {
 
     /// Every cell has closed and every region has been handed over.
     pub(crate) fn finish(&self) -> Result<(), CoreError> {
-        if self.live.is_empty() && self.closed.iter().all(|c| *c) {
+        if self.live.is_empty() && self.open_cells == 0 {
             Ok(())
         } else {
             internal("the sweep ended with a region still open")
@@ -369,6 +401,72 @@ mod tests {
         for id in 0..3 {
             assert_eq!(t.region_key(id).unwrap(), 0);
         }
+    }
+
+    #[test]
+    fn a_cell_no_edge_joined_is_handed_over_and_leaves_no_record() {
+        let mut t = RegionTracker::new();
+        // One cell at a time, each closed before the next opens, with a real edge or none.
+        for id in 0..5 {
+            t.open(id).unwrap();
+            assert!(t.live.is_empty());
+            let region = t
+                .close(piece(id, slab(id as i128, 0, 2)), tuple(id))
+                .unwrap()
+                .unwrap();
+            assert_eq!((region.key, region.pieces), (id, 1));
+            assert_eq!(region.tuple, tuple(id));
+            assert_eq!(region.area.total(), int(2));
+            assert_eq!(region.largest.id, id);
+            assert!(t.live.is_empty());
+            assert_eq!(t.region_key(id).unwrap(), id);
+        }
+        assert_eq!(t.counts.regions, 5);
+        assert_eq!(t.counts.peak_open_regions, 1);
+        // Two cells that a real edge keeps apart need no record either.
+        t.open(5).unwrap();
+        t.open(6).unwrap();
+        t.edge(5, 6, true).unwrap();
+        assert!(t.live.is_empty());
+        assert_eq!(t.counts.peak_open_regions, 2);
+        t.close(piece(6, slab(6, 0, 1)), tuple(0)).unwrap().unwrap();
+        t.close(piece(5, slab(5, 0, 1)), tuple(0)).unwrap().unwrap();
+        t.finish().unwrap();
+        assert_eq!(t.counts.regions, 7);
+    }
+
+    #[test]
+    fn the_most_sets_open_at_once_counts_a_join_and_a_handover_as_one_set_fewer() {
+        let mut t = RegionTracker::new();
+        for id in 0..3 {
+            t.open(id).unwrap();
+        }
+        assert_eq!(t.counts.peak_open_regions, 3);
+        // A join leaves two sets, so a fourth cell makes three again and a fifth makes four.
+        t.edge(0, 1, false).unwrap();
+        t.open(3).unwrap();
+        assert_eq!(t.counts.peak_open_regions, 3);
+        t.open(4).unwrap();
+        assert_eq!(t.counts.peak_open_regions, 4);
+        // A cell that is a region by itself is handed over: three sets, and a sixth cell makes
+        // four. A joined region that is handed over counts the same way.
+        t.close(piece(4, slab(4, 0, 1)), tuple(0)).unwrap().unwrap();
+        t.open(5).unwrap();
+        assert_eq!(t.counts.peak_open_regions, 4);
+        assert!(t
+            .close(piece(0, slab(0, 0, 1)), tuple(1))
+            .unwrap()
+            .is_none());
+        t.close(piece(1, slab(1, 0, 1)), tuple(1)).unwrap().unwrap();
+        t.open(6).unwrap();
+        assert_eq!(t.counts.peak_open_regions, 4);
+        t.open(7).unwrap();
+        assert_eq!(t.counts.peak_open_regions, 5);
+        // A sweep that stops here has cells open.
+        assert_eq!(
+            message(t.finish()),
+            "the sweep ended with a region still open"
+        );
     }
 
     #[test]
