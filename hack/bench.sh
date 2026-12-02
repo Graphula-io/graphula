@@ -15,6 +15,10 @@ echo "==> [bench] building --release graphula-cli and graphula-ffi"
 "$CARGO" build --release -p graphula-cli -p graphula-ffi --quiet
 
 BIN="$ROOT/target/release/graphula"
+# A binary that was just built starts slowly the first time, by 200 to 300 ms where this was
+# measured, and the build above leaves a new file even when nothing changed. It is started once
+# here so that the first workload is not charged for it.
+"$BIN" version >/dev/null
 TMPDIR_BENCH="$(mktemp -d)"
 trap 'rm -rf "$TMPDIR_BENCH"' EXIT
 
