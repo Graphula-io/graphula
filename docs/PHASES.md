@@ -3,7 +3,7 @@ repo: graphula
 schema: phases/v1
 current_phase: M6-active
 updated: 2026-12-01
-updated_by: M6.0 (both evaluators agree on boolean conditions with an operand that is not determined, finding R12) verified under cargo test -p graphula-core --test condition_agreement
+updated_by: M6.1 (seeded generator, reference interpreter written from the specification, and properties P1 to P6 over one swept parameter) verified under cargo test -p graphula-core --test differential_1d
 
 phases:
   - id: M0
@@ -254,15 +254,15 @@ phases:
             method: integration
       - id: M6.1
         title: Seeded generator, reference interpreter written from spec/graphula-v1.md, and the 1D properties
-        status: open
+        status: done
         deliverables:
           - id: M6.1-d1
-            done: false
+            done: true
             desc: spec/graphula-v1.md states how expressions propagate outcomes, crates/graphula-core/tests/support holds SplitMix64 draws, the graph generator and the reference interpreter, and crates/graphula-core/tests/differential_1d.rs checks properties P1 to P6
         acceptance:
           - id: M6.1-a1
-            met: false
-            check: cargo test -p graphula-core --test differential_1d passes P1 to P6 on the fixed seeds with the regime engine, eval_point and the reference interpreter in exact agreement, and every generated graph with a non-affine node is refused with NonAffineSweep
+            met: true
+            check: cargo test -p graphula-core --test differential_1d passes P1 to P6 on the fixed seeds with the regime engine, eval_point and the reference interpreter in exact agreement, and every generated graph with a non-affine node is refused with NonAffineSweep (2000 cases and one pinned seed, 58502 points, 410204 comparisons, 234 graphs with a non-affine node refused, 2026-12-01)
             method: integration
       - id: M6.2
         title: 2D and tuning properties over generated graphs and labeled corpora
@@ -543,6 +543,8 @@ M6 to M11 are the plan for `v0.2.0`. They carry no dates; order and exits are th
 - **Blocked:** M10.2 waits on something outside this repository. It does not hold the release; M11 depends on M8 and M9.
 
 ## Evidence log
+
+- **2026-12-01 (M6.1 complete: 1D differential harness):** Added `crates/graphula-core/tests/support` (SplitMix64 draws, a generator that emits `graphula/v1` JSON and parses it with `graphula-ir`, a reference interpreter written from the specification, and shared helpers) and `crates/graphula-core/tests/differential_1d.rs` (properties P1 to P6). `spec/graphula-v1.md` now states how expressions propagate outcomes, which the reference is written from. The default run draws 2000 cases and one pinned seed: 58502 points and 410204 three-way comparisons, with all 21 expression operators and all 10 condition predicates drawn, and 234 graphs with a non-affine node refused with `NonAffineSweep`. The test asserts floors on these counts, so a run that checks nothing fails. A reference that reads `<` as `<=` is caught by P3 at the fourth case. The pinned seed was run with `pwa.rs` and `poly2d.rs` restored from the parent of the M6.0 fix, and failed P3 there. `docs/user/limitations.md` lists four engine behaviors met while building the harness.
 
 - **2026-12-01 (M6.0 complete: both evaluators agree on boolean conditions):** The regime engine now evaluates `and` and `or` left to right in 1D and 2D, as the point evaluator does (`short_circuit_step` in `crates/graphula-core/src/pwa.rs`, used by `pwa_bool_and`, `pwa_bool_or` and `poly2d.rs`). `spec/graphula-v1.md` states how conditions propagate outcomes, including that an operand that is not consulted takes no part in precedence or provenance. `crates/graphula-core/tests/condition_agreement.rs` pins the reproduction of finding R12 with four tests. All four were run on the parent of the fix, where the engine is that of `v0.1.0`, and failed there; they pass with the fix. The fix also changes provenance: a regime no longer lists the active branches and citations of an operand that was not consulted, so some atlases list fewer than `v0.1.0` did (`graphula atlas fixtures/web-categorization.json --axis brand_similarity --output content_category` is one). No output asserted by `m0.sh` to `m5.sh` moved: they PASS unchanged. A mechanical check against the `v0.1.0` sources is part of M6.3.
 
