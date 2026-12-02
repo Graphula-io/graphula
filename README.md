@@ -212,7 +212,7 @@ Three clean-room synthetic domain packs ship in [`fixtures/`](fixtures/) to demo
 | `graphula batch <graph.json> --input ...` | Deterministic JSONL batch evaluator with `--compare <b.json>` category migration matrix and drift ledger |
 | `graphula calibrate <graph.json> --input ...` | Ground-truth JSONL confusion matrix, branch FP/FN blame, error-margin forensics, and `--compare` diff |
 | `graphula tune <graph.json> --input ...` | Exact continuous 1D sweep over any threshold or weight for optimal safe intervals, Pareto frontier & `--html` |
-| `graphula tune2d <graph.json> --input ...` | Exact 2D joint parameter arrangement (e.g. threshold × weight) with optimal safe polygons, Pareto frontier & `--html` heatmap |
+| `graphula tune2d <graph.json> --input ...` | Exact 2D joint parameter arrangement (e.g. threshold × weight) with optimal safe polygons, the regions they form and the records that change class at each border, Pareto frontier & `--html` heatmap |
 
 </details>
 
@@ -241,7 +241,7 @@ Three clean-room synthetic domain packs ship in [`fixtures/`](fixtures/) to demo
 | `bindings/python/` | Zero-dependency Python 3 `GraphBuilder` DSL + `ctypes` FFI wrapper (`graphula.py`) |
 | `fixtures/` | Synthetic reference domain packs (taxes/CraneQ parity, 8-signal web categorization, brand impersonation) |
 | [`docs/`](docs/user/README.md) | [Pareto-Wall Case Study](docs/case-study-pareto-wall.md), user guides ([quickstart](docs/user/quickstart.md), [concepts](docs/user/concepts.md), [limitations](docs/user/limitations.md)), [DESIGN.md](docs/DESIGN.md), and [PHASES.md](docs/PHASES.md) |
-| [`hack/ci.sh`](hack/ci.sh) | Single commit gate (`cargo fmt`, `cargo test`, `M0`–`M6` acceptance gates, DCO) mirrored by [`.github/workflows/ci.yml`](.github/workflows/ci.yml), plus [`hack/bench.sh`](hack/bench.sh) release benchmarks |
+| [`hack/ci.sh`](hack/ci.sh) | Single commit gate (`cargo fmt`, `cargo test`, `M0`–`M7` acceptance gates, DCO) mirrored by [`.github/workflows/ci.yml`](.github/workflows/ci.yml), plus [`hack/bench.sh`](hack/bench.sh) release benchmarks |
 
 ## Maturity & boundaries
 

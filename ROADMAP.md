@@ -1,6 +1,6 @@
 # Graphula roadmap
 
-> This roadmap records delivered capability tracks (shipped together in tagged release **[v0.1.0](CHANGELOG.md)**) and separates verified behavior from planned work. Milestones M0 to M5 are shipped. Milestone M6 and three of the four slices of M7 are done and unreleased, and the rest of M7 to M11 is planned; all six are [under `v0.2.0`](#planned-for-v020). Authoritative phase status and acceptance evidence live in [docs/PHASES.md](docs/PHASES.md).
+> This roadmap records delivered capability tracks (shipped together in tagged release **[v0.1.0](CHANGELOG.md)**) and separates verified behavior from planned work. Milestones M0 to M5 are shipped. Milestones M6 and M7 are done and unreleased, and M8 to M11 are planned; all six are [under `v0.2.0`](#planned-for-v020). Authoritative phase status and acceptance evidence live in [docs/PHASES.md](docs/PHASES.md).
 
 Graphula is a standalone discretization modality for formulaic graph adaptation: it partitions continuous and categorical circumstance spaces into exact discrete regimes and adapts the formula graph per regime.
 
@@ -59,7 +59,7 @@ Implemented and verified via `sh hack/ci.sh` and `sh hack/bench.sh`:
 
 # Planned for `v0.2.0`
 
-Nothing below is released. M6 and three of the four slices of M7 are done on `main`; the rest is planned. `v0.1.0` checked the engine on fixed fixtures. `v0.2.0` is about how strong that check is and how far the tuning reaches: fix the two wrong results the review found, check exactness on graphs nobody wrote by hand, stop 2D tuning from re-evaluating the whole corpus in every cell, report margins and held-out results beside every optimum, and say plainly where exact search stops.
+Nothing below is released. M6 and M7 are done on `main`; the rest is planned. `v0.1.0` checked the engine on fixed fixtures. `v0.2.0` is about how strong that check is and how far the tuning reaches: fix the two wrong results the review found, check exactness on graphs nobody wrote by hand, stop 2D tuning from re-evaluating the whole corpus in every cell, report margins and held-out results beside every optimum, and say plainly where exact search stops.
 
 Each milestone is one thread: what enters, what comes out, and what proves it. Milestones are ordered by dependency and carry no dates. Status and acceptance checks live in [docs/PHASES.md](docs/PHASES.md). The review that produced this plan is in [docs/DESIGN.md](docs/DESIGN.md) §3, findings R5 to R13.
 
@@ -72,12 +72,12 @@ Each milestone is one thread: what enters, what comes out, and what proves it. M
 - **Proved by:** `sh hack/ci.sh` on fixed seeds, `sh hack/soak.sh` for a long run, and `hack/acceptance/m6.sh`, which shows that a deliberately wrong reference is caught.
 - **Design:** [docs/design/m6-randomized-differential-harness.md](docs/design/m6-randomized-differential-harness.md).
 
-## Milestone M7: 2D tuning over the arrangement's dual graph (in progress)
+## Milestone M7: 2D tuning over the arrangement's dual graph (done, unreleased)
 
-- **Done so far (M7.1, M7.2, M7.4):** `tune2d` classifies the corpus once and carries the counts across the edges cells share. This also fixes the count of a cell whose witness lies on an equality locus (finding R13). It builds the cells by a sweep that holds only the cells its line crosses, so its default cell budget rose from 2048 to 1048576. It sums the area of the optimal plateau in integers of any size, so that sum cannot overflow on the way to its total. Still to come: regions (M7.3).
+- **Done (M7.1 to M7.4):** `tune2d` classifies the corpus once and carries the counts across the edges cells share. This also fixes the count of a cell whose witness lies on an equality locus (finding R13). It builds the cells by a sweep that holds only the cells its line crosses, so its default cell budget rose from 2048 to 1048576. It sums the area of the optimal plateau in integers of any size, so that sum cannot overflow on the way to its total. It joins the cells that no record tells apart into regions, chooses the best region where it chose the best cell, and names the records that change class at each boundary of a region.
 - **Enters:** a labeled corpus and two parameters.
 - **Comes out:** the report `tune2d` gives today, computed by classifying the corpus once and carrying confusion counts across the edge between neighboring cells. Then regions of constant classification in place of over-split cells, with each boundary labeled by the records that change class there.
-- **Proved by:** reports equal to the `v0.1.0` path, in every field but the counts of work, on the labeled fixture corpus and every generated corpus, apart from the one case the design names, where the `v0.1.0` count is taken at a point on a boundary or an equality locus (finding R13). Counts of work done, which hold on any machine. Wall-clock time is printed and never asserted.
+- **Proved by:** reports equal to the `v0.1.0` path, in every field but the counts of work, on the labeled fixture corpus and every generated corpus, apart from the one case the design names, where the `v0.1.0` count is taken at a point on a boundary or an equality locus (finding R13). Counts of work done, which hold on any machine. Wall-clock time is printed and never asserted. For the regions, properties checked against classes recomputed outside the engine: every record has one class throughout a region, and no two regions that share an edge agree on every record.
 - **Design:** [docs/design/m7-arrangement-dual-graph-tuning.md](docs/design/m7-arrangement-dual-graph-tuning.md).
 
 ## Milestone M8: Margin and held-out evidence (planned)
