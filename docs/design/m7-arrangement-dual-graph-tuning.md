@@ -75,7 +75,7 @@ The M5 evaluation loop is kept as a reference implementation, `tune_2d_by_evalua
 | Generated: the 200 cases of `differential_tune2d.rs` | 200 | 967 | 0 | 1652 | 8890 |
 | The two seeds pinned for R13 | 2 | 8 | 8, each on a locus | | |
 
-With `GRAPHULA_CHECK_CASES=20000` in the release profile: 98169 cells, 47 of them differing, 287 point evaluations off their regime class, every one on a locus and none undecided.
+With `GRAPHULA_CHECK_CASES=20000` in the release profile: 98193 cells, 46 of them differing, 287 point evaluations off their regime class, every one on a locus and none undecided. Before M6.4 changed what a condition answers when one of its operands is not determined, the same run gave 98169 cells and 47.
 
 **The checks themselves.** `discretize_2d` and the cell construction do not produce input that makes an internal error fire, so the comparison test cannot show that the checks work. Eleven unit tests in `tune2d.rs` hand `count_by_walk`, `class_at` and `dual_graph` hand-built input. One is a consistent case. Each of the other ten breaks one guarantee and expects the error that names it.
 
@@ -128,7 +128,7 @@ With `GRAPHULA_CHECK_CASES=20000` in the release profile: 98169 cells, 47 of the
 
 Of the dense cases, 19 have a point where three or more lines meet, 30 have a line through a corner of the box, and 1 has more cells than a report lists. Over all the dense cases the sweep line crossed at most 76 cells at once and the queue held at most 195 points. The largest case draws 128 lines, for which the bounds are 129 and 396.
 
-With `GRAPHULA_CHECK_CASES=20000` in the release profile, all 20000 generated cases were compared with the walk and with M5. The sweep and the walk agreed on every one of the 98169 cells, and no path overflowed where another did not.
+With `GRAPHULA_CHECK_CASES=20000` in the release profile, all 20000 generated cases were compared with the walk and with M5. The sweep and the walk agreed on every one of the 98193 cells, 98169 before M6.4, and no path overflowed where another did not.
 
 **Arithmetic.** The sweep computes crossings of segments and tests points against segments, which the walk does not. The walk splits polygons, which the sweep does not. Either can leave `i128` where the other stays inside it, and both fail closed.
 

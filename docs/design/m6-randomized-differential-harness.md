@@ -1,6 +1,6 @@
 # M6 Design: Randomized Differential Harness
 
-> Status: implemented and verified 2026-12-01 (`hack/acceptance/m6.sh`). Governs milestone M6 (`M6.0`–`M6.3`) in [docs/PHASES.md](../PHASES.md). Answers findings R9 and R12 in [docs/DESIGN.md](../DESIGN.md) §3 and writes down the 2D contract of R13.
+> Status: implemented and verified 2026-12-01 (`hack/acceptance/m6.sh`). Governs milestone M6 (`M6.0`–`M6.4`) in [docs/PHASES.md](../PHASES.md). M6.4, the rule for `and` and `or` that does not depend on operand order, was added and verified 2026-12-02 (§4.4). Answers findings R9 and R12 in [docs/DESIGN.md](../DESIGN.md) §3 and writes down the 2D contract of R13.
 
 ## 1. What the harness establishes
 
@@ -20,7 +20,7 @@ A case passes when all three agree exactly, outcome status and message included.
 - With two swept parameters the regime engine does not represent boundaries or equality loci (finding R13). The 2D properties are therefore stated for points in *general position*, defined in §3.3, and the harness counts the points it sets aside.
 - An agreement between both production paths that the reference rejects is a bug in the shared reading of the specification, or in the reference. A human resolves it against the specification text.
 
-The reference can only be written from the specification if the specification says what each operator yields when an operand is `unresolved` or `outside_scope`. Through `v0.1.0` it does not. M6.0 and M6.1 add those statements to `spec/graphula-v1.md`, taken from the behavior of the point evaluator.
+The reference can only be written from the specification if the specification says what each operator yields when an operand is `unresolved` or `outside_scope`. Through `v0.1.0` it does not. M6.0 and M6.1 add those statements to `spec/graphula-v1.md`, taken from the behavior of the point evaluator. M6.4 then changes one of them on purpose: the outcome of `and` and `or` no longer depends on the order of their operands (§4.4).
 
 The harness does not prove correctness. It makes the claim falsifiable on a population that grows with the case budget, and it turns every later change to the engine into a comparison against two other answers.
 
@@ -127,25 +127,58 @@ P12 and P13 were not true of `tune_2d` as M6 found it. It counted a cell by eval
 
 M7.1 takes counts from regime classes (2026-12-01). The harness now sets no cell aside: a cell whose counts differ from the brute-force counts at its points in general position is a failure, and so is a point in general position that is feasible and better than the reported optimum. The two seeds pinned for R13 must pass with a witness still on a locus. M7.1 adds its own property in `tests/tune2d_paths.rs`: the new path and the retained M5 path return reports equal in every field but the counters, with the exception its design states.
 
+### 4.4 Order of operands
+
+M6.0 wrote down the rule the point evaluator had: `and` and `or` take their operands from left to right and stop at the first that settles the result or is not determined. Under it, `and(y > 0, x < 5)` with `y` missing is `unresolved` everywhere, and `and(x < 5, y > 0)` is `false` wherever `x >= 5`. The order in which an author wrote two conditions changed the answer. M6.4 replaces that rule with one in which it cannot: a `false` operand makes an `and` false and a `true` operand makes an `or` true whatever the others are, and otherwise the precedence of the specification applies across all operands. `spec/graphula-v1.md` states it under "Outcomes in conditions".
+
+**What a condition cites.** Left to right also decided what a condition cited: every operand up to the one that stopped it. Without an order, three readings were tried, each on a build of its own.
+
+| Reading | What it does | Why it was kept or dropped |
+|---|---|---|
+| Every operand is cited | A regime cites what was read, as it does for `cmp`, `min` and `max` | Dropped. A guard that is false no longer prunes the operands beside it: with `and(mode == "on", a > 0, b > 0)` and `mode` off, a sweep of a parameter that only `a` reads has two regimes where it had one, and `explain` names a tipping point at which no output changes. `v0.1.0` did the same when the guard was written last |
+| Every settling operand is cited | Only what decides the outcome is cited | Dropped. A regime ends wherever an operand goes from settling to not settling beside another that settles throughout. It gave the sweep of `derived_tags` over `anomaly_score` in `fixtures/derived-categorization.json` three regimes where it has two, the third starting at a point where no output changes |
+| One settling operand is cited, the one that cites least | The simplest sufficient reason | Kept. An operand that settles and cites nothing prunes all the others, wherever it was written, which is what a guard is for. Both cases above keep the regimes they had |
+
+Where no operand settles, every operand is cited under all three readings, since each was needed. The reading kept is not free of regimes that end where no output changes: where two operands that both cite something settle on overlapping stretches, the one that cites less takes over where it starts to settle. No reading that cites a settling operand avoids that.
+
+**Refusals.** Left to right never evaluated an operand written after one that stopped it. With no order, every operand is evaluated, unless one of them prunes over the whole sweep or at the point evaluated. In that case the others are not needed, and a refusal met in one of them is dropped, whatever the order. In a sweep that covers the operand's own expression only, since a sweep evaluates every node of the graph before any condition. Otherwise a refusal in any operand refuses the condition, and of several refusals a fixed one is reported. So a sweep can be refused, or cut into more cells on the way to its answer, where `v0.1.0` was not; `docs/user/limitations.md` says so.
+
+`tests/condition_order.rs` gives every generated graph a citation on each node and a text of its own on each `unresolved` and `outside_scope` leaf, since the generator draws neither. It then answers the graph as it stands and again with the operands of each `and` and `or` reversed, and again with them moved round by one place. Each node is asked for on its own: a sweep of several outputs reports the union of their active branches and citations, in which what one condition lost can be hidden by another node. A node is compared only if it reads a reordered `and` or `or`, in its own expression or through the nodes it refers to, since no other node can change. Two different texts rarely meet in one condition at the default size, so the choice among texts is pinned by the hand-written tests and not here.
+
+| | Property |
+|---|---|
+| O1 | **One parameter, whole atlas.** The two orders give the same atlas: the same regimes with the same closed forms, active branches and citations, and the same boundaries. |
+| O2 | **Point evaluation.** `eval_point` gives the same outputs, active branches and citations for the two orders at every end and midpoint of a regime. |
+| O3 | **Provenance, 1D.** At every end and midpoint of a regime, the regime that holds the point and `eval_point` report the same active branches and citations. One difference at an end is tolerated and counted; §7 describes it. |
+| O4 | **Two parameters, area by class.** The two orders give the same area to every combination of closed forms, active branches and citations. The cells are not compared: they are one convex decomposition of the same regions, and the engine cuts a region differently for the two orders. A pair in which either order is refused is counted and not compared. |
+| O5 | **Provenance, 2D.** At the witness of a cell in general position, the cell and `eval_point` report the same active branches and citations. |
+
+The reference interpreter follows the new rule for outcomes, so P3, P7 and the tuning properties check the outcomes against it. It tracks no provenance, which is why O3 and O5 compare the two production paths with each other. P5 compares active branches and citations between neighbouring regimes of one atlas; O3 and O5 are the first properties to compare them between the two evaluators.
+
+The reference also keeps a left-to-right switch, used for one thing: the 1D test counts the comparisons in which left to right answers differently for the two orders, and requires a floor on that count. Without it a generator that never drew an operand that is not determined beside one that settles would pass O1 and O2 on nothing. The generator draws few of them, and the floor is one comparison in two hundred.
+
+In two dimensions the engine overlays the cells of the operands. A cut made by one operand often separates nothing, because another operand has settled the result on both sides. The overlay keeps a cell of either operand whole when all its pieces received one value, and uses whichever side leaves fewer cells. Its cell budget is on the pieces, which are all held at once, and not on the cells that remain. Clipping one cell by another does different arithmetic from clipping the other by the one, so where one leaves `i128` the overlay tries the other. The hand-written tests in `tests/condition_agreement.rs` include a box that must stay one cell in either order, the budget, and a pair of half-planes that overflows one way round.
+
 ## 5. Discriminating failure
 
 A harness that cannot fail proves nothing. Three checks show that this one can.
 
 - **A wrong reference.** The gate runs the harness once against a *mutant reference*: the reference interpreter with one comparison changed, `<` read as `<=`. With the fixed seeds the harness must report a mismatch on P3. If the mutant passes, the gate fails. The mutant lives in the harness. No production code carries a fault-injection switch.
-- **A run that checks nothing.** Every test asserts floors on the cases, points and comparisons it checked, and ceilings on the share it refused, skipped or set aside. A change that left the generator producing nothing checkable fails the test.
-- **A known defect.** The R12 tests and the seeds pinned for R12 must fail against the engine as it stood in `v0.1.0`, and pass after M6.0. The acceptance gate of M6.3 shows the first half mechanically: it exports the sources of the tag `v0.1.0` into a temporary directory, copies the harness into them, and expects those tests to fail there.
+- **A run that checks nothing.** Every test asserts floors on the cases, points and comparisons it checked, and ceilings on the share it refused, skipped or set aside. A change that left the generator producing nothing checkable fails the test. `tests/condition_order.rs` asserts its floors and ceilings on any run of 200 cases or more, the soak run included, among them that half the points and witnesses at which provenance is compared carry an active branch.
+- **A known defect.** The R12 tests and the seeds pinned for R12 must fail against the engine as it stood in `v0.1.0`, and pass after M6.0. The acceptance gate of M6.3 shows the first half mechanically: it exports the sources of the tag `v0.1.0` into a temporary directory, copies the harness into them, and expects those tests to fail there. Since M6.4 the hand-written tests state the rule that does not depend on operand order, and the gate also expects O1 and O4 to fail there. Both compare two sweeps of the regime engine, and the regime engine of `v0.1.0` depended on the order of the operands: it stopped combining them once the operands so far left the result open nowhere in the window, and of two outcomes of one precedence it reported the left one.
 
 ## 6. Where the code goes
 
 | Path | Contents |
 |---|---|
-| `crates/graphula-core/tests/condition_agreement.rs` | The R12 reproduction, over both boolean operators, two windows, and the 1D and 2D engines (M6.0) |
+| `crates/graphula-core/tests/condition_agreement.rs` | The R12 reproduction, over both boolean operators, two windows, and the 1D and 2D engines (M6.0), restated in M6.4 for every order of the operands, with the precedence, the reported text, what a condition cites and which of two settling operands, pruning by a guard that cites nothing, when a refusal is dropped and when it is not, the cell that must stay whole and the budget of the overlay |
+| `crates/graphula-core/tests/condition_order.rs` | O1 to O5 (M6.4) |
 | `crates/graphula-core/tests/support/rng.rs` | SplitMix64 and bounded draws |
 | `crates/graphula-core/tests/support/common.rs` | Run size from the environment, the seed named on any failure or panic, value comparison |
 | `crates/graphula-core/tests/support/confusion.rs` | Confusion counts and metrics computed apart from the tuner |
 | `crates/graphula-core/tests/support/geometry.rs` | Exact point-in-polygon tests and the points drawn in a cell |
 | `crates/graphula-core/tests/support/generator.rs` | Graph, window, state and corpus generators |
-| `crates/graphula-core/tests/support/reference.rs` | Reference interpreter and its mutant switch |
+| `crates/graphula-core/tests/support/reference.rs` | Reference interpreter, its mutant switch and its left-to-right switch |
 | `crates/graphula-core/tests/differential_1d.rs` | P1 to P6 |
 | `crates/graphula-core/tests/differential_2d.rs` | P7 to P9 |
 | `crates/graphula-core/tests/differential_tune.rs` | P10 and P11 |
@@ -161,5 +194,5 @@ The tests are integration tests of `graphula-core`. They add no dependency and n
 - Depth is capped at 4 and node count at 12. Deeper graphs are checked only by raising the caps in a soak run.
 - The reference interpreter evaluates one point at a time. A regime the engine reports is checked at its ends, its midpoint and one step inside each end, however narrow it is. A regime the engine failed to report is seen only if a drawn point falls in it and the answers differ there.
 - In 2D the harness says nothing about boundaries and equality loci, because the engine does not represent them (R13).
-- The harness compares values and outcome status. It does not compare active branches or citations. One difference is known: where the input of a labelled `brackets` is exactly zero on a sloped input, direct evaluation reports the `zero` branch and the regime that holds the point reports the first tier, while the values agree.
+- P1 to P13 compare values and outcome status between the evaluators, and P5 compares active branches and citations between neighbouring regimes of one atlas. O3 and O5 compare active branches and citations between the regime engine and direct evaluation, at the ends and midpoints of regimes in 1D and at a cell's witness in 2D, and only on the graphs `tests/condition_order.rs` draws. One difference is known. Where the input of a labelled `brackets` is exactly zero on a sloped input, direct evaluation reports the `zero` branch and the regime that holds the point reports the first tier, while the values agree. O3 tolerates exactly that difference at an end of a regime and counts it; any other is a failure.
 - There is no automatic shrinking of a failing case in M6. The printed seed and the dumped graph are the reproduction.
