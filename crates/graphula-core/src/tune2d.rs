@@ -13,10 +13,10 @@ use crate::pwa::{CoreError, ScalarValue};
 
 /// Exact canonical line `a*x + b*y + c = 0` normalized so the first non-zero of `(a, b)` is `1`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
-struct CanonicalLine {
-    a: Rational,
-    b: Rational,
-    c: Rational,
+pub(crate) struct CanonicalLine {
+    pub(crate) a: Rational,
+    pub(crate) b: Rational,
+    pub(crate) c: Rational,
 }
 
 fn gcd_u128(mut a: u128, mut b: u128) -> u128 {
@@ -39,7 +39,10 @@ fn lcm_i128(a: i128, b: i128) -> Option<i128> {
 impl CanonicalLine {
     /// The line through `e1` and `e2`, and whether the points to the left of the direction
     /// `e1 -> e2` are the points where `a*x + b*y + c > 0`.
-    fn from_directed_edge(e1: Point2D, e2: Point2D) -> Result<Option<(Self, bool)>, CoreError> {
+    pub(crate) fn from_directed_edge(
+        e1: Point2D,
+        e2: Point2D,
+    ) -> Result<Option<(Self, bool)>, CoreError> {
         let dx = e2.x.checked_sub(e1.x)?;
         let dy = e2.y.checked_sub(e1.y)?;
         if dx.is_zero() && dy.is_zero() {
@@ -92,7 +95,7 @@ impl CanonicalLine {
 
     /// Clears denominators to primitive `i128` integer coefficients when representable,
     /// reducing intermediate denominator growth during Sutherland-Hodgman clipping.
-    fn to_split_coeffs(self) -> (Rational, Rational, Rational) {
+    pub(crate) fn to_split_coeffs(self) -> (Rational, Rational, Rational) {
         let try_int = || -> Option<(Rational, Rational, Rational)> {
             let l1 = lcm_i128(self.a.den(), self.b.den())?;
             let lcm = lcm_i128(l1, self.c.den())?;
@@ -284,7 +287,7 @@ fn checked_sum_balanced(vals: &[Rational]) -> Result<Rational, CoreError> {
 }
 
 /// Which bucket of the confusion tuple a record with this truth and this class is counted in.
-fn bucket(truth_pos: bool, class: PredClass) -> usize {
+pub(crate) fn bucket(truth_pos: bool, class: PredClass) -> usize {
     match (truth_pos, class) {
         (true, PredClass::Positive) => TP,
         (false, PredClass::Positive) => FP,
@@ -304,11 +307,11 @@ const OUTSIDE_SCOPE: usize = 5;
 
 /// The confusion tuple of one cell, indexed by the bucket constants above.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
-struct Tuple([usize; 6]);
+pub(crate) struct Tuple(pub(crate) [usize; 6]);
 
 impl Tuple {
     /// This tuple after `delta` is applied `sign` times, or `None` if a count would leave `usize`.
-    fn shifted(self, delta: &[i64; 6], sign: i64) -> Option<Tuple> {
+    pub(crate) fn shifted(self, delta: &[i64; 6], sign: i64) -> Option<Tuple> {
         let mut out = [0usize; 6];
         for k in 0..6 {
             let moved = i64::try_from(self.0[k])
@@ -321,35 +324,35 @@ impl Tuple {
 }
 
 /// One regime of a record's own atlas: where it is, and the class the record has there.
-struct ClassRegion {
-    polygon: Polygon,
-    class: PredClass,
+pub(crate) struct ClassRegion {
+    pub(crate) polygon: Polygon,
+    pub(crate) class: PredClass,
 }
 
 /// An edge of one record's atlas across which the record changes class.
-struct ClassEdge {
-    record: usize,
-    line: CanonicalLine,
+pub(crate) struct ClassEdge {
+    pub(crate) record: usize,
+    pub(crate) line: CanonicalLine,
     /// Whether the points to the left of `from -> to` are on the positive side of `line`.
-    left_is_positive: bool,
-    from: Point2D,
-    to: Point2D,
+    pub(crate) left_is_positive: bool,
+    pub(crate) from: Point2D,
+    pub(crate) to: Point2D,
     /// The record's class in the regime to the left of `from -> to`, and in the one to its right.
-    left_class: PredClass,
-    right_class: PredClass,
+    pub(crate) left_class: PredClass,
+    pub(crate) right_class: PredClass,
 }
 
 /// What one pass over the corpus leaves behind: the first step of
 /// `docs/design/m7-arrangement-dual-graph-tuning.md` §5.
-struct Corpus {
+pub(crate) struct Corpus {
     /// Sweep state and truth of every labeled record, in corpus order.
-    records: Vec<(StateInput, bool)>,
-    skipped_unlabeled: usize,
+    pub(crate) records: Vec<(StateInput, bool)>,
+    pub(crate) skipped_unlabeled: usize,
     /// The distinct lines on which some record changes class.
-    lines: BTreeSet<CanonicalLine>,
+    pub(crate) lines: BTreeSet<CanonicalLine>,
     /// For every record, the regimes of its own atlas.
-    class_maps: Vec<Vec<ClassRegion>>,
-    class_edges: Vec<ClassEdge>,
+    pub(crate) class_maps: Vec<Vec<ClassRegion>>,
+    pub(crate) class_edges: Vec<ClassEdge>,
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -491,18 +494,20 @@ fn build_cells(
 /// A record's class boundary along one separating line: on the closed stretch from `lo` to `hi`
 /// (positions along the line), the record has class `neg` where `a*x + b*y + c < 0` and class
 /// `pos` on the other side.
-struct OwnerEntry {
-    record: usize,
-    lo: Rational,
-    hi: Rational,
-    neg: PredClass,
-    pos: PredClass,
+pub(crate) struct OwnerEntry {
+    pub(crate) record: usize,
+    pub(crate) lo: Rational,
+    pub(crate) hi: Rational,
+    pub(crate) neg: PredClass,
+    pub(crate) pos: PredClass,
 }
 
 /// The owner entries of every separating line, each record's entries merged into maximal
-/// stretches with one pair of classes.
-fn owner_entries(
+/// stretches with one pair of classes. `position` says where a point of a line sits along it. It
+/// must increase or decrease steadily along every line.
+pub(crate) fn owner_entries(
     class_edges: &[ClassEdge],
+    position: &dyn Fn(&CanonicalLine, Point2D) -> Result<Rational, CoreError>,
 ) -> Result<BTreeMap<CanonicalLine, Vec<OwnerEntry>>, CoreError> {
     let mut by_line: BTreeMap<CanonicalLine, Vec<OwnerEntry>> = BTreeMap::new();
     for e in class_edges {
@@ -511,7 +516,7 @@ fn owner_entries(
         } else {
             (e.left_class, e.right_class)
         };
-        let (p, q) = (e.line.position(e.from), e.line.position(e.to));
+        let (p, q) = (position(&e.line, e.from)?, position(&e.line, e.to)?);
         by_line.entry(e.line).or_default().push(OwnerEntry {
             record: e.record,
             lo: p.min(q),
@@ -616,7 +621,11 @@ fn dual_graph(
 }
 
 /// The class of a record at `p`, read from the regimes of its own atlas that contain `p`.
-fn class_at(regions: &[ClassRegion], p: Point2D, record: usize) -> Result<PredClass, CoreError> {
+pub(crate) fn class_at(
+    regions: &[ClassRegion],
+    p: Point2D,
+    record: usize,
+) -> Result<PredClass, CoreError> {
     let mut found: Option<PredClass> = None;
     for region in regions {
         if !region.polygon.contains(p)? {
@@ -694,7 +703,7 @@ fn count_by_walk(
     y_hi: Rational,
     counters: &mut TuneCounters2D,
 ) -> Result<Vec<Tuple>, CoreError> {
-    let owners = owner_entries(&corpus.class_edges)?;
+    let owners = owner_entries(&corpus.class_edges, &|line, p| Ok(line.position(p)))?;
     let edges = dual_graph(cells, x_lo, x_hi, y_lo, y_hi)?;
     counters.dual_edges = edges.len();
     let mut incident: Vec<Vec<usize>> = vec![Vec::new(); cells.len()];
@@ -980,10 +989,62 @@ fn tune_2d_counting(
         )?,
     };
 
-    let mut cells: Vec<TuneCell2D> = Vec::with_capacity(placed.len());
-    for (idx, ((witness, polygon), tuple)) in placed.into_iter().zip(tuples).enumerate() {
+    let scoring = Scoring {
+        objective,
+        fp_cost,
+        fn_cost,
+        constraints,
+        total_area,
+    };
+    let selection = select_among_all(&scoring, placed, tuples)?;
+
+    Ok(TuneReport2D {
+        graph_id: graph.id.clone(),
+        axis_x: axis_x.to_string(),
+        x_lo,
+        x_hi,
+        axis_y: axis_y.to_string(),
+        y_lo,
+        y_hi,
+        total_area,
+        output: output.to_string(),
+        positive_label: positive_label.to_string(),
+        objective,
+        fp_cost,
+        fn_cost,
+        constraints: constraints.clone(),
+        total_records: records.len(),
+        evaluated_records: corpus.records.len(),
+        skipped_unlabeled: corpus.skipped_unlabeled,
+        separating_lines_count,
+        cells: selection.cells,
+        best: selection.best,
+        optimal_area_fraction: selection.optimal_area_fraction,
+        optimal_cells_count: selection.optimal_cells_count,
+        pareto_frontier: selection.pareto_frontier,
+        counters,
+    })
+}
+
+/// What turns the counts of a cell into its metrics and says whether it is feasible.
+struct Scoring<'a> {
+    objective: TuneObjective,
+    fp_cost: Rational,
+    fn_cost: Rational,
+    constraints: &'a TuneConstraints,
+    total_area: Rational,
+}
+
+impl Scoring<'_> {
+    fn cell(
+        &self,
+        index: usize,
+        witness: Point2D,
+        polygon: Polygon,
+        tuple: Tuple,
+    ) -> Result<TuneCell2D, CoreError> {
         let area = polygon.area()?;
-        let area_fraction = area.checked_div(total_area)?;
+        let area_fraction = area.checked_div(self.total_area)?;
 
         let tp = tuple.0[TP];
         let fp = tuple.0[FP];
@@ -999,26 +1060,30 @@ fn tune_2d_counting(
         let fnr = exact_ratio(fn_count, tp + fn_count);
         let accuracy = exact_ratio(tp + tn, determined);
         let f1 = exact_ratio(2 * tp, 2 * tp + fp + fn_count);
-        let weighted_cost = fp_cost
+        let weighted_cost = self
+            .fp_cost
             .checked_mul(Rational::from_int(fp as i128))?
-            .checked_add(fn_cost.checked_mul(Rational::from_int(fn_count as i128))?)?;
+            .checked_add(
+                self.fn_cost
+                    .checked_mul(Rational::from_int(fn_count as i128))?,
+            )?;
 
-        let fpr_ok = match constraints.max_fpr {
+        let fpr_ok = match self.constraints.max_fpr {
             Some(cap) => fpr.map_or(true, |v| v <= cap),
             None => true,
         };
-        let prec_ok = match constraints.min_precision {
+        let prec_ok = match self.constraints.min_precision {
             Some(floor) => precision.map_or(false, |v| v >= floor),
             None => true,
         };
-        let rec_ok = match constraints.min_recall {
+        let rec_ok = match self.constraints.min_recall {
             Some(floor) => recall.map_or(false, |v| v >= floor),
             None => true,
         };
         let feasible = fpr_ok && prec_ok && rec_ok;
 
-        cells.push(TuneCell2D {
-            index: idx,
+        Ok(TuneCell2D {
+            index,
             polygon,
             area,
             area_fraction,
@@ -1037,7 +1102,29 @@ fn tune_2d_counting(
             f1,
             weighted_cost,
             feasible,
-        });
+        })
+    }
+}
+
+/// The parts of a report that are chosen among the cells.
+struct Selection {
+    cells: Vec<TuneCell2D>,
+    best: Option<TuneCell2D>,
+    optimal_area_fraction: Rational,
+    optimal_cells_count: usize,
+    pareto_frontier: Vec<TuneCell2D>,
+}
+
+/// The selection of M5, made with every cell in hand: `placed` in increasing order of witness.
+fn select_among_all(
+    scoring: &Scoring,
+    placed: Vec<(Point2D, Polygon)>,
+    tuples: Vec<Tuple>,
+) -> Result<Selection, CoreError> {
+    let objective = scoring.objective;
+    let mut cells: Vec<TuneCell2D> = Vec::with_capacity(placed.len());
+    for (idx, ((witness, polygon), tuple)) in placed.into_iter().zip(tuples).enumerate() {
+        cells.push(scoring.cell(idx, witness, polygon, tuple)?);
     }
 
     let mut feasible_cands: Vec<TuneCell2D> =
@@ -1055,7 +1142,7 @@ fn tune_2d_counting(
                 .collect();
             let count = opt_areas.len();
             let area_sum = checked_sum_balanced(&opt_areas)?;
-            (area_sum.checked_div(total_area)?, count)
+            (area_sum.checked_div(scoring.total_area)?, count)
         }
     };
 
@@ -1097,31 +1184,12 @@ fn tune_2d_counting(
             .then_with(|| a.witness.cmp(&b.witness))
     });
 
-    Ok(TuneReport2D {
-        graph_id: graph.id.clone(),
-        axis_x: axis_x.to_string(),
-        x_lo,
-        x_hi,
-        axis_y: axis_y.to_string(),
-        y_lo,
-        y_hi,
-        total_area,
-        output: output.to_string(),
-        positive_label: positive_label.to_string(),
-        objective,
-        fp_cost,
-        fn_cost,
-        constraints: constraints.clone(),
-        total_records: records.len(),
-        evaluated_records: corpus.records.len(),
-        skipped_unlabeled: corpus.skipped_unlabeled,
-        separating_lines_count,
+    Ok(Selection {
         cells,
         best,
         optimal_area_fraction,
         optimal_cells_count,
         pareto_frontier,
-        counters,
     })
 }
 
