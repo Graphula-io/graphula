@@ -5,17 +5,12 @@
 //! general position for the corpus, with `eval_point` and the reference interpreter in agreement.
 //! Those points must all give the same counts, and the counts must equal the cell's.
 //!
-//! `tune_2d` counts a cell by evaluating every record at the cell's witness. When that witness is
-//! not in general position, the count can be one that holds only on a line (finding R13). Such a
-//! cell is *set aside* and counted. A cell whose counts differ from brute force while its witness
-//! is in general position is a failure.
+//! A cell's counts are the classes the regime engine gives the records on that cell, so they hold
+//! wherever the witness lies. A cell whose counts differ from brute force is a failure, and so is
+//! a cell whose witness is on a locus and whose counts are right only there.
 //!
 //! The reported optimum must be one of the reported cells. A point in general position that is
-//! feasible and strictly better than it is a failure, unless the cell that holds the point was
-//! set aside. That is the one way a miscounted cell displaces the true optimum: its reported
-//! counts understate it, or overstate the cell that was chosen in its place. A better point in a
-//! cell whose counts are right means the tuner ranked its own cells wrongly, whatever else in the
-//! report was miscounted.
+//! feasible and strictly better than it is a failure.
 //!
 //! `GRAPHULA_CHECK_SEED` and `GRAPHULA_CHECK_CASES` work as in `differential_1d.rs`.
 
@@ -42,10 +37,10 @@ use support::reference::{RefError, Reference};
 const DEFAULT_FIRST_SEED: u64 = 0x6772_6170_6875_6C61 ^ 0x2D7E;
 const DEFAULT_CASES: u64 = 200;
 
-/// Seeds whose report has at least one cell that `tune_2d` counts from a witness on a locus
-/// (finding R13). They run on every invocation, and until M7 takes counts from regime classes
-/// each must set aside at least one cell: that is the defect, reproduced. M7 turns the
-/// expectation into zero.
+/// Seeds whose report has at least one cell with its witness on a locus (finding R13). While
+/// `tune_2d` counted a cell by evaluating every record at its witness, each of them failed P12:
+/// the count held only on a line. They run on every invocation and must pass, with the witness
+/// still on a locus.
 const R13_SEEDS: [u64; 2] = [0x6772_6170_6875_42A0, 0x6772_6170_6875_457A];
 
 #[derive(Default)]
@@ -54,16 +49,11 @@ struct Stats {
     over_budget: usize,
     overflow_cases: usize,
     cells: usize,
-    /// Cells whose reported counts differ from brute force while their witness is not in general
-    /// position for the corpus: finding R13. Zero once counts come from regime classes.
-    cells_set_aside: usize,
+    /// Cells whose witness is on a locus for the corpus. Their counts are checked like any other
+    /// cell's, at their points in general position.
+    witnesses_on_locus: usize,
     /// Cells with no drawn point in general position, about which the test says nothing.
     cells_unchecked: usize,
-    /// Cells whose reported counts differ from brute force and whose witness could not be
-    /// classified within `i128`, so that the test cannot say which of the two cases they are.
-    cells_undecided: usize,
-    /// Reports in which a general-position point of a set-aside cell beats the reported optimum.
-    optima_set_aside: usize,
     points_checked: usize,
     points_on_locus: usize,
     skipped_points: usize,
@@ -246,7 +236,6 @@ fn check_case(case: &TuneCase2D, stats: &mut Stats) -> Result<(), Failure> {
     let metrics_of = |t: Tuple| metrics(t, case.fp_cost, case.fn_cost, &case.constraints);
 
     // P12: counts at every drawn point in general position.
-    let mut set_aside: BTreeSet<usize> = BTreeSet::new();
     // Every checked point with the index of its cell and the brute-force tuple there.
     let mut general_points: Vec<(usize, Point2D, Tuple)> = Vec::new();
     for cell in &report.cells {
@@ -271,7 +260,6 @@ fn check_case(case: &TuneCase2D, stats: &mut Stats) -> Result<(), Failure> {
         }
 
         // The witness is the first drawn point.
-        let mut witness_general = None;
         let mut here: Vec<(Point2D, Tuple)> = Vec::new();
         for (i, p) in points_for(&cell.polygon, cell.witness)
             .into_iter()
@@ -284,15 +272,12 @@ fn check_case(case: &TuneCase2D, stats: &mut Stats) -> Result<(), Failure> {
             match brute_force(case, &cell.polygon, p, stats)? {
                 At::General(t) => {
                     stats.points_checked += 1;
-                    if i == 0 {
-                        witness_general = Some(true);
-                    }
                     here.push((p, t));
                 }
                 At::OnLocus => {
                     stats.points_on_locus += 1;
                     if i == 0 {
-                        witness_general = Some(false);
+                        stats.witnesses_on_locus += 1;
                     }
                 }
                 At::Skipped => stats.skipped_points += 1,
@@ -315,31 +300,19 @@ fn check_case(case: &TuneCase2D, stats: &mut Stats) -> Result<(), Failure> {
             );
         }
         if t0 != reported {
-            match witness_general {
-                Some(false) => {
-                    set_aside.insert(cell.index);
-                }
-                None => {
-                    stats.cells_undecided += 1;
-                    continue;
-                }
-                Some(true) => {
-                    return fail(
-                        "P12",
-                        format!(
-                            "cell {} with witness ({}, {})\n  reported: {:?}\n  brute force at ({}, {}): {:?}",
-                            cell.index, cell.witness.x, cell.witness.y, reported, p0.x, p0.y, t0
-                        ),
-                    );
-                }
-            }
+            return fail(
+                "P12",
+                format!(
+                    "cell {} with witness ({}, {})\n  reported: {:?}\n  brute force at ({}, {}): {:?}",
+                    cell.index, cell.witness.x, cell.witness.y, reported, p0.x, p0.y, t0
+                ),
+            );
         }
         general_points.extend(here.into_iter().map(|(p, t)| (cell.index, p, t)));
     }
-    stats.cells_set_aside += set_aside.len();
 
     // P13. The reported optimum is one of the reported cells and is feasible. No point in general
-    // position is feasible and strictly better, unless the cell holding that point was set aside.
+    // position is feasible and strictly better.
     let best = match &report.best {
         Some(b) => {
             if !report.cells.contains(b) {
@@ -358,7 +331,6 @@ fn check_case(case: &TuneCase2D, stats: &mut Stats) -> Result<(), Failure> {
         }
         None => None,
     };
-    let mut excused = false;
     for (cell_index, p, t) in general_points {
         let m = metrics_of(t);
         if !m.feasible {
@@ -371,10 +343,6 @@ fn check_case(case: &TuneCase2D, stats: &mut Stats) -> Result<(), Failure> {
         if !beaten {
             continue;
         }
-        if set_aside.contains(&cell_index) {
-            excused = true;
-            continue;
-        }
         return fail(
             "P13",
             format!(
@@ -382,9 +350,6 @@ fn check_case(case: &TuneCase2D, stats: &mut Stats) -> Result<(), Failure> {
                 p.x, p.y, cell_index, t
             ),
         );
-    }
-    if excused {
-        stats.optima_set_aside += 1;
     }
     Ok(())
 }
@@ -397,7 +362,6 @@ fn dump(case: &TuneCase2D) -> String {
 fn tuned_cells_agree_with_brute_force_on_generated_corpora() {
     let first = env_u64("GRAPHULA_CHECK_SEED", DEFAULT_FIRST_SEED);
     let cases = env_u64("GRAPHULA_CHECK_CASES", DEFAULT_CASES);
-    let list_set_aside = std::env::var("GRAPHULA_CHECK_LIST_SET_ASIDE").is_ok();
 
     let mut stats = Stats::default();
     for i in 0..cases {
@@ -405,7 +369,6 @@ fn tuned_cells_agree_with_brute_force_on_generated_corpora() {
         let case = guarded(seed, &|| "(not generated)".to_string(), || {
             generate_tune_2d(seed)
         });
-        let before = stats.cells_set_aside;
         let checked = guarded(seed, &|| dump(&case), || check_case(&case, &mut stats));
         if let Err(f) = checked {
             panic!(
@@ -423,13 +386,6 @@ fn tuned_cells_agree_with_brute_force_on_generated_corpora() {
                 case.records.len(),
                 dump(&case),
                 seed
-            );
-        }
-        if list_set_aside && stats.cells_set_aside > before {
-            println!(
-                "differential_tune2d: seed {} set aside {} cell(s)",
-                seed,
-                stats.cells_set_aside - before
             );
         }
     }
@@ -451,28 +407,29 @@ fn tuned_cells_agree_with_brute_force_on_generated_corpora() {
             );
         }
         assert!(
-            pinned.cells_set_aside > 0,
-            "seed {} no longer reproduces finding R13: no cell was counted from a witness on a locus",
-            seed
+            pinned.witnesses_on_locus > 0 && pinned.cells_unchecked == 0,
+            "seed {} no longer puts a witness on a locus, or leaves a cell unchecked: {} witnesses on a locus, {} of {} cells unchecked",
+            seed,
+            pinned.witnesses_on_locus,
+            pinned.cells_unchecked,
+            pinned.cells
         );
         println!(
-            "differential_tune2d: pinned seed {} reproduces R13 in {} of {} cells",
-            seed, pinned.cells_set_aside, pinned.cells
+            "differential_tune2d: pinned seed {}: {} of {} cells have their witness on a locus and are counted as their other points are",
+            seed, pinned.witnesses_on_locus, pinned.cells
         );
     }
 
     println!(
-        "differential_tune2d: {} cases from seed {}: {} checked, {} over the cell budget, {} refused on overflow; {} cells, {} set aside for a witness on a locus, {} unchecked, {} undecided, {} optima set aside; {} points checked, {} on a locus, {} skipped, {} area sums skipped, {} record evaluations",
+        "differential_tune2d: {} cases from seed {}: {} checked, {} over the cell budget, {} refused on overflow; {} cells, {} with their witness on a locus, {} unchecked; {} points checked, {} on a locus, {} skipped, {} area sums skipped, {} record evaluations",
         cases,
         first,
         stats.cases_checked,
         stats.over_budget,
         stats.overflow_cases,
         stats.cells,
-        stats.cells_set_aside,
+        stats.witnesses_on_locus,
         stats.cells_unchecked,
-        stats.cells_undecided,
-        stats.optima_set_aside,
         stats.points_checked,
         stats.points_on_locus,
         stats.skipped_points,
@@ -506,12 +463,6 @@ fn tuned_cells_agree_with_brute_force_on_generated_corpora() {
             stats.points_checked
         );
         assert!(
-            20 * stats.cells_undecided <= stats.cells,
-            "{} of {} cells could not be decided",
-            stats.cells_undecided,
-            stats.cells
-        );
-        assert!(
             20 * refused <= runs,
             "{} of {} cases were refused",
             refused,
@@ -521,12 +472,6 @@ fn tuned_cells_agree_with_brute_force_on_generated_corpora() {
             20 * stats.cells_unchecked <= stats.cells,
             "{} of {} cells had no point in general position",
             stats.cells_unchecked,
-            stats.cells
-        );
-        assert!(
-            20 * stats.cells_set_aside <= stats.cells,
-            "{} of {} cells were set aside",
-            stats.cells_set_aside,
             stats.cells
         );
         assert!(

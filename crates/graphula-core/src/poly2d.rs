@@ -300,6 +300,26 @@ impl Polygon {
         })
     }
 
+    /// Whether `p` lies in the polygon, its edges and vertices included.
+    pub(crate) fn contains(&self, p: Point2D) -> Result<bool, CoreError> {
+        if p.x < self.min_x || p.x > self.max_x || p.y < self.min_y || p.y > self.max_y {
+            return Ok(false);
+        }
+        let n = self.vertices.len();
+        for i in 0..n {
+            let a = self.vertices[i];
+            let b = self.vertices[(i + 1) % n];
+            let cross =
+                b.x.checked_sub(a.x)?
+                    .checked_mul(p.y.checked_sub(a.y)?)?
+                    .checked_sub(b.y.checked_sub(a.y)?.checked_mul(p.x.checked_sub(a.x)?)?)?;
+            if cross.is_negative() {
+                return Ok(false);
+            }
+        }
+        Ok(true)
+    }
+
     /// Exact Sutherland-Hodgman clip retaining `{ (x, y) : a*x + b*y + c >= 0 }`.
     pub fn clip_halfspace(
         &self,
@@ -464,6 +484,9 @@ fn signed_area2(verts: &[Point2D]) -> Result<Rational, CoreError> {
 }
 
 /// Finds a positive-length collinear shared boundary segment between two convex polygons.
+///
+/// The segment is returned in the direction of `p`'s counter-clockwise boundary, so `p` lies to its
+/// left and `q` to its right when the two polygons do not overlap.
 pub fn shared_edge(p: &Polygon, q: &Polygon) -> Result<Option<(Point2D, Point2D)>, CoreError> {
     if !p.bbox_touches(q) {
         return Ok(None);
@@ -1525,6 +1548,8 @@ pub struct Regime2D {
 pub struct Adjacency2D {
     pub left_regime: usize,
     pub right_regime: usize,
+    /// The shared segment, from its first point to its second. `left_regime` lies to the left of
+    /// that direction and `right_regime` to its right.
     pub edge: (Point2D, Point2D),
     pub kind: BoundaryKind,
     pub value_jumps: BTreeMap<String, Rational>,

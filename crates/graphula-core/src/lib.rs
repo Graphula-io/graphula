@@ -47,7 +47,8 @@ pub use pwa::{
     Segment,
 };
 pub use tune2d::{
-    compare_objective_2d, compare_tune_2d_candidates, tune_2d, TuneCell2D, TuneReport2D,
+    compare_objective_2d, compare_tune_2d_candidates, tune_2d, tune_2d_by_evaluation, TuneCell2D,
+    TuneCounters2D, TuneReport2D,
 };
 
 #[cfg(test)]

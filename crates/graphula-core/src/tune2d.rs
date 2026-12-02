@@ -1,5 +1,5 @@
 use std::cmp::Ordering;
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeMap, BTreeSet, VecDeque};
 
 use graphula_ir::{FormulaGraph, Outcome, Rational};
 
@@ -37,22 +37,37 @@ fn lcm_i128(a: i128, b: i128) -> Option<i128> {
 }
 
 impl CanonicalLine {
-    fn from_edge(e1: Point2D, e2: Point2D) -> Result<Option<Self>, CoreError> {
+    /// The line through `e1` and `e2`, and whether the points to the left of the direction
+    /// `e1 -> e2` are the points where `a*x + b*y + c > 0`.
+    fn from_directed_edge(e1: Point2D, e2: Point2D) -> Result<Option<(Self, bool)>, CoreError> {
         let dx = e2.x.checked_sub(e1.x)?;
         let dy = e2.y.checked_sub(e1.y)?;
         if dx.is_zero() && dy.is_zero() {
             return Ok(None);
         }
-        // (-dy)*x + dx*y + (dy*x1 - dx*y1) = 0
+        // (-dy)*x + dx*y + (dy*x1 - dx*y1) is the cross product of (dx, dy) with the vector from
+        // `e1` to (x, y). It is positive exactly to the left of `e1 -> e2`.
         let a = dy.checked_neg()?;
         let b = dx;
         let c = dy.checked_mul(e1.x)?.checked_sub(dx.checked_mul(e1.y)?)?;
         let lead = if !a.is_zero() { a } else { b };
-        Ok(Some(Self {
-            a: a.checked_div(lead)?,
-            b: b.checked_div(lead)?,
-            c: c.checked_div(lead)?,
-        }))
+        Ok(Some((
+            Self {
+                a: a.checked_div(lead)?,
+                b: b.checked_div(lead)?,
+                c: c.checked_div(lead)?,
+            },
+            lead.is_positive(),
+        )))
+    }
+
+    /// Where a point of this line sits along it: its `y` on a vertical line, its `x` otherwise.
+    fn position(&self, p: Point2D) -> Rational {
+        if self.b.is_zero() {
+            p.y
+        } else {
+            p.x
+        }
     }
 
     fn is_outer_box_edge(
@@ -205,6 +220,23 @@ pub struct TuneReport2D {
     pub optimal_area_fraction: Rational,
     pub optimal_cells_count: usize,
     pub pareto_frontier: Vec<TuneCell2D>,
+    pub counters: TuneCounters2D,
+}
+
+/// Counts of the work one run of 2D tuning did. They do not depend on the machine.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct TuneCounters2D {
+    /// Records whose class was read from their own atlas. `tune_2d` reads each labeled record
+    /// once, at the first cell.
+    pub record_classifications: usize,
+    /// Calls of the point evaluator. `tune_2d` makes none.
+    pub point_evaluations: usize,
+    /// Cells of the arrangement.
+    pub cells: usize,
+    /// Edges of the dual graph: cell edges shared by two cells.
+    pub dual_edges: usize,
+    /// Times an owner entry moved a record from one bucket to another, each dual edge taken once.
+    pub owner_updates: usize,
 }
 
 fn opt_desc(x: Option<Rational>, y: Option<Rational>) -> Ordering {
@@ -251,11 +283,536 @@ fn checked_sum_balanced(vals: &[Rational]) -> Result<Rational, CoreError> {
     }
 }
 
+/// Which bucket of the confusion tuple a record with this truth and this class is counted in.
+fn bucket(truth_pos: bool, class: PredClass) -> usize {
+    match (truth_pos, class) {
+        (true, PredClass::Positive) => TP,
+        (false, PredClass::Positive) => FP,
+        (false, PredClass::Negative) => TN,
+        (true, PredClass::Negative) => FN,
+        (_, PredClass::Unresolved) => UNRESOLVED,
+        (_, PredClass::OutsideScope) => OUTSIDE_SCOPE,
+    }
+}
+
+const TP: usize = 0;
+const FP: usize = 1;
+const TN: usize = 2;
+const FN: usize = 3;
+const UNRESOLVED: usize = 4;
+const OUTSIDE_SCOPE: usize = 5;
+
+/// The confusion tuple of one cell, indexed by the bucket constants above.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+struct Tuple([usize; 6]);
+
+impl Tuple {
+    /// This tuple after `delta` is applied `sign` times, or `None` if a count would leave `usize`.
+    fn shifted(self, delta: &[i64; 6], sign: i64) -> Option<Tuple> {
+        let mut out = [0usize; 6];
+        for k in 0..6 {
+            let moved = i64::try_from(self.0[k])
+                .ok()?
+                .checked_add(sign.checked_mul(delta[k])?)?;
+            out[k] = usize::try_from(moved).ok()?;
+        }
+        Some(Tuple(out))
+    }
+}
+
+/// One regime of a record's own atlas: where it is, and the class the record has there.
+struct ClassRegion {
+    polygon: Polygon,
+    class: PredClass,
+}
+
+/// An edge of one record's atlas across which the record changes class.
+struct ClassEdge {
+    record: usize,
+    line: CanonicalLine,
+    /// Whether the points to the left of `from -> to` are on the positive side of `line`.
+    left_is_positive: bool,
+    from: Point2D,
+    to: Point2D,
+    /// The record's class in the regime to the left of `from -> to`, and in the one to its right.
+    left_class: PredClass,
+    right_class: PredClass,
+}
+
+/// What one pass over the corpus leaves behind: the first step of
+/// `docs/design/m7-arrangement-dual-graph-tuning.md` §5.
+struct Corpus {
+    /// Sweep state and truth of every labeled record, in corpus order.
+    records: Vec<(StateInput, bool)>,
+    skipped_unlabeled: usize,
+    /// The distinct lines on which some record changes class.
+    lines: BTreeSet<CanonicalLine>,
+    /// For every record, the regimes of its own atlas.
+    class_maps: Vec<Vec<ClassRegion>>,
+    class_edges: Vec<ClassEdge>,
+}
+
+#[allow(clippy::too_many_arguments)]
+fn read_corpus(
+    graph: &FormulaGraph,
+    axis_x: &str,
+    x_lo: Rational,
+    x_hi: Rational,
+    axis_y: &str,
+    y_lo: Rational,
+    y_hi: Rational,
+    records: &[LabeledRecord],
+    output: &str,
+    positive_label: &str,
+    max_cells: usize,
+) -> Result<Corpus, CoreError> {
+    let out_list = vec![output.to_string()];
+    let mut corpus = Corpus {
+        records: Vec::new(),
+        skipped_unlabeled: 0,
+        lines: BTreeSet::new(),
+        class_maps: Vec::new(),
+        class_edges: Vec::new(),
+    };
+
+    for rec in records {
+        let Some(exp) = rec.expected.get(output) else {
+            corpus.skipped_unlabeled += 1;
+            continue;
+        };
+        let mut sweep_state = rec.state.clone();
+        sweep_state.params.remove(axis_x);
+        sweep_state.params.remove(axis_y);
+
+        let atlas = discretize_2d(
+            graph,
+            axis_x,
+            x_lo,
+            x_hi,
+            axis_y,
+            y_lo,
+            y_hi,
+            &sweep_state,
+            &out_list,
+            max_cells,
+        )?;
+
+        let mut pred_classes: Vec<PredClass> = Vec::with_capacity(atlas.regimes.len());
+        for reg in &atlas.regimes {
+            let ro = reg.outputs.get(output).ok_or_else(|| {
+                CoreError::Internal(format!("missing output '{}' in 2D regime", output))
+            })?;
+            pred_classes.push(regime_pred_class_2d(&ro.formula, positive_label)?);
+        }
+
+        // Every positive-length edge shared by two regimes of different class. `adj.edge` runs
+        // along the counter-clockwise boundary of `adj.left_regime`, so that regime is to its left.
+        let record = corpus.records.len();
+        for adj in &atlas.adjacencies {
+            let left_class = pred_classes[adj.left_regime];
+            let right_class = pred_classes[adj.right_regime];
+            if left_class == right_class {
+                continue;
+            }
+            let Some((line, left_is_positive)) =
+                CanonicalLine::from_directed_edge(adj.edge.0, adj.edge.1)?
+            else {
+                continue;
+            };
+            if line.is_outer_box_edge(x_lo, x_hi, y_lo, y_hi) {
+                continue;
+            }
+            corpus.lines.insert(line);
+            corpus.class_edges.push(ClassEdge {
+                record,
+                line,
+                left_is_positive,
+                from: adj.edge.0,
+                to: adj.edge.1,
+                left_class,
+                right_class,
+            });
+        }
+
+        corpus.class_maps.push(
+            atlas
+                .regimes
+                .into_iter()
+                .zip(pred_classes)
+                .map(|(reg, class)| ClassRegion {
+                    polygon: reg.polygon,
+                    class,
+                })
+                .collect(),
+        );
+        corpus
+            .records
+            .push((sweep_state, exp.is_positive(positive_label)));
+    }
+    Ok(corpus)
+}
+
+/// The cells of the arrangement of `lines` inside `domain`, each with its vertex centroid, in
+/// increasing order of that centroid. Every line is cut across every cell, so two cells that
+/// touch along a segment have that whole segment as a common edge.
+fn build_cells(
+    domain: Polygon,
+    lines: &BTreeSet<CanonicalLine>,
+    max_cells: usize,
+) -> Result<Vec<(Point2D, Polygon)>, CoreError> {
+    let mut polys: Vec<Polygon> = vec![domain];
+    for line in lines {
+        let (a, b, c) = line.to_split_coeffs();
+        let mut next = Vec::with_capacity(polys.len());
+        for poly in polys {
+            let (le_poly, ge_poly) = poly.split_halfspaces(a, b, c)?;
+            if let Some(p) = le_poly {
+                next.push(p);
+            }
+            if let Some(p) = ge_poly {
+                next.push(p);
+            }
+            if next.len() > max_cells {
+                return Err(CoreError::CellLimitExceeded(max_cells));
+            }
+        }
+        polys = next;
+    }
+
+    let mut with_witness: Vec<(Point2D, Polygon)> = Vec::with_capacity(polys.len());
+    for poly in polys {
+        let w = poly.centroid()?;
+        with_witness.push((w, poly));
+    }
+    with_witness.sort_by_key(|(w, _)| *w);
+    Ok(with_witness)
+}
+
+/// A record's class boundary along one separating line: on the closed stretch from `lo` to `hi`
+/// (positions along the line), the record has class `neg` where `a*x + b*y + c < 0` and class
+/// `pos` on the other side.
+struct OwnerEntry {
+    record: usize,
+    lo: Rational,
+    hi: Rational,
+    neg: PredClass,
+    pos: PredClass,
+}
+
+/// The owner entries of every separating line, each record's entries merged into maximal
+/// stretches with one pair of classes.
+fn owner_entries(
+    class_edges: &[ClassEdge],
+) -> Result<BTreeMap<CanonicalLine, Vec<OwnerEntry>>, CoreError> {
+    let mut by_line: BTreeMap<CanonicalLine, Vec<OwnerEntry>> = BTreeMap::new();
+    for e in class_edges {
+        let (neg, pos) = if e.left_is_positive {
+            (e.right_class, e.left_class)
+        } else {
+            (e.left_class, e.right_class)
+        };
+        let (p, q) = (e.line.position(e.from), e.line.position(e.to));
+        by_line.entry(e.line).or_default().push(OwnerEntry {
+            record: e.record,
+            lo: p.min(q),
+            hi: p.max(q),
+            neg,
+            pos,
+        });
+    }
+    for entries in by_line.values_mut() {
+        entries.sort_by_key(|e| (e.record, e.lo, e.hi));
+        let mut merged: Vec<OwnerEntry> = Vec::with_capacity(entries.len());
+        for e in entries.drain(..) {
+            match merged.last_mut() {
+                Some(last) if last.record == e.record && e.lo <= last.hi => {
+                    if (last.neg, last.pos) == (e.neg, e.pos) {
+                        last.hi = last.hi.max(e.hi);
+                    } else if e.lo < last.hi {
+                        return Err(CoreError::Internal(format!(
+                            "record #{} has two different class changes on one stretch of a separating line",
+                            e.record
+                        )));
+                    } else {
+                        merged.push(e);
+                    }
+                }
+                _ => merged.push(e),
+            }
+        }
+        *entries = merged;
+    }
+    Ok(by_line)
+}
+
+/// Two cells and the edge they share.
+struct DualEdge {
+    /// The ends of the edge, in increasing order.
+    lo: Point2D,
+    hi: Point2D,
+    /// The cell whose counter-clockwise boundary runs `lo -> hi`, which is the cell to the left of
+    /// that direction.
+    left: usize,
+    /// The cell on the other side.
+    right: usize,
+}
+
+/// The dual graph of the cells: one edge for every cell edge that two cells share.
+fn dual_graph(
+    cells: &[(Point2D, Polygon)],
+    x_lo: Rational,
+    x_hi: Rational,
+    y_lo: Rational,
+    y_hi: Rational,
+) -> Result<Vec<DualEdge>, CoreError> {
+    // Keyed by the two ends in increasing order. The value holds the cell that runs the edge in
+    // that order and the cell that runs it the other way.
+    type Sides = (Option<usize>, Option<usize>);
+    let mut by_ends: BTreeMap<(Point2D, Point2D), Sides> = BTreeMap::new();
+    for (ci, (_, poly)) in cells.iter().enumerate() {
+        let n = poly.vertices.len();
+        for k in 0..n {
+            let p = poly.vertices[k];
+            let q = poly.vertices[(k + 1) % n];
+            let forward = p < q;
+            let key = if forward { (p, q) } else { (q, p) };
+            let sides = by_ends.entry(key).or_insert((None, None));
+            let slot = if forward { &mut sides.0 } else { &mut sides.1 };
+            if slot.is_some() {
+                return Err(CoreError::Internal(format!(
+                    "two cells lie on the same side of the edge {} to {}",
+                    key.0, key.1
+                )));
+            }
+            *slot = Some(ci);
+        }
+    }
+
+    let mut edges = Vec::new();
+    for ((lo, hi), sides) in by_ends {
+        match sides {
+            (Some(left), Some(right)) => edges.push(DualEdge {
+                lo,
+                hi,
+                left,
+                right,
+            }),
+            _ => {
+                // An edge with a cell on one side only lies on the boundary of the box.
+                let on_box = (lo.x == x_lo && hi.x == x_lo)
+                    || (lo.x == x_hi && hi.x == x_hi)
+                    || (lo.y == y_lo && hi.y == y_lo)
+                    || (lo.y == y_hi && hi.y == y_hi);
+                if !on_box {
+                    return Err(CoreError::Internal(format!(
+                        "the edge {} to {} is inside the box and has a cell on one side only",
+                        lo, hi
+                    )));
+                }
+            }
+        }
+    }
+    Ok(edges)
+}
+
+/// The class of a record at `p`, read from the regimes of its own atlas that contain `p`.
+fn class_at(regions: &[ClassRegion], p: Point2D, record: usize) -> Result<PredClass, CoreError> {
+    let mut found: Option<PredClass> = None;
+    for region in regions {
+        if !region.polygon.contains(p)? {
+            continue;
+        }
+        match found {
+            None => found = Some(region.class),
+            Some(c) if c == region.class => {}
+            Some(_) => {
+                return Err(CoreError::Internal(format!(
+                    "{} is inside a cell and on a class boundary of record #{}",
+                    p, record
+                )))
+            }
+        }
+    }
+    found.ok_or_else(|| {
+        CoreError::Internal(format!("no regime of record #{} contains {}", record, p))
+    })
+}
+
+/// The change the owner entries covering `edge` make to a tuple when the edge is crossed from its
+/// negative side to its positive side, with the cell on the negative side.
+fn edge_delta(
+    edge: &DualEdge,
+    owners: &BTreeMap<CanonicalLine, Vec<OwnerEntry>>,
+    truth: &[(StateInput, bool)],
+    counters: &mut TuneCounters2D,
+) -> Result<(usize, [i64; 6]), CoreError> {
+    let (line, left_is_positive) = CanonicalLine::from_directed_edge(edge.lo, edge.hi)?
+        .ok_or_else(|| CoreError::Internal("a shared cell edge has no length".to_string()))?;
+    let entries = owners.get(&line).ok_or_else(|| {
+        CoreError::Internal(format!(
+            "the shared edge {} to {} is on no separating line",
+            edge.lo, edge.hi
+        ))
+    })?;
+    let (p, q) = (line.position(edge.lo), line.position(edge.hi));
+    let (lo, hi) = (p.min(q), p.max(q));
+
+    let mut delta = [0i64; 6];
+    for entry in entries {
+        if entry.hi <= lo || hi <= entry.lo {
+            continue;
+        }
+        // Lemma 1: an arrangement edge is inside a class boundary or does not meet it. The entries
+        // of one record do not overlap, so at most one of them covers the edge.
+        if !(entry.lo <= lo && hi <= entry.hi) {
+            return Err(CoreError::Internal(format!(
+                "the class boundary of record #{} ends inside the edge {} to {}",
+                entry.record, edge.lo, edge.hi
+            )));
+        }
+        let truth_pos = truth[entry.record].1;
+        delta[bucket(truth_pos, entry.neg)] -= 1;
+        delta[bucket(truth_pos, entry.pos)] += 1;
+        counters.owner_updates += 1;
+    }
+    let negative_cell = if left_is_positive {
+        edge.right
+    } else {
+        edge.left
+    };
+    Ok((negative_cell, delta))
+}
+
+/// Counts every cell by classifying the corpus at one cell and carrying the counts across shared
+/// edges: steps 3 to 6 of `docs/design/m7-arrangement-dual-graph-tuning.md` §5.
+fn count_by_walk(
+    corpus: &Corpus,
+    cells: &[(Point2D, Polygon)],
+    x_lo: Rational,
+    x_hi: Rational,
+    y_lo: Rational,
+    y_hi: Rational,
+    counters: &mut TuneCounters2D,
+) -> Result<Vec<Tuple>, CoreError> {
+    let owners = owner_entries(&corpus.class_edges)?;
+    let edges = dual_graph(cells, x_lo, x_hi, y_lo, y_hi)?;
+    counters.dual_edges = edges.len();
+    let mut incident: Vec<Vec<usize>> = vec![Vec::new(); cells.len()];
+    for (ei, e) in edges.iter().enumerate() {
+        incident[e.left].push(ei);
+        incident[e.right].push(ei);
+    }
+
+    // The one classification of the corpus, at the first cell.
+    let mut first = Tuple::default();
+    for (ri, (_, truth_pos)) in corpus.records.iter().enumerate() {
+        let class = class_at(&corpus.class_maps[ri], cells[0].0, ri)?;
+        first.0[bucket(*truth_pos, class)] += 1;
+        counters.record_classifications += 1;
+    }
+
+    let mut tuples: Vec<Option<Tuple>> = vec![None; cells.len()];
+    tuples[0] = Some(first);
+    let mut crossed = vec![false; edges.len()];
+    let mut queue = VecDeque::from([0usize]);
+    while let Some(ci) = queue.pop_front() {
+        let here = tuples[ci].expect("a queued cell has its tuple");
+        for &ei in &incident[ci] {
+            if crossed[ei] {
+                continue;
+            }
+            crossed[ei] = true;
+            let edge = &edges[ei];
+            let (negative_cell, delta) = edge_delta(edge, &owners, &corpus.records, counters)?;
+            let other = if edge.left == ci {
+                edge.right
+            } else {
+                edge.left
+            };
+            let sign = if ci == negative_cell { 1 } else { -1 };
+            let there = here.shifted(&delta, sign).ok_or_else(|| {
+                CoreError::Internal(format!(
+                    "a count leaves its range across the edge {} to {}",
+                    edge.lo, edge.hi
+                ))
+            })?;
+            match tuples[other] {
+                None => {
+                    tuples[other] = Some(there);
+                    queue.push_back(other);
+                }
+                // The cell was reached before by another route. Both routes must agree.
+                Some(known) if known == there => {}
+                Some(_) => {
+                    return Err(CoreError::Internal(format!(
+                        "two routes give different counts across the edge {} to {}",
+                        edge.lo, edge.hi
+                    )))
+                }
+            }
+        }
+    }
+    tuples
+        .into_iter()
+        .map(|t| {
+            t.ok_or_else(|| {
+                CoreError::Internal("a cell cannot be reached across shared edges".to_string())
+            })
+        })
+        .collect()
+}
+
+/// Counts every cell by evaluating every record at the cell's witness, as M5 did.
+#[allow(clippy::too_many_arguments)]
+fn count_by_evaluation(
+    graph: &FormulaGraph,
+    axis_x: &str,
+    axis_y: &str,
+    output: &str,
+    positive_label: &str,
+    records: &mut [(StateInput, bool)],
+    cells: &[(Point2D, Polygon)],
+    counters: &mut TuneCounters2D,
+) -> Result<Vec<Tuple>, CoreError> {
+    let out_list = vec![output.to_string()];
+    let axis_x_key = axis_x.to_string();
+    let axis_y_key = axis_y.to_string();
+    let mut tuples = Vec::with_capacity(cells.len());
+    for (witness, _) in cells {
+        let mut tuple = Tuple::default();
+        for (st, truth_pos) in records.iter_mut() {
+            st.params.insert(axis_x_key.clone(), Some(witness.x));
+            st.params.insert(axis_y_key.clone(), Some(witness.y));
+            let ev = eval_point(graph, st, None, &out_list)?;
+            counters.point_evaluations += 1;
+            let out_val = ev.outputs.get(output).ok_or_else(|| {
+                CoreError::Internal(format!("missing output '{}' in 2D witness eval", output))
+            })?;
+            let pc = scalar_pred_class(out_val, positive_label)?;
+            tuple.0[bucket(*truth_pos, pc)] += 1;
+        }
+        tuples.push(tuple);
+    }
+    Ok(tuples)
+}
+
+/// How the cells of the arrangement get their confusion tuples.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Counting {
+    Walk,
+    Evaluation,
+}
+
 /// Exact joint 2D parameter/weight tuning across `[x_lo, x_hi] x [y_lo, y_hi]` over a labeled corpus.
 ///
-/// Builds the exact convex-polygon arrangement induced by every record's `PredClass`-flipping
-/// separating hyperplanes, evaluates every cell at its strictly interior rational centroid, and
-/// returns the exact global optimum, exact optimal plateau area fraction, and `(FPR, Recall)` Pareto frontier.
+/// Builds the arrangement of the lines on which some record changes class, classifies the corpus
+/// once at one cell from each record's own atlas, and carries the confusion counts to every other
+/// cell across the edges that cells share, changing only the records whose class changes at the
+/// edge crossed (`docs/design/m7-arrangement-dual-graph-tuning.md`). Returns the exact global
+/// optimum, the exact optimal plateau area fraction, and the `(FPR, Recall)` Pareto frontier.
+///
+/// A cell's counts are the classes the regime engine gives the records on that cell. No count
+/// depends on the cell's witness, and the point evaluator is not called.
 #[allow(clippy::too_many_arguments)]
 pub fn tune_2d(
     graph: &FormulaGraph,
@@ -273,6 +830,90 @@ pub fn tune_2d(
     fn_cost: Rational,
     constraints: &TuneConstraints,
     max_cells: usize,
+) -> Result<TuneReport2D, CoreError> {
+    tune_2d_counting(
+        graph,
+        axis_x,
+        x_lo,
+        x_hi,
+        axis_y,
+        y_lo,
+        y_hi,
+        records,
+        output,
+        positive_label,
+        objective,
+        fp_cost,
+        fn_cost,
+        constraints,
+        max_cells,
+        Counting::Walk,
+    )
+}
+
+/// `tune_2d` with the counting of M5: every record is evaluated at the witness of every cell.
+///
+/// Kept as the reference that `tests/tune2d_paths.rs` compares `tune_2d` with. It is not part of
+/// the supported interface. It counts every cell before it computes any area, where M5 did both
+/// cell by cell. The report is the same; when a run would fail for more than one reason, the
+/// error returned can be a different one.
+#[doc(hidden)]
+#[allow(clippy::too_many_arguments)]
+pub fn tune_2d_by_evaluation(
+    graph: &FormulaGraph,
+    axis_x: &str,
+    x_lo: Rational,
+    x_hi: Rational,
+    axis_y: &str,
+    y_lo: Rational,
+    y_hi: Rational,
+    records: &[LabeledRecord],
+    output: &str,
+    positive_label: &str,
+    objective: TuneObjective,
+    fp_cost: Rational,
+    fn_cost: Rational,
+    constraints: &TuneConstraints,
+    max_cells: usize,
+) -> Result<TuneReport2D, CoreError> {
+    tune_2d_counting(
+        graph,
+        axis_x,
+        x_lo,
+        x_hi,
+        axis_y,
+        y_lo,
+        y_hi,
+        records,
+        output,
+        positive_label,
+        objective,
+        fp_cost,
+        fn_cost,
+        constraints,
+        max_cells,
+        Counting::Evaluation,
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+fn tune_2d_counting(
+    graph: &FormulaGraph,
+    axis_x: &str,
+    x_lo: Rational,
+    x_hi: Rational,
+    axis_y: &str,
+    y_lo: Rational,
+    y_hi: Rational,
+    records: &[LabeledRecord],
+    output: &str,
+    positive_label: &str,
+    objective: TuneObjective,
+    fp_cost: Rational,
+    fn_cost: Rational,
+    constraints: &TuneConstraints,
+    max_cells: usize,
+    counting: Counting,
 ) -> Result<TuneReport2D, CoreError> {
     if axis_x == axis_y {
         return Err(CoreError::InvalidInput(format!(
@@ -305,116 +946,51 @@ pub fn tune_2d(
         return Err(CoreError::CellLimitExceeded(0));
     }
 
-    let out_list = vec![output.to_string()];
-    let mut unique_lines: BTreeSet<CanonicalLine> = BTreeSet::new();
-    let mut skipped_unlabeled = 0usize;
-    let mut eval_records: Vec<(StateInput, bool)> = Vec::new();
+    let mut corpus = read_corpus(
+        graph,
+        axis_x,
+        x_lo,
+        x_hi,
+        axis_y,
+        y_lo,
+        y_hi,
+        records,
+        output,
+        positive_label,
+        max_cells,
+    )?;
+    let separating_lines_count = corpus.lines.len();
+    let placed = build_cells(domain, &corpus.lines, max_cells)?;
 
-    for rec in records {
-        let Some(exp) = rec.expected.get(output) else {
-            skipped_unlabeled += 1;
-            continue;
-        };
-        let mut sweep_state = rec.state.clone();
-        sweep_state.params.remove(axis_x);
-        sweep_state.params.remove(axis_y);
-
-        let atlas = discretize_2d(
+    let mut counters = TuneCounters2D {
+        cells: placed.len(),
+        ..TuneCounters2D::default()
+    };
+    let tuples = match counting {
+        Counting::Walk => count_by_walk(&corpus, &placed, x_lo, x_hi, y_lo, y_hi, &mut counters)?,
+        Counting::Evaluation => count_by_evaluation(
             graph,
             axis_x,
-            x_lo,
-            x_hi,
             axis_y,
-            y_lo,
-            y_hi,
-            &sweep_state,
-            &out_list,
-            max_cells,
-        )?;
+            output,
+            positive_label,
+            &mut corpus.records,
+            &placed,
+            &mut counters,
+        )?,
+    };
 
-        let mut pred_classes: Vec<PredClass> = Vec::with_capacity(atlas.regimes.len());
-        for reg in &atlas.regimes {
-            let ro = reg.outputs.get(output).ok_or_else(|| {
-                CoreError::Internal(format!("missing output '{}' in 2D regime", output))
-            })?;
-            pred_classes.push(regime_pred_class_2d(&ro.formula, positive_label)?);
-        }
-
-        // Extract every positive-length shared edge separating two regimes with distinct PredClass.
-        for adj in &atlas.adjacencies {
-            if pred_classes[adj.left_regime] != pred_classes[adj.right_regime] {
-                if let Some(line) = CanonicalLine::from_edge(adj.edge.0, adj.edge.1)? {
-                    if !line.is_outer_box_edge(x_lo, x_hi, y_lo, y_hi) {
-                        unique_lines.insert(line);
-                    }
-                }
-            }
-        }
-
-        eval_records.push((sweep_state, exp.is_positive(positive_label)));
-    }
-
-    // Build exact convex-polygon arrangement by iterative Sutherland-Hodgman splitting.
-    let separating_lines_count = unique_lines.len();
-    let mut polys: Vec<Polygon> = vec![domain];
-    for line in &unique_lines {
-        let (a, b, c) = line.to_split_coeffs();
-        let mut next = Vec::with_capacity(polys.len());
-        for poly in polys {
-            let (le_poly, ge_poly) = poly.split_halfspaces(a, b, c)?;
-            if let Some(p) = le_poly {
-                next.push(p);
-            }
-            if let Some(p) = ge_poly {
-                next.push(p);
-            }
-            if next.len() > max_cells {
-                return Err(CoreError::CellLimitExceeded(max_cells));
-            }
-        }
-        polys = next;
-    }
-
-    // Deterministic spatial ordering by strictly interior centroid (x, y).
-    let mut with_witness: Vec<(Point2D, Polygon)> = Vec::with_capacity(polys.len());
-    for poly in polys {
-        let w = poly.centroid()?;
-        with_witness.push((w, poly));
-    }
-    with_witness.sort_by_key(|(w, _)| *w);
-
-    let axis_x_key = axis_x.to_string();
-    let axis_y_key = axis_y.to_string();
-    let mut cells: Vec<TuneCell2D> = Vec::with_capacity(with_witness.len());
-
-    for (idx, (witness, polygon)) in with_witness.into_iter().enumerate() {
+    let mut cells: Vec<TuneCell2D> = Vec::with_capacity(placed.len());
+    for (idx, ((witness, polygon), tuple)) in placed.into_iter().zip(tuples).enumerate() {
         let area = polygon.area()?;
         let area_fraction = area.checked_div(total_area)?;
 
-        let mut tp = 0usize;
-        let mut fp = 0usize;
-        let mut tn = 0usize;
-        let mut fn_count = 0usize;
-        let mut unresolved = 0usize;
-        let mut outside_scope = 0usize;
-
-        for (st, truth_pos) in &mut eval_records {
-            st.params.insert(axis_x_key.clone(), Some(witness.x));
-            st.params.insert(axis_y_key.clone(), Some(witness.y));
-            let ev = eval_point(graph, st, None, &out_list)?;
-            let out_val = ev.outputs.get(output).ok_or_else(|| {
-                CoreError::Internal(format!("missing output '{}' in 2D witness eval", output))
-            })?;
-            let pc = scalar_pred_class(out_val, positive_label)?;
-            match (*truth_pos, pc) {
-                (true, PredClass::Positive) => tp += 1,
-                (false, PredClass::Positive) => fp += 1,
-                (false, PredClass::Negative) => tn += 1,
-                (true, PredClass::Negative) => fn_count += 1,
-                (_, PredClass::Unresolved) => unresolved += 1,
-                (_, PredClass::OutsideScope) => outside_scope += 1,
-            }
-        }
+        let tp = tuple.0[TP];
+        let fp = tuple.0[FP];
+        let tn = tuple.0[TN];
+        let fn_count = tuple.0[FN];
+        let unresolved = tuple.0[UNRESOLVED];
+        let outside_scope = tuple.0[OUTSIDE_SCOPE];
 
         let determined = tp + fp + tn + fn_count;
         let precision = exact_ratio(tp, tp + fp);
@@ -537,13 +1113,14 @@ pub fn tune_2d(
         fn_cost,
         constraints: constraints.clone(),
         total_records: records.len(),
-        evaluated_records: eval_records.len(),
-        skipped_unlabeled,
+        evaluated_records: corpus.records.len(),
+        skipped_unlabeled: corpus.skipped_unlabeled,
         separating_lines_count,
         cells,
         best,
         optimal_area_fraction,
         optimal_cells_count,
         pareto_frontier,
+        counters,
     })
 }
