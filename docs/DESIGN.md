@@ -108,7 +108,7 @@ Subsystem specifications under `docs/design/`:
 - [docs/design/m4-calibration-tuning-and-explain.md](design/m4-calibration-tuning-and-explain.md) (✅ M4 verified, `hack/acceptance/m4.sh`)
 - [docs/design/m5-joint-2d-tuning-and-benchmarks.md](design/m5-joint-2d-tuning-and-benchmarks.md) (⚠️ M5 verified on the 20-record fixture, `hack/acceptance/m5.sh`; constrained by §3 findings R5–R8 and R13)
 - [docs/design/m6-randomized-differential-harness.md](design/m6-randomized-differential-harness.md) (✅ M6 verified, `hack/acceptance/m6.sh`)
-- [docs/design/m7-arrangement-dual-graph-tuning.md](design/m7-arrangement-dual-graph-tuning.md) (✅ M7.1 to M7.4 verified, `cargo test -p graphula-core --test tune2d_paths` and `hack/acceptance/m7.sh`)
+- [docs/design/m7-arrangement-dual-graph-tuning.md](design/m7-arrangement-dual-graph-tuning.md) (✅ M7.1 to M7.5 verified, `cargo test -p graphula-core --test tune2d_paths` and `hack/acceptance/m7.sh`)
 
 ## 6. Repositories
 

@@ -1,9 +1,9 @@
 ---
 repo: graphula
 schema: phases/v1
-current_phase: M6.5-complete
+current_phase: M7.5-complete
 updated: 2026-12-02
-updated_by: M6.5 (the point evaluator settles a condition without copying its operands, with every output unchanged), verified green under sh hack/ci.sh
+updated_by: M6.5 and M7.5 (time and memory that M6.4 and M7.3 cost where nothing was gained, taken back with every output unchanged), verified green under sh hack/ci.sh
 
 phases:
   - id: M0
@@ -372,6 +372,19 @@ phases:
             check: cargo test -p graphula-core --test tune2d_paths proves that a stress case in which a partial sum of cell areas overflows i128 under the M5 summation returns the exact total, the box area, where the M5 path returns RationalError::Overflow (25 of 40 generated arrangements of 14 and 22 lines are such cases, and in the other 15 every path sums the plateau; in 22 the sum of tune_2d itself went on in wide integers; the cell areas sum to the box modulo five primes in all 40; 2026-12-01)
             method: integration
 
+      - id: M7.5
+        title: A cell that is a region by itself costs what a cell cost before regions
+        status: done
+        deliverables:
+          - id: M7.5-d1
+            done: true
+            desc: a region handed over carries its largest cell as the selection scored it when the sweep line left the cell, so no cell is scored twice; the tracker in crates/graphula-core/src/regions2d.rs keeps a record only for a set of cells that an edge has joined and one 32-bit entry for every cell behind the sweep line; no report changes
+        acceptance:
+          - id: M7.5-a1
+            met: true
+            check: cargo test -p graphula-core passes with a cell scored once whether or not it is a region by itself, with no record held for a cell that no edge joined, and with the totals of tests/tune2d_paths.rs unchanged; hack/acceptance/m7.sh and hack/bench.sh pass, and the tune2d reports of the two largest corpora measured are equal byte for byte before and after
+            method: integration
+
   - id: M8
     title: Margin of a tuned region and its performance on records it did not see
     status: open
@@ -561,7 +574,7 @@ This document is the authoritative delivery ledger for Graphula. Milestone proof
 
 ## Open work
 
-M6 to M11 are the plan for `v0.2.0`. M6 and M7 are done, and M8 is next. M7.4 was taken ahead of M7.3 because the regions of M7.3 sum cell areas, and M7.2 showed such sums leaving `i128`. M6.4 was added to M6 on 2026-12-02 and taken before M7.3 as well: it changes a rule of the specification that every later slice reads. M6.5 was added the same day, after the batch of the benchmark was measured against `v0.1.0`: it takes back the part of the time M6.4 cost that was copying. The others carry no dates; order and exits are the plan.
+M6 to M11 are the plan for `v0.2.0`. M6 and M7 are done, and M8 is next. M7.4 was taken ahead of M7.3 because the regions of M7.3 sum cell areas, and M7.2 showed such sums leaving `i128`. M6.4 was added to M6 on 2026-12-02 and taken before M7.3 as well: it changes a rule of the specification that every later slice reads. M6.5 and M7.5 were added the same day, after both were measured against `v0.1.0`: each takes back time that the slice before it cost where nothing was gained. The others carry no dates; order and exits are the plan.
 
 - **Status words:** `done`, `active`, `open`, `blocked`. A subphase is `done` when its acceptance check passes under the command it names, and not before. A check marked `manual` passes when a maintainer records its result in the evidence log.
 - **Two terms:** a *tracer bullet* is the thinnest end-to-end version of a slice, built to show that the path exists and expected to be replaced. A *steel thread* is the version that stays.
@@ -570,6 +583,14 @@ M6 to M11 are the plan for `v0.2.0`. M6 and M7 are done, and M8 is next. M7.4 wa
 - **Blocked:** M10.2 waits on something outside this repository. It does not hold the release; M11 depends on M8 and M9.
 
 ## Evidence log
+
+- **2026-12-02 (M7.5 complete: a cell that is a region by itself costs what a cell cost before regions):** On the largest corpus of `hack/bench.sh`, 3,200 records and 291,761 cells that are each a region, M7.3 made `tune2d` take 18% longer and 7.7 MB more at peak, and bought nothing there. A profile of the release build gave three causes, and each is removed with no report changed.
+  - *What was wrong.* The selection scored the largest cell of every region a second time when the region was handed over: its area and every metric, computed again in exact arithmetic. The tracker put a record into an ordered map for every cell that opened and took it out at a join or when the cell's region was handed over. And it kept a number as wide as a pointer and a flag for every cell behind the sweep line, nine bytes on a 64-bit machine.
+  - *What changed.* A piece handed to the tracker is the cell as the selection scored it, and a region handed over carries its largest piece, so nothing is scored again; the selection checks that the counts of that cell are the region's. A cell that no edge has joined to another has no record: when it closes it is a region by itself and is handed over at once. The entry of a cell behind the line is 32 bits, its parent in the forest and one bit that says it is closed.
+  - *Measured.* Medians of nine runs of the release build on one laptop: 2.99 seconds and 27.8 MB at peak before M7.3, 3.52 seconds and 35.5 MB at M7.3, 3.08 seconds and 31.7 MB now. One change at a time: 3.20 seconds and 36.7 MB with a cell scored once, 3.04 seconds and 34.0 MB with no record for a cell that is never joined, 3.08 seconds and 31.7 MB with the 32-bit entry. The report of that corpus, and the 92,030,465-byte report of 25,000 records on 381 cells (the 87.77 MB of the entry on M7.3, which counts a megabyte as 1,048,576 bytes, as every figure in MB here does), are equal byte for byte before and after.
+  - *Checked by.* Unit tests: a cell is scored once whether or not it is a region by itself, counted with a counter that exists only in test builds; a region whose largest cell differs from it in any one of the six counts is an error; a cell of a report that lists nothing keeps the number it opened under when that number is not zero; a cell that no edge joined leaves no record and is handed over with its key, its area and its count; the most sets open at once is counted across a join and across both kinds of handover; a closed cell stays closed when its path in the forest is shortened. The totals of `tests/tune2d_paths.rs` are unchanged, and `hack/acceptance/m7.sh` and `hack/bench.sh` pass.
+  - *Able to fail.* Sixteen deliberate breakages of the tracker and the selection were tried against `cargo test -p graphula-core`, among them a region scored again, each of the three places where the count of open sets goes down, a closed flag lost when a path is shortened, and a record that starts with no open cell. All sixteen were caught. A second reader then tried forty-two of its own and three got through that matter: a chosen cell that loses its number, and two that weaken the check of the counts. The tests were strengthened and catch all three. The same reader reports having driven the old tracker and the new one through 160,000 random sequences of openings, edges and closings with every region, counter and error equal; that harness is not in the tree.
+  - *Not done.* Three percent and 3.9 MB remain over the sweep without regions: four bytes per cell, the list of records the sweep makes for every edge, and the selection among regions. A sweep cannot number more than 2147483648 cells; the check for that is not exercised by a test. The list of records on a boundary of a listed report is still not capped.
 
 - **2026-12-02 (M6.5 complete: the point evaluator settles a condition without copying its operands):** M6.4 made the point evaluator evaluate every operand of an `and` or an `or` unless one prunes. Measured against `v0.1.0` on the 10,000-record batch of its own benchmark, that took 15.4% longer through the CLI and 14.1% longer through the Python binding. Most of it was not the rule: the evaluator kept the operands in a list and combined them by copying the one it kept, with its sets of branches and citations.
   - *What changed.* The point evaluator folds the operands as it evaluates them and moves the one it keeps. `settle_owned` in `pwa.rs` gives what `settle_step` gives for two operands it owns. Where no operand settles it still copies the text of an outcome that is not determined, and it moves the second operand's branches and citations into the sets of the first. No output changes.
