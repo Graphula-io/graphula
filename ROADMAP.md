@@ -66,6 +66,7 @@ Each milestone is one thread: what enters, what comes out, and what proves it. M
 ## Milestone M6: Randomized differential harness (done, unreleased)
 
 - **Started with a fix (M6.0, done):** the regime engine and the point evaluator disagreed when a later operand of `and` or `or` was not determined and an earlier one had already decided the result (finding R12). The specification now states the rule and both follow it.
+- **Ended with a change of rule (M6.4, done):** the rule M6.0 wrote down took the operands of `and` and `or` from left to right, so the order in which two conditions were written could change an answer. The outcome no longer depends on that order: a `false` operand makes an `and` false and a `true` operand makes an `or` true, whatever the others are.
 - **Enters:** a seed.
 - **Comes out:** a generated formula graph with points and labeled records, answered three ways: by the regime engine, by the direct point evaluator, and by a reference interpreter written from [spec/graphula-v1.md](spec/graphula-v1.md) for the harness alone. The answers are equal, or the run prints the seed that reproduces the difference.
 - **Proved by:** `sh hack/ci.sh` on fixed seeds, `sh hack/soak.sh` for a long run, and `hack/acceptance/m6.sh`, which shows that a deliberately wrong reference is caught.
