@@ -4,7 +4,7 @@ use std::io::{self, Read};
 
 use graphula_core::{
     format_human_rational, format_pct, parse_labeled_jsonl, render_tune_2d_html, tune_2d,
-    TuneCell2D, TuneConstraints, TuneObjective, TuneReport2D, DEFAULT_MAX_CELLS_2D,
+    TuneCell2D, TuneConstraints, TuneObjective, TuneReport2D, DEFAULT_MAX_TUNE_CELLS_2D,
     MAX_LISTED_TUNE_CELLS_2D,
 };
 use graphula_ir::{FormulaGraph, JsonValue, Rational, SCHEMA_V1};
@@ -51,7 +51,7 @@ pub fn cmd_tune2d(args: &[String]) -> Result<i32, String> {
     let mut axis_y: Option<String> = None;
     let mut min_y: Option<Rational> = None;
     let mut max_y: Option<Rational> = None;
-    let mut max_cells = DEFAULT_MAX_CELLS_2D;
+    let mut max_cells = DEFAULT_MAX_TUNE_CELLS_2D;
     let mut output: Option<String> = None;
     let mut positive: Option<String> = None;
     let mut objective = TuneObjective::F1;

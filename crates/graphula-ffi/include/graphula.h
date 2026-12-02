@@ -89,7 +89,7 @@ char *graphula_tune_json(const char *request_json);
 
 /* Tunes two bounded numeric parameters jointly over a labeled corpus via exact 2D polygons.
  * request_json: {"graph": {...}, "axis_x": "...", "min_x": "...", "max_x": "...",
- *                "axis_y": "...", "min_y": "...", "max_y": "...", "max_cells": 2048,
+ *                "axis_y": "...", "min_y": "...", "max_y": "...", "max_cells": 1048576,
  *                "records": [...] | "jsonl": "...", "output": "...", "positive": "...",
  *                "objective": "f1"|"cost"|"recall"|"precision"|"accuracy",
  *                "fp_cost": "1", "fn_cost": "1", "max_fpr": "...", "min_precision": "...",

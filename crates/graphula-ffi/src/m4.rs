@@ -6,7 +6,7 @@ use graphula_core::{
     render_atlas_2d_html, render_tune_2d_html, render_tune_html, transition_1d, tune_1d, tune_2d,
     BatchRecord, BinaryMetrics, CellFormula2D, Constraint, ExpectedValue, LabeledRecord,
     OptDirection, Point2D, SingleCalibration, StateInput, TuneCell2D, TuneConstraints,
-    TuneInterval, TuneObjective, DEFAULT_MAX_CELLS_2D,
+    TuneInterval, TuneObjective, DEFAULT_MAX_CELLS_2D, DEFAULT_MAX_TUNE_CELLS_2D,
 };
 use graphula_ir::{parse_json, FormulaGraph, JsonValue, Outcome, Rational};
 
@@ -842,7 +842,7 @@ fn tune_cell_2d_json(c: &TuneCell2D) -> JsonValue {
 
 fn parse_opt_max_cells(obj: &BTreeMap<String, JsonValue>) -> Result<usize, String> {
     match obj.get("max_cells") {
-        None | Some(JsonValue::Null) => Ok(DEFAULT_MAX_CELLS_2D),
+        None | Some(JsonValue::Null) => Ok(DEFAULT_MAX_TUNE_CELLS_2D),
         Some(JsonValue::Int(n)) if *n >= 0 => Ok(*n as usize),
         _ => Err("'max_cells' must be a non-negative integer".to_string()),
     }

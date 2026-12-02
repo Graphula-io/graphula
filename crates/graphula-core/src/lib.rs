@@ -50,7 +50,7 @@ pub use pwa::{
 pub use tune2d::{
     compare_objective_2d, compare_tune_2d_candidates, tune_2d, tune_2d_by_evaluation,
     tune_2d_by_walk, tune_2d_listing, TuneCell2D, TuneCounters2D, TuneReport2D,
-    MAX_LISTED_TUNE_CELLS_2D,
+    DEFAULT_MAX_TUNE_CELLS_2D, MAX_LISTED_TUNE_CELLS_2D,
 };
 
 #[cfg(test)]

@@ -239,6 +239,9 @@ pub struct TuneReport2D {
 /// that `v0.1.0` accepted under its default budget lists every cell.
 pub const MAX_LISTED_TUNE_CELLS_2D: usize = 2048;
 
+/// The default budget of cells for 2D tuning. A run that would make more fails closed.
+pub const DEFAULT_MAX_TUNE_CELLS_2D: usize = 1 << 20;
+
 /// Counts of the work one run of 2D tuning did. They do not depend on the machine.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub struct TuneCounters2D {
