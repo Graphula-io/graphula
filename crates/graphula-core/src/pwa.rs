@@ -937,6 +937,32 @@ pub(crate) fn settle_step(a: &CellVal<bool>, b: &CellVal<bool>, settles: bool) -
     }
 }
 
+/// [`settle_step`] for a caller that owns both operands: the same result, with the operand that
+/// is kept moved and no operand copied. Where neither operand settles, the branches and
+/// citations of the second are moved into the sets of the first, and the text of an outcome
+/// that is not determined is still copied. The point evaluator folds a condition with it.
+pub(crate) fn settle_owned(a: CellVal<bool>, b: CellVal<bool>, settles: bool) -> CellVal<bool> {
+    let settled = Outcome::Determined(settles);
+    match (a.outcome == settled, b.outcome == settled) {
+        (true, true) => {
+            if reads_less(&b, &a) {
+                b
+            } else {
+                a
+            }
+        }
+        (true, false) => a,
+        (false, true) => b,
+        (false, false) => {
+            let outcome = settle_outcome(&a.outcome, &b.outcome, settles);
+            let (mut branches, mut citations) = (a.branches, a.citations);
+            branches.extend(b.branches);
+            citations.extend(b.citations);
+            CellVal::with_provenance(outcome, branches, citations)
+        }
+    }
+}
+
 /// Whether `a` is preferred to `b` as the operand that explains a settled condition: the one
 /// with fewer active branches and citations taken together, and of two with as many the one
 /// whose active branches sort first, then the one whose citations do. The order looks at what
@@ -1619,5 +1645,52 @@ mod tests {
         // An error that is not a refusal is never set aside.
         assert!(!is_refusal(&CoreError::Internal("broken".to_string())));
         assert!(!is_refusal(&CoreError::InvalidInput("bad".to_string())));
+    }
+    #[test]
+    fn settling_two_owned_operands_gives_what_settling_two_borrowed_ones_gives() {
+        let set =
+            |items: &[&str]| -> BTreeSet<String> { items.iter().map(|s| s.to_string()).collect() };
+        let outcomes = [
+            Outcome::Determined(true),
+            Outcome::Determined(false),
+            Outcome::Unresolved("a".to_string()),
+            Outcome::Unresolved("b".to_string()),
+            Outcome::OutsideScope("a".to_string()),
+            Outcome::OutsideScope("b".to_string()),
+        ];
+        let provenance = [
+            (set(&[]), set(&[])),
+            (set(&["x"]), set(&[])),
+            (set(&["y"]), set(&[])),
+            (set(&[]), set(&["c"])),
+            (set(&["x", "y"]), set(&["c"])),
+        ];
+        let mut values = Vec::new();
+        for outcome in &outcomes {
+            for (branches, citations) in &provenance {
+                values.push(CellVal::with_provenance(
+                    outcome.clone(),
+                    branches.clone(),
+                    citations.clone(),
+                ));
+            }
+        }
+        let mut compared = 0;
+        for settles in [false, true] {
+            for a in &values {
+                for b in &values {
+                    assert_eq!(
+                        settle_owned(a.clone(), b.clone(), settles),
+                        settle_step(a, b, settles),
+                        "{:?} with {:?}, settles = {}",
+                        a,
+                        b,
+                        settles
+                    );
+                    compared += 1;
+                }
+            }
+        }
+        assert_eq!(compared, 1800);
     }
 }

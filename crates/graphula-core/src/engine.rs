@@ -6,7 +6,7 @@ use crate::pwa::{
     first_refusal, is_refusal, prunes, pwa_add, pwa_bool_and, pwa_bool_not, pwa_bool_or,
     pwa_brackets, pwa_cmp, pwa_has_tag, pwa_linear_phaseout, pwa_minmax, pwa_mul, pwa_num_to_val,
     pwa_scale, pwa_set_diff, pwa_set_union, pwa_sub, pwa_sym_pred, pwa_tag_if, pwa_val_as_num,
-    pwa_when_val, refine_outputs, settle_step, Affine, CellFormula, CellVal, CoreError, Interval,
+    pwa_when_val, refine_outputs, settle_owned, Affine, CellFormula, CellVal, CoreError, Interval,
     Pwa, PwaBool, PwaVal, ScalarValue,
 };
 
@@ -872,12 +872,19 @@ impl<'a> PointCtx<'a> {
     /// this point, as the regime engine combines them. An operand that settles the condition and
     /// cites nothing prunes the others, with any refusal met in them.
     fn settle(&mut self, args: &[Condition], settles: bool) -> Result<CellVal<bool>, CoreError> {
-        let mut values: Vec<CellVal<bool>> = Vec::with_capacity(args.len());
+        // The operands are folded as they are evaluated and the one that is kept is moved, so
+        // that no operand is copied and no list of them is kept.
+        let mut acc: Option<CellVal<bool>> = None;
         let mut refusals: Vec<CoreError> = Vec::new();
         for c in args {
             match self.eval_cond(c) {
                 Ok(v) if prunes(&v, settles) => return Ok(v),
-                Ok(v) => values.push(v),
+                Ok(v) => {
+                    acc = Some(match acc.take() {
+                        None => v,
+                        Some(held) => settle_owned(held, v, settles),
+                    })
+                }
                 Err(e) if is_refusal(&e) => refusals.push(e),
                 Err(e) => return Err(e),
             }
@@ -885,14 +892,7 @@ impl<'a> PointCtx<'a> {
         if let Some(e) = first_refusal(refusals) {
             return Err(e);
         }
-        let mut operands = values.into_iter();
-        let mut acc = operands
-            .next()
-            .ok_or_else(|| CoreError::Internal("a condition has no operand".to_string()))?;
-        for next in operands {
-            acc = settle_step(&acc, &next, settles);
-        }
-        Ok(acc)
+        acc.ok_or_else(|| CoreError::Internal("a condition has no operand".to_string()))
     }
 
     fn eval_cond(&mut self, cond: &Condition) -> Result<CellVal<bool>, CoreError> {
