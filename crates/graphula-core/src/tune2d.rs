@@ -10,7 +10,8 @@ use crate::calibrate::{
 use crate::engine::{eval_point, StateInput};
 use crate::poly2d::{discretize_2d, CellFormula2D, Point2D, Polygon};
 use crate::pwa::{CoreError, ScalarValue};
-use crate::sweep2d::{sweep_cells, CellsOnly};
+use crate::regions2d::{ClosedRegion, Piece, RegionTracker};
+use crate::sweep2d::{sweep_cells, ClassChange, SweepSink};
 
 /// Exact canonical line `a*x + b*y + c = 0` normalized so the first non-zero of `(a, b)` is `1`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
@@ -198,6 +199,52 @@ pub struct TuneCell2D {
     pub feasible: bool,
 }
 
+/// A record whose class differs between two neighboring regions.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RegionChange2D {
+    /// The record's identifier in the corpus.
+    pub id: String,
+    /// Its class in the region that lists the boundary: `positive`, `negative`, `unresolved` or
+    /// `outside_scope`.
+    pub from: &'static str,
+    /// Its class in the neighboring region.
+    pub to: &'static str,
+}
+
+/// What separates a region from one of its neighbors.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RegionBoundary2D {
+    /// The index of the neighboring region.
+    pub neighbor: usize,
+    /// Every record whose class differs between the two regions, in corpus order. It is the same
+    /// on every edge the two regions share, and it is never empty.
+    pub changes: Vec<RegionChange2D>,
+}
+
+/// A region: a largest set of cells, joined edge to edge, on which every record keeps one class.
+/// Two cells are in one region when a path of cells leads from one to the other and crosses only
+/// edges on which no record changes class.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct TuneRegion2D {
+    /// With the regions listed, the region's place in the order of the witnesses of their
+    /// largest cells. Otherwise its place in the order in which the sweep completed the regions.
+    pub index: usize,
+    /// The areas of its cells, summed exactly. It is a `Rational` whenever it fits one.
+    pub area: WideRational,
+    pub area_fraction: WideRational,
+    /// How many convex cells the region is made of.
+    pub pieces: usize,
+    /// Its largest cell, and of several the one with the least witness. The counts and metrics
+    /// of that cell are those of the whole region.
+    pub largest_cell: TuneCell2D,
+    /// The indices in `cells` of the cells of the region, increasing. Empty when the cells are
+    /// not listed.
+    pub cells: Vec<usize>,
+    /// One entry per neighboring region, in order of `neighbor`. Empty when the cells are not
+    /// listed.
+    pub boundaries: Vec<RegionBoundary2D>,
+}
+
 /// Complete report for exact joint 2D parameter/weight tuning over a labeled corpus.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct TuneReport2D {
@@ -225,14 +272,26 @@ pub struct TuneReport2D {
     pub cells_listed: bool,
     /// Every cell in increasing order of witness, each with its place in that order as its index,
     /// or nothing when the cells are too many to list. `best` and `pareto_frontier` are filled
-    /// either way; when the cells are not listed, a cell's index is its place in the order in
-    /// which the sweep left the cells.
+    /// either way; when the cells are not listed, a cell's index is the number the sweep gave it
+    /// when the cell opened.
     pub cells: Vec<TuneCell2D>,
+    /// The largest cell of `best_region`.
     pub best: Option<TuneCell2D>,
     /// The share of the box where the best objective value holds: the areas of the cells of the
     /// plateau, summed exactly, over the area of the box. It is a `Rational` whenever it fits one.
     pub optimal_area_fraction: WideRational,
     pub optimal_cells_count: usize,
+    /// The number of regions of the arrangement.
+    pub regions_count: usize,
+    /// Every region in increasing order of the witness of its largest cell, or nothing when the
+    /// cells are too many to list.
+    pub regions: Vec<TuneRegion2D>,
+    /// The feasible region with the best objective value, and of several the one with the
+    /// greatest area. It carries its cells and boundaries when the regions are listed.
+    pub best_region: Option<TuneRegion2D>,
+    /// How many regions share the best objective value.
+    pub optimal_regions_count: usize,
+    /// One cell for every point of the frontier: the largest cell of the largest region there.
     pub pareto_frontier: Vec<TuneCell2D>,
     pub counters: TuneCounters2D,
 }
@@ -262,9 +321,18 @@ pub struct TuneCounters2D {
     pub peak_active_cells: usize,
     /// The most points the sweep had queued at once. Zero when the cells were not built by sweep.
     pub peak_queued_events: usize,
-    /// Sums over cells that failed in `i128` and went on in integers of any size. `tune_2d` takes
-    /// one sum over cells, the area of the plateau, so this is zero or one.
+    /// Sums over cells that failed in `i128` and went on in integers of any size. `tune_2d` sums
+    /// the area of the plateau and the area of every region.
     pub wide_sums: usize,
+    /// Regions of the arrangement.
+    pub regions: usize,
+    /// Edges of the dual graph on which no record changes class. The others separate two regions.
+    pub phantom_edges: usize,
+    /// The most sets of joined cells the sweep held open at once. A cell that has just opened is
+    /// a set of its own until an edge joins it to another, so this can exceed the number of
+    /// regions the sweep line crosses. It never exceeds `peak_active_cells`. Zero when the cells
+    /// were not built by sweep.
+    pub peak_open_regions: usize,
 }
 
 fn opt_desc(x: Option<Rational>, y: Option<Rational>) -> Ordering {
@@ -372,6 +440,8 @@ pub(crate) struct ClassEdge {
 pub(crate) struct Corpus {
     /// Sweep state and truth of every labeled record, in corpus order.
     pub(crate) records: Vec<(StateInput, bool)>,
+    /// The identifier of every labeled record, in the same order.
+    pub(crate) ids: Vec<String>,
     pub(crate) skipped_unlabeled: usize,
     /// The distinct lines on which some record changes class.
     pub(crate) lines: BTreeSet<CanonicalLine>,
@@ -397,6 +467,7 @@ fn read_corpus(
     let out_list = vec![output.to_string()];
     let mut corpus = Corpus {
         records: Vec::new(),
+        ids: Vec::new(),
         skipped_unlabeled: 0,
         lines: BTreeSet::new(),
         class_maps: Vec::new(),
@@ -476,6 +547,7 @@ fn read_corpus(
         corpus
             .records
             .push((sweep_state, exp.is_positive(positive_label)));
+        corpus.ids.push(rec.id.clone());
     }
     Ok(corpus)
 }
@@ -807,13 +879,15 @@ fn count_by_evaluation(
     records: &mut [(StateInput, bool)],
     cells: &[(Point2D, Polygon)],
     counters: &mut TuneCounters2D,
-) -> Result<Vec<Tuple>, CoreError> {
+) -> Result<(Vec<Tuple>, Vec<Vec<PredClass>>), CoreError> {
     let out_list = vec![output.to_string()];
     let axis_x_key = axis_x.to_string();
     let axis_y_key = axis_y.to_string();
     let mut tuples = Vec::with_capacity(cells.len());
+    let mut classes = Vec::with_capacity(cells.len());
     for (witness, _) in cells {
         let mut tuple = Tuple::default();
+        let mut of_cell = Vec::with_capacity(records.len());
         for (st, truth_pos) in records.iter_mut() {
             st.params.insert(axis_x_key.clone(), Some(witness.x));
             st.params.insert(axis_y_key.clone(), Some(witness.y));
@@ -824,10 +898,12 @@ fn count_by_evaluation(
             })?;
             let pc = scalar_pred_class(out_val, positive_label)?;
             tuple.0[bucket(*truth_pos, pc)] += 1;
+            of_cell.push(pc);
         }
         tuples.push(tuple);
+        classes.push(of_cell);
     }
-    Ok(tuples)
+    Ok((tuples, classes))
 }
 
 /// How the cells of the arrangement get their confusion tuples.
@@ -1103,7 +1179,7 @@ fn tune_2d_counting(
     let mut counters = TuneCounters2D::default();
     let selection = match counting {
         Counting::Sweep => {
-            let mut collector = Collector::new(&scoring, max_listed);
+            let mut sink = RegionSink::new(&scoring, max_listed);
             sweep_cells(
                 &corpus,
                 x_lo,
@@ -1112,20 +1188,23 @@ fn tune_2d_counting(
                 y_hi,
                 max_cells,
                 &mut counters,
-                &mut CellsOnly(|polygon, tuple| collector.add(polygon, tuple)),
+                &mut sink,
             )?;
-            collector.finish()?
+            sink.finish(&corpus.ids, &mut counters)?
         }
         Counting::Walk => {
             let placed = build_cells(domain, &corpus.lines, max_cells)?;
             counters.cells = placed.len();
             let tuples = count_by_walk(&corpus, &placed, x_lo, x_hi, y_lo, y_hi, &mut counters)?;
-            select_among_all(&scoring, placed, tuples)?
+            let (keys, edges, phantom) =
+                regions_by_owner_entries(&corpus, &placed, x_lo, x_hi, y_lo, y_hi)?;
+            counters.phantom_edges = phantom;
+            select_among_all(&scoring, &corpus.ids, placed, tuples, &keys, &edges)?
         }
         Counting::Evaluation => {
             let placed = build_cells(domain, &corpus.lines, max_cells)?;
             counters.cells = placed.len();
-            let tuples = count_by_evaluation(
+            let (tuples, classes) = count_by_evaluation(
                 graph,
                 axis_x,
                 axis_y,
@@ -1135,11 +1214,16 @@ fn tune_2d_counting(
                 &placed,
                 &mut counters,
             )?;
-            select_among_all(&scoring, placed, tuples)?
+            let (keys, edges, phantom) =
+                regions_by_class_vectors(&classes, &placed, x_lo, x_hi, y_lo, y_hi)?;
+            counters.phantom_edges = phantom;
+            select_among_all(&scoring, &corpus.ids, placed, tuples, &keys, &edges)?
         }
     };
 
     counters.wide_sums = selection.wide_sums;
+    // The sweep counted its regions as it went. The two retained paths find theirs afterwards.
+    counters.regions = selection.regions_count;
     Ok(TuneReport2D {
         graph_id: graph.id.clone(),
         axis_x: axis_x.to_string(),
@@ -1165,6 +1249,10 @@ fn tune_2d_counting(
         best: selection.best,
         optimal_area_fraction: selection.optimal_area_fraction,
         optimal_cells_count: selection.optimal_cells_count,
+        regions_count: selection.regions_count,
+        regions: selection.regions,
+        best_region: selection.best_region,
+        optimal_regions_count: selection.optimal_regions_count,
         pareto_frontier: selection.pareto_frontier,
         counters,
     })
@@ -1252,7 +1340,8 @@ impl Scoring<'_> {
     }
 }
 
-/// The parts of a report that are chosen among the cells.
+/// The parts of a report that are chosen among the cells and the regions.
+#[derive(Debug)]
 struct Selection {
     cells_count: usize,
     cells_listed: bool,
@@ -1260,16 +1349,192 @@ struct Selection {
     best: Option<TuneCell2D>,
     optimal_area_fraction: WideRational,
     optimal_cells_count: usize,
+    regions_count: usize,
+    regions: Vec<TuneRegion2D>,
+    best_region: Option<TuneRegion2D>,
+    optimal_regions_count: usize,
     pareto_frontier: Vec<TuneCell2D>,
     /// How many of its sums over cells went on in wide integers.
     wide_sums: usize,
 }
 
-/// The selection of M5, made with every cell in hand: `placed` in increasing order of witness.
+/// An edge between two cells on which some record changes class. `changes` gives each such
+/// record its class in `a` as `below` and its class in `b` as `above`.
+struct RealEdge {
+    a: usize,
+    b: usize,
+    changes: Vec<ClassChange>,
+}
+
+/// A region as the selection weighs it.
+#[derive(Debug, Clone)]
+struct Candidate {
+    /// What names the region while the regions are being found. No two regions share one.
+    key: usize,
+    /// Its place in the order in which the regions were completed.
+    order: usize,
+    /// Its largest cell, scored. Every cell of the region has these counts and metrics.
+    cell: TuneCell2D,
+    area: WideRational,
+    pieces: usize,
+}
+
+impl Candidate {
+    /// The region as a report gives it when the regions are not listed.
+    fn unlisted(&self, scoring: &Scoring) -> Result<TuneRegion2D, CoreError> {
+        Ok(TuneRegion2D {
+            index: self.order,
+            area_fraction: self.area.checked_div(scoring.total_area)?,
+            area: self.area.clone(),
+            pieces: self.pieces,
+            largest_cell: self.cell.clone(),
+            cells: Vec::new(),
+            boundaries: Vec::new(),
+        })
+    }
+}
+
+/// The order in which regions are preferred: the better objective value, then the greater area,
+/// then fewer false positives, more true positives, and the lesser witness of the largest cell.
+fn compare_region_candidates(a: &Candidate, b: &Candidate, objective: TuneObjective) -> Ordering {
+    compare_objective_2d(&a.cell, &b.cell, objective)
+        .then_with(|| b.area.cmp(&a.area))
+        .then_with(|| a.cell.fp.cmp(&b.cell.fp))
+        .then_with(|| b.cell.tp.cmp(&a.cell.tp))
+        .then_with(|| a.cell.witness.cmp(&b.cell.witness))
+}
+
+/// Whether `a` is kept over `b` at one point of the frontier: the larger region, and of two of
+/// equal area the one whose largest cell has the lesser witness.
+fn larger_region(a: &Candidate, b: &Candidate) -> bool {
+    a.area > b.area || (a.area == b.area && a.cell.witness < b.cell.witness)
+}
+
+/// The regions as a report lists them.
+///
+/// `cells` are the listed cells, in their final order and with their final indices.
+/// `key_of_cell[i]` names the region of `cells[i]`, and `candidates` holds one entry for every
+/// region under the same names. `edges` are the real edges, their cells given as places in
+/// `cells`. Returns the regions in order of the witness of their largest cell, and the place of
+/// every key in that order.
+fn list_regions(
+    scoring: &Scoring,
+    ids: &[String],
+    cells: &[TuneCell2D],
+    key_of_cell: &[usize],
+    mut candidates: Vec<Candidate>,
+    edges: &[RealEdge],
+) -> Result<(Vec<TuneRegion2D>, BTreeMap<usize, usize>), CoreError> {
+    let internal = |message: &str| CoreError::Internal(message.to_string());
+    candidates.sort_by_key(|c| c.cell.witness);
+    let index_of_key: BTreeMap<usize, usize> = candidates
+        .iter()
+        .enumerate()
+        .map(|(index, c)| (c.key, index))
+        .collect();
+    if index_of_key.len() != candidates.len() {
+        return Err(internal("two regions go by one name"));
+    }
+    let region_of = |cell: usize| -> Result<usize, CoreError> {
+        key_of_cell
+            .get(cell)
+            .and_then(|key| index_of_key.get(key))
+            .copied()
+            .ok_or_else(|| internal("a listed cell is in no region"))
+    };
+
+    let mut members: Vec<Vec<usize>> = vec![Vec::new(); candidates.len()];
+    for cell in 0..cells.len() {
+        members[region_of(cell)?].push(cell);
+    }
+
+    // What separates each pair of neighboring regions. Every record has one class throughout a
+    // region, so every edge two regions share names the same records with the same classes.
+    let mut between: BTreeMap<(usize, usize), Vec<ClassChange>> = BTreeMap::new();
+    for edge in edges {
+        let (ra, rb) = (region_of(edge.a)?, region_of(edge.b)?);
+        if ra == rb {
+            return Err(internal(
+                "a record changes class across an edge inside one region",
+            ));
+        }
+        if edge.changes.is_empty() {
+            return Err(internal("an edge between two regions changes no record"));
+        }
+        let mut forward = edge.changes.clone();
+        forward.sort_by_key(|c| c.record);
+        let backward: Vec<ClassChange> = forward
+            .iter()
+            .map(|c| ClassChange {
+                record: c.record,
+                below: c.above,
+                above: c.below,
+            })
+            .collect();
+        for (pair, changes) in [((ra, rb), forward), ((rb, ra), backward)] {
+            match between.get(&pair) {
+                None => {
+                    between.insert(pair, changes);
+                }
+                Some(held) if *held == changes => {}
+                Some(_) => {
+                    return Err(internal(
+                        "two edges between the same two regions change different records",
+                    ))
+                }
+            }
+        }
+    }
+
+    let mut regions = Vec::with_capacity(candidates.len());
+    for (index, candidate) in candidates.into_iter().enumerate() {
+        if members[index].len() != candidate.pieces {
+            return Err(internal(
+                "a region does not have as many listed cells as pieces",
+            ));
+        }
+        let mut largest_cell = candidate.cell;
+        largest_cell.index = cells
+            .binary_search_by_key(&largest_cell.witness, |c| c.witness)
+            .map_err(|_| internal("the largest cell of a region is not among the listed cells"))?;
+        let boundaries = between
+            .range((index, 0)..=(index, usize::MAX))
+            .map(|((_, neighbor), changes)| RegionBoundary2D {
+                neighbor: *neighbor,
+                changes: changes
+                    .iter()
+                    .map(|c| RegionChange2D {
+                        id: ids[c.record].clone(),
+                        from: c.below.name(),
+                        to: c.above.name(),
+                    })
+                    .collect(),
+            })
+            .collect();
+        regions.push(TuneRegion2D {
+            index,
+            area_fraction: candidate.area.checked_div(scoring.total_area)?,
+            area: candidate.area,
+            pieces: candidate.pieces,
+            largest_cell,
+            cells: std::mem::take(&mut members[index]),
+            boundaries,
+        });
+    }
+    Ok((regions, index_of_key))
+}
+
+/// The selection made with every cell in hand: `placed` in increasing order of witness, with the
+/// region of every cell and the real edges found by the caller. `tune_2d` does not use it. The
+/// two retained paths do, each with its own way of finding the regions, so that a test can
+/// compare three.
 fn select_among_all(
     scoring: &Scoring,
+    ids: &[String],
     placed: Vec<(Point2D, Polygon)>,
     tuples: Vec<Tuple>,
+    key_of_cell: &[usize],
+    edges: &[RealEdge],
 ) -> Result<Selection, CoreError> {
     let objective = scoring.objective;
     let mut cells: Vec<TuneCell2D> = Vec::with_capacity(placed.len());
@@ -1277,12 +1542,12 @@ fn select_among_all(
         cells.push(scoring.cell(idx, witness, polygon, tuple)?);
     }
 
-    let mut feasible_cands: Vec<TuneCell2D> =
-        cells.iter().filter(|c| c.feasible).cloned().collect();
-    feasible_cands.sort_by(|a, b| compare_tune_2d_candidates(a, b, objective));
-    let best = feasible_cands.into_iter().next();
-
-    let (optimal_area_fraction, optimal_cells_count) = match &best {
+    // The plateau: every feasible cell with the best objective value, summed as M5 summed it.
+    let best_cell = cells
+        .iter()
+        .filter(|c| c.feasible)
+        .min_by(|a, b| compare_objective_2d(a, b, objective));
+    let (optimal_area_fraction, optimal_cells_count) = match best_cell {
         None => (Rational::ZERO, 0),
         Some(b) => {
             let opt_areas: Vec<Rational> = cells
@@ -1296,74 +1561,150 @@ fn select_among_all(
         }
     };
 
-    // Exact non-dominated (FPR asc, Recall desc) Pareto frontier, keeping largest-area cell per point.
-    let mut best_by_point: BTreeMap<(Rational, Rational), TuneCell2D> = BTreeMap::new();
-    for cell in &cells {
-        if let (Some(fpr), Some(rec)) = (cell.fpr, cell.recall) {
-            let key = (fpr, rec);
-            let replace = match best_by_point.get(&key) {
+    // One candidate for every region, from the cells that carry its key.
+    let mut by_key: BTreeMap<usize, Vec<usize>> = BTreeMap::new();
+    for (cell, key) in key_of_cell.iter().enumerate() {
+        by_key.entry(*key).or_default().push(cell);
+    }
+    let mut candidates: Vec<Candidate> = Vec::with_capacity(by_key.len());
+    let mut wide_sums = 0usize;
+    for (order, (key, members)) in by_key.iter().enumerate() {
+        let mut area = WideSum::new();
+        let mut largest = &cells[members[0]];
+        for &m in members {
+            let cell = &cells[m];
+            if (
+                cell.tp,
+                cell.fp,
+                cell.tn,
+                cell.fn_count,
+                cell.unresolved,
+                cell.outside_scope,
+            ) != (
+                largest.tp,
+                largest.fp,
+                largest.tn,
+                largest.fn_count,
+                largest.unresolved,
+                largest.outside_scope,
+            ) {
+                return Err(CoreError::Internal(
+                    "two cells of one region have different counts".to_string(),
+                ));
+            }
+            area.add(cell.area);
+            if cell.area > largest.area
+                || (cell.area == largest.area && cell.witness < largest.witness)
+            {
+                largest = cell;
+            }
+        }
+        wide_sums += area.is_wide() as usize;
+        candidates.push(Candidate {
+            key: *key,
+            order,
+            cell: largest.clone(),
+            area: area.total(),
+            pieces: members.len(),
+        });
+    }
+
+    let best = candidates
+        .iter()
+        .filter(|c| c.cell.feasible)
+        .min_by(|a, b| compare_region_candidates(a, b, objective))
+        .cloned();
+    let optimal_regions_count = match &best {
+        None => 0,
+        Some(b) => candidates
+            .iter()
+            .filter(|c| {
+                c.cell.feasible
+                    && compare_objective_2d(&c.cell, &b.cell, objective) == Ordering::Equal
+            })
+            .count(),
+    };
+
+    // The largest region at every (FPR, Recall) point, and of those the points no other dominates.
+    let mut by_point: BTreeMap<(Rational, Rational), &Candidate> = BTreeMap::new();
+    for candidate in &candidates {
+        if let (Some(fpr), Some(recall)) = (candidate.cell.fpr, candidate.cell.recall) {
+            let replace = match by_point.get(&(fpr, recall)) {
                 None => true,
-                Some(prev) => {
-                    cell.area > prev.area || (cell.area == prev.area && cell.witness < prev.witness)
-                }
+                Some(held) => larger_region(candidate, held),
             };
             if replace {
-                best_by_point.insert(key, cell.clone());
+                by_point.insert((fpr, recall), candidate);
             }
         }
     }
-    let unique_pts: Vec<TuneCell2D> = best_by_point.into_values().collect();
-    let mut pareto_frontier = Vec::new();
-    for cand in &unique_pts {
-        let cf = cand.fpr.unwrap();
-        let cr = cand.recall.unwrap();
-        let dominated = unique_pts.iter().any(|other| {
-            let of = other.fpr.unwrap();
-            let or = other.recall.unwrap();
-            of <= cf && or >= cr && (of < cf || or > cr)
-        });
+    let points: Vec<((Rational, Rational), &Candidate)> = by_point.into_iter().collect();
+    let mut frontier_keys: Vec<usize> = Vec::new();
+    for ((cf, cr), candidate) in &points {
+        let dominated = points
+            .iter()
+            .any(|((of, or), _)| of <= cf && or >= cr && (of < cf || or > cr));
         if !dominated {
-            pareto_frontier.push(cand.clone());
+            frontier_keys.push(candidate.key);
         }
     }
-    pareto_frontier.sort_by(|a, b| {
-        a.fpr
-            .unwrap()
-            .cmp(&b.fpr.unwrap())
-            .then_with(|| b.recall.unwrap().cmp(&a.recall.unwrap()))
-            .then_with(|| a.witness.cmp(&b.witness))
-    });
+
+    let regions_count = candidates.len();
+    let best_key = best.map(|b| b.key);
+    let (regions, index_of_key) =
+        list_regions(scoring, ids, &cells, key_of_cell, candidates, edges)?;
+    let region_by_key = |key: usize| -> &TuneRegion2D { &regions[index_of_key[&key]] };
+    let best_region = best_key.map(|key| region_by_key(key).clone());
+    let pareto_frontier: Vec<TuneCell2D> = frontier_keys
+        .into_iter()
+        .map(|key| region_by_key(key).largest_cell.clone())
+        .collect();
 
     Ok(Selection {
         cells_count: cells.len(),
         cells_listed: true,
         cells,
-        best,
+        best: best_region.as_ref().map(|r| r.largest_cell.clone()),
         optimal_area_fraction: optimal_area_fraction.into(),
         optimal_cells_count,
+        regions_count,
+        regions,
+        best_region,
+        optimal_regions_count,
         pareto_frontier,
-        wide_sums: 0,
+        wide_sums,
     })
 }
 
-/// The selection made one cell at a time, as the sweep hands the cells over. It keeps the best
-/// cell, the exact area and the number of the cells that share its objective value, the largest
-/// cell at every `(FPR, Recall)` point that no point seen so far dominates, and the cells
-/// themselves while they are few enough to list.
+/// The selection made as the sweep goes. It takes every cell for the plateau and for the list,
+/// and every region once the sweep has completed it. It keeps the best region, the largest
+/// region at every `(FPR, Recall)` point that no point seen so far dominates, the exact area
+/// and the number of the cells that share the best objective value, and the cells and regions
+/// themselves while the cells are few enough to list.
 struct Collector<'a> {
     scoring: &'a Scoring<'a>,
     max_listed: usize,
     count: usize,
-    listed: Option<Vec<TuneCell2D>>,
-    best: Option<TuneCell2D>,
-    /// The area of the cells with the objective value of `best`, and how many they are. The sum
-    /// cannot overflow, so neither the order of the cells nor a plateau that a better cell
-    /// replaces can make it fail.
+    /// The cells, each under the number the sweep gave it, while they are few enough to list.
+    listed: Option<Vec<(usize, TuneCell2D)>>,
+    /// A cell with the best objective value seen so far. It tells which cells are on the plateau.
+    plateau: Option<TuneCell2D>,
+    /// The area of the cells with that objective value, and how many they are. The sum cannot
+    /// overflow, so neither the order of the cells nor a plateau that a better cell replaces
+    /// can make it fail.
     optimal_area: WideSum,
     optimal_count: usize,
-    /// The points no other point seen so far dominates, each with its largest cell. In order of
-    /// FPR their recall rises.
-    by_point: BTreeMap<(Rational, Rational), TuneCell2D>,
+    regions: usize,
+    /// The regions while the cells are few enough to list.
+    listed_regions: Option<Vec<Candidate>>,
+    best: Option<Candidate>,
+    /// How many regions have the objective value of `best`.
+    optimal_regions: usize,
+    /// The points no other point seen so far dominates, each with its largest region. In order
+    /// of FPR their recall rises.
+    by_point: BTreeMap<(Rational, Rational), Candidate>,
+    /// How many region areas went on in wide integers.
+    wide_region_sums: usize,
 }
 
 impl<'a> Collector<'a> {
@@ -1373,19 +1714,29 @@ impl<'a> Collector<'a> {
             max_listed,
             count: 0,
             listed: Some(Vec::new()),
-            best: None,
+            plateau: None,
             optimal_area: WideSum::new(),
             optimal_count: 0,
+            regions: 0,
+            listed_regions: Some(Vec::new()),
+            best: None,
+            optimal_regions: 0,
             by_point: BTreeMap::new(),
+            wide_region_sums: 0,
         }
     }
 
-    /// Offers a cell for the frontier. A point that another point dominates is not kept, and
+    /// Whether the cells are still few enough to list.
+    fn listing(&self) -> bool {
+        self.listed.is_some()
+    }
+
+    /// Offers a region for the frontier. A point that another point dominates is not kept, and
     /// cannot come back: whatever replaces the point that dominates it dominates it too.
-    fn offer_point(&mut self, cell: &TuneCell2D, fpr: Rational, recall: Rational) {
+    fn offer_point(&mut self, candidate: &Candidate, fpr: Rational, recall: Rational) {
         if let Some(held) = self.by_point.get_mut(&(fpr, recall)) {
-            if cell.area > held.area || (cell.area == held.area && cell.witness < held.witness) {
-                *held = cell.clone();
+            if larger_region(candidate, held) {
+                *held = candidate.clone();
             }
             return;
         }
@@ -1408,25 +1759,24 @@ impl<'a> Collector<'a> {
         for key in dominated {
             self.by_point.remove(&key);
         }
-        self.by_point.insert((fpr, recall), cell.clone());
+        self.by_point.insert((fpr, recall), candidate.clone());
     }
 
-    fn add(&mut self, polygon: Polygon, tuple: Tuple) -> Result<(), CoreError> {
-        let witness = polygon.centroid()?;
-        let cell = self.scoring.cell(self.count, witness, polygon, tuple)?;
+    /// Takes a cell the sweep line has left: `id` is the number the sweep gave it.
+    fn add_cell(&mut self, id: usize, cell: &TuneCell2D) {
         self.count += 1;
         let objective = self.scoring.objective;
-
         if cell.feasible {
-            let against_best = match &self.best {
+            let against_plateau = match &self.plateau {
                 None => Ordering::Less,
-                Some(best) => compare_objective_2d(&cell, best, objective),
+                Some(held) => compare_objective_2d(cell, held, objective),
             };
-            match against_best {
+            match against_plateau {
                 Ordering::Less => {
                     self.optimal_area = WideSum::new();
                     self.optimal_area.add(cell.area);
                     self.optimal_count = 1;
+                    self.plateau = Some(cell.clone());
                 }
                 Ordering::Equal => {
                     self.optimal_area.add(cell.area);
@@ -1434,86 +1784,378 @@ impl<'a> Collector<'a> {
                 }
                 Ordering::Greater => {}
             }
+        }
+        if self.count > self.max_listed {
+            self.listed = None;
+            self.listed_regions = None;
+        } else if let Some(listed) = &mut self.listed {
+            listed.push((id, cell.clone()));
+        }
+    }
+
+    /// Takes a region the sweep has completed.
+    fn add_region(&mut self, region: ClosedRegion) -> Result<(), CoreError> {
+        let order = self.regions;
+        self.regions += 1;
+        self.wide_region_sums += region.area.is_wide() as usize;
+        let objective = self.scoring.objective;
+        let candidate = Candidate {
+            key: region.key,
+            order,
+            cell: self.scoring.cell(
+                region.largest.id,
+                region.largest.witness,
+                region.largest.polygon,
+                region.tuple,
+            )?,
+            area: region.area.total(),
+            pieces: region.pieces,
+        };
+
+        if candidate.cell.feasible {
+            let against_best = match &self.best {
+                None => Ordering::Less,
+                Some(best) => compare_objective_2d(&candidate.cell, &best.cell, objective),
+            };
+            match against_best {
+                Ordering::Less => self.optimal_regions = 1,
+                Ordering::Equal => self.optimal_regions += 1,
+                Ordering::Greater => {}
+            }
             let better = match &self.best {
                 None => true,
-                Some(best) => compare_tune_2d_candidates(&cell, best, objective) == Ordering::Less,
+                Some(best) => {
+                    compare_region_candidates(&candidate, best, objective) == Ordering::Less
+                }
             };
             if better {
-                self.best = Some(cell.clone());
+                self.best = Some(candidate.clone());
             }
         }
 
-        if let (Some(fpr), Some(recall)) = (cell.fpr, cell.recall) {
-            self.offer_point(&cell, fpr, recall);
+        if let (Some(fpr), Some(recall)) = (candidate.cell.fpr, candidate.cell.recall) {
+            self.offer_point(&candidate, fpr, recall);
         }
-
-        if self.count > self.max_listed {
-            self.listed = None;
-        } else if let Some(listed) = &mut self.listed {
-            listed.push(cell);
+        if let Some(listed) = &mut self.listed_regions {
+            listed.push(candidate);
         }
         Ok(())
     }
 
-    fn finish(mut self) -> Result<Selection, CoreError> {
+    /// Ends the selection. `tracker` tells which region each listed cell ended in, and `edges`
+    /// are the real edges, their cells under the numbers the sweep gave them.
+    fn finish(
+        mut self,
+        ids: &[String],
+        tracker: &mut RegionTracker,
+        edges: Option<Vec<RealEdge>>,
+    ) -> Result<Selection, CoreError> {
+        let internal = |message: &str| CoreError::Internal(message.to_string());
         // The points in order of FPR, the highest recall first where two share an FPR. A point is
         // on the frontier when its recall is above that of every point before it. Dominated
-        // points were dropped as the cells arrived, so this keeps every point that is left.
-        let mut pareto_frontier: Vec<TuneCell2D> = Vec::new();
-        let mut points: Vec<TuneCell2D> =
-            std::mem::take(&mut self.by_point).into_values().collect();
-        points.sort_by(|a, b| (a.fpr, b.recall, a.witness).cmp(&(b.fpr, a.recall, b.witness)));
+        // points were dropped as the regions arrived, so this keeps every point that is left.
+        let mut frontier: Vec<Candidate> = Vec::new();
+        let mut points: Vec<Candidate> = std::mem::take(&mut self.by_point).into_values().collect();
+        points.sort_by(|a, b| {
+            (a.cell.fpr, b.cell.recall, a.cell.witness).cmp(&(
+                b.cell.fpr,
+                a.cell.recall,
+                b.cell.witness,
+            ))
+        });
         let mut highest_recall: Option<Rational> = None;
         for point in points {
-            if point.recall > highest_recall {
-                highest_recall = point.recall;
-                pareto_frontier.push(point);
+            if point.cell.recall > highest_recall {
+                highest_recall = point.cell.recall;
+                frontier.push(point);
             }
         }
-
-        // With the cells listed, a cell's index is its place in the order of witnesses.
-        let cells = match self.listed.take() {
-            None => Vec::new(),
-            Some(mut listed) => {
-                listed.sort_by_key(|c| c.witness);
-                for (index, cell) in listed.iter_mut().enumerate() {
-                    cell.index = index;
-                }
-                let place = |cell: &mut TuneCell2D| -> Result<(), CoreError> {
-                    cell.index = listed
-                        .binary_search_by_key(&cell.witness, |c| c.witness)
-                        .map_err(|_| {
-                            CoreError::Internal(
-                                "a chosen cell is not among the listed cells".to_string(),
-                            )
-                        })?;
-                    Ok(())
-                };
-                if let Some(best) = &mut self.best {
-                    place(best)?;
-                }
-                for cell in &mut pareto_frontier {
-                    place(cell)?;
-                }
-                listed
-            }
-        };
 
         let optimal_area_fraction = self
             .optimal_area
             .total()
             .checked_div(self.scoring.total_area)?;
+        let wide_sums = self.optimal_area.is_wide() as usize + self.wide_region_sums;
+
+        // With the cells listed, a cell's index is its place in the order of witnesses, and the
+        // regions are listed with their cells and their boundaries.
+        let listed = match (self.listed.take(), self.listed_regions.take(), edges) {
+            (Some(cells), Some(candidates), Some(edges)) => Some((cells, candidates, edges)),
+            (None, None, _) => None,
+            _ => return Err(internal("the cells are listed and the regions are not")),
+        };
+        let (cells, regions, best_region, pareto_frontier) = match listed {
+            None => {
+                let best_region = match &self.best {
+                    None => None,
+                    Some(best) => Some(best.unlisted(self.scoring)?),
+                };
+                let cells_of_frontier = frontier.into_iter().map(|c| c.cell).collect();
+                (Vec::new(), Vec::new(), best_region, cells_of_frontier)
+            }
+            Some((mut listed, candidates, edges)) => {
+                listed.sort_by_key(|(_, cell)| cell.witness);
+                let mut place_of: BTreeMap<usize, usize> = BTreeMap::new();
+                let mut cells = Vec::with_capacity(listed.len());
+                let mut key_of_cell = Vec::with_capacity(listed.len());
+                for (index, (id, mut cell)) in listed.into_iter().enumerate() {
+                    cell.index = index;
+                    place_of.insert(id, index);
+                    key_of_cell.push(tracker.region_key(id)?);
+                    cells.push(cell);
+                }
+                let place = |id: usize| -> Result<usize, CoreError> {
+                    place_of
+                        .get(&id)
+                        .copied()
+                        .ok_or_else(|| internal("an edge names a cell that is not listed"))
+                };
+                let mut placed_edges = Vec::with_capacity(edges.len());
+                for edge in edges {
+                    placed_edges.push(RealEdge {
+                        a: place(edge.a)?,
+                        b: place(edge.b)?,
+                        changes: edge.changes,
+                    });
+                }
+                let (regions, index_of_key) = list_regions(
+                    self.scoring,
+                    ids,
+                    &cells,
+                    &key_of_cell,
+                    candidates,
+                    &placed_edges,
+                )?;
+                let region_by_key = |key: usize| -> Result<&TuneRegion2D, CoreError> {
+                    index_of_key
+                        .get(&key)
+                        .map(|index| &regions[*index])
+                        .ok_or_else(|| internal("a chosen region is not among the listed regions"))
+                };
+                let best_region = match &self.best {
+                    None => None,
+                    Some(best) => Some(region_by_key(best.key)?.clone()),
+                };
+                let mut cells_of_frontier = Vec::with_capacity(frontier.len());
+                for candidate in &frontier {
+                    cells_of_frontier.push(region_by_key(candidate.key)?.largest_cell.clone());
+                }
+                (cells, regions, best_region, cells_of_frontier)
+            }
+        };
+
         Ok(Selection {
             cells_count: self.count,
             cells_listed: self.count <= self.max_listed,
             cells,
-            best: self.best,
+            best: best_region.as_ref().map(|r| r.largest_cell.clone()),
             optimal_area_fraction,
             optimal_cells_count: self.optimal_count,
+            regions_count: self.regions,
+            regions,
+            best_region,
+            optimal_regions_count: self.optimal_regions,
             pareto_frontier,
-            wide_sums: self.optimal_area.is_wide() as usize,
+            wide_sums,
         })
     }
+}
+
+/// What `tune_2d` makes of the sweep. Each cell is scored and offered to the selection, and the
+/// tracker joins the cells into regions, which are offered too as the sweep completes them.
+struct RegionSink<'a> {
+    scoring: &'a Scoring<'a>,
+    tracker: RegionTracker,
+    collector: Collector<'a>,
+    /// The real edges while the cells are few enough to list, their cells under the numbers the
+    /// sweep gave them.
+    edges: Option<Vec<RealEdge>>,
+}
+
+impl<'a> RegionSink<'a> {
+    fn new(scoring: &'a Scoring<'a>, max_listed: usize) -> Self {
+        RegionSink {
+            scoring,
+            tracker: RegionTracker::new(),
+            collector: Collector::new(scoring, max_listed),
+            edges: Some(Vec::new()),
+        }
+    }
+
+    fn finish(
+        mut self,
+        ids: &[String],
+        counters: &mut TuneCounters2D,
+    ) -> Result<Selection, CoreError> {
+        self.tracker.finish()?;
+        counters.regions = self.tracker.counts.regions;
+        counters.phantom_edges = self.tracker.counts.phantom_edges;
+        counters.peak_open_regions = self.tracker.counts.peak_open_regions;
+        self.collector.finish(ids, &mut self.tracker, self.edges)
+    }
+}
+
+impl SweepSink for RegionSink<'_> {
+    fn open(&mut self, id: usize) -> Result<(), CoreError> {
+        self.tracker.open(id)
+    }
+
+    fn edge(
+        &mut self,
+        below: usize,
+        above: usize,
+        changes: &[ClassChange],
+    ) -> Result<(), CoreError> {
+        self.tracker.edge(below, above, !changes.is_empty())?;
+        if !changes.is_empty() {
+            if let Some(edges) = &mut self.edges {
+                edges.push(RealEdge {
+                    a: below,
+                    b: above,
+                    changes: changes.to_vec(),
+                });
+            }
+        }
+        Ok(())
+    }
+
+    fn cell(&mut self, id: usize, polygon: Polygon, tuple: Tuple) -> Result<(), CoreError> {
+        let witness = polygon.centroid()?;
+        let cell = self.scoring.cell(id, witness, polygon, tuple)?;
+        self.collector.add_cell(id, &cell);
+        if !self.collector.listing() && self.edges.is_some() {
+            // Nothing will be listed: the real edges and the names of the finished regions were
+            // kept for the listing only.
+            self.edges = None;
+            self.tracker.forget_finished();
+        }
+        let piece = Piece {
+            id,
+            polygon: cell.polygon,
+            area: cell.area,
+            witness,
+        };
+        if let Some(region) = self.tracker.close(piece, tuple)? {
+            self.collector.add_region(region)?;
+        }
+        Ok(())
+    }
+}
+
+/// The least index among the cells joined with `cell` in a plain union-find forest.
+fn least_of(parent: &mut [usize], cell: usize) -> usize {
+    let mut root = cell;
+    while parent[root] != root {
+        root = parent[root];
+    }
+    let mut at = cell;
+    while parent[at] != root {
+        let next = parent[at];
+        parent[at] = root;
+        at = next;
+    }
+    root
+}
+
+/// Joins two cells, keeping the lesser index as the name of the set.
+fn join(parent: &mut [usize], a: usize, b: usize) {
+    let (ra, rb) = (least_of(parent, a), least_of(parent, b));
+    if ra != rb {
+        parent[ra.max(rb)] = ra.min(rb);
+    }
+}
+
+/// The regions read from the dual graph and the owner entries: two cells are joined across
+/// every shared edge that no owner entry covers. This is the way the retained walk finds them.
+/// Returns the name of every cell's region, the real edges and the number of phantom edges.
+fn regions_by_owner_entries(
+    corpus: &Corpus,
+    cells: &[(Point2D, Polygon)],
+    x_lo: Rational,
+    x_hi: Rational,
+    y_lo: Rational,
+    y_hi: Rational,
+) -> Result<(Vec<usize>, Vec<RealEdge>, usize), CoreError> {
+    let owners = owner_entries(&corpus.class_edges, &|line, p| Ok(line.position(p)))?;
+    let mut parent: Vec<usize> = (0..cells.len()).collect();
+    let mut real = Vec::new();
+    let mut phantom = 0usize;
+    for edge in dual_graph(cells, x_lo, x_hi, y_lo, y_hi)? {
+        let (line, left_is_positive) = CanonicalLine::from_directed_edge(edge.lo, edge.hi)?
+            .ok_or_else(|| CoreError::Internal("a shared cell edge has no length".to_string()))?;
+        let (p, q) = (line.position(edge.lo), line.position(edge.hi));
+        let (lo, hi) = (p.min(q), p.max(q));
+        let (negative, positive) = if left_is_positive {
+            (edge.right, edge.left)
+        } else {
+            (edge.left, edge.right)
+        };
+        let changes: Vec<ClassChange> = owners
+            .get(&line)
+            .map(|entries| entries.as_slice())
+            .unwrap_or(&[])
+            .iter()
+            .filter(|entry| entry.lo <= lo && hi <= entry.hi)
+            .map(|entry| ClassChange {
+                record: entry.record,
+                below: entry.neg,
+                above: entry.pos,
+            })
+            .collect();
+        if changes.is_empty() {
+            phantom += 1;
+            join(&mut parent, negative, positive);
+        } else {
+            real.push(RealEdge {
+                a: negative,
+                b: positive,
+                changes,
+            });
+        }
+    }
+    let keys = (0..cells.len()).map(|c| least_of(&mut parent, c)).collect();
+    Ok((keys, real, phantom))
+}
+
+/// The regions read from the class the point evaluator gave every record at the witness of
+/// every cell, which is how the counting of M5 counts: two cells are joined across a shared edge
+/// when no record's class differs between them. It uses neither owner entries nor the sweep.
+/// Where a witness lies on an equality locus the point evaluator can give a class that holds on
+/// that locus only, and the regions then follow the counts of this path, not those of `tune_2d`.
+fn regions_by_class_vectors(
+    classes: &[Vec<PredClass>],
+    cells: &[(Point2D, Polygon)],
+    x_lo: Rational,
+    x_hi: Rational,
+    y_lo: Rational,
+    y_hi: Rational,
+) -> Result<(Vec<usize>, Vec<RealEdge>, usize), CoreError> {
+    let records = classes.first().map_or(0, |of_cell| of_cell.len());
+    let mut parent: Vec<usize> = (0..cells.len()).collect();
+    let mut real = Vec::new();
+    let mut phantom = 0usize;
+    for edge in dual_graph(cells, x_lo, x_hi, y_lo, y_hi)? {
+        let changes: Vec<ClassChange> = (0..records)
+            .filter(|r| classes[edge.left][*r] != classes[edge.right][*r])
+            .map(|record| ClassChange {
+                record,
+                below: classes[edge.left][record],
+                above: classes[edge.right][record],
+            })
+            .collect();
+        if changes.is_empty() {
+            phantom += 1;
+            join(&mut parent, edge.left, edge.right);
+        } else {
+            real.push(RealEdge {
+                a: edge.left,
+                b: edge.right,
+                changes,
+            });
+        }
+    }
+    let keys = (0..cells.len()).map(|c| least_of(&mut parent, c)).collect();
+    Ok((keys, real, phantom))
 }
 
 #[cfg(test)]
@@ -1527,6 +2169,7 @@ mod tests {
     //! and what the selection does at its limits.
 
     use super::*;
+    use crate::sweep2d::CellsOnly;
 
     fn int(n: i128) -> Rational {
         Rational::from_int(n)
@@ -1574,6 +2217,7 @@ mod tests {
             records: (0..records)
                 .map(|_| (StateInput::default(), false))
                 .collect(),
+            ids: (0..records).map(|r| format!("r{}", r)).collect(),
             skipped_unlabeled: 0,
             lines: lines
                 .iter()
@@ -2050,17 +2694,436 @@ mod tests {
             constraints: &constraints,
             total_area: Rational::ONE,
         };
-        let mut collector = Collector::new(&scoring, max_listed);
-        for (polygon, tuple) in cells {
-            collector.add(polygon.clone(), *tuple)?;
+        // No edge is handed over, so every cell is a region of its own.
+        let mut sink = RegionSink::new(&scoring, max_listed);
+        for (id, (polygon, tuple)) in cells.iter().enumerate() {
+            sink.open(id)?;
+            sink.cell(id, polygon.clone(), *tuple)?;
         }
-        collector.finish()
+        sink.finish(&[], &mut TuneCounters2D::default())
     }
 
     /// A strip of height one and width `numerator/denominator`, standing at `x = at`.
     fn strip(at: i128, numerator: i128, denominator: i128) -> Polygon {
         let width = Rational::new(numerator, denominator).unwrap();
         Polygon::rect(int(at), int(at).checked_add(width).unwrap(), int(0), int(1)).unwrap()
+    }
+
+    /// The scoring every selection test uses, with the area of the box given.
+    fn scoring_over(constraints: &TuneConstraints, total_area: i128) -> Scoring<'_> {
+        Scoring {
+            objective: TuneObjective::F1,
+            fp_cost: Rational::ONE,
+            fn_cost: Rational::ONE,
+            constraints,
+            total_area: int(total_area),
+        }
+    }
+
+    /// The quarter of `the_sweep_hands_over_every_edge_with_the_records_that_change_on_it`,
+    /// swept into a selection: one record, positive in the lower right quarter of a box two wide
+    /// and two high, negative in the other three.
+    fn quarter_selected(max_listed: usize) -> (Selection, TuneCounters2D) {
+        let c = corpus(
+            1,
+            &[x1(), y1()],
+            vec![
+                class_edge(0, pt(1, 0), pt(1, 1), Negative, Positive),
+                class_edge(0, pt(1, 1), pt(2, 1), Negative, Positive),
+            ],
+        );
+        let constraints = TuneConstraints::default();
+        let scoring = scoring_over(&constraints, 4);
+        let mut sink = RegionSink::new(&scoring, max_listed);
+        let mut counters = TuneCounters2D::default();
+        crate::sweep2d::sweep_cells(
+            &c,
+            int(0),
+            int(2),
+            int(0),
+            int(2),
+            64,
+            &mut counters,
+            &mut sink,
+        )
+        .unwrap();
+        let selection = sink.finish(&c.ids, &mut counters).unwrap();
+        (selection, counters)
+    }
+
+    #[test]
+    fn three_cells_no_record_tells_apart_are_one_region() {
+        let (s, counters) = quarter_selected(64);
+        assert_eq!((s.cells_count, s.regions_count), (4, 2));
+        assert_eq!(
+            (
+                counters.regions,
+                counters.phantom_edges,
+                counters.dual_edges
+            ),
+            (2, 2, 4)
+        );
+        // Both regions are open at once, and no more sets of cells than the line crosses cells.
+        assert!(counters.peak_open_regions >= 2);
+        assert!(counters.peak_open_regions <= counters.peak_active_cells);
+
+        // In order of witness: the three quarters where the record is negative, then its quarter.
+        let (rest, quarter) = (&s.regions[0], &s.regions[1]);
+        assert_eq!((rest.index, quarter.index), (0, 1));
+        assert_eq!((rest.pieces, quarter.pieces), (3, 1));
+        assert_eq!(
+            (rest.area.clone(), quarter.area.clone()),
+            (int(3).into(), int(1).into())
+        );
+        assert_eq!(rest.area_fraction, Rational::new(3, 4).unwrap());
+        assert_eq!(quarter.area_fraction, Rational::new(1, 4).unwrap());
+        // Every cell is in one of the two, and the quarter is the cell right of x = 1 below y = 1.
+        let mut all: Vec<usize> = rest.cells.iter().chain(&quarter.cells).copied().collect();
+        all.sort();
+        assert_eq!(all, vec![0, 1, 2, 3]);
+        let w = s.cells[quarter.cells[0]].witness;
+        assert!(w.x > int(1) && w.y < int(1));
+        // The record is truly negative, so it is a true negative outside its quarter and a
+        // false positive inside.
+        assert_eq!((rest.largest_cell.tn, rest.largest_cell.fp), (1, 0));
+        assert_eq!((quarter.largest_cell.tn, quarter.largest_cell.fp), (0, 1));
+        // Of three cells of equal area, the largest is the one with the least witness.
+        assert_eq!(rest.largest_cell, s.cells[rest.cells[0]]);
+
+        // Each lists the other, with the record and its class on either side.
+        let change = |from: &'static str, to: &'static str| RegionChange2D {
+            id: "r0".to_string(),
+            from,
+            to,
+        };
+        assert_eq!(
+            rest.boundaries,
+            vec![RegionBoundary2D {
+                neighbor: 1,
+                changes: vec![change("negative", "positive")],
+            }]
+        );
+        assert_eq!(
+            quarter.boundaries,
+            vec![RegionBoundary2D {
+                neighbor: 0,
+                changes: vec![change("positive", "negative")],
+            }]
+        );
+    }
+
+    #[test]
+    fn regions_that_are_not_listed_are_still_counted_and_chosen_among() {
+        let (listed, _) = quarter_selected(64);
+        let (unlisted, counters) = quarter_selected(3);
+        assert!(!unlisted.cells_listed);
+        assert!(unlisted.cells.is_empty() && unlisted.regions.is_empty());
+        assert_eq!((unlisted.regions_count, counters.regions), (2, 2));
+        assert_eq!(unlisted.optimal_regions_count, listed.optimal_regions_count);
+        assert_eq!(unlisted.optimal_area_fraction, listed.optimal_area_fraction);
+
+        // The same region is chosen, without its cells and its boundaries.
+        let (a, b) = (
+            listed.best_region.as_ref().unwrap(),
+            unlisted.best_region.as_ref().unwrap(),
+        );
+        assert_eq!((&a.area, a.pieces), (&b.area, b.pieces));
+        assert_eq!(
+            without_index(&a.largest_cell),
+            without_index(&b.largest_cell)
+        );
+        assert!(b.cells.is_empty() && b.boundaries.is_empty());
+        assert_eq!(
+            without_index(unlisted.best.as_ref().unwrap()),
+            without_index(&b.largest_cell)
+        );
+    }
+
+    #[test]
+    fn a_region_of_several_cells_is_preferred_to_a_larger_single_cell() {
+        // Three cells with the same counts. The first is two wide and alone. The other two are
+        // one and a half wide each and joined by an edge on which nothing changes, so together
+        // they are the larger region although neither is the largest cell.
+        let constraints = TuneConstraints::default();
+        let scoring = scoring_over(&constraints, 5);
+        let cells = [
+            Polygon::rect(int(0), int(2), int(0), int(1)).unwrap(),
+            strip(2, 3, 2),
+            Polygon::rect(Rational::new(7, 2).unwrap(), int(5), int(0), int(1)).unwrap(),
+        ];
+        let mut sink = RegionSink::new(&scoring, 64);
+        for id in 0..3 {
+            sink.open(id).unwrap();
+        }
+        let change = ClassChange {
+            record: 0,
+            below: PredClass::Negative,
+            above: PredClass::Positive,
+        };
+        sink.edge(0, 1, &[change]).unwrap();
+        sink.edge(1, 2, &[]).unwrap();
+        // One true positive and one true negative, so that the cells have a place on the frontier.
+        let mut tuple = counts(1, 0, 0);
+        tuple.0[TN] = 1;
+        for (id, polygon) in cells.iter().enumerate() {
+            sink.cell(id, polygon.clone(), tuple).unwrap();
+        }
+        let s = sink
+            .finish(&["r0".to_string()], &mut TuneCounters2D::default())
+            .unwrap();
+
+        assert_eq!(
+            (
+                s.regions_count,
+                s.optimal_regions_count,
+                s.optimal_cells_count
+            ),
+            (2, 2, 3)
+        );
+        let best = s.best_region.as_ref().unwrap();
+        assert_eq!((best.pieces, best.area.clone()), (2, int(3).into()));
+        assert_eq!(best.cells, vec![1, 2]);
+        // The cell reported as best is the largest cell of that region, not the largest cell.
+        assert_eq!(s.best.as_ref().unwrap().index, 1);
+        assert_eq!(s.best.as_ref().unwrap().area, Rational::new(3, 2).unwrap());
+        // The frontier has one point, and keeps the larger region there too.
+        assert_eq!(s.pareto_frontier.len(), 1);
+        assert_eq!(s.pareto_frontier[0].index, 1);
+    }
+
+    #[test]
+    fn a_region_whose_area_does_not_fit_i128_is_summed_exactly_and_counted() {
+        // Two strips whose areas have denominators too large to add within i128, joined by an
+        // edge on which nothing changes: one region, with an area that needs wide integers.
+        let (p, q) = (
+            18_446_744_073_709_551_557i128,
+            18_446_744_073_709_551_533i128,
+        );
+        let constraints = TuneConstraints::default();
+        let scoring = scoring_over(&constraints, 1);
+        for max_listed in [0, usize::MAX] {
+            let mut sink = RegionSink::new(&scoring, max_listed);
+            sink.open(0).unwrap();
+            sink.open(1).unwrap();
+            sink.edge(0, 1, &[]).unwrap();
+            sink.cell(0, strip(0, 1, p), counts(1, 1, 0)).unwrap();
+            sink.cell(1, strip(1, 1, q), counts(1, 1, 0)).unwrap();
+            let s = sink.finish(&[], &mut TuneCounters2D::default()).unwrap();
+
+            assert_eq!((s.regions_count, s.optimal_regions_count), (1, 1));
+            let region = s.best_region.as_ref().unwrap();
+            assert_eq!(region.pieces, 2);
+            assert_eq!(region.area.to_rational(), None);
+            assert_eq!(
+                region.area.to_exact_string(),
+                "36893488147419103090/340282366920938460843936948965011886881"
+            );
+            // The plateau is the same two cells, and the area of the region is a second sum
+            // that went on in wide integers.
+            assert_eq!(s.optimal_area_fraction, region.area_fraction);
+            assert_eq!(s.wide_sums, 2);
+        }
+    }
+
+    #[test]
+    fn a_cell_of_an_unlisted_report_carries_the_number_the_sweep_gave_it() {
+        // Two cells, each a region of its own. Cell 0 opens first, stands to the right and is
+        // the wider; cell 1 opens second, stands to the left and closes first. So for cell 0 the
+        // number the sweep gave it (0), its place among the witnesses (1) and the place of its
+        // region in the order of completion (1) are told apart.
+        let constraints = TuneConstraints::default();
+        let scoring = scoring_over(&constraints, 3);
+        let run = |max_listed: usize| {
+            let mut sink = RegionSink::new(&scoring, max_listed);
+            sink.open(0).unwrap();
+            sink.open(1).unwrap();
+            let change = ClassChange {
+                record: 0,
+                below: PredClass::Negative,
+                above: PredClass::Positive,
+            };
+            sink.edge(1, 0, &[change]).unwrap();
+            sink.cell(1, rect(0, 1, 0, 1), counts(1, 0, 0)).unwrap();
+            sink.cell(0, rect(1, 3, 0, 1), counts(1, 0, 0)).unwrap();
+            sink.finish(&["r0".to_string()], &mut TuneCounters2D::default())
+                .unwrap()
+        };
+        // Listed: the cell's place among the witnesses, and its region's place in that order.
+        let listed = run(64);
+        assert_eq!(listed.best.as_ref().unwrap().index, 1);
+        assert_eq!(listed.best_region.as_ref().unwrap().index, 1);
+        // Not listed: the number the cell was opened under, and the place of its region in the
+        // order in which the regions were completed.
+        let unlisted = run(1);
+        assert!(!unlisted.cells_listed);
+        assert_eq!(unlisted.best.as_ref().unwrap().index, 0);
+        let region = unlisted.best_region.as_ref().unwrap();
+        assert_eq!((region.index, region.largest_cell.index), (1, 0));
+        assert_eq!(
+            without_index(unlisted.best.as_ref().unwrap()),
+            without_index(listed.best.as_ref().unwrap())
+        );
+    }
+
+    #[test]
+    fn regions_that_tie_on_objective_and_area_are_told_apart_by_their_counts() {
+        // With both costs at zero every region costs nothing, and every cell here has the same
+        // area. What is left is the rest of the order: fewer false positives, then more true
+        // positives, then the lesser witness.
+        let constraints = TuneConstraints::default();
+        let scoring = Scoring {
+            objective: TuneObjective::Cost,
+            fp_cost: Rational::ZERO,
+            fn_cost: Rational::ZERO,
+            constraints: &constraints,
+            total_area: int(8),
+        };
+        // (false positives, true positives) of the cell standing at x = 0, 1, 2, ...
+        let best_of = |cells: &[(usize, usize)]| -> TuneCell2D {
+            let mut sink = RegionSink::new(&scoring, 64);
+            for (id, (fp, tp)) in cells.iter().enumerate() {
+                sink.open(id).unwrap();
+                let at = id as i128;
+                sink.cell(id, rect(at, at + 1, 0, 1), counts(*tp, *fp, 0))
+                    .unwrap();
+            }
+            let s = sink.finish(&[], &mut TuneCounters2D::default()).unwrap();
+            assert_eq!(s.optimal_regions_count, cells.len());
+            s.best.unwrap()
+        };
+        // Fewer false positives first, wherever the cell stands.
+        assert_eq!(best_of(&[(2, 2), (0, 0), (2, 1)]).index, 1);
+        assert_eq!(best_of(&[(0, 0), (2, 2), (2, 1)]).index, 0);
+        // As many false positives: more true positives.
+        assert_eq!(best_of(&[(0, 0), (0, 1), (2, 2)]).index, 1);
+        assert_eq!(best_of(&[(0, 1), (0, 0), (2, 2)]).index, 0);
+        // The same counts: the lesser witness, which is the leftmost cell.
+        assert_eq!(best_of(&[(2, 1), (0, 1), (0, 1)]).index, 1);
+    }
+
+    #[test]
+    fn past_the_listing_limit_the_selection_keeps_no_edge_and_no_region_name() {
+        let constraints = TuneConstraints::default();
+        let scoring = scoring_over(&constraints, 2);
+        let mut sink = RegionSink::new(&scoring, 1);
+        sink.open(0).unwrap();
+        sink.open(1).unwrap();
+        let change = ClassChange {
+            record: 0,
+            below: PredClass::Negative,
+            above: PredClass::Positive,
+        };
+        sink.edge(0, 1, &[change]).unwrap();
+        // One cell is within the limit of one: the edge and the names are still held.
+        sink.cell(0, rect(0, 1, 0, 1), counts(1, 0, 0)).unwrap();
+        assert_eq!(sink.edges.as_ref().map(|edges| edges.len()), Some(1));
+        assert_eq!(sink.tracker.region_key(0).unwrap(), 0);
+        // The second cell is past it. Nothing will be listed, and what was held for the
+        // listing is let go.
+        sink.cell(1, rect(1, 2, 0, 1), counts(1, 0, 0)).unwrap();
+        assert!(sink.edges.is_none());
+        assert_eq!(
+            internal_error(sink.tracker.region_key(0)),
+            "the regions handed over were forgotten"
+        );
+    }
+
+    #[test]
+    fn a_sweep_that_ends_with_a_cell_open_is_an_error_at_the_selection() {
+        let constraints = TuneConstraints::default();
+        let scoring = scoring_over(&constraints, 2);
+        let mut sink = RegionSink::new(&scoring, 64);
+        sink.open(0).unwrap();
+        sink.open(1).unwrap();
+        sink.cell(0, rect(0, 1, 0, 1), counts(1, 0, 0)).unwrap();
+        assert_eq!(
+            internal_error(sink.finish(&[], &mut TuneCounters2D::default())),
+            "the sweep ended with a region still open"
+        );
+    }
+
+    #[test]
+    fn the_listing_rejects_regions_and_edges_that_contradict_each_other() {
+        let constraints = TuneConstraints::default();
+        let scoring = scoring_over(&constraints, 2);
+        let placed = || -> Vec<(Point2D, Polygon)> {
+            [rect(0, 1, 0, 1), rect(1, 2, 0, 1)]
+                .into_iter()
+                .map(|polygon| (polygon.centroid().unwrap(), polygon))
+                .collect()
+        };
+        let tuples = || vec![counts(1, 0, 0), counts(1, 0, 0)];
+        let ids = ["r0".to_string(), "r1".to_string()];
+        let change = |record: usize| ClassChange {
+            record,
+            below: PredClass::Negative,
+            above: PredClass::Positive,
+        };
+        let edge = |a: usize, b: usize, changes: Vec<ClassChange>| RealEdge { a, b, changes };
+
+        // Both cells in one region, and an edge between them on which a record changes class.
+        assert_eq!(
+            internal_error(select_among_all(
+                &scoring,
+                &ids,
+                placed(),
+                tuples(),
+                &[0, 0],
+                &[edge(0, 1, vec![change(0)])],
+            )),
+            "a record changes class across an edge inside one region"
+        );
+        // Two regions, and two edges between them that name different records.
+        assert_eq!(
+            internal_error(select_among_all(
+                &scoring,
+                &ids,
+                placed(),
+                tuples(),
+                &[0, 1],
+                &[edge(0, 1, vec![change(0)]), edge(0, 1, vec![change(1)])],
+            )),
+            "two edges between the same two regions change different records"
+        );
+        // An edge between two regions on which nothing changes.
+        assert_eq!(
+            internal_error(select_among_all(
+                &scoring,
+                &ids,
+                placed(),
+                tuples(),
+                &[0, 1],
+                &[edge(0, 1, vec![])],
+            )),
+            "an edge between two regions changes no record"
+        );
+        // One region whose two cells have different counts.
+        assert_eq!(
+            internal_error(select_among_all(
+                &scoring,
+                &ids,
+                placed(),
+                vec![counts(1, 0, 0), counts(0, 1, 0)],
+                &[0, 0],
+                &[],
+            )),
+            "two cells of one region have different counts"
+        );
+        // The same two regions stated consistently are accepted, in either direction of the edge.
+        for (a, b) in [(0, 1), (1, 0)] {
+            let s = select_among_all(
+                &scoring,
+                &ids,
+                placed(),
+                tuples(),
+                &[0, 1],
+                &[edge(a, b, vec![change(1)])],
+            )
+            .unwrap();
+            let towards = if a == 0 { "positive" } else { "negative" };
+            assert_eq!(s.regions[0].boundaries[0].changes[0].id, "r1");
+            assert_eq!(s.regions[0].boundaries[0].changes[0].to, towards);
+        }
     }
 
     #[test]
@@ -2248,8 +3311,10 @@ mod tests {
             .map(|(polygon, _)| (polygon.centroid().unwrap(), polygon.clone()))
             .collect();
         let tuples: Vec<Tuple> = cells.iter().map(|(_, tuple)| *tuple).collect();
+        // Each cell is a region of its own.
+        let keys: Vec<usize> = (0..placed.len()).collect();
         assert!(matches!(
-            select_among_all(&scoring, placed, tuples),
+            select_among_all(&scoring, &[], placed, tuples, &keys, &[]),
             Err(CoreError::Rational(_))
         ));
 

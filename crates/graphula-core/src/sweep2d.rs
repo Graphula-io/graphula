@@ -56,9 +56,11 @@ pub(crate) trait SweepSink {
     fn cell(&mut self, id: usize, polygon: Polygon, tuple: Tuple) -> Result<(), CoreError>;
 }
 
-/// A sink that takes the cells and ignores how they meet.
+/// A sink that takes the cells and ignores how they meet. The tests of the sweep use it.
+#[cfg(test)]
 pub(crate) struct CellsOnly<F>(pub(crate) F);
 
+#[cfg(test)]
 impl<F: FnMut(Polygon, Tuple) -> Result<(), CoreError>> SweepSink for CellsOnly<F> {
     fn open(&mut self, _id: usize) -> Result<(), CoreError> {
         Ok(())
@@ -721,6 +723,18 @@ pub(crate) fn sweep_cells(
             upper: vec![p],
         });
         let closed: Vec<ActiveCell> = sweep.cells.splice(lo..above_at, new_cells).collect();
+        // The cells that close are handed over before the new ones open, so that the sink never
+        // holds more open cells than the sweep line crosses.
+        for cell in closed {
+            let mut vertices = cell.lower;
+            vertices.push(p);
+            vertices.extend(cell.upper.into_iter().rev());
+            let polygon = Polygon::from_ccw_vertices(vertices)?.ok_or_else(|| {
+                CoreError::Internal("the sweep closed a cell of no area".to_string())
+            })?;
+            counters.cells += 1;
+            sink.cell(cell.id, polygon, cell.tuple)?;
+        }
         for id in first_new..opened {
             sink.open(id)?;
         }
@@ -736,16 +750,6 @@ pub(crate) fn sweep_cells(
             }
             o.changes(segment.up_is_positive, &mut changes);
             sink.edge(sweep.cells[at - 1].id, sweep.cells[at].id, &changes)?;
-        }
-        for cell in closed {
-            let mut vertices = cell.lower;
-            vertices.push(p);
-            vertices.extend(cell.upper.into_iter().rev());
-            let polygon = Polygon::from_ccw_vertices(vertices)?.ok_or_else(|| {
-                CoreError::Internal("the sweep closed a cell of no area".to_string())
-            })?;
-            counters.cells += 1;
-            sink.cell(cell.id, polygon, cell.tuple)?;
         }
 
         // New neighbors may cross further on.

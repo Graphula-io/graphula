@@ -6,6 +6,7 @@ pub mod optimize;
 pub mod oracle;
 pub mod poly2d;
 pub mod pwa;
+mod regions2d;
 mod sweep2d;
 pub mod tune2d;
 
@@ -49,8 +50,8 @@ pub use pwa::{
 };
 pub use tune2d::{
     compare_objective_2d, compare_tune_2d_candidates, tune_2d, tune_2d_by_evaluation,
-    tune_2d_by_walk, tune_2d_listing, TuneCell2D, TuneCounters2D, TuneReport2D,
-    DEFAULT_MAX_TUNE_CELLS_2D, MAX_LISTED_TUNE_CELLS_2D,
+    tune_2d_by_walk, tune_2d_listing, RegionBoundary2D, RegionChange2D, TuneCell2D, TuneCounters2D,
+    TuneRegion2D, TuneReport2D, DEFAULT_MAX_TUNE_CELLS_2D, MAX_LISTED_TUNE_CELLS_2D,
 };
 
 #[cfg(test)]

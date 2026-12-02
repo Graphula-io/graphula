@@ -1,0 +1,521 @@
+//! Regions of the arrangement of separating lines: slice M7.3 of
+//! `docs/design/m7-arrangement-dual-graph-tuning.md` §7.
+//!
+//! Extending every class boundary to a full line cuts cells that no record tells apart. An edge
+//! between two cells is *real* when some record's class differs across it and *phantom* when none
+//! does. A *region* is a set of cells joined through phantom edges: every record has one class
+//! throughout it, and it cannot be made larger without mixing classes.
+//!
+//! The tracker follows the sweep. It joins two open cells when the sweep reports a phantom edge
+//! between them, adds each cell to its region when the sweep line leaves the cell, and hands a
+//! region over when the sweep line has left its last cell. A cell opens beside open cells only,
+//! so no later cell can join a region that has none open. The tracker therefore holds the sums
+//! and the largest cell of the regions the sweep line is crossing only. Of what lies behind the
+//! line it keeps one number and one flag for every cell, and, while its caller still means to
+//! list the regions, one entry of a map for every region.
+
+use std::collections::BTreeMap;
+
+use graphula_ir::{Rational, WideSum};
+
+use crate::poly2d::{Point2D, Polygon};
+use crate::pwa::CoreError;
+use crate::tune2d::Tuple;
+
+/// One convex cell of a region.
+#[derive(Debug, Clone)]
+pub(crate) struct Piece {
+    /// The number the sweep gave the cell.
+    pub(crate) id: usize,
+    pub(crate) polygon: Polygon,
+    pub(crate) area: Rational,
+    pub(crate) witness: Point2D,
+}
+
+/// A region the sweep line has left behind. It is complete: no later cell joins it.
+#[derive(Debug, Clone)]
+pub(crate) struct ClosedRegion {
+    /// The least number among its cells. No two regions share one.
+    pub(crate) key: usize,
+    /// The confusion tuple every one of its cells has.
+    pub(crate) tuple: Tuple,
+    /// The areas of its cells, summed exactly.
+    pub(crate) area: WideSum,
+    /// How many convex cells it is made of.
+    pub(crate) pieces: usize,
+    /// Its largest cell, and of several the one with the least witness.
+    pub(crate) largest: Piece,
+}
+
+/// A region the sweep line is crossing.
+struct Live {
+    /// How many of its cells are open.
+    open: usize,
+    least: usize,
+    /// How many cells it has, open or not. The larger of two regions keeps its representative.
+    size: usize,
+    tuple: Option<Tuple>,
+    area: WideSum,
+    pieces: usize,
+    largest: Option<Piece>,
+}
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub(crate) struct RegionCounts {
+    /// Regions handed over.
+    pub(crate) regions: usize,
+    /// Edges on which no record changes class.
+    pub(crate) phantom_edges: usize,
+    /// Edges on which some record changes class.
+    pub(crate) real_edges: usize,
+    /// The most sets of joined cells held open at once. A cell that has just opened is a set of
+    /// its own until an edge joins it to another.
+    pub(crate) peak_open_regions: usize,
+}
+
+pub(crate) struct RegionTracker {
+    /// A union-find forest over the numbers of the cells.
+    parent: Vec<usize>,
+    /// Whether the sweep line has left the cell.
+    closed: Vec<bool>,
+    /// The regions the sweep line is crossing, by the representative of their cells.
+    live: BTreeMap<usize, Live>,
+    /// For the representative of a region handed over, the key of that region, while the caller
+    /// still means to ask for it.
+    key_of: Option<BTreeMap<usize, usize>>,
+    pub(crate) counts: RegionCounts,
+}
+
+fn internal<T>(message: &str) -> Result<T, CoreError> {
+    Err(CoreError::Internal(message.to_string()))
+}
+
+impl RegionTracker {
+    pub(crate) fn new() -> Self {
+        RegionTracker {
+            parent: Vec::new(),
+            closed: Vec::new(),
+            live: BTreeMap::new(),
+            key_of: Some(BTreeMap::new()),
+            counts: RegionCounts::default(),
+        }
+    }
+
+    /// The representative of the cells joined with `id` so far.
+    fn find(&mut self, id: usize) -> usize {
+        let mut root = id;
+        while self.parent[root] != root {
+            root = self.parent[root];
+        }
+        let mut at = id;
+        while self.parent[at] != root {
+            let next = self.parent[at];
+            self.parent[at] = root;
+            at = next;
+        }
+        root
+    }
+
+    fn is_open(&self, id: usize) -> bool {
+        id < self.parent.len() && !self.closed[id]
+    }
+
+    /// A cell opens. The sweep numbers its cells from zero in the order in which they open.
+    pub(crate) fn open(&mut self, id: usize) -> Result<(), CoreError> {
+        if id != self.parent.len() {
+            return internal("the cells of the sweep do not open in the order of their numbers");
+        }
+        self.parent.push(id);
+        self.closed.push(false);
+        self.live.insert(
+            id,
+            Live {
+                open: 1,
+                least: id,
+                size: 1,
+                tuple: None,
+                area: WideSum::new(),
+                pieces: 0,
+                largest: None,
+            },
+        );
+        self.counts.peak_open_regions = self.counts.peak_open_regions.max(self.live.len());
+        Ok(())
+    }
+
+    /// Two open cells meet along an edge. `real` says whether some record's class differs
+    /// across it.
+    pub(crate) fn edge(&mut self, a: usize, b: usize, real: bool) -> Result<(), CoreError> {
+        if a == b || !self.is_open(a) || !self.is_open(b) {
+            return internal("an edge of the arrangement does not lie between two open cells");
+        }
+        let (ra, rb) = (self.find(a), self.find(b));
+        if real {
+            self.counts.real_edges += 1;
+            // Two cells of one region have every record in one class, so no class can change
+            // between them. Cells joined later are checked by whoever lists the edges.
+            if ra == rb {
+                return internal("a record changes class across an edge inside one region");
+            }
+            return Ok(());
+        }
+        self.counts.phantom_edges += 1;
+        if ra == rb {
+            return Ok(());
+        }
+        let (Some(x), Some(y)) = (self.live.remove(&ra), self.live.remove(&rb)) else {
+            return internal("an open cell belongs to a region that was handed over");
+        };
+        let tuple = match (x.tuple, y.tuple) {
+            (Some(s), Some(t)) if s != t => {
+                return internal("no record changes class between two cells with different counts")
+            }
+            (s, t) => s.or(t),
+        };
+        let (root, child, mut kept, gone) = if x.size >= y.size {
+            (ra, rb, x, y)
+        } else {
+            (rb, ra, y, x)
+        };
+        self.parent[child] = root;
+        kept.open += gone.open;
+        kept.least = kept.least.min(gone.least);
+        kept.size += gone.size;
+        kept.tuple = tuple;
+        kept.area.absorb(&gone.area);
+        kept.pieces += gone.pieces;
+        kept.largest = match (kept.largest.take(), gone.largest) {
+            (Some(p), Some(q)) => Some(if larger(&q, &p) { q } else { p }),
+            (p, q) => p.or(q),
+        };
+        self.live.insert(root, kept);
+        Ok(())
+    }
+
+    /// The sweep line leaves a cell. Returns the cell's region if this was its last open cell.
+    pub(crate) fn close(
+        &mut self,
+        piece: Piece,
+        tuple: Tuple,
+    ) -> Result<Option<ClosedRegion>, CoreError> {
+        let id = piece.id;
+        if !self.is_open(id) {
+            return internal("the sweep closed a cell that is not open");
+        }
+        self.closed[id] = true;
+        let root = self.find(id);
+        let Some(live) = self.live.get_mut(&root) else {
+            return internal("an open cell belongs to a region that was handed over");
+        };
+        match live.tuple {
+            Some(t) if t != tuple => {
+                return internal("two cells of one region have different counts")
+            }
+            _ => live.tuple = Some(tuple),
+        }
+        live.area.add(piece.area);
+        live.pieces += 1;
+        live.largest = Some(match live.largest.take() {
+            Some(held) if !larger(&piece, &held) => held,
+            _ => piece,
+        });
+        live.open -= 1;
+        if live.open > 0 {
+            return Ok(None);
+        }
+        let Some(done) = self.live.remove(&root) else {
+            return internal("a region vanished while its last cell closed");
+        };
+        let (Some(tuple), Some(largest)) = (done.tuple, done.largest) else {
+            return internal("a region closed with no cell in it");
+        };
+        if let Some(keys) = &mut self.key_of {
+            keys.insert(root, done.least);
+        }
+        self.counts.regions += 1;
+        Ok(Some(ClosedRegion {
+            key: done.least,
+            tuple,
+            area: done.area,
+            pieces: done.pieces,
+            largest,
+        }))
+    }
+
+    /// The key of the region a cell ended in. Meaningful once the cell's region is handed over.
+    pub(crate) fn region_key(&mut self, id: usize) -> Result<usize, CoreError> {
+        if id >= self.parent.len() {
+            return internal("a cell number the sweep never gave out");
+        }
+        let root = self.find(id);
+        let Some(keys) = &self.key_of else {
+            return internal("the regions handed over were forgotten");
+        };
+        match keys.get(&root) {
+            Some(key) => Ok(*key),
+            None => internal("a cell's region was not handed over"),
+        }
+    }
+
+    /// Stops keeping which region each finished cell ended in. A caller that will not list the
+    /// regions calls it, and `region_key` is an error from then on. What is left behind the
+    /// sweep line is one number and one flag for every cell.
+    pub(crate) fn forget_finished(&mut self) {
+        self.key_of = None;
+    }
+
+    /// Every cell has closed and every region has been handed over.
+    pub(crate) fn finish(&self) -> Result<(), CoreError> {
+        if self.live.is_empty() && self.closed.iter().all(|c| *c) {
+            Ok(())
+        } else {
+            internal("the sweep ended with a region still open")
+        }
+    }
+}
+
+/// Whether `a` is to be preferred to `b` as the largest cell of a region: the greater area, and
+/// of two equal areas the lesser witness.
+fn larger(a: &Piece, b: &Piece) -> bool {
+    a.area > b.area || (a.area == b.area && a.witness < b.witness)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn int(n: i128) -> Rational {
+        Rational::from_int(n)
+    }
+
+    /// The unit square whose lower left corner is `(x, y)`, scaled to `w` wide.
+    fn slab(x: i128, y: i128, w: i128) -> Polygon {
+        Polygon::rect(int(x), int(x + w), int(y), int(y + 1)).unwrap()
+    }
+
+    fn piece(id: usize, polygon: Polygon) -> Piece {
+        Piece {
+            id,
+            area: polygon.area().unwrap(),
+            witness: polygon.centroid().unwrap(),
+            polygon,
+        }
+    }
+
+    fn tuple(tp: usize) -> Tuple {
+        let mut t = Tuple::default();
+        t.0[0] = tp;
+        t
+    }
+
+    fn message<T: std::fmt::Debug>(result: Result<T, CoreError>) -> String {
+        match result {
+            Err(CoreError::Internal(m)) => m,
+            other => panic!("expected an internal error, got {:?}", other.map(|_| ())),
+        }
+    }
+
+    #[test]
+    fn cells_joined_by_phantom_edges_are_one_region() {
+        let mut t = RegionTracker::new();
+        for id in 0..3 {
+            t.open(id).unwrap();
+        }
+        t.edge(0, 1, false).unwrap();
+        t.edge(1, 2, false).unwrap();
+        // The region is handed over with its last cell, and not before.
+        assert!(t
+            .close(piece(0, slab(0, 0, 1)), tuple(4))
+            .unwrap()
+            .is_none());
+        assert!(t
+            .close(piece(2, slab(2, 0, 3)), tuple(4))
+            .unwrap()
+            .is_none());
+        let region = t.close(piece(1, slab(1, 0, 1)), tuple(4)).unwrap().unwrap();
+        assert_eq!(region.key, 0);
+        assert_eq!(region.pieces, 3);
+        assert_eq!(region.tuple, tuple(4));
+        assert_eq!(region.area.total(), int(5));
+        // The cell three wide is the largest.
+        assert_eq!(region.largest.id, 2);
+        assert_eq!(region.largest.area, int(3));
+        t.finish().unwrap();
+        assert_eq!(t.counts.regions, 1);
+        assert_eq!(t.counts.phantom_edges, 2);
+        assert_eq!(t.counts.real_edges, 0);
+        for id in 0..3 {
+            assert_eq!(t.region_key(id).unwrap(), 0);
+        }
+    }
+
+    #[test]
+    fn a_real_edge_keeps_two_regions_apart() {
+        let mut t = RegionTracker::new();
+        t.open(0).unwrap();
+        t.open(1).unwrap();
+        t.edge(0, 1, true).unwrap();
+        assert_eq!(t.counts.peak_open_regions, 2);
+        let first = t.close(piece(1, slab(1, 0, 1)), tuple(1)).unwrap().unwrap();
+        let second = t.close(piece(0, slab(0, 0, 1)), tuple(2)).unwrap().unwrap();
+        assert_eq!((first.key, second.key), (1, 0));
+        assert_eq!((first.pieces, second.pieces), (1, 1));
+        t.finish().unwrap();
+        assert_eq!(t.counts.regions, 2);
+        assert_eq!(t.counts.real_edges, 1);
+    }
+
+    #[test]
+    fn a_region_handed_over_is_not_reopened_by_later_cells() {
+        let mut t = RegionTracker::new();
+        t.open(0).unwrap();
+        let first = t.close(piece(0, slab(0, 0, 1)), tuple(1)).unwrap().unwrap();
+        assert_eq!(first.key, 0);
+        t.open(1).unwrap();
+        // An edge to a closed cell is not an edge between two open cells.
+        assert_eq!(
+            message(t.edge(0, 1, false)),
+            "an edge of the arrangement does not lie between two open cells"
+        );
+    }
+
+    #[test]
+    fn of_two_cells_of_equal_area_the_lesser_witness_is_kept() {
+        for order in [[0, 1], [1, 0]] {
+            let mut t = RegionTracker::new();
+            t.open(0).unwrap();
+            t.open(1).unwrap();
+            t.edge(0, 1, false).unwrap();
+            let polygons = [slab(5, 0, 1), slab(2, 0, 1)];
+            let mut done = None;
+            for id in order {
+                done = t.close(piece(id, polygons[id].clone()), tuple(0)).unwrap();
+            }
+            // Cell 1 lies to the left of cell 0, so its witness is the lesser.
+            assert_eq!(done.unwrap().largest.id, 1, "closing order {:?}", order);
+        }
+    }
+
+    #[test]
+    fn regions_that_join_after_some_cells_closed_add_their_areas() {
+        // Cells 0 and 1 are joined late, after a neighbor of each has closed, so two regions
+        // that each hold an area and a largest cell become one. The edge is given both ways
+        // round, so that the region whose record is kept is once the one with the larger cell
+        // and once the other.
+        for (a, b) in [(0, 1), (1, 0)] {
+            let mut t = RegionTracker::new();
+            for id in 0..4 {
+                t.open(id).unwrap();
+            }
+            t.edge(0, 2, false).unwrap();
+            t.edge(1, 3, false).unwrap();
+            assert!(t
+                .close(piece(2, slab(0, 0, 2)), tuple(7))
+                .unwrap()
+                .is_none());
+            assert!(t
+                .close(piece(3, slab(4, 0, 1)), tuple(7))
+                .unwrap()
+                .is_none());
+            t.edge(a, b, false).unwrap();
+            assert!(t
+                .close(piece(0, slab(2, 0, 1)), tuple(7))
+                .unwrap()
+                .is_none());
+            let region = t.close(piece(1, slab(3, 0, 1)), tuple(7)).unwrap().unwrap();
+            assert_eq!(region.pieces, 4, "edge {} to {}", a, b);
+            assert_eq!(region.area.total(), int(5), "edge {} to {}", a, b);
+            // Cell 2 is two wide, and every other cell is one wide.
+            assert_eq!(region.largest.id, 2, "edge {} to {}", a, b);
+            assert_eq!(region.key, 0, "edge {} to {}", a, b);
+            t.finish().unwrap();
+        }
+    }
+
+    #[test]
+    fn a_real_edge_inside_one_region_is_an_error() {
+        let mut t = RegionTracker::new();
+        t.open(0).unwrap();
+        t.open(1).unwrap();
+        t.edge(0, 1, false).unwrap();
+        assert_eq!(
+            message(t.edge(0, 1, true)),
+            "a record changes class across an edge inside one region"
+        );
+    }
+
+    #[test]
+    fn two_cells_of_one_region_with_different_counts_are_an_error() {
+        let mut t = RegionTracker::new();
+        t.open(0).unwrap();
+        t.open(1).unwrap();
+        t.edge(0, 1, false).unwrap();
+        t.close(piece(0, slab(0, 0, 1)), tuple(1)).unwrap();
+        assert_eq!(
+            message(t.close(piece(1, slab(1, 0, 1)), tuple(2))),
+            "two cells of one region have different counts"
+        );
+
+        // The same, found when two regions that already hold a closed cell each are joined.
+        let mut t = RegionTracker::new();
+        for id in 0..4 {
+            t.open(id).unwrap();
+        }
+        t.edge(0, 2, false).unwrap();
+        t.edge(1, 3, false).unwrap();
+        t.close(piece(2, slab(0, 0, 1)), tuple(1)).unwrap();
+        t.close(piece(3, slab(1, 0, 1)), tuple(2)).unwrap();
+        assert_eq!(
+            message(t.edge(0, 1, false)),
+            "no record changes class between two cells with different counts"
+        );
+    }
+
+    #[test]
+    fn cells_that_open_out_of_order_or_close_twice_are_an_error() {
+        let mut t = RegionTracker::new();
+        assert_eq!(
+            message(t.open(1)),
+            "the cells of the sweep do not open in the order of their numbers"
+        );
+        t.open(0).unwrap();
+        t.close(piece(0, slab(0, 0, 1)), tuple(0)).unwrap();
+        assert_eq!(
+            message(t.close(piece(0, slab(0, 0, 1)), tuple(0))),
+            "the sweep closed a cell that is not open"
+        );
+    }
+
+    #[test]
+    fn a_tracker_told_to_forget_no_longer_says_where_a_cell_ended() {
+        let mut t = RegionTracker::new();
+        t.open(0).unwrap();
+        t.close(piece(0, slab(0, 0, 1)), tuple(0)).unwrap();
+        assert_eq!(t.region_key(0).unwrap(), 0);
+        t.forget_finished();
+        assert_eq!(
+            message(t.region_key(0)),
+            "the regions handed over were forgotten"
+        );
+        // It goes on finding regions all the same.
+        t.open(1).unwrap();
+        assert_eq!(
+            t.close(piece(1, slab(1, 0, 1)), tuple(0))
+                .unwrap()
+                .unwrap()
+                .key,
+            1
+        );
+        t.finish().unwrap();
+    }
+
+    #[test]
+    fn a_sweep_that_ends_with_an_open_cell_is_an_error() {
+        let mut t = RegionTracker::new();
+        t.open(0).unwrap();
+        assert_eq!(
+            message(t.finish()),
+            "the sweep ended with a region still open"
+        );
+    }
+}

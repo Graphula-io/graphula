@@ -748,6 +748,18 @@ pub(crate) enum PredClass {
     OutsideScope,
 }
 
+impl PredClass {
+    /// The name a report gives the class.
+    pub(crate) fn name(self) -> &'static str {
+        match self {
+            PredClass::Positive => "positive",
+            PredClass::Negative => "negative",
+            PredClass::Unresolved => "unresolved",
+            PredClass::OutsideScope => "outside_scope",
+        }
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 struct ConfusionTuple {
     tp: usize,
