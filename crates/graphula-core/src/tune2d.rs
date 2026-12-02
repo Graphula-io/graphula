@@ -1500,10 +1500,13 @@ impl<'a> Collector<'a> {
 
 #[cfg(test)]
 mod tests {
-    //! `count_by_walk` and its helpers on hand-built input. The first test is a consistent case.
-    //! Each of the others breaks one thing a record's atlas or the cells guarantee, and expects
-    //! the internal error that names it. `discretize_2d` and the cell construction do not produce
-    //! such input, so these errors cannot be reached through `tune_2d`.
+    //! The walk, the sweep and the streaming selection on hand-built input.
+    //!
+    //! For the walk and for the sweep there is a consistent case, and tests that each break one
+    //! thing a record's atlas or the cells guarantee and expect the internal error that names it.
+    //! `discretize_2d` and the cell constructions do not produce such input, so those errors
+    //! cannot be reached through `tune_2d`. The remaining tests pin the cell budget of the sweep
+    //! and what the selection does at its limits.
 
     use super::*;
 
@@ -1853,6 +1856,238 @@ mod tests {
         );
         assert!(matches!(result, Err(CoreError::CellLimitExceeded(3))));
         assert!(seen < 4);
+    }
+
+    #[test]
+    fn the_sweep_rejects_a_class_boundary_that_starts_inside_a_later_edge() {
+        // The line x = 1 has edges from y = 0 to 1 and from 1 to 2, cut by y = 1. Record 0 changes
+        // class from y = 1/2 on, so its boundary is still to come when the first edge ends.
+        let half = Point2D {
+            x: int(1),
+            y: Rational::new(1, 2).unwrap(),
+        };
+        let c = corpus(
+            2,
+            &[x1(), y1()],
+            vec![
+                class_edge(0, half, pt(1, 2), Negative, Positive),
+                class_edge(1, pt(0, 1), pt(2, 1), Positive, Negative),
+            ],
+        );
+        let message = internal_error(swept(&c));
+        assert!(message.contains("starts inside an edge"), "{}", message);
+    }
+
+    #[test]
+    fn the_sweep_accepts_a_budget_equal_to_its_cells() {
+        let c = corpus(
+            2,
+            &[x1(), y1()],
+            vec![
+                class_edge(0, pt(1, 0), pt(1, 2), Negative, Positive),
+                class_edge(1, pt(0, 1), pt(2, 1), Positive, Negative),
+            ],
+        );
+        let mut seen = 0usize;
+        crate::sweep2d::sweep_cells(
+            &c,
+            int(0),
+            int(2),
+            int(0),
+            int(2),
+            4,
+            &mut TuneCounters2D::default(),
+            &mut |_, _| {
+                seen += 1;
+                Ok(())
+            },
+        )
+        .unwrap();
+        assert_eq!(seen, 4);
+    }
+
+    /// A tuple with the given true positives, false positives and false negatives.
+    fn counts(tp: usize, fp: usize, fn_count: usize) -> Tuple {
+        let mut t = Tuple::default();
+        t.0[TP] = tp;
+        t.0[FP] = fp;
+        t.0[FN] = fn_count;
+        t
+    }
+
+    /// The selection over `cells`, in the order given, listing at most `max_listed` of them and
+    /// choosing by F1.
+    fn selected(cells: &[(Polygon, Tuple)], max_listed: usize) -> Result<Selection, CoreError> {
+        let constraints = TuneConstraints::default();
+        let scoring = Scoring {
+            objective: TuneObjective::F1,
+            fp_cost: Rational::ONE,
+            fn_cost: Rational::ONE,
+            constraints: &constraints,
+            total_area: Rational::ONE,
+        };
+        let mut collector = Collector::new(&scoring, max_listed);
+        for (polygon, tuple) in cells {
+            collector.add(polygon.clone(), *tuple)?;
+        }
+        collector.finish()
+    }
+
+    /// A strip of height one and width `numerator/denominator`, standing at `x = at`.
+    fn strip(at: i128, numerator: i128, denominator: i128) -> Polygon {
+        let width = Rational::new(numerator, denominator).unwrap();
+        Polygon::rect(int(at), int(at).checked_add(width).unwrap(), int(0), int(1)).unwrap()
+    }
+
+    #[test]
+    fn the_selection_lists_exactly_up_to_its_limit() {
+        let cells = vec![
+            (rect(0, 1, 0, 1), counts(1, 0, 0)),
+            (rect(1, 2, 0, 1), counts(1, 1, 0)),
+        ];
+        let at_limit = selected(&cells, 2).unwrap();
+        assert!(at_limit.cells_listed);
+        assert_eq!((at_limit.cells_count, at_limit.cells.len()), (2, 2));
+        // Listed cells are in order of witness, and the best cell carries its place among them.
+        assert_eq!(at_limit.best.as_ref().unwrap().index, 0);
+        assert_eq!(
+            at_limit.cells[0].witness,
+            at_limit.best.as_ref().unwrap().witness
+        );
+
+        let over_limit = selected(&cells, 1).unwrap();
+        assert!(!over_limit.cells_listed);
+        assert_eq!((over_limit.cells_count, over_limit.cells.len()), (2, 0));
+        assert_eq!(
+            without_index(over_limit.best.as_ref().unwrap()),
+            without_index(at_limit.best.as_ref().unwrap())
+        );
+        assert_eq!(
+            over_limit.optimal_area_fraction,
+            at_limit.optimal_area_fraction
+        );
+    }
+
+    fn without_index(cell: &TuneCell2D) -> TuneCell2D {
+        TuneCell2D {
+            index: 0,
+            ..cell.clone()
+        }
+    }
+
+    #[test]
+    fn the_frontier_keeps_the_lesser_witness_among_equal_cells() {
+        // Two cells of one area at one (FPR, Recall) point. Whichever comes first, the frontier
+        // keeps the one with the lesser witness.
+        let left = (rect(0, 1, 0, 1), counts(1, 1, 0));
+        let right = (rect(1, 2, 0, 1), counts(1, 1, 0));
+        for cells in [vec![left.clone(), right.clone()], vec![right, left]] {
+            for max_listed in [0, usize::MAX] {
+                let selection = selected(&cells, max_listed).unwrap();
+                assert_eq!(selection.pareto_frontier.len(), 1);
+                assert_eq!(
+                    selection.pareto_frontier[0].witness,
+                    Point2D {
+                        x: Rational::new(1, 2).unwrap(),
+                        y: Rational::new(1, 2).unwrap(),
+                    }
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn the_frontier_drops_dominated_points_in_any_order() {
+        // (FPR, Recall) of the three cells: (1/2, 1), (0, 1/2) and (1/2, 1/2). The third is
+        // dominated by each of the others, and neither of those dominates the other.
+        let mut high = counts(2, 1, 0);
+        high.0[TN] = 1;
+        let mut low = counts(1, 0, 1);
+        low.0[TN] = 2;
+        let mut dominated = counts(1, 1, 1);
+        dominated.0[TN] = 1;
+        let cells = [
+            (rect(0, 1, 0, 1), high),
+            (rect(1, 2, 0, 1), low),
+            (rect(2, 3, 0, 1), dominated),
+        ];
+        let orders = [
+            [0, 1, 2],
+            [0, 2, 1],
+            [1, 0, 2],
+            [1, 2, 0],
+            [2, 0, 1],
+            [2, 1, 0],
+        ];
+        for order in orders {
+            let arriving: Vec<(Polygon, Tuple)> = order.iter().map(|&i| cells[i].clone()).collect();
+            let frontier = selected(&arriving, 0).unwrap().pareto_frontier;
+            let points: Vec<(Option<Rational>, Option<Rational>)> =
+                frontier.iter().map(|c| (c.fpr, c.recall)).collect();
+            let half = Some(Rational::new(1, 2).unwrap());
+            assert_eq!(
+                points,
+                vec![(Some(Rational::ZERO), half), (half, Some(Rational::ONE))],
+                "order {:?}",
+                order
+            );
+        }
+    }
+
+    #[test]
+    fn an_overflow_in_a_plateau_that_is_passed_does_not_fail_the_run() {
+        // Two strips whose areas have denominators too large to add within i128, both with an F1
+        // of 2/3, and then a cell with an F1 of 1. The sum of the first two is never needed.
+        let (p, q) = (
+            18_446_744_073_709_551_557i128,
+            18_446_744_073_709_551_533i128,
+        );
+        assert!(Rational::new(1, p)
+            .unwrap()
+            .checked_add(Rational::new(1, q).unwrap())
+            .is_err());
+        let cells = vec![
+            (strip(0, 1, p), counts(1, 1, 0)),
+            (strip(1, 1, q), counts(1, 1, 0)),
+            (rect(2, 3, 0, 1), counts(1, 0, 0)),
+        ];
+        for max_listed in [0, usize::MAX] {
+            let selection = selected(&cells, max_listed).unwrap();
+            assert_eq!(selection.optimal_cells_count, 1);
+            assert_eq!(selection.optimal_area_fraction, Rational::ONE);
+        }
+        // With the two strips as the last plateau, their sum is the answer and the run fails
+        // closed, listed or not.
+        for max_listed in [0, usize::MAX] {
+            assert!(matches!(
+                selected(&cells[..2], max_listed),
+                Err(CoreError::Rational(_))
+            ));
+        }
+    }
+
+    #[test]
+    fn the_plateau_is_summed_in_order_of_witness() {
+        // Four cells of one F1. In order of witness their areas are 1/p, (p-1)/p, 1/q and
+        // (q-1)/q, and a balanced sum adds each pair to one. They arrive in another order, in
+        // which the same sum would first add 1/p to 1/q and leave i128.
+        let (p, q) = (
+            18_446_744_073_709_551_557i128,
+            18_446_744_073_709_551_533i128,
+        );
+        let cells = [
+            (strip(0, 1, p), counts(1, 1, 0)),
+            (strip(1, p - 1, p), counts(1, 1, 0)),
+            (strip(2, 1, q), counts(1, 1, 0)),
+            (strip(3, q - 1, q), counts(1, 1, 0)),
+        ];
+        let arriving: Vec<(Polygon, Tuple)> =
+            [0, 2, 1, 3].iter().map(|&i| cells[i].clone()).collect();
+        for max_listed in [0, usize::MAX] {
+            let selection = selected(&arriving, max_listed).unwrap();
+            assert_eq!(selection.optimal_cells_count, 4);
+            assert_eq!(selection.optimal_area_fraction, int(2));
+        }
     }
 
     #[test]
