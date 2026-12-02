@@ -18,8 +18,10 @@ All figures are from release builds on one laptop (arm64 macOS, 12 performance c
 | A listed `tune2d` report of 25,000 records on 381 cells | 92,030,465 bytes (87.8 MB), and 721 MB of heap at peak, where it was 0.3 MB and 141 MB before regions |
 | The same report with at most 16 records named on a border, in a scratch build | 3,763,385 bytes (3.6 MB) and 158 MB |
 | `tune2d` on 291,761 cells that are each a region (M7.5) | 3.08 s and 31.7 MB, against 2.99 s and 27.8 MB without regions |
+| One record against a generated graph of `n` threshold rules and their count, every rule read by the output | 0.19 ms for 100 rules, 5.13 ms for 1,000, 378.8 ms for 10,000, and 40.9 s for 100,000 |
+| The same in a scratch build that finds a node through an index | 1.63 ms for 1,000 rules, 22.5 ms for 10,000, 259 ms for 100,000, with equal output where both were run |
 
-Two things follow. A decision is fast: about 18 microseconds for a record, and a few milliseconds for a command with its start. What is slow or large is what surrounds the decision: a batch that reads its whole input, holds every result and builds one document from them, a report that lists without a bound, and memory that is allocated and freed for strings that never change.
+Three things follow. A decision on a small graph is fast: about 18 microseconds for a record, and a few milliseconds for a command with its start. A decision on a large graph is not: ten times the rules cost about 74 times the time between 1,000 and 10,000 rules, because a node is found by a search through all nodes every time it is read. What is slow or large is what surrounds the decision: a batch that reads its whole input, holds every result and builds one document from them, a report that lists without a bound, and memory that is allocated and freed for strings that never change.
 
 ## 2. What needs no work
 
@@ -65,7 +67,9 @@ Two things follow. A decision is fast: about 18 microseconds for a record, and a
 
 **For a user.** Nothing but time. No output changes.
 
-**Expected, not measured.** A large part of that half. This is the proposal with the widest reach into the code, since the type of a value is used by every evaluator.
+**Measured in a scratch build, for the lookup alone.** Finding a node through an index instead of a search took one record on 10,000 rules from 378.8 ms to 22.5 ms and one evaluation on 100,000 rules from 40.9 s to 1.06 s, with equal output. The index was built again for every record there, and the time still grows faster than the rules, 12 to 14 times for 10 times the rules, which is the sets of branches merged on the way up and a table of every parameter built for every record. A plan made once would remove both.
+
+**Expected, not measured.** A large part of the half spent in the allocator. This is the proposal with the widest reach into the code, since the type of a value is used by every evaluator.
 
 **Checked by.** Equal output, byte for byte, on fixtures and on 1,000,000 generated records, and the harness of M6 unchanged and passing. A test with a counting allocator that bounds the allocations for a record of a fixed graph, so that the cost cannot return unseen.
 
@@ -120,9 +124,9 @@ Two things follow. A decision is fast: about 18 microseconds for a record, and a
 
 ## 5. An order
 
-By what was measured, the largest gains for a user are in §3.1 and §3.2: a batch that fits in memory at any length, then one that uses the cores. §3.5 is small to build and removes the one report that grew by a factor of 300. §3.3 is the largest change to the code and should follow the two before it, so that their tests guard it. §3.4 gives the least and touches the rule that was hardest to get right. §3.6 is the smallest gain.
+By what was measured, the gains for a user are of two kinds. For many records on a small graph they are in §3.1 and §3.2: a batch that fits in memory at any length, then one that uses the cores. For a large graph they are in §3.3, and nothing else here helps: the index alone is worth 17 times at 10,000 rules, and it is the smallest part of that proposal. §3.5 is small to build and removes the one report that grew by a factor of 300. §3.4 gives the least and touches the rule that was hardest to get right. §3.6 is the smallest gain.
 
-Proposed order: §3.1, §3.5, §3.2, §3.3, then §3.6, with §3.4 decided on its own.
+Proposed order: §3.1, the index of §3.3 as a slice of its own, §3.5, §3.2, the rest of §3.3, then §3.6, with §3.4 decided on its own.
 
 ## 6. Decisions the owner takes
 
