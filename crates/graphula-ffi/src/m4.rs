@@ -908,8 +908,8 @@ pub fn dispatch_tune2d(req_json: &str) -> String {
 
         let mut out = BTreeMap::new();
         out.insert("ok".to_string(), JsonValue::Bool(true));
-        out.insert("graph_id".to_string(), JsonValue::Str(rep.graph_id));
-        out.insert("axis_x".to_string(), JsonValue::Str(rep.axis_x));
+        out.insert("graph_id".to_string(), JsonValue::Str(rep.graph_id.clone()));
+        out.insert("axis_x".to_string(), JsonValue::Str(rep.axis_x.clone()));
         out.insert(
             "x_lo".to_string(),
             JsonValue::Str(rep.x_lo.to_exact_string()),
@@ -918,7 +918,7 @@ pub fn dispatch_tune2d(req_json: &str) -> String {
             "x_hi".to_string(),
             JsonValue::Str(rep.x_hi.to_exact_string()),
         );
-        out.insert("axis_y".to_string(), JsonValue::Str(rep.axis_y));
+        out.insert("axis_y".to_string(), JsonValue::Str(rep.axis_y.clone()));
         out.insert(
             "y_lo".to_string(),
             JsonValue::Str(rep.y_lo.to_exact_string()),
@@ -952,6 +952,9 @@ pub fn dispatch_tune2d(req_json: &str) -> String {
             counters.insert(name.to_string(), JsonValue::Int(count as i128));
         }
         out.insert("counters".to_string(), JsonValue::Object(counters));
+        for (key, value) in graphula_core::tune_regions_2d_json(&rep, &tune_cell_2d_json) {
+            out.insert(key, value);
+        }
         out.insert(
             "optimal_area_fraction".to_string(),
             JsonValue::Str(rep.optimal_area_fraction.to_exact_string()),
