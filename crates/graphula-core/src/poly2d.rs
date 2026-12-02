@@ -640,6 +640,66 @@ fn val2d_as_num(cells: &Pwa2DVal) -> Result<Pwa2DNum, CoreError> {
     Ok(out)
 }
 
+/// An `and` (`settles` is `false`) or an `or` (`settles` is `true`) of two conditions over the
+/// same box; see [`settle_step`] for the value on each piece.
+///
+/// The two sets of cells are overlaid, which cuts every cell of one along the cells of the other.
+/// A cut is kept only where it separates two different values. A cell of `a` whose pieces all
+/// received one value stays whole, and so does a cell of `b`. Both cannot be done at once, so
+/// the side that leaves fewer cells is used. The value at every point is the same either way.
+/// Only the convex cells that represent it differ.
+fn settle_2d(
+    a: &Pwa2DBool,
+    b: &Pwa2DBool,
+    settles: bool,
+    max_cells: usize,
+) -> Result<Pwa2DBool, CoreError> {
+    // by_a[i] holds the pieces of a[i], and by_b[j] the pieces of b[j]: (other index, polygon, value).
+    let mut by_a: Vec<Vec<(usize, Polygon, CellVal<bool>)>> = vec![Vec::new(); a.len()];
+    let mut by_b: Vec<Vec<(usize, Polygon, CellVal<bool>)>> = vec![Vec::new(); b.len()];
+    let mut pieces = 0usize;
+    for (i, ca) in a.iter().enumerate() {
+        for (j, cb) in b.iter().enumerate() {
+            if let Some(inter) = ca.polygon.intersect(&cb.polygon)? {
+                let value = settle_step(&ca.value, &cb.value, settles);
+                by_a[i].push((j, inter.clone(), value.clone()));
+                by_b[j].push((i, inter, value));
+                pieces += 1;
+                check_limit(pieces, max_cells)?;
+            }
+        }
+    }
+    let uniform =
+        |group: &[(usize, Polygon, CellVal<bool>)]| group.windows(2).all(|w| w[0].2 == w[1].2);
+    let cells_left = |groups: &[Vec<(usize, Polygon, CellVal<bool>)>]| -> usize {
+        groups
+            .iter()
+            .map(|g| if uniform(g) { g.len().min(1) } else { g.len() })
+            .sum()
+    };
+    let (whole, groups) = if cells_left(&by_b) < cells_left(&by_a) {
+        (b, by_b)
+    } else {
+        (a, by_a)
+    };
+    let mut out = Vec::new();
+    for (cell, group) in whole.iter().zip(groups) {
+        if group.len() > 1 && uniform(&group) {
+            out.push(PolyCell {
+                polygon: cell.polygon.clone(),
+                value: group[0].2.clone(),
+            });
+        } else {
+            out.extend(
+                group
+                    .into_iter()
+                    .map(|(_, polygon, value)| PolyCell { polygon, value }),
+            );
+        }
+    }
+    Ok(out)
+}
+
 fn has_true_2d(b: &Pwa2DBool) -> bool {
     b.iter()
         .any(|c| matches!(c.value.outcome, Outcome::Determined(true)))
@@ -702,12 +762,7 @@ impl<'a> Eval2DCtx<'a> {
             .next()
             .ok_or_else(|| CoreError::Internal("a condition has no operand".to_string()))?;
         for next in operands {
-            acc = combine_2d(&acc, &next, self.max_cells, |poly, va, vb| {
-                Ok(vec![PolyCell {
-                    polygon: poly,
-                    value: settle_step(va, vb, settles),
-                }])
-            })?;
+            acc = settle_2d(&acc, &next, settles, self.max_cells)?;
         }
         Ok(acc)
     }
