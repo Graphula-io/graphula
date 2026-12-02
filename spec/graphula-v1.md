@@ -140,3 +140,14 @@ Each regime cell represents an exact interval (`atlas`) or exact convex polygon 
 - `kind`: `"status_change"`, `"cliff"` (numeric value discontinuity), `"label_flip"` (`Sym` verdict flip or `Set` tag addition/removal), `"kink"` (numeric slope discontinuity), or `"rule_change"` (branch provenance change)
 - `value_jumps` / `slope_jumps` / `label_flips` / `tag_flips`: exact per-output transition deltas
 - `activated_branches` / `deactivated_branches`: exact subgraph adaptation diff
+
+### What a regime describes in one and in two dimensions
+
+`atlas` over one parameter is exact at every point of the swept interval. Regimes are intervals with open or closed ends, each point belongs to exactly one regime, and a single point at which an output differs from both sides is a regime of its own.
+
+`atlas2d` over two parameters is exact at every point that lies strictly inside a regime's polygon and on no equality locus, as defined below. Two kinds of points, each a set of zero area, are not described:
+
+- **Edges.** A polygon includes its edges, and two neighbouring regimes both include the edge they share. Neither regime's closed form is a statement about a point on that edge.
+- **Equality loci.** On a piece of the box where both sides of an `==` comparison have one affine form each, the comparison is evaluated exactly when the two sides differ by a constant, and is taken as false throughout the piece when their difference varies. In the second case the line inside the piece on which the two sides are equal is an equality locus, and it is not represented.
+
+A regime's reported witness is a point of its polygon, and it can lie on an equality locus. For any single point, direct evaluation (`eval` without `--axis`) is the authority.
