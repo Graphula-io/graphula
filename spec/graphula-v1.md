@@ -105,6 +105,20 @@ Every expression has a static value type (`Num`, `Sym`, or `Set`), verified duri
 | `and` / `or` | `args: [cond, ...]` | Boolean conjunction / disjunction |
 | `not` | `cond` | Boolean negation |
 
+### Outcomes in conditions
+
+A condition evaluates to `true`, `false`, `unresolved` or `outside_scope`.
+
+- `cmp` combines the outcomes of its two operands by the precedence of §2. When both have the same precedence, the left operand supplies the reported `missing` fact or `boundary`. `sym_eq`, `sym_in` and `has_tag` take the outcome of their expression when it is not `determined`.
+- `not` swaps `true` and `false` and leaves `unresolved` and `outside_scope` unchanged.
+- `and` and `or` evaluate their operands left to right. `and` stops at the first operand that is not `true` and takes that operand's outcome. `or` stops at the first operand that is not `false` and takes that operand's outcome. Operands after that one are not consulted.
+
+An operand that is `unresolved` or `outside_scope` therefore affects an `and` only when every operand before it is `true`, and an `or` only when every operand before it is `false`. With `y` omitted, `and(x < 5, y > 0)` is `false` wherever `x >= 5` and `unresolved(y)` wherever `x < 5`. Operand order is significant: `and(y > 0, x < 5)` with `y` omitted is `unresolved(y)` everywhere.
+
+An operand that is not consulted takes no part in the precedence of §2, and contributes no active branch and no citation. `and(a, b)` with `a` `unresolved` and `b` `outside_scope` is `unresolved`, because `b` is never reached; `and(b, a)` is `outside_scope`.
+
+In a sweep of one parameter, the outcome of a condition at a point is the same whether the point is evaluated directly or located in a regime, and it does not depend on the interval swept. A sweep of two parameters does not represent the boundaries of its cells, nor the line on which an `==` holds when the difference of its two sides varies. Away from those, it agrees with direct evaluation.
+
 ## 4. Adapted Regime Atlas Output (`atlas --json`, `atlas2d --json`)
 
 Each regime cell represents an exact interval (`atlas`) or exact convex polygon (`atlas2d`) where every requested output has one fixed `Outcome<Affine>` (`Num`), `Outcome<String>` (`Sym`), or `Outcome<BTreeSet<String>>` (`Set`) and one fixed set of active branches and citations. Adjacent regimes are joined by explicit boundary transitions recording:
