@@ -1,5 +1,7 @@
 # Setup Review — Graphula
 
+> **Historical record.** This review captures the pre-release baseline as of 2026-11-29 (before `v0.1.0`, the GitHub Actions workflow, and milestones M2–M5). Statements below about no remote, no tag, no workflows, and unmet M2 gates describe that date, not the current state. For current status see [README.md](../README.md) and [docs/PHASES.md](PHASES.md).
+
 - **Standard:** `method.programs` v1.1 (`mode: replicate-k3sm-before-customizing`)
 - **Pinned reference:** `k3sm-io/k3sm` commit `8429efe09bf880ac847df6a335db9f51022b8efe` (inspected 2026-11-29) and k3sm public site observations dated 2026-11-11
 - **Last reconciled:** 2026-11-29
