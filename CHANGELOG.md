@@ -8,6 +8,7 @@ All notable changes to Graphula are recorded in this file.
 - A randomized differential harness for `graphula-core` under `crates/graphula-core/tests/`: seeded generators of formula graphs and labeled corpora, a reference interpreter written from the specification, and thirteen properties over 1D sweeps, 2D sweeps and tuning. A drawn point is answered by the regime engine, by direct evaluation and by the reference, and the three must agree: at every point in a sweep of one parameter, and at every point in general position in a sweep of two. `hack/acceptance/m6.sh` is its gate and `hack/soak.sh` its long run.
 - `crates/graphula-core/tests/tune2d_paths.rs` compares three ways of tuning two parameters, the sweep, a walk over cells that are all held, and the counting of `v0.1.0`, the last two kept for the test. It runs on the labeled fixture corpus, on generated corpora and on generated arrangements of up to 128 lines, and requires every difference it can decide in exact arithmetic to be a `v0.1.0` witness on an equality locus.
 - `hack/bench.sh` runs `tune2d` on generated corpora of 50 to 3200 records, prints the counts of work of each run, and asserts bounds on them and that the C ABI reports the same counts as the CLI.
+- `graphula-ir`: `WideSum`, an exact running sum of rationals that goes on in integers of any size from the first addition that fails in `i128`, and `WideRational`, its total. No external crate. `hack/wide-vectors.py` computes reference sums with Python's exact integers, and a test compares the two.
 - `spec/graphula-v1.md` now states how expressions and conditions propagate outcomes, and what a regime describes in one and in two dimensions.
 
 ### Changed
@@ -16,6 +17,7 @@ All notable changes to Graphula are recorded in this file.
 - A `tune2d` report lists its cells only when there are at most 2048. With more it gives the optimum, the plateau and the frontier and no list. `cells_listed` says which, and `cells_count` is the number of cells of the arrangement. When the cells are not listed, a cell's `index` is its place in the order in which the sweep left the cells, and the HTML export draws no cells.
 - The vertex list of a `tune2d` cell starts at its least vertex, by `x` and then `y`. The cyclic order is unchanged.
 - `graphula tune2d --json` and `graphula_tune2d_json` gain `counters`, the counts of work of the run, and `cells_listed`.
+- `tune2d` sums the area of its optimal plateau in integers of any size, so the sum cannot overflow on the way to its total. Where `optimal_area_fraction` does not fit `i128` it is printed in full as `numerator/denominator`; such a run failed with an overflow error before. In `graphula-core` the field's type is now `WideRational`, and `counters` gains `wide_sums`, which says whether that sum needed wide integers.
 - The new counting and the sweep do some arithmetic `v0.1.0` did not and leave out arithmetic `v0.1.0` did, so one can exceed `i128` on an input where the other does not; both fail closed.
 
 ### Fixed
