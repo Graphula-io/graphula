@@ -53,7 +53,7 @@ Constants are small rationals with denominators drawn from `{1, 2, 4, 5, 10, 100
 
 Two rules shape the generator:
 
-- An unlabelled `first_match` records an active case by its bare name. The generator keeps case names unique across a graph, because the same name in two nodes would make their provenance indistinguishable. This engine behavior is recorded in `docs/user/limitations.md` when M6.1 lands.
+- An unlabelled `first_match` records an active case by its bare name. The generator keeps case names unique across a graph, because the same name in two nodes would make their provenance indistinguishable. This engine behavior is recorded in `docs/user/limitations.md`.
 - `brackets` tiers are generated in increasing order of `up_to` with an open-ended tier last or absent, which is what the validator requires.
 
 ### 3.2 Staying affine, and leaving it on purpose
