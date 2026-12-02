@@ -186,7 +186,7 @@ phases:
         acceptance:
           - id: M4.1-a1
             met: true
-            check: cargo test -p graphula-core proves exact (64, 72] threshold tuning with direct eval_point parity on every witness, exact feature-weight tuning (25, 100], branch blame, near-miss vs override-locked explainability, zero-CDN tune HTML, and float JSONL rejection (2026-11-30)
+            check: cargo test -p graphula-core proves exact (64, 72] threshold tuning on the synthetic in-test alert graph with direct eval_point parity on every witness, exact feature-weight tuning (25, 100], branch blame, near-miss vs override-locked explainability, zero-CDN tune HTML, and float JSONL rejection (2026-11-30)
             method: unit
       - id: M4.2
         title: Full C/WASM FFI parity, zero-dependency Python GraphBuilder DSL, and clean-room brand-impersonation reference pack
