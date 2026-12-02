@@ -1,6 +1,8 @@
 use std::collections::{BTreeMap, BTreeSet};
 
-use graphula_ir::{parse_json, FormulaGraph, JsonValue, Outcome, Rational, ValueType};
+use graphula_ir::{
+    parse_json, FormulaGraph, JsonValue, Outcome, Rational, ValueType, WideRational,
+};
 
 use crate::analysis::{rank_axes, RankAxesReport};
 use crate::engine::{discretize_1d, eval_point, select_outputs, StateInput};
@@ -181,6 +183,11 @@ pub fn format_pct(r: Rational) -> String {
         .checked_mul(Rational::from_int(100))
         .unwrap_or(Rational::ZERO);
     format!("{}%", pct.to_fixed_decimal(2))
+}
+
+/// `format_pct` for a number that need not fit `Rational`.
+pub fn format_pct_wide(w: &WideRational) -> String {
+    format!("{}%", w.times(100).to_fixed_decimal(2))
 }
 
 fn outcome_matches_expected(outcome: &Outcome<ScalarValue>, expected: &ExpectedValue) -> bool {

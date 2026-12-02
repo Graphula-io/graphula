@@ -3,8 +3,8 @@ use std::fs;
 use std::io::{self, Read};
 
 use graphula_core::{
-    format_human_rational, format_pct, parse_labeled_jsonl, render_tune_2d_html, tune_2d,
-    TuneCell2D, TuneConstraints, TuneObjective, TuneReport2D, DEFAULT_MAX_TUNE_CELLS_2D,
+    format_human_rational, format_pct, format_pct_wide, parse_labeled_jsonl, render_tune_2d_html,
+    tune_2d, TuneCell2D, TuneConstraints, TuneObjective, TuneReport2D, DEFAULT_MAX_TUNE_CELLS_2D,
     MAX_LISTED_TUNE_CELLS_2D,
 };
 use graphula_ir::{FormulaGraph, JsonValue, Rational, SCHEMA_V1};
@@ -315,6 +315,7 @@ fn tune2d_to_json(r: &TuneReport2D) -> JsonValue {
         ("owner_updates", r.counters.owner_updates),
         ("peak_active_cells", r.counters.peak_active_cells),
         ("peak_queued_events", r.counters.peak_queued_events),
+        ("wide_sums", r.counters.wide_sums),
     ] {
         counters.insert(name.to_string(), JsonValue::Int(count as i128));
     }
@@ -399,7 +400,7 @@ fn print_tune2d(r: &TuneReport2D) {
                 "  Polygon area: {} ({} of 2D plane) | Full optimal plateau: {} ({} polygon{})",
                 format_human_rational(b.area),
                 format_pct(b.area_fraction),
-                format_pct(r.optimal_area_fraction),
+                format_pct_wide(&r.optimal_area_fraction),
                 r.optimal_cells_count,
                 if r.optimal_cells_count == 1 { "" } else { "s" }
             );

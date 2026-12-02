@@ -1367,7 +1367,9 @@ pub fn render_tune_2d_html(report: &TuneReport2D) -> String {
             ay = html_escape(&report.axis_y),
             wy = html_escape(&format_human_rational(b.witness.y)),
             cpct = html_escape(&format_pct(b.area_fraction)),
-            opct = html_escape(&format_pct(report.optimal_area_fraction)),
+            opct = html_escape(&crate::calibrate::format_pct_wide(
+                &report.optimal_area_fraction,
+            )),
             ocnt = report.optimal_cells_count,
             pl = if report.optimal_cells_count == 1 {
                 ""

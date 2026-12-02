@@ -1,7 +1,7 @@
 use std::cmp::Ordering;
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 
-use graphula_ir::{FormulaGraph, Outcome, Rational};
+use graphula_ir::{FormulaGraph, Outcome, Rational, WideRational, WideSum};
 
 use crate::calibrate::{
     ensure_categorical_output, exact_ratio, LabeledRecord, PredClass, TuneConstraints,
@@ -229,7 +229,9 @@ pub struct TuneReport2D {
     /// which the sweep left the cells.
     pub cells: Vec<TuneCell2D>,
     pub best: Option<TuneCell2D>,
-    pub optimal_area_fraction: Rational,
+    /// The share of the box where the best objective value holds: the areas of the cells of the
+    /// plateau, summed exactly, over the area of the box. It is a `Rational` whenever it fits one.
+    pub optimal_area_fraction: WideRational,
     pub optimal_cells_count: usize,
     pub pareto_frontier: Vec<TuneCell2D>,
     pub counters: TuneCounters2D,
@@ -260,6 +262,9 @@ pub struct TuneCounters2D {
     pub peak_active_cells: usize,
     /// The most points the sweep had queued at once. Zero when the cells were not built by sweep.
     pub peak_queued_events: usize,
+    /// Sums over cells that failed in `i128` and went on in integers of any size. `tune_2d` takes
+    /// one sum over cells, the area of the plateau, so this is zero or one.
+    pub wide_sums: usize,
 }
 
 fn opt_desc(x: Option<Rational>, y: Option<Rational>) -> Ordering {
@@ -1134,6 +1139,7 @@ fn tune_2d_counting(
         }
     };
 
+    counters.wide_sums = selection.wide_sums;
     Ok(TuneReport2D {
         graph_id: graph.id.clone(),
         axis_x: axis_x.to_string(),
@@ -1252,9 +1258,11 @@ struct Selection {
     cells_listed: bool,
     cells: Vec<TuneCell2D>,
     best: Option<TuneCell2D>,
-    optimal_area_fraction: Rational,
+    optimal_area_fraction: WideRational,
     optimal_cells_count: usize,
     pareto_frontier: Vec<TuneCell2D>,
+    /// How many of its sums over cells went on in wide integers.
+    wide_sums: usize,
 }
 
 /// The selection of M5, made with every cell in hand: `placed` in increasing order of witness.
@@ -1331,26 +1339,28 @@ fn select_among_all(
         cells_listed: true,
         cells,
         best,
-        optimal_area_fraction,
+        optimal_area_fraction: optimal_area_fraction.into(),
         optimal_cells_count,
         pareto_frontier,
+        wide_sums: 0,
     })
 }
 
 /// The selection made one cell at a time, as the sweep hands the cells over. It keeps the best
-/// cell, the witness and area of every cell that shares its objective value, the largest cell at
-/// every `(FPR, Recall)` point that no point seen so far dominates, and the cells themselves
-/// while they are few enough to list.
+/// cell, the exact area and the number of the cells that share its objective value, the largest
+/// cell at every `(FPR, Recall)` point that no point seen so far dominates, and the cells
+/// themselves while they are few enough to list.
 struct Collector<'a> {
     scoring: &'a Scoring<'a>,
     max_listed: usize,
     count: usize,
     listed: Option<Vec<TuneCell2D>>,
     best: Option<TuneCell2D>,
-    /// The witness and area of every cell with the objective value of `best`. The areas are
-    /// summed once, at the end, in the order of M5: a better cell empties the list, and the areas
-    /// of a plateau that is passed are never added.
-    plateau: Vec<(Point2D, Rational)>,
+    /// The area of the cells with the objective value of `best`, and how many they are. The sum
+    /// cannot overflow, so neither the order of the cells nor a plateau that a better cell
+    /// replaces can make it fail.
+    optimal_area: WideSum,
+    optimal_count: usize,
     /// The points no other point seen so far dominates, each with its largest cell. In order of
     /// FPR their recall rises.
     by_point: BTreeMap<(Rational, Rational), TuneCell2D>,
@@ -1364,7 +1374,8 @@ impl<'a> Collector<'a> {
             count: 0,
             listed: Some(Vec::new()),
             best: None,
-            plateau: Vec::new(),
+            optimal_area: WideSum::new(),
+            optimal_count: 0,
             by_point: BTreeMap::new(),
         }
     }
@@ -1413,10 +1424,14 @@ impl<'a> Collector<'a> {
             };
             match against_best {
                 Ordering::Less => {
-                    self.plateau.clear();
-                    self.plateau.push((cell.witness, cell.area));
+                    self.optimal_area = WideSum::new();
+                    self.optimal_area.add(cell.area);
+                    self.optimal_count = 1;
                 }
-                Ordering::Equal => self.plateau.push((cell.witness, cell.area)),
+                Ordering::Equal => {
+                    self.optimal_area.add(cell.area);
+                    self.optimal_count += 1;
+                }
                 Ordering::Greater => {}
             }
             let better = match &self.best {
@@ -1484,19 +1499,19 @@ impl<'a> Collector<'a> {
             }
         };
 
-        // The plateau is summed as M5 summed it: in order of witness, in a balanced tree.
-        self.plateau.sort_by_key(|(witness, _)| *witness);
-        let areas: Vec<Rational> = self.plateau.iter().map(|(_, area)| *area).collect();
-        let optimal_area_fraction =
-            checked_sum_balanced(&areas)?.checked_div(self.scoring.total_area)?;
+        let optimal_area_fraction = self
+            .optimal_area
+            .total()
+            .checked_div(self.scoring.total_area)?;
         Ok(Selection {
             cells_count: self.count,
             cells_listed: self.count <= self.max_listed,
             cells,
             best: self.best,
             optimal_area_fraction,
-            optimal_cells_count: self.plateau.len(),
+            optimal_cells_count: self.optimal_count,
             pareto_frontier,
+            wide_sums: self.optimal_area.is_wide() as usize,
         })
     }
 }
@@ -2038,9 +2053,36 @@ mod tests {
     }
 
     #[test]
-    fn an_overflow_in_a_plateau_that_is_passed_does_not_fail_the_run() {
+    fn a_wide_share_prints_as_a_percentage() {
+        use crate::calibrate::{format_pct, format_pct_wide};
+        // Where the share fits a Rational, the two functions print the same.
+        for (n, d) in [(0, 1), (1, 1), (1, 3), (2, 3), (1, 400), (5329, 136125)] {
+            let share = Rational::new(n, d).unwrap();
+            assert_eq!(
+                format_pct_wide(&WideRational::from_rational(share)),
+                format_pct(share)
+            );
+        }
+        let third = WideRational::from_rational(Rational::new(1, 3).unwrap());
+        assert_eq!(format_pct_wide(&third), "33.33%");
+        // A share that does not fit: 1/3 + 1/p + 1/q, a little above a third.
+        let (p, q) = (
+            18_446_744_073_709_551_557i128,
+            18_446_744_073_709_551_533i128,
+        );
+        let mut sum = WideSum::new();
+        for (n, d) in [(1, 3), (1, p), (1, q)] {
+            sum.add(Rational::new(n, d).unwrap());
+        }
+        assert_eq!(sum.total().to_rational(), None);
+        assert_eq!(format_pct_wide(&sum.total()), "33.33%");
+        assert_eq!(format_pct_wide(&sum.total().times(2)), "66.67%");
+    }
+
+    #[test]
+    fn a_plateau_whose_area_does_not_fit_i128_is_reported_exactly() {
         // Two strips whose areas have denominators too large to add within i128, both with an F1
-        // of 2/3, and then a cell with an F1 of 1. The sum of the first two is never needed.
+        // of 2/3, and then a cell with an F1 of 1.
         let (p, q) = (
             18_446_744_073_709_551_557i128,
             18_446_744_073_709_551_533i128,
@@ -2055,41 +2097,64 @@ mod tests {
             (rect(2, 3, 0, 1), counts(1, 0, 0)),
         ];
         for max_listed in [0, usize::MAX] {
+            // The better cell replaces the plateau of the two strips.
             let selection = selected(&cells, max_listed).unwrap();
             assert_eq!(selection.optimal_cells_count, 1);
             assert_eq!(selection.optimal_area_fraction, Rational::ONE);
-        }
-        // With the two strips as the last plateau, their sum is the answer and the run fails
-        // closed, listed or not.
-        for max_listed in [0, usize::MAX] {
-            assert!(matches!(
-                selected(&cells[..2], max_listed),
-                Err(CoreError::Rational(_))
-            ));
+            assert_eq!(selection.wide_sums, 0);
+            // With the two strips as the last plateau, their area is 1/p + 1/q, in full.
+            let strips = selected(&cells[..2], max_listed).unwrap();
+            assert_eq!(strips.optimal_cells_count, 2);
+            assert_eq!(strips.wide_sums, 1);
+            assert_eq!(strips.optimal_area_fraction.to_rational(), None);
+            assert_eq!(
+                strips.optimal_area_fraction.to_exact_string(),
+                "36893488147419103090/340282366920938460843936948965011886881"
+            );
         }
     }
 
     #[test]
-    fn the_plateau_is_summed_in_order_of_witness() {
-        // Four cells of one F1. In order of witness their areas are 1/p, (p-1)/p, 1/q and
-        // (q-1)/q, and a balanced sum adds each pair to one. They arrive in another order, in
-        // which the same sum would first add 1/p to 1/q and leave i128.
+    fn a_plateau_is_summed_where_the_balanced_sum_of_m5_overflows() {
+        // Four cells of one F1. In order of witness their areas are 1/p, 1/q, (p-1)/p and
+        // (q-1)/q, so the balanced sum of M5 starts with 1/p + 1/q and leaves i128. The total
+        // is exactly 2.
         let (p, q) = (
             18_446_744_073_709_551_557i128,
             18_446_744_073_709_551_533i128,
         );
         let cells = [
             (strip(0, 1, p), counts(1, 1, 0)),
-            (strip(1, p - 1, p), counts(1, 1, 0)),
-            (strip(2, 1, q), counts(1, 1, 0)),
+            (strip(1, 1, q), counts(1, 1, 0)),
+            (strip(2, p - 1, p), counts(1, 1, 0)),
             (strip(3, q - 1, q), counts(1, 1, 0)),
         ];
-        let arriving: Vec<(Polygon, Tuple)> =
-            [0, 2, 1, 3].iter().map(|&i| cells[i].clone()).collect();
-        for max_listed in [0, usize::MAX] {
-            let selection = selected(&arriving, max_listed).unwrap();
-            assert_eq!(selection.optimal_cells_count, 4);
-            assert_eq!(selection.optimal_area_fraction, int(2));
+        let constraints = TuneConstraints::default();
+        let scoring = Scoring {
+            objective: TuneObjective::F1,
+            fp_cost: Rational::ONE,
+            fn_cost: Rational::ONE,
+            constraints: &constraints,
+            total_area: Rational::ONE,
+        };
+        let placed: Vec<(Point2D, Polygon)> = cells
+            .iter()
+            .map(|(polygon, _)| (polygon.centroid().unwrap(), polygon.clone()))
+            .collect();
+        let tuples: Vec<Tuple> = cells.iter().map(|(_, tuple)| *tuple).collect();
+        assert!(matches!(
+            select_among_all(&scoring, placed, tuples),
+            Err(CoreError::Rational(_))
+        ));
+
+        // The streaming selection returns it, in any order of arrival, listed or not.
+        for order in [[0, 1, 2, 3], [0, 2, 1, 3], [3, 1, 2, 0]] {
+            let arriving: Vec<(Polygon, Tuple)> = order.iter().map(|&i| cells[i].clone()).collect();
+            for max_listed in [0, usize::MAX] {
+                let selection = selected(&arriving, max_listed).unwrap();
+                assert_eq!(selection.optimal_cells_count, 4);
+                assert_eq!(selection.optimal_area_fraction, int(2));
+            }
         }
     }
 

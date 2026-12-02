@@ -959,6 +959,7 @@ pub fn dispatch_tune2d(req_json: &str) -> String {
             ("owner_updates", rep.counters.owner_updates),
             ("peak_active_cells", rep.counters.peak_active_cells),
             ("peak_queued_events", rep.counters.peak_queued_events),
+            ("wide_sums", rep.counters.wide_sums),
         ] {
             counters.insert(name.to_string(), JsonValue::Int(count as i128));
         }

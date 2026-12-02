@@ -14,7 +14,7 @@ pub use analysis::{
     BatchReport, BoundaryJumpInfo, RankAxesReport,
 };
 pub use calibrate::{
-    calibrate_corpus, explain_point, format_pct, parse_labeled_jsonl, tune_1d,
+    calibrate_corpus, explain_point, format_pct, format_pct_wide, parse_labeled_jsonl, tune_1d,
     ActionableRecommendation, ActiveRuleNote, BinaryMetrics, BranchBlame, CalibrateComparison,
     CalibrateReport, ErrorForensic, ErrorKind, ExpectedValue, ExplainReport, LabeledRecord,
     MarginClass, SingleCalibration, StabilityLevel, TuneConstraints, TuneInterval, TuneObjective,

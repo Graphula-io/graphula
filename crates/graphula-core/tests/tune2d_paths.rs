@@ -476,7 +476,7 @@ fn compare_with_default_listing(
                 .iter()
                 .map(without_index)
                 .collect::<Vec<_>>(),
-            r.optimal_area_fraction,
+            r.optimal_area_fraction.clone(),
             r.optimal_cells_count,
             r.cells_count,
             r.counters,
