@@ -49,11 +49,14 @@ must_fail() {
 echo "[m6] 1. fixed-seed run of every differential test"
 FIXED="$TMPDIR_M6/fixed.log"
 must_pass "$FIXED" "$CARGO" test -p graphula-core \
-  --test condition_agreement --test differential_1d --test differential_2d \
+  --test condition_agreement --test condition_order --test differential_1d --test differential_2d \
   --test differential_tune --test differential_tune2d -- --nocapture
 # No pattern below is anchored at the start of a line: with one test thread the test harness
 # prints "test <name> ... " first and a test's first line of output follows on the same line.
 grep -E 'differential_(1d|2d|tune|tune2d): [0-9]' "$FIXED"
+grep -q 'condition_order 1D: [0-9]' "$FIXED" || fail "the 1D order properties printed no totals"
+grep -q 'condition_order 2D: [0-9]' "$FIXED" || fail "the 2D order properties printed no totals"
+grep -E 'condition_order (1D|2D): [0-9]' "$FIXED"
 
 echo "[m6] 2. every expression operator and condition predicate of the specification is drawn"
 python3 - "$FIXED" <<'PY'
@@ -133,6 +136,18 @@ for control in a_condition_that_no_operand_settles_cites_every_operand \
     || { cat "$TMPDIR_M6/old-agreement.log" >&2; fail "expected $control to pass against v0.1.0"; }
 done
 echo "[m6]    condition_agreement: 16 of 18 fail against v0.1.0, and the two that state what it also did pass"
+
+# O1 and O4 each compare two sweeps of the regime engine. The regime engine of v0.1.0 depended on
+# the order of the operands of and/or, so both must fail there: O1 over one parameter, O4 over two.
+if old_test "$TMPDIR_M6/old-order.log" default --test condition_order; then
+  cat "$TMPDIR_M6/old-order.log" >&2
+  fail "the order properties pass against v0.1.0"
+fi
+for property in O1 O4; do
+  grep -q "property $property failed for seed" "$TMPDIR_M6/old-order.log" \
+    || { cat "$TMPDIR_M6/old-order.log" >&2; fail "expected $property to fail against v0.1.0"; }
+done
+echo "[m6]    condition_order: O1 and O4 fail against v0.1.0"
 
 for pair in differential_1d:P3 differential_2d:P7 differential_tune:P10; do
   target="${pair%%:*}"
