@@ -330,7 +330,50 @@ results.append((
     f"{t2_doc['cells_count']} exact polygons, F1=1",
 ))
 
-# Benchmark 5: Python ctypes ffi.batch on 10,000 web-categorization records
+# Benchmark 4b: graphula tune2d on generated corpora of increasing size. The counts of work
+# come from the report and are the same on any machine. Wall-clock time is printed for
+# information and nothing is asserted about it.
+tune2d_scaling = []
+for n_records in (50, 200, 800, 3200):
+    corpus_path = tmp / f"brand-labeled-{n_records}.jsonl"
+    corpus_path.write_text(gen_brand_labeled(n_records, 20261207), encoding="utf-8")
+    out_path = tmp / f"tune2d-{n_records}.json"
+    t0 = time.perf_counter()
+    with open(out_path, "wb") as f:
+        subprocess.run(
+            [
+                cli_bin,
+                "tune2d",
+                str(root / "fixtures" / "brand-impersonation.json"),
+                "--input",
+                str(corpus_path),
+                "--param-x",
+                "impersonation_threshold",
+                "--param-y",
+                "visual_weight",
+                "--output",
+                "verdict",
+                "--positive",
+                "impersonation",
+                "--objective",
+                "f1",
+                "--json",
+            ],
+            stdout=f,
+            check=True,
+        )
+    dt = time.perf_counter() - t0
+    doc = json.loads(out_path.read_text(encoding="utf-8"))
+    counters = doc["counters"]
+    lines = doc["separating_lines_count"]
+    assert doc["evaluated_records"] == n_records, doc["evaluated_records"]
+    assert counters["cells"] == doc["cells_count"]
+    assert counters["record_classifications"] == n_records and counters["point_evaluations"] == 0
+    assert counters["peak_active_cells"] <= lines + 1, counters
+    assert counters["peak_queued_events"] <= 3 * (lines + 4), counters
+    tune2d_scaling.append((n_records, lines, doc["cells_listed"], counters, dt))
+
+# The C ABI must report the same counts as the CLI, also when the cells are not listed.
 sys.path.insert(0, str(root / "bindings" / "python"))
 from graphula import GraphulaFFI
 
@@ -338,6 +381,25 @@ ext = ".dylib" if sys.platform == "darwin" else (".dll" if os.name == "nt" else 
 prefix = "" if os.name == "nt" else "lib"
 release_lib = root / "target" / "release" / f"{prefix}graphula_ffi{ext}"
 ffi = GraphulaFFI(lib_path=release_lib)
+brand_graph = json.loads((root / "fixtures" / "brand-impersonation.json").read_text(encoding="utf-8"))
+for n_records in (50, 800):
+    cli_doc = json.loads((tmp / f"tune2d-{n_records}.json").read_text(encoding="utf-8"))
+    ffi_doc = ffi.tune2d(
+        brand_graph,
+        "impersonation_threshold",
+        "visual_weight",
+        "verdict",
+        "impersonation",
+        jsonl=(tmp / f"brand-labeled-{n_records}.jsonl").read_text(encoding="utf-8"),
+        objective="f1",
+    )
+    assert ffi_doc["ok"] is True, ffi_doc
+    for key in ("counters", "cells_count", "cells_listed", "optimal_area_fraction", "optimal_cells_count"):
+        assert ffi_doc[key] == cli_doc[key], (n_records, key, ffi_doc[key], cli_doc[key])
+    assert len(ffi_doc["cells"]) == len(cli_doc["cells"]) == (cli_doc["cells_count"] if cli_doc["cells_listed"] else 0)
+assert json.loads((tmp / "tune2d-800.json").read_text(encoding="utf-8"))["cells_listed"] is False
+
+# Benchmark 5: Python ctypes ffi.batch on 10,000 web-categorization records
 web_graph = json.loads((root / "fixtures" / "web-categorization.json").read_text(encoding="utf-8"))
 
 t0 = time.perf_counter()
@@ -360,4 +422,20 @@ for name, count, sec, detail in results:
     rps = count / sec if sec > 0 else 0.0
     print(f"{name:<38} {count:>8,d} {ms:>11.2f} {rps:>12,.1f}  {detail}")
 print("=" * 96)
+
+print()
+print("Exact 2D tuning on generated corpora: counts of work (machine-independent), then wall-clock")
+print("=" * 118)
+print(
+    f"{'Records':>8} {'Lines':>6} {'Cells':>9} {'Listed':>7} {'Shared edges':>13} {'Class changes':>14} "
+    f"{'Records read':>13} {'Point evals':>12} {'Peak cells':>11} {'Peak queue':>11} {'Wall (ms)':>10}"
+)
+print("-" * 118)
+for n_records, lines, listed, c, sec in tune2d_scaling:
+    print(
+        f"{n_records:>8,d} {lines:>6,d} {c['cells']:>9,d} {('yes' if listed else 'no'):>7} {c['dual_edges']:>13,d} "
+        f"{c['owner_updates']:>14,d} {c['record_classifications']:>13,d} {c['point_evaluations']:>12,d} "
+        f"{c['peak_active_cells']:>11,d} {c['peak_queued_events']:>11,d} {sec * 1000.0:>10.2f}"
+    )
+print("=" * 118)
 PY
