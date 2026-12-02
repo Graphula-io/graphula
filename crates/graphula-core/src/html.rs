@@ -1184,6 +1184,12 @@ pub fn render_tune_2d_html(report: &TuneReport2D) -> String {
     }
 
     let best_idx = report.best.as_ref().map(|b| b.index);
+    // The cells of the region the optimum lies in. Empty when the cells are not listed.
+    let best_region_cells: Vec<usize> = report
+        .best_region
+        .as_ref()
+        .map(|r| r.cells.clone())
+        .unwrap_or_default();
     let mut svg_polys = String::new();
     let mut svg_plateau_overlays = String::new();
     let mut svg_best_overlay = String::new();
@@ -1205,6 +1211,7 @@ pub fn render_tune_2d_html(report: &TuneReport2D) -> String {
         let pts_str = pts.join(" ");
         let (fill, opacity) = tune_2d_cell_style(cell);
         let is_best = best_idx == Some(cell.index);
+        let in_best_region = !is_best && best_region_cells.contains(&cell.index);
         let is_co_optimal = !is_best
             && cell.feasible
             && report
@@ -1245,7 +1252,16 @@ pub fn render_tune_2d_html(report: &TuneReport2D) -> String {
             ));
         }
 
-        if is_co_optimal {
+        if in_best_region {
+            // The other cells of the region the optimum lies in: the same answer for every
+            // record, cut off from the best cell by a line on which nothing changes.
+            svg_plateau_overlays.push_str(&format!(
+                "<polygon points=\"{pts}\" fill=\"none\" stroke=\"#facc15\" stroke-width=\"2\" stroke-linejoin=\"round\" pointer-events=\"none\"/>\n",
+                pts = pts_str,
+            ));
+        }
+
+        if is_co_optimal && !in_best_region {
             svg_plateau_overlays.push_str(&format!(
                 "<polygon points=\"{pts}\" fill=\"none\" stroke=\"#fde047\" stroke-width=\"2\" stroke-dasharray=\"5,3\" pointer-events=\"none\"/>\n",
                 pts = pts_str,
@@ -1310,11 +1326,22 @@ pub fn render_tune_2d_html(report: &TuneReport2D) -> String {
         ));
     }
 
-    // Sort polygon table rows best-first (feasible first, then compare_tune_2d_candidates).
+    // Sort polygon table rows best-first: the optimal polygon, then the other polygons of its
+    // region, then the feasible ones by compare_tune_2d_candidates, then the rest.
     let mut sorted_cells: Vec<&TuneCell2D> = report.cells.iter().collect();
     sorted_cells.sort_by(|a, b| {
-        b.feasible
-            .cmp(&a.feasible)
+        let rank = |c: &TuneCell2D| {
+            if best_idx == Some(c.index) {
+                0
+            } else if best_region_cells.contains(&c.index) {
+                1
+            } else {
+                2
+            }
+        };
+        rank(a)
+            .cmp(&rank(b))
+            .then_with(|| b.feasible.cmp(&a.feasible))
             .then_with(|| compare_tune_2d_candidates(a, b, report.objective))
     });
 
@@ -1359,7 +1386,7 @@ pub fn render_tune_2d_html(report: &TuneReport2D) -> String {
 
     let best_banner = match &report.best {
         Some(b) => format!(
-            r##"<div class="banner"><strong>Exact 2D Optimal Polygon ({obj}):</strong> Cell <code>#C{idx}</code> &middot; centroid witness <code>({ax}={wx}, {ay}={wy})</code> &middot; cell area <code>{cpct}</code> &middot; full optimal plateau <code>{opct}</code> ({ocnt} polygon{pl}) &middot; TP={tp} FP={fp} TN={tn} FN={fn_c} &middot; Precision={prec}, Recall={rec}, FPR={fpr}, F1={f1}</div>"##,
+            r##"<div class="banner"><strong>Exact 2D Optimal Polygon ({obj}):</strong> Cell <code>#C{idx}</code> &middot; centroid witness <code>({ax}={wx}, {ay}={wy})</code> &middot; cell area <code>{cpct}</code> &middot; {region}full optimal plateau <code>{opct}</code> ({ocnt} polygon{pl}) &middot; TP={tp} FP={fp} TN={tn} FN={fn_c} &middot; Precision={prec}, Recall={rec}, FPR={fpr}, F1={f1}</div>"##,
             obj = html_escape(report.objective.as_str()),
             idx = b.index,
             ax = html_escape(&report.axis_x),
@@ -1367,6 +1394,16 @@ pub fn render_tune_2d_html(report: &TuneReport2D) -> String {
             ay = html_escape(&report.axis_y),
             wy = html_escape(&format_human_rational(b.witness.y)),
             cpct = html_escape(&format_pct(b.area_fraction)),
+            region = match &report.best_region {
+                Some(r) => format!(
+                    "region <code>#R{}</code> <code>{}</code> in {} polygon{} &middot; ",
+                    r.index,
+                    html_escape(&crate::calibrate::format_pct_wide(&r.area_fraction)),
+                    r.pieces,
+                    if r.pieces == 1 { "" } else { "s" }
+                ),
+                None => String::new(),
+            },
             opct = html_escape(&crate::calibrate::format_pct_wide(
                 &report.optimal_area_fraction,
             )),
@@ -1422,7 +1459,7 @@ pub fn render_tune_2d_html(report: &TuneReport2D) -> String {
 </head>
 <body>
   <h1>Graphula Exact 2D Joint Tuning Heatmap — {title}</h1>
-  <div class="meta"><code>{ax}</code> ∈ [{xlo}, {xhi}] &times; <code>{ay}</code> ∈ [{ylo}, {yhi}] &middot; target <code>{output} == "{pos}"</code> &middot; {n_rec} labeled records &middot; {n_lines} separating lines &rarr; {n_cells} exact convex polygons{listing_note} &middot; zero floating point</div>
+  <div class="meta"><code>{ax}</code> ∈ [{xlo}, {xhi}] &times; <code>{ay}</code> ∈ [{ylo}, {yhi}] &middot; target <code>{output} == "{pos}"</code> &middot; {n_rec} labeled records &middot; {n_lines} separating lines &rarr; {n_cells} exact convex polygons in {n_regions} region{regions_plural}{listing_note} &middot; zero floating point</div>
   {best_banner}
   <div class="card">
     <div class="legend">
@@ -1484,6 +1521,8 @@ if (CELLS.length > 0) selectCell({default_idx});
         n_rec = report.evaluated_records,
         n_lines = report.separating_lines_count,
         n_cells = report.cells_count,
+        n_regions = report.regions_count,
+        regions_plural = if report.regions_count == 1 { "" } else { "s" },
         listing_note = if report.cells_listed {
             String::new()
         } else {
