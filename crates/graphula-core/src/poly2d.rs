@@ -198,7 +198,7 @@ impl Polygon {
         .ok_or_else(|| CoreError::Internal("degenerate initial rectangle".to_string()))
     }
 
-    fn from_ccw_vertices(raw: Vec<Point2D>) -> Result<Option<Self>, CoreError> {
+    pub(crate) fn from_ccw_vertices(raw: Vec<Point2D>) -> Result<Option<Self>, CoreError> {
         // Deduplicate consecutive vertices.
         let mut verts: Vec<Point2D> = Vec::with_capacity(raw.len());
         for p in raw {

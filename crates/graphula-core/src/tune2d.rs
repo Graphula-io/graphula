@@ -10,6 +10,7 @@ use crate::calibrate::{
 use crate::engine::{eval_point, StateInput};
 use crate::poly2d::{discretize_2d, CellFormula2D, Point2D, Polygon};
 use crate::pwa::{CoreError, ScalarValue};
+use crate::sweep2d::sweep_cells;
 
 /// Exact canonical line `a*x + b*y + c = 0` normalized so the first non-zero of `(a, b)` is `1`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
@@ -218,6 +219,14 @@ pub struct TuneReport2D {
     pub evaluated_records: usize,
     pub skipped_unlabeled: usize,
     pub separating_lines_count: usize,
+    /// The number of cells of the arrangement.
+    pub cells_count: usize,
+    /// Whether `cells` holds every cell. It does when there are at most `MAX_LISTED_TUNE_CELLS_2D`.
+    pub cells_listed: bool,
+    /// Every cell in increasing order of witness, each with its place in that order as its index,
+    /// or nothing when the cells are too many to list. `best` and `pareto_frontier` are filled
+    /// either way; when the cells are not listed, a cell's index is its place in the order in
+    /// which the sweep left the cells.
     pub cells: Vec<TuneCell2D>,
     pub best: Option<TuneCell2D>,
     pub optimal_area_fraction: Rational,
@@ -225,6 +234,10 @@ pub struct TuneReport2D {
     pub pareto_frontier: Vec<TuneCell2D>,
     pub counters: TuneCounters2D,
 }
+
+/// The most cells a report lists. The default cell budget of `v0.1.0` was this number, so a run
+/// that `v0.1.0` accepted under its default budget lists every cell.
+pub const MAX_LISTED_TUNE_CELLS_2D: usize = 2048;
 
 /// Counts of the work one run of 2D tuning did. They do not depend on the machine.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -240,6 +253,10 @@ pub struct TuneCounters2D {
     pub dual_edges: usize,
     /// Times an owner entry moved a record from one bucket to another, each dual edge taken once.
     pub owner_updates: usize,
+    /// The most cells the sweep line crossed at once. Zero when the cells were not built by sweep.
+    pub peak_active_cells: usize,
+    /// The most points the sweep had queued at once. Zero when the cells were not built by sweep.
+    pub peak_queued_events: usize,
 }
 
 fn opt_desc(x: Option<Rational>, y: Option<Rational>) -> Ordering {
@@ -808,20 +825,24 @@ fn count_by_evaluation(
 /// How the cells of the arrangement get their confusion tuples.
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Counting {
+    Sweep,
     Walk,
     Evaluation,
 }
 
 /// Exact joint 2D parameter/weight tuning across `[x_lo, x_hi] x [y_lo, y_hi]` over a labeled corpus.
 ///
-/// Builds the arrangement of the lines on which some record changes class, classifies the corpus
-/// once at one cell from each record's own atlas, and carries the confusion counts to every other
-/// cell across the edges that cells share, changing only the records whose class changes at the
-/// edge crossed (`docs/design/m7-arrangement-dual-graph-tuning.md`). Returns the exact global
-/// optimum, the exact optimal plateau area fraction, and the `(FPR, Recall)` Pareto frontier.
+/// Sweeps a line across the arrangement of the lines on which some record changes class. The
+/// sweep holds only the cells that line crosses. It classifies the corpus once, at the first cell
+/// it opens, and gives every other cell its confusion counts from a neighbor, changing only the
+/// records whose class changes at the edge between the two
+/// (`docs/design/m7-arrangement-dual-graph-tuning.md` §6). Returns the exact global optimum, the
+/// exact optimal plateau area fraction and the `(FPR, Recall)` Pareto frontier, and lists the
+/// cells when there are at most `MAX_LISTED_TUNE_CELLS_2D`.
 ///
 /// A cell's counts are the classes the regime engine gives the records on that cell. No count
-/// depends on the cell's witness, and the point evaluator is not called.
+/// depends on the cell's witness, and the point evaluator is not called. `max_cells` is a budget
+/// on the number of cells: a run that would make more fails closed.
 #[allow(clippy::too_many_arguments)]
 pub fn tune_2d(
     graph: &FormulaGraph,
@@ -856,7 +877,99 @@ pub fn tune_2d(
         fn_cost,
         constraints,
         max_cells,
+        Counting::Sweep,
+        MAX_LISTED_TUNE_CELLS_2D,
+    )
+}
+
+/// `tune_2d` listing up to `max_listed` cells in place of `MAX_LISTED_TUNE_CELLS_2D`.
+///
+/// Kept so that `tests/tune2d_paths.rs` can read every cell of a large arrangement. It is not
+/// part of the supported interface.
+#[doc(hidden)]
+#[allow(clippy::too_many_arguments)]
+pub fn tune_2d_listing(
+    graph: &FormulaGraph,
+    axis_x: &str,
+    x_lo: Rational,
+    x_hi: Rational,
+    axis_y: &str,
+    y_lo: Rational,
+    y_hi: Rational,
+    records: &[LabeledRecord],
+    output: &str,
+    positive_label: &str,
+    objective: TuneObjective,
+    fp_cost: Rational,
+    fn_cost: Rational,
+    constraints: &TuneConstraints,
+    max_cells: usize,
+    max_listed: usize,
+) -> Result<TuneReport2D, CoreError> {
+    tune_2d_counting(
+        graph,
+        axis_x,
+        x_lo,
+        x_hi,
+        axis_y,
+        y_lo,
+        y_hi,
+        records,
+        output,
+        positive_label,
+        objective,
+        fp_cost,
+        fn_cost,
+        constraints,
+        max_cells,
+        Counting::Sweep,
+        max_listed,
+    )
+}
+
+/// `tune_2d` on the cell construction of M5 with the walk of M7.1: every cell is built and held,
+/// the corpus is classified once at the first cell, and the counts are carried breadth-first
+/// across the edges that cells share.
+///
+/// Kept as the reference that `tests/tune2d_paths.rs` compares the sweep with. It is not part of
+/// the supported interface.
+#[doc(hidden)]
+#[allow(clippy::too_many_arguments)]
+pub fn tune_2d_by_walk(
+    graph: &FormulaGraph,
+    axis_x: &str,
+    x_lo: Rational,
+    x_hi: Rational,
+    axis_y: &str,
+    y_lo: Rational,
+    y_hi: Rational,
+    records: &[LabeledRecord],
+    output: &str,
+    positive_label: &str,
+    objective: TuneObjective,
+    fp_cost: Rational,
+    fn_cost: Rational,
+    constraints: &TuneConstraints,
+    max_cells: usize,
+) -> Result<TuneReport2D, CoreError> {
+    tune_2d_counting(
+        graph,
+        axis_x,
+        x_lo,
+        x_hi,
+        axis_y,
+        y_lo,
+        y_hi,
+        records,
+        output,
+        positive_label,
+        objective,
+        fp_cost,
+        fn_cost,
+        constraints,
+        max_cells,
         Counting::Walk,
+        usize::MAX,
     )
 }
 
@@ -902,6 +1015,7 @@ pub fn tune_2d_by_evaluation(
         constraints,
         max_cells,
         Counting::Evaluation,
+        usize::MAX,
     )
 }
 
@@ -923,6 +1037,7 @@ fn tune_2d_counting(
     constraints: &TuneConstraints,
     max_cells: usize,
     counting: Counting,
+    max_listed: usize,
 ) -> Result<TuneReport2D, CoreError> {
     if axis_x == axis_y {
         return Err(CoreError::InvalidInput(format!(
@@ -969,26 +1084,6 @@ fn tune_2d_counting(
         max_cells,
     )?;
     let separating_lines_count = corpus.lines.len();
-    let placed = build_cells(domain, &corpus.lines, max_cells)?;
-
-    let mut counters = TuneCounters2D {
-        cells: placed.len(),
-        ..TuneCounters2D::default()
-    };
-    let tuples = match counting {
-        Counting::Walk => count_by_walk(&corpus, &placed, x_lo, x_hi, y_lo, y_hi, &mut counters)?,
-        Counting::Evaluation => count_by_evaluation(
-            graph,
-            axis_x,
-            axis_y,
-            output,
-            positive_label,
-            &mut corpus.records,
-            &placed,
-            &mut counters,
-        )?,
-    };
-
     let scoring = Scoring {
         objective,
         fp_cost,
@@ -996,7 +1091,45 @@ fn tune_2d_counting(
         constraints,
         total_area,
     };
-    let selection = select_among_all(&scoring, placed, tuples)?;
+
+    let mut counters = TuneCounters2D::default();
+    let selection = match counting {
+        Counting::Sweep => {
+            let mut collector = Collector::new(&scoring, max_listed);
+            sweep_cells(
+                &corpus,
+                x_lo,
+                x_hi,
+                y_lo,
+                y_hi,
+                max_cells,
+                &mut counters,
+                &mut |polygon, tuple| collector.add(polygon, tuple),
+            )?;
+            collector.finish()?
+        }
+        Counting::Walk => {
+            let placed = build_cells(domain, &corpus.lines, max_cells)?;
+            counters.cells = placed.len();
+            let tuples = count_by_walk(&corpus, &placed, x_lo, x_hi, y_lo, y_hi, &mut counters)?;
+            select_among_all(&scoring, placed, tuples)?
+        }
+        Counting::Evaluation => {
+            let placed = build_cells(domain, &corpus.lines, max_cells)?;
+            counters.cells = placed.len();
+            let tuples = count_by_evaluation(
+                graph,
+                axis_x,
+                axis_y,
+                output,
+                positive_label,
+                &mut corpus.records,
+                &placed,
+                &mut counters,
+            )?;
+            select_among_all(&scoring, placed, tuples)?
+        }
+    };
 
     Ok(TuneReport2D {
         graph_id: graph.id.clone(),
@@ -1017,6 +1150,8 @@ fn tune_2d_counting(
         evaluated_records: corpus.records.len(),
         skipped_unlabeled: corpus.skipped_unlabeled,
         separating_lines_count,
+        cells_count: selection.cells_count,
+        cells_listed: selection.cells_listed,
         cells: selection.cells,
         best: selection.best,
         optimal_area_fraction: selection.optimal_area_fraction,
@@ -1110,6 +1245,8 @@ impl Scoring<'_> {
 
 /// The parts of a report that are chosen among the cells.
 struct Selection {
+    cells_count: usize,
+    cells_listed: bool,
     cells: Vec<TuneCell2D>,
     best: Option<TuneCell2D>,
     optimal_area_fraction: Rational,
@@ -1187,12 +1324,178 @@ fn select_among_all(
     });
 
     Ok(Selection {
+        cells_count: cells.len(),
+        cells_listed: true,
         cells,
         best,
         optimal_area_fraction,
         optimal_cells_count,
         pareto_frontier,
     })
+}
+
+/// The selection made one cell at a time, as the sweep hands the cells over. It keeps the best
+/// cell, the witness and area of every cell that shares its objective value, the largest cell at
+/// every `(FPR, Recall)` point that no point seen so far dominates, and the cells themselves
+/// while they are few enough to list.
+struct Collector<'a> {
+    scoring: &'a Scoring<'a>,
+    max_listed: usize,
+    count: usize,
+    listed: Option<Vec<TuneCell2D>>,
+    best: Option<TuneCell2D>,
+    /// The witness and area of every cell with the objective value of `best`. The areas are
+    /// summed once, at the end, in the order of M5: a better cell empties the list, and the areas
+    /// of a plateau that is passed are never added.
+    plateau: Vec<(Point2D, Rational)>,
+    /// The points no other point seen so far dominates, each with its largest cell. In order of
+    /// FPR their recall rises.
+    by_point: BTreeMap<(Rational, Rational), TuneCell2D>,
+}
+
+impl<'a> Collector<'a> {
+    fn new(scoring: &'a Scoring<'a>, max_listed: usize) -> Self {
+        Collector {
+            scoring,
+            max_listed,
+            count: 0,
+            listed: Some(Vec::new()),
+            best: None,
+            plateau: Vec::new(),
+            by_point: BTreeMap::new(),
+        }
+    }
+
+    /// Offers a cell for the frontier. A point that another point dominates is not kept, and
+    /// cannot come back: whatever replaces the point that dominates it dominates it too.
+    fn offer_point(&mut self, cell: &TuneCell2D, fpr: Rational, recall: Rational) {
+        if let Some(held) = self.by_point.get_mut(&(fpr, recall)) {
+            if cell.area > held.area || (cell.area == held.area && cell.witness < held.witness) {
+                *held = cell.clone();
+            }
+            return;
+        }
+        // Recall is at most one, so this is the last held point whose FPR is not above `fpr`.
+        if let Some((&(f, r), _)) = self.by_point.range(..=(fpr, Rational::ONE)).next_back() {
+            if r >= recall {
+                return;
+            }
+            if f == fpr {
+                self.by_point.remove(&(f, r));
+            }
+        }
+        // Held points with a higher FPR and no higher recall are dominated by the new point.
+        let dominated: Vec<(Rational, Rational)> = self
+            .by_point
+            .range((fpr, recall)..)
+            .take_while(|((_, r), _)| *r <= recall)
+            .map(|(key, _)| *key)
+            .collect();
+        for key in dominated {
+            self.by_point.remove(&key);
+        }
+        self.by_point.insert((fpr, recall), cell.clone());
+    }
+
+    fn add(&mut self, polygon: Polygon, tuple: Tuple) -> Result<(), CoreError> {
+        let witness = polygon.centroid()?;
+        let cell = self.scoring.cell(self.count, witness, polygon, tuple)?;
+        self.count += 1;
+        let objective = self.scoring.objective;
+
+        if cell.feasible {
+            let against_best = match &self.best {
+                None => Ordering::Less,
+                Some(best) => compare_objective_2d(&cell, best, objective),
+            };
+            match against_best {
+                Ordering::Less => {
+                    self.plateau.clear();
+                    self.plateau.push((cell.witness, cell.area));
+                }
+                Ordering::Equal => self.plateau.push((cell.witness, cell.area)),
+                Ordering::Greater => {}
+            }
+            let better = match &self.best {
+                None => true,
+                Some(best) => compare_tune_2d_candidates(&cell, best, objective) == Ordering::Less,
+            };
+            if better {
+                self.best = Some(cell.clone());
+            }
+        }
+
+        if let (Some(fpr), Some(recall)) = (cell.fpr, cell.recall) {
+            self.offer_point(&cell, fpr, recall);
+        }
+
+        if self.count > self.max_listed {
+            self.listed = None;
+        } else if let Some(listed) = &mut self.listed {
+            listed.push(cell);
+        }
+        Ok(())
+    }
+
+    fn finish(mut self) -> Result<Selection, CoreError> {
+        // The points in order of FPR, the highest recall first where two share an FPR. A point is
+        // on the frontier when its recall is above that of every point before it. Dominated
+        // points were dropped as the cells arrived, so this keeps every point that is left.
+        let mut pareto_frontier: Vec<TuneCell2D> = Vec::new();
+        let mut points: Vec<TuneCell2D> =
+            std::mem::take(&mut self.by_point).into_values().collect();
+        points.sort_by(|a, b| (a.fpr, b.recall, a.witness).cmp(&(b.fpr, a.recall, b.witness)));
+        let mut highest_recall: Option<Rational> = None;
+        for point in points {
+            if point.recall > highest_recall {
+                highest_recall = point.recall;
+                pareto_frontier.push(point);
+            }
+        }
+
+        // With the cells listed, a cell's index is its place in the order of witnesses.
+        let cells = match self.listed.take() {
+            None => Vec::new(),
+            Some(mut listed) => {
+                listed.sort_by_key(|c| c.witness);
+                for (index, cell) in listed.iter_mut().enumerate() {
+                    cell.index = index;
+                }
+                let place = |cell: &mut TuneCell2D| -> Result<(), CoreError> {
+                    cell.index = listed
+                        .binary_search_by_key(&cell.witness, |c| c.witness)
+                        .map_err(|_| {
+                            CoreError::Internal(
+                                "a chosen cell is not among the listed cells".to_string(),
+                            )
+                        })?;
+                    Ok(())
+                };
+                if let Some(best) = &mut self.best {
+                    place(best)?;
+                }
+                for cell in &mut pareto_frontier {
+                    place(cell)?;
+                }
+                listed
+            }
+        };
+
+        // The plateau is summed as M5 summed it: in order of witness, in a balanced tree.
+        self.plateau.sort_by_key(|(witness, _)| *witness);
+        let areas: Vec<Rational> = self.plateau.iter().map(|(_, area)| *area).collect();
+        let optimal_area_fraction =
+            checked_sum_balanced(&areas)?.checked_div(self.scoring.total_area)?;
+        Ok(Selection {
+            cells_count: self.count,
+            cells_listed: self.count <= self.max_listed,
+            cells,
+            best: self.best,
+            optimal_area_fraction,
+            optimal_cells_count: self.plateau.len(),
+            pareto_frontier,
+        })
+    }
 }
 
 #[cfg(test)]

@@ -1420,7 +1420,7 @@ pub fn render_tune_2d_html(report: &TuneReport2D) -> String {
 </head>
 <body>
   <h1>Graphula Exact 2D Joint Tuning Heatmap — {title}</h1>
-  <div class="meta"><code>{ax}</code> ∈ [{xlo}, {xhi}] &times; <code>{ay}</code> ∈ [{ylo}, {yhi}] &middot; target <code>{output} == "{pos}"</code> &middot; {n_rec} labeled records &middot; {n_lines} separating lines &rarr; {n_cells} exact convex polygons &middot; zero floating point</div>
+  <div class="meta"><code>{ax}</code> ∈ [{xlo}, {xhi}] &times; <code>{ay}</code> ∈ [{ylo}, {yhi}] &middot; target <code>{output} == "{pos}"</code> &middot; {n_rec} labeled records &middot; {n_lines} separating lines &rarr; {n_cells} exact convex polygons{listing_note} &middot; zero floating point</div>
   {best_banner}
   <div class="card">
     <div class="legend">
@@ -1481,7 +1481,15 @@ if (CELLS.length > 0) selectCell({default_idx});
         pos = html_escape(&report.positive_label),
         n_rec = report.evaluated_records,
         n_lines = report.separating_lines_count,
-        n_cells = report.cells.len(),
+        n_cells = report.cells_count,
+        listing_note = if report.cells_listed {
+            String::new()
+        } else {
+            format!(
+                " (not drawn: more than {})",
+                crate::tune2d::MAX_LISTED_TUNE_CELLS_2D
+            )
+        },
         best_banner = best_banner,
         svg_polys = svg_polys,
         svg_plateau_overlays = svg_plateau_overlays,
