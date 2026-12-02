@@ -5,6 +5,7 @@ use std::io::{self, Read};
 use graphula_core::{
     format_human_rational, format_pct, parse_labeled_jsonl, render_tune_2d_html, tune_2d,
     TuneCell2D, TuneConstraints, TuneObjective, TuneReport2D, DEFAULT_MAX_CELLS_2D,
+    MAX_LISTED_TUNE_CELLS_2D,
 };
 use graphula_ir::{FormulaGraph, JsonValue, Rational, SCHEMA_V1};
 
@@ -302,8 +303,22 @@ fn tune2d_to_json(r: &TuneReport2D) -> JsonValue {
     );
     m.insert(
         "cells_count".to_string(),
-        JsonValue::Int(r.cells.len() as i128),
+        JsonValue::Int(r.cells_count as i128),
     );
+    m.insert("cells_listed".to_string(), JsonValue::Bool(r.cells_listed));
+    let mut counters = BTreeMap::new();
+    for (name, count) in [
+        ("record_classifications", r.counters.record_classifications),
+        ("point_evaluations", r.counters.point_evaluations),
+        ("cells", r.counters.cells),
+        ("dual_edges", r.counters.dual_edges),
+        ("owner_updates", r.counters.owner_updates),
+        ("peak_active_cells", r.counters.peak_active_cells),
+        ("peak_queued_events", r.counters.peak_queued_events),
+    ] {
+        counters.insert(name.to_string(), JsonValue::Int(count as i128));
+    }
+    m.insert("counters".to_string(), JsonValue::Object(counters));
     m.insert(
         "optimal_area_fraction".to_string(),
         JsonValue::Str(r.optimal_area_fraction.to_exact_string()),
@@ -356,9 +371,19 @@ fn print_tune2d(r: &TuneReport2D) {
         r.evaluated_records,
         r.skipped_unlabeled,
         r.separating_lines_count,
-        r.cells.len(),
+        r.cells_count,
         format_human_rational(r.total_area)
     );
+    println!(
+        "Counted by classifying each record once and carrying the counts across {} shared cell edges ({} class changes applied, at most {} cells crossed by the sweep line at once)",
+        r.counters.dual_edges, r.counters.owner_updates, r.counters.peak_active_cells
+    );
+    if !r.cells_listed {
+        println!(
+            "The cells are not listed: there are more than {}. The optimum, the plateau and the frontier cover all of them.",
+            MAX_LISTED_TUNE_CELLS_2D
+        );
+    }
     println!();
     match &r.best {
         Some(b) => {
