@@ -16,20 +16,20 @@
 
 use std::collections::BTreeMap;
 
-use graphula_ir::{Rational, WideSum};
+use graphula_ir::WideSum;
 
-use crate::poly2d::{Point2D, Polygon};
 use crate::pwa::CoreError;
-use crate::tune2d::Tuple;
+use crate::tune2d::{TuneCell2D, Tuple};
 
 /// One convex cell of a region.
 #[derive(Debug, Clone)]
 pub(crate) struct Piece {
     /// The number the sweep gave the cell.
     pub(crate) id: usize,
-    pub(crate) polygon: Polygon,
-    pub(crate) area: Rational,
-    pub(crate) witness: Point2D,
+    /// The cell as the selection scored it when the sweep line left it. Every cell of a region
+    /// has the same counts, so the largest cell of a region is the region scored already, and
+    /// nothing is scored a second time when the region is handed over.
+    pub(crate) cell: TuneCell2D,
 }
 
 /// A region the sweep line has left behind. It is complete: no later cell joins it.
@@ -185,7 +185,7 @@ impl RegionTracker {
         kept.area.absorb(&gone.area);
         kept.pieces += gone.pieces;
         kept.largest = match (kept.largest.take(), gone.largest) {
-            (Some(p), Some(q)) => Some(if larger(&q, &p) { q } else { p }),
+            (Some(p), Some(q)) => Some(if larger(&q.cell, &p.cell) { q } else { p }),
             (p, q) => p.or(q),
         };
         self.live.insert(root, kept);
@@ -213,10 +213,10 @@ impl RegionTracker {
             }
             _ => live.tuple = Some(tuple),
         }
-        live.area.add(piece.area);
+        live.area.add(piece.cell.area);
         live.pieces += 1;
         live.largest = Some(match live.largest.take() {
-            Some(held) if !larger(&piece, &held) => held,
+            Some(held) if !larger(&piece.cell, &held.cell) => held,
             _ => piece,
         });
         live.open -= 1;
@@ -276,13 +276,15 @@ impl RegionTracker {
 
 /// Whether `a` is to be preferred to `b` as the largest cell of a region: the greater area, and
 /// of two equal areas the lesser witness.
-fn larger(a: &Piece, b: &Piece) -> bool {
+fn larger(a: &TuneCell2D, b: &TuneCell2D) -> bool {
     a.area > b.area || (a.area == b.area && a.witness < b.witness)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::poly2d::Polygon;
+    use graphula_ir::Rational;
 
     fn int(n: i128) -> Rational {
         Rational::from_int(n)
@@ -293,12 +295,32 @@ mod tests {
         Polygon::rect(int(x), int(x + w), int(y), int(y + 1)).unwrap()
     }
 
+    /// A cell as the selection would hand it over. The tracker reads its area and its witness.
     fn piece(id: usize, polygon: Polygon) -> Piece {
+        let area = polygon.area().unwrap();
         Piece {
             id,
-            area: polygon.area().unwrap(),
-            witness: polygon.centroid().unwrap(),
-            polygon,
+            cell: TuneCell2D {
+                index: id,
+                witness: polygon.centroid().unwrap(),
+                polygon,
+                area,
+                area_fraction: area,
+                tp: 0,
+                fp: 0,
+                tn: 0,
+                fn_count: 0,
+                unresolved: 0,
+                outside_scope: 0,
+                precision: None,
+                recall: None,
+                fpr: None,
+                fnr: None,
+                accuracy: None,
+                f1: None,
+                weighted_cost: int(0),
+                feasible: true,
+            },
         }
     }
 
@@ -339,7 +361,7 @@ mod tests {
         assert_eq!(region.area.total(), int(5));
         // The cell three wide is the largest.
         assert_eq!(region.largest.id, 2);
-        assert_eq!(region.largest.area, int(3));
+        assert_eq!(region.largest.cell.area, int(3));
         t.finish().unwrap();
         assert_eq!(t.counts.regions, 1);
         assert_eq!(t.counts.phantom_edges, 2);

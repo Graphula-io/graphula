@@ -1365,6 +1365,12 @@ fn tune_2d_counting(
     })
 }
 
+#[cfg(test)]
+thread_local! {
+    /// How many cells this thread has scored. Tests read it to show that a cell is scored once.
+    static SCORINGS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
 /// What turns the counts of a cell into its metrics and says whether it is feasible.
 struct Scoring<'a> {
     objective: TuneObjective,
@@ -1382,6 +1388,8 @@ impl Scoring<'_> {
         polygon: Polygon,
         tuple: Tuple,
     ) -> Result<TuneCell2D, CoreError> {
+        #[cfg(test)]
+        SCORINGS.with(|n| n.set(n.get() + 1));
         // Every path lists a cell's vertices from its least vertex, so equal cells compare equal.
         let polygon = polygon.starting_at_least_vertex();
         let area = polygon.area()?;
@@ -1902,6 +1910,24 @@ impl<'a> Collector<'a> {
 
     /// Takes a region the sweep has completed.
     fn add_region(&mut self, region: ClosedRegion) -> Result<(), CoreError> {
+        // The largest cell was scored when the sweep line left it, with the counts every cell of
+        // the region has. It is the region scored, and nothing is computed again here.
+        let scored = &region.largest.cell;
+        let counts = [
+            scored.tp,
+            scored.fp,
+            scored.tn,
+            scored.fn_count,
+            scored.unresolved,
+            scored.outside_scope,
+        ];
+        let t = &region.tuple.0;
+        if counts != [t[TP], t[FP], t[TN], t[FN], t[UNRESOLVED], t[OUTSIDE_SCOPE]] {
+            return Err(CoreError::Internal(
+                "the largest cell of a region was scored with other counts than the region's"
+                    .to_string(),
+            ));
+        }
         let order = self.regions;
         self.regions += 1;
         self.wide_region_sums += region.area.is_wide() as usize;
@@ -1909,12 +1935,7 @@ impl<'a> Collector<'a> {
         let candidate = Candidate {
             key: region.key,
             order,
-            cell: self.scoring.cell(
-                region.largest.id,
-                region.largest.witness,
-                region.largest.polygon,
-                region.tuple,
-            )?,
+            cell: region.largest.cell,
             area: region.area.total(),
             pieces: region.pieces,
         };
@@ -2136,13 +2157,7 @@ impl SweepSink for RegionSink<'_> {
             self.edges = None;
             self.tracker.forget_finished();
         }
-        let piece = Piece {
-            id,
-            polygon: cell.polygon,
-            area: cell.area,
-            witness,
-        };
-        if let Some(region) = self.tracker.close(piece, tuple)? {
+        if let Some(region) = self.tracker.close(Piece { id, cell }, tuple)? {
             self.collector.add_region(region)?;
         }
         Ok(())
@@ -3070,6 +3085,27 @@ mod tests {
             without_index(unlisted.best.as_ref().unwrap()),
             without_index(listed.best.as_ref().unwrap())
         );
+
+        // The numbers the other way round: the wider cell opens second. Its number is then 1,
+        // which a cell that had lost its number on the way to the report would not carry.
+        let mut sink = RegionSink::new(&scoring, 1);
+        sink.open(0).unwrap();
+        sink.open(1).unwrap();
+        let change = ClassChange {
+            record: 0,
+            below: PredClass::Negative,
+            above: PredClass::Positive,
+        };
+        sink.edge(0, 1, &[change]).unwrap();
+        sink.cell(0, rect(0, 1, 0, 1), counts(1, 0, 0)).unwrap();
+        sink.cell(1, rect(1, 3, 0, 1), counts(1, 0, 0)).unwrap();
+        let swapped = sink
+            .finish(&["r0".to_string()], &mut TuneCounters2D::default())
+            .unwrap();
+        assert!(!swapped.cells_listed);
+        assert_eq!(swapped.best.as_ref().unwrap().index, 1);
+        let region = swapped.best_region.as_ref().unwrap();
+        assert_eq!((region.index, region.largest_cell.index), (1, 1));
     }
 
     #[test]
@@ -3147,6 +3183,64 @@ mod tests {
             internal_error(sink.finish(&[], &mut TuneCounters2D::default())),
             "the sweep ended with a region still open"
         );
+    }
+
+    #[test]
+    fn a_cell_is_scored_once_whether_or_not_it_is_a_region_by_itself() {
+        // Three cells that are each a region, then the quarter, whose three negative cells are
+        // one region. Scoring a cell computes its area and every metric in exact arithmetic, so
+        // a region handed over must reuse the score of its largest cell.
+        let cells = vec![
+            (rect(0, 1, 0, 1), counts(1, 0, 0)),
+            (rect(1, 2, 0, 1), counts(0, 1, 0)),
+            (rect(2, 3, 0, 1), counts(0, 0, 1)),
+        ];
+        let before = SCORINGS.with(|n| n.get());
+        let selection = selected(&cells, 10).unwrap();
+        assert_eq!((selection.cells_count, selection.regions_count), (3, 3));
+        assert_eq!(SCORINGS.with(|n| n.get()) - before, 3);
+
+        let before = SCORINGS.with(|n| n.get());
+        let (selection, _) = quarter_selected(10);
+        assert_eq!((selection.cells_count, selection.regions_count), (4, 2));
+        assert_eq!(SCORINGS.with(|n| n.get()) - before, 4);
+    }
+
+    #[test]
+    fn a_region_whose_largest_cell_was_scored_with_other_counts_is_an_error() {
+        let constraints = TuneConstraints::default();
+        let scoring = scoring_over(&constraints, 1);
+        let polygon = rect(0, 1, 0, 1);
+        let region = |scored_with: Tuple, tuple: Tuple| {
+            let cell = scoring
+                .cell(0, polygon.centroid().unwrap(), polygon.clone(), scored_with)
+                .unwrap();
+            let mut area = WideSum::new();
+            area.add(cell.area);
+            ClosedRegion {
+                key: 0,
+                tuple,
+                area,
+                pieces: 1,
+                largest: Piece { id: 0, cell },
+            }
+        };
+        let mut collector = Collector::new(&scoring, 10);
+        collector
+            .add_region(region(counts(1, 0, 0), counts(1, 0, 0)))
+            .unwrap();
+        // Each of the six counts is compared, and a region that is refused is not counted.
+        for at in [TP, FP, TN, FN, UNRESOLVED, OUTSIDE_SCOPE] {
+            let mut other = counts(1, 0, 0);
+            other.0[at] += 1;
+            assert_eq!(
+                internal_error(collector.add_region(region(counts(1, 0, 0), other))),
+                "the largest cell of a region was scored with other counts than the region's",
+                "count {}",
+                at
+            );
+        }
+        assert_eq!(collector.regions, 1);
     }
 
     #[test]
