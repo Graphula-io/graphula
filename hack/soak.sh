@@ -35,11 +35,11 @@ run() {
   fi
   # Not anchored at the start of a line: with one test thread the harness prints
   # "test <name> ... " first and a test's first line of output follows on the same line.
-  grep -E 'differential_(1d|2d|tune|tune2d): [0-9]' "$LOG" || true
+  grep -E '(differential_(1d|2d|tune|tune2d)|condition_order (1D|2D)): [0-9]' "$LOG" || true
 }
 
 echo "==> [soak] sweeps: $CASES cases each, release profile"
-run "$CASES" --test differential_1d --test differential_2d
+run "$CASES" --test differential_1d --test differential_2d --test condition_order
 
 echo "==> [soak] tuning: $TUNE_CASES cases each, release profile"
 run "$TUNE_CASES" --test differential_tune --test differential_tune2d
