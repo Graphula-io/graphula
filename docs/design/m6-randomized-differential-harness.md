@@ -85,7 +85,7 @@ The harness draws each cell's reported witness and points between the witness an
 
 ### 3.4 Labeled records
 
-For tuning properties the generator also draws a corpus of 5 to 60 records: parameter values, circumstance values and an expected label for one categorical output. Some parameter values are omitted so that `unresolved` reaches the confusion counts.
+For tuning properties the generator also draws a corpus, of 5 to 60 records when one parameter is swept and of 3 to 14 when two are: parameter values, circumstance values and an expected label for one categorical output. Some parameter values are omitted so that `unresolved` reaches the confusion counts.
 
 ## 4. Properties
 
@@ -123,15 +123,16 @@ When the engine itself returns an arithmetic overflow, the case is counted and n
 | P12 | **Counts, 2D.** For every reported cell and every drawn point of that cell in general position, the confusion counts equal the counts obtained by evaluating every record with `eval3` at that point. |
 | P13 | **Optimality, 2D.** No drawn point in general position has a strictly better objective value than the reported optimum while satisfying the constraints. |
 
-P12 and P13 are not yet true of the shipped `tune_2d`. It counts a cell by evaluating every record at the cell's witness, and when that witness is not in general position the count can be one that holds only on a line (finding R13). Until M7 replaces that evaluation, the harness treats such a cell as follows: a cell whose counts differ from the brute-force counts at its points in general position is set aside and counted if its witness is not in general position for the corpus, and is a failure otherwise. A reported optimum that P13 contradicts is likewise set aside only when some cell of that report was set aside under P12.
+P12 and P13 are not yet true of the shipped `tune_2d`. It counts a cell by evaluating every record at the cell's witness, and when that witness is not in general position the count can be one that holds only on a line (finding R13). Until M7 replaces that evaluation, the harness treats such a cell as follows: a cell whose counts differ from the brute-force counts at its points in general position is set aside and counted if its witness is not in general position for the corpus, and is a failure otherwise. A point that P13 finds better than the reported optimum is likewise set aside only when the cell that holds the point was set aside under P12. That is the one way a miscounted cell displaces the true optimum. A better point in a cell whose counts are right means the tuner ranked its own cells wrongly, and is a failure.
 
 M7 takes counts from regime classes. Its acceptance requires the number of cells set aside to be zero, and it adds its own property: the new path and the retained M5 path return equal reports, with the exception its design states.
 
 ## 5. Discriminating failure
 
-A harness that cannot fail proves nothing. Two checks show that this one can.
+A harness that cannot fail proves nothing. Three checks show that this one can.
 
 - **A wrong reference.** The gate runs the harness once against a *mutant reference*: the reference interpreter with one comparison changed, `<` read as `<=`. With the fixed seeds the harness must report a mismatch on P3. If the mutant passes, the gate fails. The mutant lives in the harness. No production code carries a fault-injection switch.
+- **A run that checks nothing.** Every test asserts floors on the cases, points and comparisons it checked, and ceilings on the share it refused, skipped or set aside. A change that left the generator producing nothing checkable fails the test.
 - **A known defect.** The R12 tests and the seeds pinned for R12 must fail against the engine as it stood in `v0.1.0`, and pass after M6.0. The acceptance gate of M6.3 shows the first half mechanically: it checks out the tag `v0.1.0` into a temporary directory, copies the harness into it, and expects those tests to fail there.
 
 ## 6. Where the code goes
@@ -140,11 +141,15 @@ A harness that cannot fail proves nothing. Two checks show that this one can.
 |---|---|
 | `crates/graphula-core/tests/condition_agreement.rs` | The R12 reproduction, over both boolean operators, two windows, and the 1D and 2D engines (M6.0) |
 | `crates/graphula-core/tests/support/rng.rs` | SplitMix64 and bounded draws |
+| `crates/graphula-core/tests/support/common.rs` | Run size from the environment, the seed named on any failure or panic, value comparison |
+| `crates/graphula-core/tests/support/confusion.rs` | Confusion counts and metrics computed apart from the tuner |
+| `crates/graphula-core/tests/support/geometry.rs` | Exact point-in-polygon tests and the points drawn in a cell |
 | `crates/graphula-core/tests/support/generator.rs` | Graph, window, state and corpus generators |
 | `crates/graphula-core/tests/support/reference.rs` | Reference interpreter and its mutant switch |
 | `crates/graphula-core/tests/differential_1d.rs` | P1 to P6 |
 | `crates/graphula-core/tests/differential_2d.rs` | P7 to P9 |
-| `crates/graphula-core/tests/differential_tune.rs` | P10 to P13 |
+| `crates/graphula-core/tests/differential_tune.rs` | P10 and P11 |
+| `crates/graphula-core/tests/differential_tune2d.rs` | P12 and P13 |
 | `hack/soak.sh` | Long run with a large case count |
 | `hack/acceptance/m6.sh` | Fixed-seed run, mutant check, reproduction of one case from its printed seed, a count of cases per operator, the run against the `v0.1.0` sources, and `hack/soak.sh` at the case count that script fixes |
 
@@ -156,4 +161,5 @@ The tests are integration tests of `graphula-core`. They add no dependency and n
 - Depth is capped at 4 and node count at 12. Deeper graphs are checked only by raising the caps in a soak run.
 - The reference interpreter evaluates one point at a time. A regime the engine reports is checked at its ends, its midpoint and one step inside each end, however narrow it is. A regime the engine failed to report is seen only if a drawn point falls in it and the answers differ there.
 - In 2D the harness says nothing about boundaries and equality loci, because the engine does not represent them (R13).
+- The harness compares values and outcome status. It does not compare active branches or citations. One difference is known: where the input of a labelled `brackets` is exactly zero on a sloped input, direct evaluation reports the `zero` branch and the regime that holds the point reports the first tier, while the values agree.
 - There is no automatic shrinking of a failing case in M6. The printed seed and the dumped graph are the reproduction.
