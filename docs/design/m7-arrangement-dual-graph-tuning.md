@@ -1,6 +1,6 @@
 # M7 Design: 2D Tuning over the Arrangement's Dual Graph
 
-> Status: proposed, 2026-12-01. Governs milestone M7 (`M7.1`–`M7.4`) in [docs/PHASES.md](../PHASES.md). Answers findings R5, R6 and R8 in [docs/DESIGN.md](../DESIGN.md) §3, and the tuning half of R13. Relative to [m5-joint-2d-tuning-and-benchmarks.md](m5-joint-2d-tuning-and-benchmarks.md) §2.2 it extends step 1, keeps step 2, replaces steps 3 and 4, and in M7.3 changes the selection of step 5 from cells to regions. Nothing here is implemented.
+> Status: proposed 2026-12-01. M7.1 (§5) implemented 2026-12-01 in `crates/graphula-core/src/tune2d.rs` and checked by `cargo test -p graphula-core --test tune2d_paths`. M7.2 to M7.4 are not implemented. Governs milestone M7 (`M7.1`–`M7.4`) in [docs/PHASES.md](../PHASES.md). Answers findings R5, R6 and R8 in [docs/DESIGN.md](../DESIGN.md) §3, and the tuning half of R13. Relative to [m5-joint-2d-tuning-and-benchmarks.md](m5-joint-2d-tuning-and-benchmarks.md) §2.2 it extends step 1, keeps step 2, replaces steps 3 and 4, and in M7.3 changes the selection of step 5 from cells to regions.
 
 ## 1. The problem
 
@@ -52,16 +52,40 @@ Two things that M5 left unstated are settled here.
 
 ## 5. M7.1, the tracer bullet: walk an explicit dual graph
 
-The thinnest change that exercises the lemmas in code. The cell construction of M5 stays.
+✅ Implemented 2026-12-01 as `tune_2d`. The thinnest change that exercises the lemmas in code. The cell construction of M5 stays.
 
-1. For each record, run `discretize_2d` as M5 does. Besides the separating lines, record the owner entries: for each adjacency between regimes of different class, the segment and the class on each side of its line.
+1. For each record, run `discretize_2d` as M5 does. Besides the separating lines, record the owner entries: for each adjacency between regimes of different class, the segment and the class on each side of its line. The edge of an adjacency runs along the counter-clockwise boundary of its left regime, so that regime lies to the left of the edge's direction. Which side of the line that is follows from the sign of the coefficient by which the line was divided into canonical form. No side test is computed.
 2. Build the cells by the M5 splitting loop.
-3. Build `G`. Key every cell edge by its unordered pair of endpoints. Because every separating line crosses the whole box, two cells that touch along a segment have that segment as a common edge with the same endpoints, so a key maps to two cells, or to one on the boundary of `B`. Any other count is an internal error.
-4. Classify the corpus once, at one cell: for each record, find a regime of its atlas that contains that cell's witness and take its class. For this, step 1 keeps a *class map* for each record: the polygon and the class of every regime of its atlas. This is the only classification of the corpus, and it calls `eval_point` not at all.
-5. Traverse `G` breadth-first from that cell. Crossing an edge applies `delta(e)`, taken from the owner entries of the edge's line whose segment contains the edge's midpoint.
-6. On every edge of `G` that the traversal did not use, check that the tuples of its two cells differ by exactly `delta(e)`.
+3. Build `G`. Key every cell edge by its two endpoints in increasing order. Because every separating line crosses the whole box, two cells that touch along a segment have that segment as a common edge with the same endpoints. A key therefore holds one cell whose counter-clockwise boundary runs the edge in increasing order and one whose boundary runs it the other way, or a single cell when the edge is on the boundary of `B`. Two cells that run an edge the same way, and a single cell on an edge inside `B`, are internal errors.
+4. Classify the corpus once, at one cell: for each record, take the class of the regimes of its atlas that contain that cell's witness. For this, step 1 keeps a *class map* for each record: the polygon and the class of every regime of its atlas. By §2 the regimes that contain the witness have one class, and anything else is an internal error. This is the only classification of the corpus, and it calls `eval_point` not at all.
+5. Traverse `G` breadth-first from that cell. Crossing an edge applies `delta(e)`, taken from the owner entries of the edge's line whose segment covers the edge. The lookup scans the owner entries of that line. An entry that covers part of an edge contradicts Lemma 1 and is an internal error. The entries of one record do not overlap: those with the same pair of classes that overlap or touch are merged (§2), and building them fails with an internal error when a record has two different class changes on one stretch of a line. So at most one entry of a record covers an edge.
+6. Every edge of `G` is crossed once. Where it leads to a cell the traversal has already reached, the tuple it gives must equal the tuple that cell has. This is the conservative check of §3, made on every edge the traversal did not need.
 
-The M5 evaluation loop is kept as a reference implementation, public but undocumented so that an integration test can call it. The two paths must return equal reports except in one stated case: where, for some record, `eval_point` at an M5 witness differs from that record's regime class at the same cell. The test asserts that every difference between the two reports is explained by such a witness, and counts those cases. The slice exits when that holds on every fixture and on the generated corpora of M6, and the report's counter `record_classifications` equals the number of evaluated records.
+An internal error returns no report. Besides those named in the steps, the walk returns one when a shared cell edge lies on a line where no record changes class, when a count would leave its range, and when a cell cannot be reached across shared edges.
+
+The M5 evaluation loop is kept as a reference implementation, `tune_2d_by_evaluation`, public but hidden from the documentation so that an integration test can call it. The two paths must return reports that are equal in every field but the counters, except in one stated case: where, for some record, `eval_point` at an M5 witness differs from that record's regime class at the same cell. The test asserts that every difference between the counts of the two reports that it can decide is explained by such a witness, and counts those cases. The slice exits when that holds on the labeled fixture corpus and on the generated corpora of M6, and the report's counter `record_classifications` equals the number of evaluated records.
+
+**What the test does.** `crates/graphula-core/tests/tune2d_paths.rs` recomputes every cell at its witness by brute force, twice: from the class of the regimes of each record's own atlas that contain the witness, and from `eval_point`. `tune_2d` must report the first tuple and the M5 path the second. A record whose point evaluation is not its regime class must have the witness on a locus: a comparison ties at the witness and not at both of two nearby points. When the test cannot decide that within `i128`, it counts the record as undecided. None is allowed on the fixture corpus or on the pinned seeds, and at most one in ten on a generated range of 200 cases or more. The test also finds the shared edges from the cells alone, checks Euler's formula for the subdivision, and requires `owner_updates` to equal the number of class changes that lie across shared edges, which is Lemma 2 counted.
+
+**What it found (2026-12-01).** On the default run, `cargo test -p graphula-core --test tune2d_paths`:
+
+| Corpus | Cases compared | Cells | Cells that differ | Record classifications by `tune_2d` | Point evaluations by the M5 path |
+|---|---|---|---|---|---|
+| Fixture: 20 labeled records, 36 parameter pairs, 2 graphs, 2 labels | 136 of 144 (8 are non-affine and refused by both) | 3546 | 0 | 2720 | 70920 |
+| Generated: the 200 cases of `differential_tune2d.rs` | 200 | 967 | 0 | 1652 | 8890 |
+| The two seeds pinned for R13 | 2 | 8 | 8, each on a locus | | |
+
+With `GRAPHULA_CHECK_CASES=20000` in the release profile: 98169 cells, 47 of them differing, 287 point evaluations off their regime class, every one on a locus and none undecided.
+
+**The checks themselves.** `discretize_2d` and the cell construction do not produce input that makes an internal error fire, so the comparison test cannot show that the checks work. Eleven unit tests in `tune2d.rs` hand `count_by_walk`, `class_at` and `dual_graph` hand-built input. One is a consistent case. Each of the other ten breaks one guarantee and expects the error that names it.
+
+**What the walk takes as given.** Each record's atlas is a partition of the box by its regimes, and every edge of positive length between two regimes of different class is reported as an adjacency. Property P8 of M6 checks on generated graphs that the regimes' areas sum to the box. No property checks directly that every class-changing edge is reported. The comparison test recomputes each record's class at every cell's witness from the regime polygons alone, so it shows a missing edge as a wrong count when that edge separates the witnesses of two cells. It does not show one that separates no two witnesses, as when the missing edge is a record's only boundary and no other line cuts the box.
+
+**Arithmetic.** The walk computes the canonical line of every shared cell edge and tests the first witness against regime polygons, which M5 did not. M5 evaluated every record at every witness, which the walk does not. Either can leave `i128` where the other stays inside it, and both fail closed. In the 20000 generated cases neither path overflowed alone.
+
+**Where the counters are.** In M7.1 the counters of §9 are on the library's report, `TuneReport2D.counters`. The CLI and the bindings print them from M7.2, where `hack/bench.sh` reads them.
+
+**What M7.1 leaves as it was.** Every cell is still split by every line and held in memory, and `--max-cells` keeps its meaning and its default.
 
 ## 6. M7.2, the steel thread: build the arrangement by sweep
 
@@ -111,19 +135,26 @@ M7.4 adds a wide accumulator to `graphula-ir`: an exact fraction whose numerator
 
 ## 9. Counters and exit
 
-The report gains a `counters` object: `record_classifications`, `point_evaluations`, `cells`, `dual_edges`, `owner_updates`, and from M7.2 `peak_active_cells` and `peak_queued_events`.
+The report gains a `counters` object:
+
+- `record_classifications`: records whose class was read from their own atlas. `tune_2d` reads each labeled record once.
+- `point_evaluations`: calls of the point evaluator. `tune_2d` makes none.
+- `cells`: cells of the arrangement.
+- `dual_edges`: edges of `G`.
+- `owner_updates`: times an owner entry moved a record from one bucket to another, each edge of `G` taken once.
+- From M7.2, `peak_active_cells` and `peak_queued_events`.
 
 Acceptance asserts on these counts, on equality between paths, and for M7.3 on properties checked by brute force. All of them hold on any machine:
 
-| Check | Slice |
-|---|---|
-| Every difference between the new report and the retained M5 report is explained by an M5 witness on a locus of R13; on every other case the reports are equal | M7.1 |
-| `record_classifications` equals `evaluated_records`, and `point_evaluations` is zero | M7.1 |
-| The conservative check passes on every edge not used by the traversal | M7.1 |
-| Sweep and M7.1 path return equal reports wherever both run | M7.2 |
-| `peak_active_cells` is at most the number of lines plus one, and `peak_queued_events` stays within its recorded bound | M7.2 |
-| Region areas sum exactly to the area of the box; each region's tuple equals the tuple built from regime classes at a point inside it | M7.3 |
-| A stress case in which a partial sum of cell areas overflows `i128` under the M5 summation returns the exact total | M7.4 |
+| Check | Slice | Status |
+|---|---|---|
+| Every difference between the counts of the new report and of the retained M5 report that the test can decide is explained by an M5 witness on a locus of R13; on every other case the reports are equal apart from the counters | M7.1 | ✅ `cargo test -p graphula-core --test tune2d_paths` |
+| `record_classifications` equals `evaluated_records`, and `point_evaluations` is zero | M7.1 | ✅ same test |
+| The conservative check passes on every edge not used by the traversal | M7.1 | ✅ same test: a failed check is an internal error, which the test does not accept. A unit test in `tune2d.rs` makes the check fail |
+| Sweep and M7.1 path return equal reports wherever both run | M7.2 | ⬜ |
+| `peak_active_cells` is at most the number of lines plus one, and `peak_queued_events` stays within its recorded bound | M7.2 | ⬜ |
+| Region areas sum exactly to the area of the box; each region's tuple equals the tuple built from regime classes at a point inside it | M7.3 | ⬜ |
+| A stress case in which a partial sum of cell areas overflows `i128` under the M5 summation returns the exact total | M7.4 | ⬜ |
 
 `hack/bench.sh` already generates its corpora with a fixed seed. M7.2 extends that generator to corpora of increasing size and prints the counters for each. It prints wall-clock time for information and asserts nothing about it.
 
