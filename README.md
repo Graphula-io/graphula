@@ -48,7 +48,7 @@ Most calculators and rule engines are black boxes that only score one row at a t
 
 | Question | What Graphula proves (with exact rationals) | Commands |
 |---|---|---|
-| **Why did this case get flagged?** | Plain-English decision card with stability verdict (`LOCKED` / `BORDERLINE` / `STABLE`), closest tipping point, active rule citations, and smallest verified flip | `explain`, `rank-axes`, `flip`, `flip2d` |
+| **Why did this case get flagged?** | Plain-English decision card with stability verdict (`LOCKED BY POLICY OVERRIDE` / `BORDERLINE` / `MODERATE MARGIN` / `STABLE`), closest tipping point, active rule citations, and smallest verified flip | `explain`, `rank-axes`, `flip`, `flip2d` |
 | **Where are the hidden cliffs & best levers?** | Exact 1D intervals & 2D Sutherland-Hodgman convex polygons, exact marginal slopes, discontinuous cliff jumps, and global non-convex constrained optima | `atlas`, `atlas2d`, `cliffs`, `optimize`, `optimize2d` |
 | **Which rule causes false alarms — and what fixes it?** | Exact rational confusion matrices, active-branch FP/FN blame, near-miss vs. override-locked forensics, and continuous 1D/2D sweeps over thresholds & signal weights | `calibrate`, `tune`, `tune2d`, `batch`, `transition` |
 | **Does our rule graph match a formal verifier?** | Batch JSONL differential verification and adaptive black-box bisection over [`graphula.witness/v1`](spec/graphula-witness-v1.md) (aligned with [`craneq-io/engine`](https://github.com/craneq-io/engine)) | `verify`, `probe` |

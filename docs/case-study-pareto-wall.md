@@ -84,7 +84,7 @@ Graphula partitions the entire continuous `[0, 100]` weight range into **4 exact
 | `(5600/121, 16300/231]` (`46.28 .. 70.56`) | `24.28` | `8 / 1 / 9 / 0` | `88.89%` | `100.00%` | `10.00%` | `94.12%` | left: `cand-10`, right: `cand-09` |
 | **`(16300/231, 100]`** (`70.56 .. 100`) | **`29.44`** | **`8 / 0 / 10 / 0`** | **`100.00%`** | **`100.00%`** | **`0.00%`** | **`100.00%`** | **left: `cand-09`** |
 
-**The breakthrough:** Shifting weight toward visual similarity above the exact rational boundary **`16300/231` (`≈ 70.56%`)** breaks the Pareto wall completely. Better yet, Graphula proves a **safety margin of `29.44` percentage points** (`(16300/231, 100]`), recommending the centered witness **`85.28` (`19700/231`)** instead of hugging the brittle `70.57` knife-edge.
+**The breakthrough:** Shifting weight toward visual similarity above the exact rational boundary **`16300/231` (`≈ 70.56%`)** breaks the Pareto wall completely. Better yet, Graphula proves a **safety margin of `29.44` percentage points** (`(16300/231, 100]`), recommending the centered witness **`85.28` (`19700/231`)** instead of hugging the brittle `70.56` knife-edge.
 
 ---
 
