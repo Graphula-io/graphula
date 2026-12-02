@@ -6,9 +6,14 @@ All notable changes to Graphula are recorded in this file.
 
 ### Added
 - A randomized differential harness for `graphula-core` under `crates/graphula-core/tests/`: seeded generators of formula graphs and labeled corpora, a reference interpreter written from the specification, and thirteen properties over 1D sweeps, 2D sweeps and tuning. A drawn point is answered by the regime engine, by direct evaluation and by the reference, and the three must agree: at every point in a sweep of one parameter, and at every point in general position in a sweep of two. `hack/acceptance/m6.sh` is its gate and `hack/soak.sh` its long run.
+- `crates/graphula-core/tests/tune2d_paths.rs` compares the new counting of `tune2d` with the counting of `v0.1.0`, kept for the test, on the labeled fixture corpus and on generated corpora, and requires every difference it can decide in exact arithmetic to be a `v0.1.0` witness on an equality locus.
 - `spec/graphula-v1.md` now states how expressions and conditions propagate outcomes, and what a regime describes in one and in two dimensions.
 
+### Changed
+- `tune2d` classifies the corpus once and carries the confusion counts from cell to cell across the edges cells share, changing only the records whose class changes at the edge crossed. It no longer evaluates every record inside every cell. The cells, the optimum and the frontier are computed as before. In `graphula-core`, `TuneReport2D` gains `counters`, the counts of that work; the CLI and the bindings do not print them yet. The new counting does some arithmetic `v0.1.0` did not and leaves out arithmetic `v0.1.0` did, so one can exceed `i128` on an input where the other does not; both fail closed. Design: `docs/design/m7-arrangement-dual-graph-tuning.md` §5.
+
 ### Fixed
+- `tune2d` counted a cell by evaluating every record at one point of it, the vertex centroid. When that point lay on a line where an `==` holds, the whole cell could be reported with a count that is true only on that line. A cell's count now comes from the classes of the regimes that cover the cell (finding R13 in `docs/DESIGN.md` §3).
 - `and` and `or` in the regime engine (`atlas`, `atlas2d`, and every command built on them) now evaluate left to right, as the direct point evaluator always has. Before this fix, an operand that was `unresolved` or `outside_scope` could override an earlier operand that had already decided the result, so `atlas` and `eval` could disagree at the same point, and the answer of `eval --axis` at a fixed point could change with the sweep window. A regime also listed the active branches and citations of operands that were never consulted. It now lists only those of the operands that were consulted, as `eval` does, so some regimes list fewer than before. `spec/graphula-v1.md` states the rule under "Outcomes in conditions".
 
 ## [0.1.0] — 2026-11-30
