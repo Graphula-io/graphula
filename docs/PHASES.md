@@ -1,9 +1,9 @@
 ---
 repo: graphula
 schema: phases/v1
-current_phase: M6-open
+current_phase: M6-active
 updated: 2026-12-01
-updated_by: v0.2.0 plan opened (M6 to M11) from the v0.1.0 review in docs/DESIGN.md §3; no deliverable of M6 to M11 is done; M0 to M5 stay verified under sh hack/ci.sh
+updated_by: M6.0 (both evaluators agree on boolean conditions with an operand that is not determined, finding R12) verified under cargo test -p graphula-core --test condition_agreement
 
 phases:
   - id: M0
@@ -235,22 +235,22 @@ phases:
 
   - id: M6
     title: Randomized differential harness over generated formula graphs
-    status: open
+    status: active
     depends_on:
       - M5
     design: docs/DESIGN.md §7 (M6), docs/design/m6-randomized-differential-harness.md
     subphases:
       - id: M6.0
         title: Both evaluators agree on a boolean condition whose later operand is not determined (finding R12)
-        status: open
+        status: done
         deliverables:
           - id: M6.0-d1
-            done: false
+            done: true
             desc: spec/graphula-v1.md states how conditions propagate outcomes, the regime engine evaluates and/or left to right in 1D and 2D as the point evaluator does, and crates/graphula-core/tests/condition_agreement.rs pins the reproduction
         acceptance:
           - id: M6.0-a1
-            met: false
-            check: cargo test -p graphula-core --test condition_agreement passes over both boolean operators, two sweep windows and the 1D and 2D engines
+            met: true
+            check: cargo test -p graphula-core --test condition_agreement passes over both boolean operators, two sweep windows and the 1D and 2D engines (4/4 passing, 2026-12-01)
             method: integration
       - id: M6.1
         title: Seeded generator, reference interpreter written from spec/graphula-v1.md, and the 1D properties
@@ -543,6 +543,8 @@ M6 to M11 are the plan for `v0.2.0`. They carry no dates; order and exits are th
 - **Blocked:** M10.2 waits on something outside this repository. It does not hold the release; M11 depends on M8 and M9.
 
 ## Evidence log
+
+- **2026-12-01 (M6.0 complete: both evaluators agree on boolean conditions):** The regime engine now evaluates `and` and `or` left to right in 1D and 2D, as the point evaluator does (`short_circuit_step` in `crates/graphula-core/src/pwa.rs`, used by `pwa_bool_and`, `pwa_bool_or` and `poly2d.rs`). `spec/graphula-v1.md` states how conditions propagate outcomes, including that an operand that is not consulted takes no part in precedence or provenance. `crates/graphula-core/tests/condition_agreement.rs` pins the reproduction of finding R12 with four tests. All four were run on the parent of the fix, where the engine is that of `v0.1.0`, and failed there; they pass with the fix. The fix also changes provenance: a regime no longer lists the active branches and citations of an operand that was not consulted, so some atlases list fewer than `v0.1.0` did (`graphula atlas fixtures/web-categorization.json --axis brand_similarity --output content_category` is one). No output asserted by `m0.sh` to `m5.sh` moved: they PASS unchanged. A mechanical check against the `v0.1.0` sources is part of M6.3.
 
 - **2026-12-01 (v0.2.0 plan opened):** Opened M6 to M11 from the `v0.1.0` review recorded in [docs/DESIGN.md](DESIGN.md) §3 (findings R5 to R13). No deliverable of M6 to M11 is done. The manifest carries six skeleton gates (`m6.sh` to `m11.sh`) that fail by design. `sh hack/ci.sh` GREEN (19/19 unit tests, `m0.sh` to `m5.sh` PASS, six skeleton gates unmet with exit 1).
 
