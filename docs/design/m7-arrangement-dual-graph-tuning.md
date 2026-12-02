@@ -1,6 +1,6 @@
 # M7 Design: 2D Tuning over the Arrangement's Dual Graph
 
-> Status: proposed 2026-12-01. M7.1 (§5) implemented 2026-12-01 in `crates/graphula-core/src/tune2d.rs` and checked by `cargo test -p graphula-core --test tune2d_paths`. M7.2 to M7.4 are not implemented. Governs milestone M7 (`M7.1`–`M7.4`) in [docs/PHASES.md](../PHASES.md). Answers findings R5, R6 and R8 in [docs/DESIGN.md](../DESIGN.md) §3, and the tuning half of R13. Relative to [m5-joint-2d-tuning-and-benchmarks.md](m5-joint-2d-tuning-and-benchmarks.md) §2.2 it extends step 1, keeps step 2, replaces steps 3 and 4, and in M7.3 changes the selection of step 5 from cells to regions.
+> Status: proposed 2026-12-01. M7.1 (§5) and M7.2 (§6) implemented 2026-12-01 in `crates/graphula-core/src/tune2d.rs` and `sweep2d.rs`, and checked by `cargo test -p graphula-core --test tune2d_paths` and `sh hack/bench.sh`. M7.3 and M7.4 are not implemented. Governs milestone M7 (`M7.1`–`M7.4`) in [docs/PHASES.md](../PHASES.md). Answers findings R5, R6 and R8 in [docs/DESIGN.md](../DESIGN.md) §3, and the tuning half of R13. Relative to [m5-joint-2d-tuning-and-benchmarks.md](m5-joint-2d-tuning-and-benchmarks.md) §2.2 it extends step 1, keeps step 2, replaces steps 3 and 4, and in M7.3 changes the selection of step 5 from cells to regions.
 
 ## 1. The problem
 
@@ -52,7 +52,7 @@ Two things that M5 left unstated are settled here.
 
 ## 5. M7.1, the tracer bullet: walk an explicit dual graph
 
-✅ Implemented 2026-12-01 as `tune_2d`. The thinnest change that exercises the lemmas in code. The cell construction of M5 stays.
+✅ Implemented 2026-12-01 as `tune_2d`. Since M7.2 `tune_2d` is the sweep of §6, and this walk is kept as `tune_2d_by_walk`, hidden from the documentation, as a reference for the comparison test. The thinnest change that exercises the lemmas in code. The cell construction of M5 stays.
 
 1. For each record, run `discretize_2d` as M5 does. Besides the separating lines, record the owner entries: for each adjacency between regimes of different class, the segment and the class on each side of its line. The edge of an adjacency runs along the counter-clockwise boundary of its left regime, so that regime lies to the left of the edge's direction. Which side of the line that is follows from the sign of the coefficient by which the line was divided into canonical form. No side test is computed.
 2. Build the cells by the M5 splitting loop.
@@ -89,30 +89,63 @@ With `GRAPHULA_CHECK_CASES=20000` in the release profile: 98169 cells, 47 of the
 
 ## 6. M7.2, the steel thread: build the arrangement by sweep
 
-M7.1 still tests every cell against every line and holds every cell in memory. M7.2 replaces the construction with a plane sweep that holds only the cells the sweep line currently crosses.
+✅ Implemented 2026-12-01 in `crates/graphula-core/src/sweep2d.rs`, as `tune_2d`. M7.1 still tests every cell against every line and holds every cell in memory. M7.2 replaces the construction with a plane sweep that holds only the cells the sweep line currently crosses.
 
-**Coordinates.** A vertical line has no height order on a vertical sweep line. The sweep therefore runs in sheared coordinates `x' = x + s*y`, with `s` the smallest positive integer that makes no line of `L` vertical. A positive `s` already makes no side of `B` vertical. A shear preserves areas, incidence and which side of a line a point is on. Results are sheared back before they are reported.
+**Coordinates.** A vertical line has no height order on a vertical sweep line. The sweep therefore runs in sheared coordinates `x' = x + s*y`, with `s` the smallest positive integer that makes no line of `L` vertical. A positive `s` already makes no side of `B` vertical. A shear preserves areas, incidence and which side of a line a point is on. Points are kept in the original coordinates throughout. Only the order in which the sweep meets them uses `x'`.
 
 **Segments.** Each line of `L` is clipped to `B`. The four sides of `B` are added as boundary segments with no owner entries. After the shear every segment has a left end and a right end.
 
-**Status.** The segments that cross the sweep line, ordered bottom to top. The lowest and highest are always boundary segments. Each consecutive pair bounds one *active cell*, which carries its tuple, its identifier, and the vertices found so far on its lower and upper sides.
+**Status.** The segments that cross the sweep line, ordered bottom to top. The lowest and highest are always boundary segments. Each consecutive pair bounds one *active cell*, which carries its tuple and the vertices found so far on its lower and upper sides. Cells get identifiers in M7.3, which needs them.
 
-**Events.** The points where a segment starts, ends or crosses another, taken in order of `x'` and then `y`. The queue holds the ends of the segments and, for crossings, only those of segments that are currently neighbors in the status, so it never holds more than a fixed multiple of the number of segments. All segments through one point are handled together: those that end there leave the status, those that pass through reverse their order, those that start there are inserted by slope. This is the standard treatment for several lines through one point and needs no perturbation, because every comparison is exact.
+**Events.** The points where a segment starts, ends or crosses another, taken in order of `x'` and then `y`. The queue holds the ends of the segments and, for crossings, only those of segments that are currently neighbors in the status. A crossing is taken out of the queue when its two segments stop being neighbors before they cross. With `n` lines there are `n + 4` segments, so the queue never holds more than `2*(n + 4)` ends and `n + 3` crossings, which is less than `3*(n + 4)` points. The sweep counts the crossings it has queued and returns an internal error if there are ever more of them than pairs of neighbors. All segments through one point are handled together: those that end there leave the status, those that pass through reverse their order, those that start there are inserted by slope. This is the standard treatment for several lines through one point and needs no perturbation, because every comparison is exact.
 
 **At an event point `p`.**
-- The cells between segments that end or cross at `p` close. Each closed cell's area is computed from its two vertex chains, and the cell is emitted.
+- The cells between segments that end or cross at `p` close. Each closed cell is handed to the caller as a polygon built from its two vertex chains, with its tuple.
 - The cell below the block of segments through `p` and the cell above it continue. Each gains `p` as a vertex.
-- A new cell opens between each consecutive pair of segments leaving `p` to the right. Its tuple comes from the cell below it by applying the delta of the segment between them, evaluated just right of `p`. Carrying this one step further, across the top segment, must reproduce the tuple of the continuing cell above. That is the conservative check of §3, made at every event.
+- A new cell opens between each consecutive pair of segments leaving `p` to the right. Its tuple comes from the cell below it by applying the delta of the segment between them, taken on the edge that starts at `p`. Carrying this one step further, across the top segment, must reproduce the tuple of the continuing cell above. That is the conservative check of §3, made at every event that has a cell on both sides. Where the block is at the bottom of the status and there is no cell below, the new cells take their tuples from the cell above, going down.
 
-**The first cells.** The sweep starts at the leftmost corner of the sheared box, where two boundary segments start. If no separating segment starts at that corner they bound one cell, and the corpus is classified once at a point inside it. If separating segments also start there, the corner is handled as any other event point, and the classification is made in the lowest cell it opens.
+**Owner entries along a line.** Each separating segment keeps its line's owner entries in order of where they start and of where they end, with a cursor in each order, and the delta of the entries that cover the current edge. When an edge starts at `p`, the entries that end at `p` leave the delta and those that start at `p` enter it. So a new edge costs the entries that start or end at its first point, and the delta of an edge is at hand when a cell is opened across it. An entry that starts or ends strictly between two consecutive event points of its line contradicts Lemma 1 and is an internal error.
 
-**Cost.** With `n` lines and `k` vertices inside the box, the sweep handles `O(n + k)` events with a logarithmic factor for the event queue, and `k` is at most `n*(n-1)/2`. The work at an event is proportional to the number of segments through it and to the owner entries on the edges that start there. It no longer includes a pass over the corpus.
+**The first cells.** The sweep starts at the leftmost corner of the sheared box, where two boundary segments start, and separating segments too when a line passes through that corner. The corpus is classified once, at a point of the lowest cell that opens there: halfway to the next event in `x'`, and halfway between the two lowest segments at that `x'`. The other cells that open at the corner take their tuples from that one, going up.
 
-**Memory.** The status holds at most `n + 1` active cells. The vertices held for the active cells are on the boundaries of the cells crossed by one line, and by the zone theorem the total size of those boundaries is linear in `n`. The event queue is linear in `n` as described above. So the sweep's own state is linear in the number of lines. Three things are outside that bound and are stated here so that nothing is implied about them: the class maps of step 4, which hold one polygon per regime of every record's atlas and are needed to classify the corpus at the first cell; the owner entries, whose number is the number of class-changing edges over the whole corpus; and from M7.3 a union-find array with one entry per cell.
+**Cost.** With `n` lines and `k` vertices inside the box, the sweep handles `O(n + k)` events, and `k` is at most `n*(n-1)/2`. At an event it takes the point off the queue, finds the block of segments through the point by a binary search of the status, sorts the segments that leave the point by slope, and makes at most four other changes to the queue. The rest of its work is proportional to the number of segments through the point, to the owner entries that start or end there, and to the vertices of the cells that close there. When as many segments leave the point as arrive, which is the case at every crossing inside the box, the status and the active cells are replaced in place. Where a segment starts or ends, at most `2*(n + 4)` times in all, the status and the active cells are vectors that shift, which costs up to `n` moves. None of this includes a pass over the corpus.
 
-**What is returned.** Totals, the best candidate, the frontier and the plateau area are always returned. Cells with their polygons are listed only while their number stays within a listing limit, so the report and the HTML heatmap for a small problem do not change. `--max-cells` remains a fail-closed budget on the number of cells visited. Its default rises, because a cell no longer costs a pass over the corpus. The new default and the listing limit are fixed in M7.2 from the counted benchmark and recorded here.
+**Memory.** The status holds at most `n + 1` active cells. The vertices held for the active cells are on the boundaries of the cells crossed by one line, and by the zone theorem the total size of those boundaries is linear in `n`. The event queue is linear in `n` as described above. So the sweep's own state is linear in the number of lines. Four things are outside that bound and are stated here so that nothing is implied about them: the class maps of step 4, which hold one polygon per regime of every record's atlas and are needed to classify the corpus at the first cell; the owner entries, whose number is the number of class-changing edges over the whole corpus; what the selection keeps, which is at most `MAX_LISTED_TUNE_CELLS_2D` listed cells, the best cell, the witness and area of every cell of the plateau found so far, which can be every cell, and one cell for every `(FPR, Recall)` point that no point seen so far dominates; and from M7.3 a union-find array with one entry per cell.
 
-The slice exits when the sweep and the M7.1 path return equal reports wherever both run, and two counters stay within their bounds on every run: `peak_active_cells` at most the number of lines plus one, and `peak_queued_events` at most a fixed multiple of the number of lines that M7.2 records here.
+**What is returned.** Totals, the best candidate, the frontier and the plateau area are always returned. They are chosen as the cells arrive: the best cell by the ordering of M5; the cells that share its objective value, whose areas are summed once at the end in the order in which M5 summed them; and the largest cell at every `(FPR, Recall)` point that no other point dominates. The cells themselves are listed when there are at most `MAX_LISTED_TUNE_CELLS_2D`, which is 2048, the default budget of `v0.1.0`. So a run that `v0.1.0` accepted under its default budget lists every cell, in increasing order of witness as before. A report with more cells lists none and says so in `cells_listed`, and `cells_count` gives their number. In that case the index of a chosen cell is its place in the order in which the sweep left the cells. One thing changes for a small problem: every cell's vertex list now starts at its least vertex, by `x` and then `y`, so that two constructions of one cell give equal lists.
+
+**The budget.** `--max-cells` remains a fail-closed budget on the number of cells. Its default for 2D tuning rises from 2048 to 1048576 (`DEFAULT_MAX_TUNE_CELLS_2D`), because a cell no longer costs a pass over the corpus, and beyond the listing limit a cell is kept only while the sweep line crosses it or the selection needs it. It was chosen against the largest corpus of `hack/bench.sh`, which makes 291761 cells. The default of `atlas2d` and of the other 2D commands stays at 2048.
+
+**What the tests do.** `crates/graphula-core/tests/tune2d_paths.rs` runs three paths on every case: the sweep, the walk of M7.1 and the counting of M5. To what §5 lists it adds that the reports of the sweep and of the walk are equal in every field but the counters, that both count the same cells, shared edges, owner entries applied and records read, that `tune_2d` with more than 2048 cells lists none and chooses the same optimum, plateau and frontier as the sweep with every cell listed, and that the two counters of the sweep stay within their bounds. A third set of cases is generated arrangements of 6 to 128 lines, a share of them through one of three common points or through a corner of the box, vertical, horizontal, parallel to an earlier line or the same as one. Fourteen unit tests in `tune2d.rs` hand the sweep and the selection hand-built input. For the sweep: a consistent case, six that each break one guarantee and expect the error that names it, and two at the cell budget, one cell over it and exactly on it. For the selection: the listing limit met exactly and passed by one, two equal cells at one frontier point, a dominated point arriving in every order, an overflow in a plateau that a better cell replaces, and the order in which the areas of a plateau are summed.
+
+**What they found (2026-12-01).** On the default run, `cargo test -p graphula-core --test tune2d_paths`:
+
+| Corpus | Cases | Compared with the walk | Compared with M5 | Cells | Cells where the sweep and the walk differ |
+|---|---|---|---|---|---|
+| Fixture | 144 | 136 (8 are non-affine; the sweep and the counting of M5 refuse them and the walk is not run on them) | 136 | 3546 | 0 |
+| Generated: the 200 cases of `differential_tune2d.rs` | 200 | 200 | 200 | 967 | 0 |
+| Dense arrangements | 39 | 39 | 38 | 8739 | 0 |
+
+Of the dense cases, 19 have a point where three or more lines meet, 30 have a line through a corner of the box, and 1 has more cells than a report lists. Over all the dense cases the sweep line crossed at most 76 cells at once and the queue held at most 195 points. The largest case draws 128 lines, for which the bounds are 129 and 396.
+
+With `GRAPHULA_CHECK_CASES=20000` in the release profile, all 20000 generated cases were compared with the walk and with M5. The sweep and the walk agreed on every one of the 98169 cells, and no path overflowed where another did not.
+
+**Arithmetic.** The sweep computes crossings of segments and tests points against segments, which the walk does not. The walk splits polygons, which the sweep does not. Either can leave `i128` where the other stays inside it, and both fail closed.
+
+**What a second reader found (2026-12-01).** Before this slice was published, a second reader ran a stress of its own through the public interface, reported as about 94000 cases and 2.1 million cells: boxes away from the origin and with fractional bounds, lines through corners and common points, forced shears, and coefficients with large numerators and denominators. It found no wrong tuple or polygon from the sweep. It found that the selection, as first written, summed the areas of every plateau it passed, including those a better cell replaced, and so refused with an overflow some input that the walk answers. The selection now keeps the witness and area of the cells of the plateau and sums them once, in the order of M5. On 4000 cases of that stress with large coefficients, the sweep alone overflowed in 223 before the change and in none after it, and the walk alone in 103. Those three counts come from the second reader's harness, which is not in this repository. In the repository the case is pinned by the unit test `an_overflow_in_a_plateau_that_is_passed_does_not_fail_the_run`.
+
+`sh hack/bench.sh` runs `tune2d` through the CLI on generated corpora, asserts the same two bounds and that every record is read once and no point evaluated, and for two of the corpora requires the C ABI to give the counters the CLI gives:
+
+| Records | Lines | Cells | Listed | Shared edges | Owner entries applied | Most cells crossed at once | Most points queued |
+|---|---|---|---|---|---|---|---|
+| 50 | 49 | 381 | yes | 711 | 711 | 50 | 101 |
+| 200 | 102 | 1356 | yes | 2601 | 2601 | 100 | 196 |
+| 800 | 404 | 20395 | no | 40005 | 40464 | 384 | 645 |
+| 3200 | 1606 | 291761 | no | 566582 | 577813 | 1516 | 1584 |
+
+Under its default budget `v0.1.0` refused the last two for their cell count. Evaluating every record in every cell, as it did, would have taken 16316000 and 933635200 point evaluations.
+
+The slice exits when the sweep and the M7.1 path return equal reports wherever both run, and two counters stay within their bounds on every run: `peak_active_cells` at most the number of lines plus one, and `peak_queued_events` at most three times the number of lines plus twelve.
 
 ## 7. M7.3: regions and labeled boundaries
 
@@ -142,7 +175,8 @@ The report gains a `counters` object:
 - `cells`: cells of the arrangement.
 - `dual_edges`: edges of `G`.
 - `owner_updates`: times an owner entry moved a record from one bucket to another, each edge of `G` taken once.
-- From M7.2, `peak_active_cells` and `peak_queued_events`.
+- `peak_active_cells`: the most cells the sweep line crossed at once. Zero when the cells were not built by sweep.
+- `peak_queued_events`: the most points the sweep had queued at once. Zero when the cells were not built by sweep.
 
 Acceptance asserts on these counts, on equality between paths, and for M7.3 on properties checked by brute force. All of them hold on any machine:
 
@@ -151,12 +185,12 @@ Acceptance asserts on these counts, on equality between paths, and for M7.3 on p
 | Every difference between the counts of the new report and of the retained M5 report that the test can decide is explained by an M5 witness on a locus of R13; on every other case the reports are equal apart from the counters | M7.1 | ✅ `cargo test -p graphula-core --test tune2d_paths` |
 | `record_classifications` equals `evaluated_records`, and `point_evaluations` is zero | M7.1 | ✅ same test |
 | The conservative check passes on every edge not used by the traversal | M7.1 | ✅ same test: a failed check is an internal error, which the test does not accept. A unit test in `tune2d.rs` makes the check fail |
-| Sweep and M7.1 path return equal reports wherever both run | M7.2 | ⬜ |
-| `peak_active_cells` is at most the number of lines plus one, and `peak_queued_events` stays within its recorded bound | M7.2 | ⬜ |
+| Sweep and M7.1 path return equal reports wherever both run, apart from the counters | M7.2 | ✅ `cargo test -p graphula-core --test tune2d_paths` |
+| `peak_active_cells` is at most the number of lines plus one, and `peak_queued_events` at most three times the number of lines plus twelve | M7.2 | ✅ same test, and `sh hack/bench.sh` on its generated corpora |
 | Region areas sum exactly to the area of the box; each region's tuple equals the tuple built from regime classes at a point inside it | M7.3 | ⬜ |
 | A stress case in which a partial sum of cell areas overflows `i128` under the M5 summation returns the exact total | M7.4 | ⬜ |
 
-`hack/bench.sh` already generates its corpora with a fixed seed. M7.2 extends that generator to corpora of increasing size and prints the counters for each. It prints wall-clock time for information and asserts nothing about it.
+`hack/bench.sh` generates its corpora with a fixed seed. Since M7.2 it runs 2D tuning on corpora of 50, 200, 800 and 3200 records and prints the counters for each. It prints wall-clock time for information and asserts nothing about it.
 
 ## 10. Not in M7
 
