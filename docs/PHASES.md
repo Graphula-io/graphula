@@ -3,7 +3,7 @@ repo: graphula
 schema: phases/v1
 current_phase: M6-active
 updated: 2026-12-01
-updated_by: M6.1 (seeded generator, reference interpreter written from the specification, and properties P1 to P6 over one swept parameter) verified under cargo test -p graphula-core --test differential_1d
+updated_by: M6.2 (properties P7 to P13 over two swept parameters and over tuning, with the 2D contract stated in the specification) verified under cargo test -p graphula-core --test differential_2d --test differential_tune --test differential_tune2d and sh hack/ci.sh
 
 phases:
   - id: M0
@@ -266,15 +266,15 @@ phases:
             method: integration
       - id: M6.2
         title: 2D and tuning properties over generated graphs and labeled corpora
-        status: open
+        status: done
         deliverables:
           - id: M6.2-d1
-            done: false
-            desc: spec/graphula-v1.md states the 2D contract of finding R13, crates/graphula-core/tests/differential_2d.rs checks P7 to P9 and crates/graphula-core/tests/differential_tune.rs checks P10 to P13, with a labeled-corpus generator in tests/support
+            done: true
+            desc: spec/graphula-v1.md states the 2D contract of finding R13, crates/graphula-core/tests/differential_2d.rs checks P7 to P9, crates/graphula-core/tests/differential_tune.rs checks P10 and P11, and crates/graphula-core/tests/differential_tune2d.rs checks P12 and P13, with a labeled-corpus generator in tests/support
         acceptance:
           - id: M6.2-a1
-            met: false
-            check: cargo test -p graphula-core --test differential_2d --test differential_tune passes P7 to P11 on the fixed seeds and P12 and P13 with the accounting the design gives for cells whose witness is not in general position, with exact area conservation, brute-force confusion counts at every drawn point in general position, and printed counts of the points and cells set aside
+            met: true
+            check: cargo test -p graphula-core --test differential_2d --test differential_tune --test differential_tune2d passes P7 to P11 on the fixed seeds and P12 and P13 with the accounting the design gives for cells whose witness is not in general position, with exact area conservation, brute-force confusion counts at every drawn point in general position, and printed counts of the points and cells set aside (2D sweeps with 1500 cases and one pinned seed, 4001 regimes, 203471 comparisons and 35 points set aside; 1D tuning with 300 cases and one pinned seed and 3465 tuples recomputed; 2D tuning with 200 cases, 967 cells and none set aside, plus two pinned seeds that set aside 1 and 7 cells; 2026-12-01)
             method: integration
       - id: M6.3
         title: Proof that the harness can fail, reproduction from a seed, and the soak run
@@ -543,6 +543,8 @@ M6 to M11 are the plan for `v0.2.0`. They carry no dates; order and exits are th
 - **Blocked:** M10.2 waits on something outside this repository. It does not hold the release; M11 depends on M8 and M9.
 
 ## Evidence log
+
+- **2026-12-01 (M6.2 complete: 2D and tuning properties):** Added `crates/graphula-core/tests/differential_2d.rs` (P7 to P9), `crates/graphula-core/tests/differential_tune.rs` (P10 and P11) and `crates/graphula-core/tests/differential_tune2d.rs` (P12 and P13). `spec/graphula-v1.md` now states what a 2D regime describes (finding R13). 2D sweeps: 1500 cases and one pinned seed, 4001 regimes, 35936 points checked in general position, 203471 comparisons, and 35 points set aside on an equality locus. 1D tuning: 300 cases and one pinned seed, 1582 intervals, 3465 confusion tuples recomputed from 508977 record evaluations. 2D tuning: 200 cases, 967 cells, 8659 points checked, and no cell set aside. Two pinned seeds reproduce the tuning half of R13: in one report 1 of 1 cells, and in the other 7 of 7, are counted by `tune_2d` from a witness on a locus, and the test requires that until M7. Each test asserts floors on what it checked. The seeds pinned for R12 in the 2D and 1D tuning tests were run with `pwa.rs` and `poly2d.rs` restored from the parent of the M6.0 fix: the first failed P7, and in the second `tune_1d` reported three records as unresolved in an interval where direct evaluation determines all of them. `sh hack/ci.sh` GREEN (28 tests: 19 unit, 4 in `condition_agreement`, 2 in `differential_1d`, 1 each in `differential_2d`, `differential_tune` and `differential_tune2d`; `m0.sh` to `m5.sh` PASS; six skeleton gates unmet).
 
 - **2026-12-01 (M6.1 complete: 1D differential harness):** Added `crates/graphula-core/tests/support` (SplitMix64 draws, a generator that emits `graphula/v1` JSON and parses it with `graphula-ir`, a reference interpreter written from the specification, and shared helpers) and `crates/graphula-core/tests/differential_1d.rs` (properties P1 to P6). `spec/graphula-v1.md` now states how expressions propagate outcomes, which the reference is written from. The default run draws 2000 cases and one pinned seed: 58502 points and 410204 three-way comparisons, with all 21 expression operators and all 10 condition predicates drawn, and 234 graphs with a non-affine node refused with `NonAffineSweep`. The test asserts floors on these counts, so a run that checks nothing fails. A reference that reads `<` as `<=` is caught by P3 at the fourth case. The pinned seed was run with `pwa.rs` and `poly2d.rs` restored from the parent of the M6.0 fix, and failed P3 there. `docs/user/limitations.md` lists four engine behaviors met while building the harness.
 

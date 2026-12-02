@@ -1,6 +1,6 @@
 # M6 Design: Randomized Differential Harness
 
-> Status: proposed, 2026-12-01. Governs milestone M6 (`M6.0`–`M6.3`) in [docs/PHASES.md](../PHASES.md). Answers findings R9 and R12 in [docs/DESIGN.md](../DESIGN.md) §3 and writes down the 2D contract of R13. Nothing here is implemented.
+> Status: M6.0, M6.1 and M6.2 implemented and verified 2026-12-01 (`cargo test -p graphula-core --test condition_agreement --test differential_1d --test differential_2d --test differential_tune --test differential_tune2d`). M6.3 is proposed. Governs milestone M6 (`M6.0`–`M6.3`) in [docs/PHASES.md](../PHASES.md). Answers findings R9 and R12 in [docs/DESIGN.md](../DESIGN.md) §3 and writes down the 2D contract of R13.
 
 ## 1. What the harness establishes
 
