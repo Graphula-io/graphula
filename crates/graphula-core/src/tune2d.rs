@@ -1124,3 +1124,303 @@ fn tune_2d_counting(
         counters,
     })
 }
+
+#[cfg(test)]
+mod tests {
+    //! `count_by_walk` and its helpers on hand-built input. The first test is a consistent case.
+    //! Each of the others breaks one thing a record's atlas or the cells guarantee, and expects
+    //! the internal error that names it. `discretize_2d` and the cell construction do not produce
+    //! such input, so these errors cannot be reached through `tune_2d`.
+
+    use super::*;
+
+    fn int(n: i128) -> Rational {
+        Rational::from_int(n)
+    }
+
+    fn pt(x: i128, y: i128) -> Point2D {
+        Point2D {
+            x: int(x),
+            y: int(y),
+        }
+    }
+
+    fn rect(x_lo: i128, x_hi: i128, y_lo: i128, y_hi: i128) -> Polygon {
+        Polygon::rect(int(x_lo), int(x_hi), int(y_lo), int(y_hi)).unwrap()
+    }
+
+    /// A class change of `record` across `from -> to`: class `left` to the left of that direction
+    /// and `right` to its right.
+    fn class_edge(
+        record: usize,
+        from: Point2D,
+        to: Point2D,
+        left: PredClass,
+        right: PredClass,
+    ) -> ClassEdge {
+        let (line, left_is_positive) = CanonicalLine::from_directed_edge(from, to)
+            .unwrap()
+            .unwrap();
+        ClassEdge {
+            record,
+            line,
+            left_is_positive,
+            from,
+            to,
+            left_class: left,
+            right_class: right,
+        }
+    }
+
+    /// A corpus of `records` records, all labeled negative, on the box `[0, 2] x [0, 2]`. Every
+    /// class map is the whole box with class `Negative`, which is each record's class at the first
+    /// cell, the one nearest the origin.
+    fn corpus(records: usize, lines: &[(Point2D, Point2D)], class_edges: Vec<ClassEdge>) -> Corpus {
+        Corpus {
+            records: (0..records)
+                .map(|_| (StateInput::default(), false))
+                .collect(),
+            skipped_unlabeled: 0,
+            lines: lines
+                .iter()
+                .map(|(a, b)| {
+                    CanonicalLine::from_directed_edge(*a, *b)
+                        .unwrap()
+                        .unwrap()
+                        .0
+                })
+                .collect(),
+            class_maps: (0..records)
+                .map(|_| {
+                    vec![ClassRegion {
+                        polygon: rect(0, 2, 0, 2),
+                        class: PredClass::Negative,
+                    }]
+                })
+                .collect(),
+            class_edges,
+        }
+    }
+
+    fn walk(corpus: &Corpus) -> Result<Vec<Tuple>, CoreError> {
+        let cells = build_cells(rect(0, 2, 0, 2), &corpus.lines, 64).unwrap();
+        count_by_walk(
+            corpus,
+            &cells,
+            int(0),
+            int(2),
+            int(0),
+            int(2),
+            &mut TuneCounters2D::default(),
+        )
+    }
+
+    fn internal_error<T: std::fmt::Debug>(result: Result<T, CoreError>) -> String {
+        match result {
+            Err(CoreError::Internal(message)) => message,
+            other => panic!("expected an internal error, got {:?}", other),
+        }
+    }
+
+    use PredClass::{Negative, Positive, Unresolved};
+
+    /// The line `x = 1` across the box, and the line `y = 1`.
+    fn x1() -> (Point2D, Point2D) {
+        (pt(1, 0), pt(1, 2))
+    }
+
+    fn y1() -> (Point2D, Point2D) {
+        (pt(0, 1), pt(2, 1))
+    }
+
+    #[test]
+    fn a_consistent_class_change_moves_one_record() {
+        // Negative where x < 1, positive where x > 1. Going up the line x = 1, x < 1 is to the left.
+        let c = corpus(
+            1,
+            &[x1()],
+            vec![class_edge(0, pt(1, 0), pt(1, 2), Negative, Positive)],
+        );
+        let mut tn = Tuple::default();
+        tn.0[TN] = 1;
+        let mut fp = Tuple::default();
+        fp.0[FP] = 1;
+        assert_eq!(walk(&c).unwrap(), vec![tn, fp]);
+    }
+
+    #[test]
+    fn two_routes_that_disagree_are_an_error() {
+        // Record 0 changes class across the lower half of x = 1 only, and its upper half is left
+        // without a change. Record 1 changes across all of y = 1. Around the point (1, 1) record 0
+        // changes once, so the cell above and to the right gets two different tuples.
+        let c = corpus(
+            2,
+            &[x1(), y1()],
+            vec![
+                class_edge(0, pt(1, 0), pt(1, 1), Negative, Positive),
+                class_edge(1, pt(0, 1), pt(2, 1), Positive, Negative),
+            ],
+        );
+        let message = internal_error(walk(&c));
+        assert!(
+            message.contains("two routes give different counts"),
+            "{}",
+            message
+        );
+    }
+
+    #[test]
+    fn a_class_boundary_that_ends_inside_a_cell_edge_is_an_error() {
+        // The only line is x = 1, so its one cell edge runs from y = 0 to y = 2. The class change
+        // covers the lower half of it.
+        let c = corpus(
+            1,
+            &[x1()],
+            vec![class_edge(0, pt(1, 0), pt(1, 1), Negative, Positive)],
+        );
+        let message = internal_error(walk(&c));
+        assert!(message.contains("ends inside the edge"), "{}", message);
+    }
+
+    #[test]
+    fn a_count_that_leaves_its_range_is_an_error() {
+        // The record is negative at the first cell, and the class change says it is positive there.
+        let c = corpus(
+            1,
+            &[x1()],
+            vec![class_edge(0, pt(1, 0), pt(1, 2), Positive, Negative)],
+        );
+        let message = internal_error(walk(&c));
+        assert!(message.contains("a count leaves its range"), "{}", message);
+    }
+
+    #[test]
+    fn two_class_changes_of_one_record_on_one_stretch_are_an_error() {
+        let c = corpus(
+            1,
+            &[x1()],
+            vec![
+                class_edge(0, pt(1, 0), pt(1, 2), Negative, Positive),
+                class_edge(0, pt(1, 0), pt(1, 1), Negative, Unresolved),
+            ],
+        );
+        let message = internal_error(walk(&c));
+        assert!(
+            message.contains("two different class changes"),
+            "{}",
+            message
+        );
+    }
+
+    #[test]
+    fn a_shared_edge_on_no_separating_line_is_an_error() {
+        // The cells are cut by x = 1, and no record changes class there.
+        let c = corpus(1, &[x1()], Vec::new());
+        let message = internal_error(walk(&c));
+        assert!(message.contains("is on no separating line"), "{}", message);
+    }
+
+    #[test]
+    fn a_cell_that_cannot_be_reached_is_an_error() {
+        // The four quarters of the box and, laid over them, the whole box as a fifth cell. Every
+        // edge of the whole box is a full side of the box, which no quarter has, so the whole box
+        // shares no edge with another cell.
+        let c = corpus(
+            2,
+            &[x1(), y1()],
+            vec![
+                class_edge(0, pt(1, 0), pt(1, 2), Negative, Positive),
+                class_edge(1, pt(0, 1), pt(2, 1), Positive, Negative),
+            ],
+        );
+        let mut cells: Vec<(Point2D, Polygon)> = [
+            rect(0, 1, 0, 1),
+            rect(1, 2, 0, 1),
+            rect(0, 1, 1, 2),
+            rect(1, 2, 1, 2),
+            rect(0, 2, 0, 2),
+        ]
+        .into_iter()
+        .map(|p| (p.centroid().unwrap(), p))
+        .collect();
+        cells.sort_by_key(|(w, _)| *w);
+        let message = internal_error(count_by_walk(
+            &c,
+            &cells,
+            int(0),
+            int(2),
+            int(0),
+            int(2),
+            &mut TuneCounters2D::default(),
+        ));
+        assert!(
+            message.contains("cannot be reached across shared edges"),
+            "{}",
+            message
+        );
+    }
+
+    #[test]
+    fn regimes_of_two_classes_at_one_point_are_an_error() {
+        let regions = vec![
+            ClassRegion {
+                polygon: rect(0, 2, 0, 2),
+                class: Negative,
+            },
+            ClassRegion {
+                polygon: rect(0, 1, 0, 1),
+                class: Positive,
+            },
+        ];
+        let inside_both = Point2D {
+            x: Rational::new(1, 2).unwrap(),
+            y: Rational::new(1, 2).unwrap(),
+        };
+        let message = internal_error(class_at(&regions, inside_both, 0));
+        assert!(message.contains("on a class boundary"), "{}", message);
+    }
+
+    #[test]
+    fn a_point_in_no_regime_is_an_error() {
+        let regions = vec![ClassRegion {
+            polygon: rect(0, 1, 0, 1),
+            class: Negative,
+        }];
+        let message = internal_error(class_at(&regions, pt(2, 2), 0));
+        assert!(
+            message.contains("no regime of record #0 contains"),
+            "{}",
+            message
+        );
+    }
+
+    #[test]
+    fn two_cells_on_one_side_of_an_edge_are_an_error() {
+        let cell = rect(0, 2, 0, 2);
+        let cells = vec![
+            (cell.centroid().unwrap(), cell.clone()),
+            (cell.centroid().unwrap(), cell),
+        ];
+        let message =
+            internal_error(dual_graph(&cells, int(0), int(2), int(0), int(2)).map(|e| e.len()));
+        assert!(
+            message.contains("two cells lie on the same side"),
+            "{}",
+            message
+        );
+    }
+
+    #[test]
+    fn an_edge_inside_the_box_with_one_cell_is_an_error() {
+        // The left half of the box alone: its edge on x = 1 has no cell on the other side.
+        let cell = rect(0, 1, 0, 2);
+        let cells = vec![(cell.centroid().unwrap(), cell)];
+        let message =
+            internal_error(dual_graph(&cells, int(0), int(2), int(0), int(2)).map(|e| e.len()));
+        assert!(
+            message.contains("has a cell on one side only"),
+            "{}",
+            message
+        );
+    }
+}
