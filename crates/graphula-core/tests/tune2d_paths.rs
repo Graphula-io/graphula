@@ -74,8 +74,8 @@ use graphula_ir::{FormulaGraph, Rational, RationalError, WideSum};
 use support::common::{dump_graph, env_u64, fail, guarded, ties_that_do_not_persist, Failure};
 use support::confusion::{class_of, Class, Tuple};
 use support::generator::{
-    generate_fine_arrangement, generate_line_arrangement, generate_tune_2d, TUNE_2D_CASES,
-    TUNE_2D_FIRST_SEED, TUNE_2D_R13_SEEDS,
+    generate_fine_arrangement, generate_line_arrangement, generate_tune_2d,
+    generate_wedge_arrangement, TUNE_2D_CASES, TUNE_2D_FIRST_SEED, TUNE_2D_R13_SEEDS,
 };
 use support::geometry::{cross, nearby, on_boundary, strictly_inside};
 use support::reference::{RefError, Reference};
@@ -745,7 +745,7 @@ fn check_regions(
     for region in regions {
         let mut last: Option<usize> = None;
         for boundary in &region.boundaries {
-            if last.is_some_and(|n| n >= boundary.neighbor)
+            if last.map_or(false, |n| n >= boundary.neighbor)
                 || !listed.insert((region.index, boundary.neighbor))
             {
                 return fail(
@@ -1553,6 +1553,102 @@ fn tune_2d_agrees_with_both_references_on_dense_arrangements() {
         stats.cells,
         stats.edges_checked,
         runs
+    );
+}
+
+/// Line counts and the number of cases at each, for arrangements whose lines separate two
+/// classes along part of their length only. The largest has more cells than a report lists and,
+/// like the largest dense case, leaves out the counting of M5.
+const WEDGE_CASES: [(usize, u64); 5] = [(6, 12), (12, 12), (24, 8), (40, 4), (128, 1)];
+
+#[test]
+fn tune_2d_finds_the_regions_where_lines_separate_along_part_of_their_length() {
+    let first = env_u64("GRAPHULA_CHECK_SEED", DEFAULT_FIRST_SEED);
+    let mut stats = Stats::default();
+    let mut seed = first;
+    for (lines, cases) in WEDGE_CASES {
+        for _ in 0..cases {
+            seed = seed.wrapping_add(1);
+            let generated = guarded(seed, &|| "(not generated)".to_string(), || {
+                generate_wedge_arrangement(seed, lines)
+            });
+            let case = Case {
+                graph: &generated.graph,
+                axis_x: "x",
+                x_lo: generated.x_lo,
+                x_hi: generated.x_hi,
+                axis_y: "y",
+                y_lo: generated.y_lo,
+                y_hi: generated.y_hi,
+                records: &generated.records,
+                output: &generated.output,
+                positive: &generated.positive,
+                objective: generated.objective,
+                fp_cost: generated.fp_cost,
+                fn_cost: generated.fn_cost,
+                constraints: &generated.constraints,
+                max_cells: DENSE_MAX_CELLS,
+                with_reference: lines < DENSE_WITHOUT_REFERENCE,
+            };
+            let dump = || dump_graph("tune2d-wedges", seed, &generated.json);
+            if let Err(f) = guarded(seed, &dump, || check_case(&case, &mut stats)) {
+                panic!(
+                    "{} failed for seed {} with {} lines\n{}\ngraph: {}",
+                    f.property,
+                    seed,
+                    lines,
+                    f.detail,
+                    dump()
+                );
+            }
+        }
+    }
+    report("wedge arrangements", &stats);
+
+    let runs: usize = WEDGE_CASES.iter().map(|(_, n)| *n as usize).sum();
+    let with_reference: usize = WEDGE_CASES
+        .iter()
+        .filter(|(lines, _)| *lines < DENSE_WITHOUT_REFERENCE)
+        .map(|(_, n)| *n as usize)
+        .sum();
+    assert_eq!(stats.cases, runs, "every case is counted");
+    assert_eq!(
+        (stats.compared, stats.sweep_and_walk_compared),
+        (with_reference, runs),
+        "every wedge case is compared with the walk, and all but the largest with the reference path"
+    );
+    assert!(
+        stats.cases_not_listed >= 1,
+        "no wedge case has more cells than a report lists"
+    );
+    assert_eq!(
+        (
+            stats.cells_skipped,
+            stats.cells_differing,
+            stats.records_on_locus
+        ),
+        (0, 0, 0),
+        "a witness of a wedge case is on no line, so the counts of every path agree at every cell"
+    );
+    assert_eq!(
+        stats.cases_with_regions_checked, runs,
+        "the regions of every wedge case were checked with every cell recomputed"
+    );
+    // The cases are for regions of several cells: three cases in four must have one, one shared
+    // edge in five must separate nothing, and there must be four regions or fewer to five cells.
+    assert!(
+        4 * stats.cases_with_a_region_of_several_cells >= 3 * runs
+            && 5 * stats.phantom_edges >= stats.dual_edges
+            && 5 * stats.regions <= 4 * stats.cells
+            && stats.most_cells_in_a_region >= 10,
+        "the wedge cases do not exercise regions: {} of {} cases with a region of several cells, {} of {} shared edges inside a region, {} regions over {} cells, at most {} cells in one region",
+        stats.cases_with_a_region_of_several_cells,
+        runs,
+        stats.phantom_edges,
+        stats.dual_edges,
+        stats.regions,
+        stats.cells,
+        stats.most_cells_in_a_region
     );
 }
 

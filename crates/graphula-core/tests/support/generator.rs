@@ -1553,6 +1553,70 @@ pub fn generate_line_arrangement(seed: u64, lines: usize) -> TuneCase2D {
     }
 }
 
+/// An arrangement in which every line separates two classes along part of its length only.
+///
+/// The lines are those of [`generate_line_arrangement`] for the same seed. Record `i` is positive
+/// where it lies on the positive side of line `i` and of line `i + 1`, the last record wrapping
+/// round to the first line. Its class boundary is therefore two rays that meet where the two
+/// lines cross, and beyond that point each line cuts cells that this record does not tell apart.
+/// Such cells belong to one region unless another record changes class between them.
+pub fn generate_wedge_arrangement(seed: u64, lines: usize) -> TuneCase2D {
+    let base = generate_line_arrangement(seed, lines);
+    let half_plane = |u: &str, v: &str, t: &str| {
+        format!(
+            concat!(
+                "{{\"op\":\"cmp\",\"cmp\":\">=\",",
+                "\"lhs\":{{\"op\":\"add\",\"lhs\":{{\"op\":\"mul\",\"lhs\":{{\"op\":\"param\",\"name\":\"x\"}},\"rhs\":{{\"op\":\"param\",\"name\":\"{u}\"}}}},",
+                "\"rhs\":{{\"op\":\"mul\",\"lhs\":{{\"op\":\"param\",\"name\":\"y\"}},\"rhs\":{{\"op\":\"param\",\"name\":\"{v}\"}}}}}},",
+                "\"rhs\":{{\"op\":\"param\",\"name\":\"{t}\"}}}}"
+            ),
+            u = u,
+            v = v,
+            t = t
+        )
+    };
+    let json = format!(
+        concat!(
+            "{{\"schema\":\"graphula/v1\",\"id\":\"generated-wedges\",\"title\":\"Generated wedge arrangement\",",
+            "\"params\":[{{\"name\":\"x\",\"min\":\"0\",\"max\":\"64\"}},{{\"name\":\"y\",\"min\":\"0\",\"max\":\"64\"}},",
+            "{{\"name\":\"u\"}},{{\"name\":\"v\"}},{{\"name\":\"t\"}},{{\"name\":\"u2\"}},{{\"name\":\"v2\"}},{{\"name\":\"t2\"}}],",
+            "\"circumstances\":[],",
+            "\"nodes\":[{{\"id\":\"verdict\",\"expr\":{{\"op\":\"when\",\"cond\":{{\"op\":\"and\",\"args\":[{first},{second}]}},",
+            "\"then\":{{\"op\":\"sym\",\"value\":\"pos\"}},\"else\":{{\"op\":\"sym\",\"value\":\"neg\"}}}}}}]}}"
+        ),
+        first = half_plane("u", "v", "t"),
+        second = half_plane("u2", "v2", "t2")
+    );
+    let graph = FormulaGraph::from_json_str(&json)
+        .unwrap_or_else(|e| panic!("the wedge-arrangement graph did not parse: {}", e));
+
+    let n = base.records.len();
+    let line_of = |i: usize, name: &str| base.records[i % n].state.params[name];
+    let records: Vec<LabeledRecord> = base
+        .records
+        .iter()
+        .enumerate()
+        .map(|(i, rec)| {
+            let mut state = rec.state.clone();
+            state.params.insert("u2".to_string(), line_of(i + 1, "u"));
+            state.params.insert("v2".to_string(), line_of(i + 1, "v"));
+            state.params.insert("t2".to_string(), line_of(i + 1, "t"));
+            LabeledRecord {
+                id: format!("wedge-{}", i),
+                state,
+                expected: rec.expected.clone(),
+            }
+        })
+        .collect();
+
+    TuneCase2D {
+        json,
+        graph,
+        records,
+        ..base
+    }
+}
+
 /// A 2D tuning case made so that sums of cell areas are hard: `lines` records whose class
 /// boundaries are lines `u*x + v*y = t` with prime coefficients, through points whose coordinates
 /// have prime denominators, across the box `[0, 3] x [0, 2]`. The areas of the cells then have
