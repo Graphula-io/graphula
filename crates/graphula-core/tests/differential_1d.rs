@@ -6,6 +6,10 @@
 //!
 //! `GRAPHULA_CHECK_SEED` sets the first seed and `GRAPHULA_CHECK_CASES` the number of cases. A
 //! failing case names its seed; `GRAPHULA_CHECK_SEED=<seed> GRAPHULA_CHECK_CASES=1` reproduces it.
+//!
+//! `GRAPHULA_CHECK_MUTANT`, when set, makes the main test compare against the deliberately wrong
+//! reference. `hack/acceptance/m6.sh` uses it to show that a failure is reproduced from the seed
+//! it printed. It is not meant for anything else: with it set, the main test is expected to fail.
 
 mod support;
 
@@ -459,6 +463,7 @@ fn dump(case: &Case) -> String {
 fn regimes_agree_with_direct_and_reference_evaluation_on_generated_graphs() {
     let first = env_u64("GRAPHULA_CHECK_SEED", DEFAULT_FIRST_SEED);
     let cases = env_u64("GRAPHULA_CHECK_CASES", DEFAULT_CASES);
+    let mutant = std::env::var("GRAPHULA_CHECK_MUTANT").is_ok();
 
     let mut stats = Stats::default();
     let mut ops: BTreeMap<&'static str, usize> = BTreeMap::new();
@@ -471,7 +476,7 @@ fn regimes_agree_with_direct_and_reference_evaluation_on_generated_graphs() {
             *ops.entry(op).or_insert(0) += n;
         }
         let checked = guarded(seed, &|| dump(&case), || {
-            check_case(&case, false, &mut stats)
+            check_case(&case, mutant, &mut stats)
         });
         if let Err(f) = checked {
             panic!(
