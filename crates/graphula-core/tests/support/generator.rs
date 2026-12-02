@@ -1552,3 +1552,58 @@ pub fn generate_line_arrangement(seed: u64, lines: usize) -> TuneCase2D {
         ops: BTreeMap::new(),
     }
 }
+
+/// A 2D tuning case made so that sums of cell areas are hard: `lines` records whose class
+/// boundaries are lines `u*x + v*y = t` with prime coefficients, through points whose coordinates
+/// have prime denominators, across the box `[0, 3] x [0, 2]`. The areas of the cells then have
+/// large denominators with little in common. Costs are zero and the objective is cost, so every
+/// cell is optimal and the plateau is the whole box.
+pub fn generate_fine_arrangement(seed: u64, lines: usize) -> TuneCase2D {
+    let mut case = generate_line_arrangement(seed, 0);
+    let mut rng = Rng::new(seed ^ 0x5EED_F1AE);
+    let primes = [2i64, 3, 5, 7, 11, 13, 17, 19, 23, 29, 31];
+    let denominators = [7i128, 11, 13, 17, 19, 23];
+    let int = |n: i64| Rational::from_int(n as i128);
+    case.x_lo = int(0);
+    case.x_hi = int(3);
+    case.y_lo = int(0);
+    case.y_hi = int(2);
+    case.records = (0..lines)
+        .map(|i| {
+            let prime = |rng: &mut Rng| {
+                let p = primes[rng.below(primes.len() as u64) as usize];
+                if rng.chance(1, 2) {
+                    int(p)
+                } else {
+                    int(-p)
+                }
+            };
+            let (u, v) = (prime(&mut rng), prime(&mut rng));
+            // A point strictly inside the box.
+            let dx = denominators[rng.below(denominators.len() as u64) as usize];
+            let dy = denominators[rng.below(denominators.len() as u64) as usize];
+            let px = Rational::new(rng.range(1, 3 * dx as i64 - 1) as i128, dx).expect("non-zero");
+            let py = Rational::new(rng.range(1, 2 * dy as i64 - 1) as i128, dy).expect("non-zero");
+            let t = u
+                .checked_mul(px)
+                .and_then(|a| v.checked_mul(py).and_then(|b| a.checked_add(b)))
+                .expect("small numbers");
+            let mut state = StateInput::default();
+            state.params.insert("u".to_string(), Some(u));
+            state.params.insert("v".to_string(), Some(v));
+            state.params.insert("t".to_string(), Some(t));
+            let label = if rng.chance(1, 2) { "pos" } else { "neg" };
+            let mut expected = BTreeMap::new();
+            expected.insert("verdict".to_string(), ExpectedValue::Sym(label.to_string()));
+            LabeledRecord {
+                id: format!("line-{}", i),
+                state,
+                expected,
+            }
+        })
+        .collect();
+    case.objective = TuneObjective::Cost;
+    case.fp_cost = Rational::ZERO;
+    case.fn_cost = Rational::ZERO;
+    case
+}

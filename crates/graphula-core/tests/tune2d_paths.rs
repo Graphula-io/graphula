@@ -1,5 +1,5 @@
-//! The three ways `graphula-core` can tune two parameters, compared: slices M7.1 and M7.2 of
-//! `docs/design/m7-arrangement-dual-graph-tuning.md`.
+//! The three ways `graphula-core` can tune two parameters, compared: slices M7.1, M7.2 and M7.4
+//! of `docs/design/m7-arrangement-dual-graph-tuning.md`.
 //!
 //! - `tune_2d` sweeps a line across the arrangement, holds only the cells that line crosses, and
 //!   gives each new cell its counts from a neighbor (M7.2).
@@ -47,6 +47,12 @@
 //! through corners of the box, of which the largest has more cells than a report lists and is
 //! not put through the counting of M5. `GRAPHULA_CHECK_SEED` and `GRAPHULA_CHECK_CASES` work as
 //! in `differential_1d.rs`; the dense arrangements read the seed only.
+//!
+//! A fourth test is for M7.4. On arrangements made so that cell areas are hard to sum, with every
+//! cell optimal, `tune_2d` must report a plateau of exactly the whole box. Where the balanced
+//! `i128` sum of M5 overflows on the same areas, the walk and the counting of M5 must fail with
+//! an overflow. The test counts the cases in which the sum of `tune_2d` itself went on in wide
+//! integers and requires a minimum of them.
 
 mod support;
 
@@ -58,13 +64,13 @@ use graphula_core::{
     Polygon, StateInput, TuneCell2D, TuneConstraints, TuneCounters2D, TuneObjective, TuneReport2D,
     DEFAULT_MAX_CELLS_2D, MAX_LISTED_TUNE_CELLS_2D,
 };
-use graphula_ir::{FormulaGraph, Rational};
+use graphula_ir::{FormulaGraph, Rational, RationalError};
 
 use support::common::{dump_graph, env_u64, fail, guarded, ties_that_do_not_persist, Failure};
 use support::confusion::{class_of, Class, Tuple};
 use support::generator::{
-    generate_line_arrangement, generate_tune_2d, TUNE_2D_CASES, TUNE_2D_FIRST_SEED,
-    TUNE_2D_R13_SEEDS,
+    generate_fine_arrangement, generate_line_arrangement, generate_tune_2d, TUNE_2D_CASES,
+    TUNE_2D_FIRST_SEED, TUNE_2D_R13_SEEDS,
 };
 use support::geometry::{cross, nearby, on_boundary, strictly_inside};
 use support::reference::{RefError, Reference};
@@ -428,6 +434,7 @@ fn compare_with_walk(case: &Case, swept: &TuneReport2D, stats: &mut Stats) -> Re
         w.record_classifications,
     ) || w.peak_active_cells != 0
         || w.peak_queued_events != 0
+        || w.wide_sums != 0
     {
         return fail(
             "counters",
@@ -623,6 +630,7 @@ fn check_case(case: &Case, stats: &mut Stats) -> Result<Option<usize>, Failure> 
             || rc.cells != n_cells
             || rc.dual_edges != 0
             || rc.owner_updates != 0
+            || rc.wide_sums != 0
         {
             return fail(
                 "counters",
@@ -1172,5 +1180,181 @@ fn report(what: &str, s: &Stats) {
         s.adjacencies_checked,
         s.record_classifications,
         s.point_evaluations
+    );
+}
+
+/// Line counts of the cases whose cell areas are made hard to sum, and how many cases of each.
+/// With 14 lines most plateaus still sum in `i128`; with 22 most do not.
+const FINE_CASES: [(usize, u64); 2] = [(14, 20), (22, 20)];
+
+/// `base^exp mod m`.
+fn pow_mod(mut base: u128, mut exp: u128, m: u128) -> u128 {
+    let mut result = 1u128;
+    base %= m;
+    while exp > 0 {
+        if exp & 1 == 1 {
+            result = result * base % m;
+        }
+        base = base * base % m;
+        exp >>= 1;
+    }
+    result
+}
+
+/// The residue of a rational modulo the prime `m`, or `None` when `m` divides its denominator.
+fn residue(r: Rational, m: u128) -> Option<u128> {
+    let den = r.den().unsigned_abs() % m;
+    if den == 0 {
+        return None;
+    }
+    let num = r.num().unsigned_abs() % m;
+    let value = num * pow_mod(den, m - 2, m) % m;
+    Some(if r.num() < 0 { (m - value) % m } else { value })
+}
+
+/// Whether the areas sum to `total` modulo each of five primes below 2^61, computed without any
+/// big integer. `None` when a prime divides a denominator.
+fn sums_to_modulo_primes(areas: &[Rational], total: Rational) -> Option<bool> {
+    // The five largest primes below 2^61. Products of two residues stay inside u128.
+    const PRIMES: [u128; 5] = [
+        2_305_843_009_213_693_951,
+        2_305_843_009_213_693_921,
+        2_305_843_009_213_693_907,
+        2_305_843_009_213_693_723,
+        2_305_843_009_213_693_693,
+    ];
+    for m in PRIMES {
+        let mut sum = 0u128;
+        for area in areas {
+            sum = (sum + residue(*area, m)?) % m;
+        }
+        if sum != residue(total, m)? {
+            return Some(false);
+        }
+    }
+    Some(true)
+}
+
+/// The sum M5 takes: the two halves of the list, each summed the same way, then added.
+fn balanced_sum(areas: &[Rational]) -> Option<Rational> {
+    match areas.len() {
+        0 => Some(Rational::ZERO),
+        1 => Some(areas[0]),
+        n => balanced_sum(&areas[..n / 2])?
+            .checked_add(balanced_sum(&areas[n / 2..])?)
+            .ok(),
+    }
+}
+
+#[test]
+fn tune_2d_sums_a_plateau_where_the_sum_of_m5_overflows() {
+    let first = env_u64("GRAPHULA_CHECK_SEED", DEFAULT_FIRST_SEED);
+    let (mut overflowed, mut summed_by_all, mut residues_checked) = (0usize, 0usize, 0usize);
+    let (mut went_wide, mut cases) = (0usize, 0usize);
+    let seeds = FINE_CASES
+        .iter()
+        .flat_map(|(lines, n)| (0..*n).map(move |i| (*lines, i)));
+    for (lines, i) in seeds {
+        cases += 1;
+        let seed = first.wrapping_add(i);
+        let generated = generate_fine_arrangement(seed, lines);
+        // What a failure names: each seed is drawn once for every line count.
+        let seed = format!("{} with {} lines", seed, lines);
+        let case = Case {
+            graph: &generated.graph,
+            axis_x: "x",
+            x_lo: generated.x_lo,
+            x_hi: generated.x_hi,
+            axis_y: "y",
+            y_lo: generated.y_lo,
+            y_hi: generated.y_hi,
+            records: &generated.records,
+            output: &generated.output,
+            positive: &generated.positive,
+            objective: generated.objective,
+            fp_cost: generated.fp_cost,
+            fn_cost: generated.fn_cost,
+            constraints: &generated.constraints,
+            max_cells: DENSE_MAX_CELLS,
+            with_reference: true,
+        };
+        let swept = match run_listing_all(&case) {
+            Ok(s) => s,
+            Err(e) => panic!("seed {}: tune_2d failed: {}", seed, e),
+        };
+
+        // Costs are zero, so every cell is optimal: the plateau is every cell and its area is
+        // the area of the box.
+        assert_eq!(
+            (swept.optimal_cells_count, swept.cells_listed),
+            (swept.cells_count, true),
+            "seed {}: not every cell is on the plateau",
+            seed
+        );
+        assert_eq!(
+            swept.optimal_area_fraction,
+            Rational::ONE,
+            "seed {}: the plateau of every cell is not the whole box",
+            seed
+        );
+        // Whether the sum of tune_2d itself failed in i128 and went on in wide integers.
+        went_wide += swept.counters.wide_sums;
+        // The same total without a big integer: the areas sum to the area of the box modulo
+        // each of five primes.
+        let areas: Vec<Rational> = swept.cells.iter().map(|c| c.area).collect();
+        match sums_to_modulo_primes(&areas, swept.total_area) {
+            Some(true) => residues_checked += 1,
+            Some(false) => panic!("seed {}: the cell areas do not sum to the box", seed),
+            None => {}
+        }
+
+        // The walk and the counting of M5 sum the plateau in a balanced order within i128.
+        let in_m5_order = balanced_sum(&areas);
+        for (name, report) in [
+            ("the walk", run(&case, tune_2d_by_walk)),
+            ("the counting of M5", run(&case, tune_2d_by_evaluation)),
+        ] {
+            match (report, in_m5_order) {
+                (Ok(r), Some(sum)) => {
+                    assert_eq!(sum, swept.total_area, "seed {}", seed);
+                    assert_eq!(
+                        without_counters(&r).optimal_area_fraction,
+                        swept.optimal_area_fraction,
+                        "seed {}: {} gives another plateau",
+                        seed,
+                        name
+                    );
+                }
+                (Err(CoreError::Rational(RationalError::Overflow)), None) => {}
+                (Ok(_), None) => panic!(
+                    "seed {}: {} returned a report although its sum of the plateau overflows",
+                    seed, name
+                ),
+                (Err(e), _) => panic!("seed {}: {} failed: {}", seed, name, e),
+            }
+        }
+        if in_m5_order.is_none() {
+            overflowed += 1;
+        } else {
+            summed_by_all += 1;
+        }
+    }
+    println!(
+        "tune2d_paths: fine arrangements: {} cases: in {} the balanced sum of M5 leaves i128 and tune_2d returns the whole box, in {} every path sums the plateau; in {} the sum of tune_2d itself went on in wide integers; the areas sum to the box modulo five primes in {}",
+        cases, overflowed, summed_by_all, went_wide, residues_checked
+    );
+    assert_eq!(overflowed + summed_by_all, cases);
+    assert!(
+        overflowed >= 10 && summed_by_all >= 5 && went_wide >= 10,
+        "the cases do not show what they are for: {} overflow in the sum of M5, {} do not, {} went wide in tune_2d",
+        overflowed,
+        summed_by_all,
+        went_wide
+    );
+    assert!(
+        2 * residues_checked >= cases,
+        "the areas were checked modulo primes in {} of {} cases",
+        residues_checked,
+        cases
     );
 }
