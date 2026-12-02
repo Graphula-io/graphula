@@ -35,6 +35,8 @@ Every formula evaluates to one of three explicit states (aligned with formal rul
 
 `outsideScope` takes precedence over `unresolved`, which takes precedence over `determined`.
 
+A condition built with `and` or `or` is settled by the facts that are present. One `false` operand makes an `and` false and one `true` operand makes an `or` true, so a missing fact leaves the condition `unresolved` only where no other operand already decides it. A guard that settles a condition and cites nothing, such as a check of a circumstance, prunes the other operands: they leave no regime boundary and no citation behind. The order in which the operands are written changes neither the answer nor what is cited. The exact rule is in [spec/graphula-v1.md](../../spec/graphula-v1.md), under "Outcomes in conditions".
+
 ## 3. Discretization Modalities
 Graphula treats parameter-space discretization as a pluggable modality:
 - **1D & 2D Structural Exact Discretization (`atlas`, `atlas2d`):** extracts exact rational breakpoints and Sutherland-Hodgman convex-polygon half-spaces from `when`, `first_match`, `min`, `max`, `clamp`, `brackets`, and `linear_phaseout` operators with open/closed endpoint fidelity.
