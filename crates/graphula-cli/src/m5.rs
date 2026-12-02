@@ -4,8 +4,8 @@ use std::io::{self, Read};
 
 use graphula_core::{
     format_human_rational, format_pct, format_pct_wide, parse_labeled_jsonl, render_tune_2d_html,
-    tune_2d, TuneCell2D, TuneConstraints, TuneObjective, TuneReport2D, DEFAULT_MAX_TUNE_CELLS_2D,
-    MAX_LISTED_TUNE_CELLS_2D,
+    tune_2d, tune_regions_2d_json, TuneCell2D, TuneConstraints, TuneObjective, TuneReport2D,
+    DEFAULT_MAX_TUNE_CELLS_2D, MAX_LISTED_TUNE_CELLS_2D,
 };
 use graphula_ir::{FormulaGraph, JsonValue, Rational, SCHEMA_V1};
 
@@ -311,6 +311,9 @@ fn tune2d_to_json(r: &TuneReport2D) -> JsonValue {
         counters.insert(name.to_string(), JsonValue::Int(count as i128));
     }
     m.insert("counters".to_string(), JsonValue::Object(counters));
+    for (key, value) in tune_regions_2d_json(r, &tune_cell_2d_to_json) {
+        m.insert(key, value);
+    }
     m.insert(
         "optimal_area_fraction".to_string(),
         JsonValue::Str(r.optimal_area_fraction.to_exact_string()),
@@ -370,9 +373,13 @@ fn print_tune2d(r: &TuneReport2D) {
         "Counted by classifying each record once and carrying the counts across {} shared cell edges ({} class changes applied, at most {} cells crossed by the sweep line at once)",
         r.counters.dual_edges, r.counters.owner_updates, r.counters.peak_active_cells
     );
+    println!(
+        "Regions: {} (a region is a set of polygons on which no record changes class; shared edges that separate nothing: {} of {})",
+        r.regions_count, r.counters.phantom_edges, r.counters.dual_edges
+    );
     if !r.cells_listed {
         println!(
-            "The cells are not listed: there are more than {}. The optimum, the plateau and the frontier cover all of them.",
+            "The cells and the regions are not listed: there are more than {} cells. The optimum, the plateau and the frontier cover all of them.",
             MAX_LISTED_TUNE_CELLS_2D
         );
     }
@@ -395,6 +402,57 @@ fn print_tune2d(r: &TuneReport2D) {
                 r.optimal_cells_count,
                 if r.optimal_cells_count == 1 { "" } else { "s" }
             );
+            if let Some(region) = &r.best_region {
+                // A region's area is exact in any size. It prints like a polygon's when it fits.
+                let area = match region.area.to_rational() {
+                    Some(fits) => format_human_rational(fits),
+                    None => region.area.to_exact_string(),
+                };
+                // With the cells listed, the region and its neighbors can be looked up by number.
+                let named = if r.cells_listed {
+                    format!("Region #R{}", region.index)
+                } else {
+                    "Its region".to_string()
+                };
+                println!(
+                    "  {}: {} ({} of 2D plane) in {} polygon{}, of which this one is the largest | regions at the optimum: {}{}",
+                    named,
+                    area,
+                    format_pct_wide(&region.area_fraction),
+                    region.pieces,
+                    if region.pieces == 1 { "" } else { "s" },
+                    r.optimal_regions_count,
+                    if r.cells_listed {
+                        ""
+                    } else {
+                        " | its borders are not given: the cells are not listed"
+                    }
+                );
+                for boundary in &region.boundaries {
+                    let shown: Vec<String> = boundary
+                        .changes
+                        .iter()
+                        .take(4)
+                        .map(|c| format!("{} {}->{}", c.id, c.from, c.to))
+                        .collect();
+                    let more = boundary.changes.len().saturating_sub(shown.len());
+                    println!(
+                        "    borders #R{}: {} ({}{})",
+                        boundary.neighbor,
+                        if boundary.changes.len() == 1 {
+                            "1 record changes class".to_string()
+                        } else {
+                            format!("{} records change class", boundary.changes.len())
+                        },
+                        shown.join(", "),
+                        if more > 0 {
+                            format!(", and {} more", more)
+                        } else {
+                            String::new()
+                        }
+                    );
+                }
+            }
             println!(
                 "  Counts: TP={} FP={} TN={} FN={} (unresolved={}, outsideScope={})",
                 b.tp, b.fp, b.tn, b.fn_count, b.unresolved, b.outside_scope
