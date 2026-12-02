@@ -54,7 +54,7 @@
     "tier": "e2e",
     "requires": ["rust-toolchain", "python3", "c-compiler"],
     "manual": false,
-    "skeleton": true
+    "skeleton": false
   },
   "M8": {
     "gate": "hack/acceptance/m8.sh",
