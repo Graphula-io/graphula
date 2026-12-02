@@ -1,9 +1,9 @@
 ---
 repo: graphula
 schema: phases/v1
-current_phase: M6-complete
+current_phase: M7.1-complete
 updated: 2026-12-01
-updated_by: M6 (randomized differential harness, the fix for finding R12, and the M6 acceptance gate with its run against the v0.1.0 sources) verified green under sh hack/ci.sh
+updated_by: M7.1 (2D tuning counts cells by one classification of the corpus and a walk over the dual graph) verified green under sh hack/ci.sh
 
 phases:
   - id: M0
@@ -275,7 +275,7 @@ phases:
         acceptance:
           - id: M6.2-a1
             met: true
-            check: cargo test -p graphula-core --test differential_2d --test differential_tune --test differential_tune2d passes P7 to P11 on the fixed seeds and P12 and P13 with the accounting the design gives for cells whose witness is not in general position, with exact area conservation, brute-force confusion counts at every drawn point in general position, and printed counts of the points and cells set aside (2D sweeps with 1500 cases and one pinned seed, 4001 regimes, 203471 comparisons and 35 points set aside; 1D tuning with 300 cases and one pinned seed and 3465 tuples recomputed; 2D tuning with 200 cases, 967 cells and none set aside, plus two pinned seeds that set aside 1 and 7 cells; 2026-12-01)
+            check: cargo test -p graphula-core --test differential_2d --test differential_tune --test differential_tune2d passes P7 to P11 on the fixed seeds and P12 and P13 with the accounting the design gives for cells whose witness is not in general position, with exact area conservation, brute-force confusion counts at every drawn point in general position, and printed counts of the points and cells set aside (2D sweeps with 1500 cases and one pinned seed, 4001 regimes, 203471 comparisons and 35 points set aside; 1D tuning with 300 cases and one pinned seed and 3465 tuples recomputed; 2D tuning with 200 cases, 967 cells and none set aside, plus two pinned seeds that set aside 1 and 7 cells; 2026-12-01). Since M7.1 the 2D tuning test sets no cell aside, as the M7.1 entry of the evidence log records
             method: integration
       - id: M6.3
         title: Proof that the harness can fail, reproduction from a seed, and the soak run
@@ -292,22 +292,22 @@ phases:
 
   - id: M7
     title: 2D tuning that carries confusion counts across the arrangement's dual graph
-    status: open
+    status: active
     depends_on:
       - M6
     design: docs/DESIGN.md §7 (M7), docs/design/m7-arrangement-dual-graph-tuning.md
     subphases:
       - id: M7.1
         title: Tracer bullet, owner entries and a breadth-first walk over an explicit dual graph on the M5 cell construction
-        status: open
+        status: done
         deliverables:
           - id: M7.1-d1
-            done: false
+            done: true
             desc: owner entries per separating line, dual graph keyed by shared cell edges, one classification of the corpus from regime classes, delta walk with the conservative check on unused edges, report counters, and the M5 evaluation loop retained in crates/graphula-core/src/tune2d.rs as a public, undocumented reference for the integration test
         acceptance:
           - id: M7.1-a1
-            met: false
-            check: cargo test -p graphula-core --test tune2d_paths proves on every fixture and on the M6 generated corpora that each difference between the walk and the retained M5 path is explained by an M5 witness on a locus of finding R13, that the reports are equal otherwise, and that counters.record_classifications equals evaluated_records with counters.point_evaluations at zero
+            met: true
+            check: cargo test -p graphula-core --test tune2d_paths proves on the labeled fixture corpus and on the M6 generated corpora that each difference between the counts of the walk and of the retained M5 path that the test can decide is explained by an M5 witness on a locus of finding R13, that the reports are equal otherwise in every field but the counters, and that counters.record_classifications equals evaluated_records with counters.point_evaluations at zero (136 fixture cases and 200 generated cases compared with no cell differing; 8 of 8 cells differing on the two seeds pinned for R13, each on a locus and none undecided; 2026-12-01)
             method: integration
       - id: M7.2
         title: Steel thread, plane-sweep construction whose own state is linear in the number of lines
@@ -535,7 +535,7 @@ This document is the authoritative delivery ledger for Graphula. Milestone proof
 
 ## Open work
 
-M6 to M11 are the plan for `v0.2.0`. M6 is done. The others carry no dates; order and exits are the plan.
+M6 to M11 are the plan for `v0.2.0`. M6 is done and M7 is active, with M7.1 done. The others carry no dates; order and exits are the plan.
 
 - **Status words:** `done`, `active`, `open`, `blocked`. A subphase is `done` when its acceptance check passes under the command it names, and not before. A check marked `manual` passes when a maintainer records its result in the evidence log.
 - **Two terms:** a *tracer bullet* is the thinnest end-to-end version of a slice, built to show that the path exists and expected to be replaced. A *steel thread* is the version that stays.
@@ -544,6 +544,8 @@ M6 to M11 are the plan for `v0.2.0`. M6 is done. The others carry no dates; orde
 - **Blocked:** M10.2 waits on something outside this repository. It does not hold the release; M11 depends on M8 and M9.
 
 ## Evidence log
+
+- **2026-12-01 (M7.1 complete: one classification and a walk over the dual graph):** `tune_2d` in `crates/graphula-core/src/tune2d.rs` now keeps, for every record, the polygon and class of each regime of its own atlas and every edge across which it changes class; builds the cells as M5 did; joins two cells when they have an edge with the same two ends; classifies the corpus once at the first cell; and carries the confusion counts breadth-first across shared edges, changing only the records whose class boundary covers the edge crossed. It returns an internal error and no report if a class boundary ends inside a cell edge, if a count leaves its range, if two routes to a cell disagree, or if a cell cannot be reached. Ten unit tests in the same file each make one of the walk's internal errors fire on hand-built input, and an eleventh runs a consistent case. The report gains `counters`. The counting of M5 is kept as `tune_2d_by_evaluation`, hidden from the documentation. Acceptance M7.1-a1, `cargo test -p graphula-core --test tune2d_paths`, recomputes every cell at its witness by brute force from regime classes and from `eval_point`: on the labeled fixture corpus (36 parameter pairs, 2 graphs, 2 labels) 136 of 144 cases were compared and 8 were refused by both paths as non-affine, with 3546 cells and none differing, 2720 record classifications against 70920 point evaluations; on the 200 generated cases, 967 cells and none differing; on the two seeds pinned for finding R13, 1 of 1 and 7 of 7 cells differ, each with the M5 witness on a locus. A record for which the test cannot decide within `i128` whether the witness is on a locus is counted as undecided, and there was none. The same test finds the shared edges from the cells alone, checks Euler's formula, and requires the owner entries applied to equal the class changes across shared edges. A run of 20000 generated cases in the release profile gave 98169 cells, 47 differing, every one on a locus, and no case where one path alone overflowed. `crates/graphula-core/tests/differential_tune2d.rs` no longer sets a cell aside for a witness on a locus; run by hand against the sources of `v0.1.0` it fails P12 on the first pinned seed. The acceptance text said "every fixture"; it now says "the labeled fixture corpus", because one fixture corpus carries labels. Not in this slice: the CLI and the bindings do not print the counters, every cell is still split by every line, and `hack/acceptance/m7.sh` stays a skeleton until M7 is done. Full gate: `sh hack/ci.sh`.
 
 - **2026-12-01 (M6 complete: acceptance gate, run against v0.1.0, soak):** Added `hack/acceptance/m6.sh` and `hack/soak.sh`, and a switch that lets the main 1D test compare against the wrong reference. The gate runs every differential test on its fixed seeds; checks that both sweep tests draw all 21 expression operators and all 10 condition predicates; takes the seed at which the wrong reference was caught and shows the main test failing P3 there against the wrong reference and passing against the true one; exports the sources of the tag `v0.1.0`, copies the harness into them, and requires the four M6.0 tests and the three seeds pinned for finding R12 to fail there on P3, P7 and P10; and runs the soak at 5000 cases for each sweep test and 500 for each tuning test. This makes mechanical what the M6.0 to M6.2 entries below record as observed. The hosted workflow now fetches tags, which the gate needs. `sh hack/ci.sh` GREEN (28 tests; `m0.sh` to `m6.sh` PASS; five skeleton gates unmet).
 
