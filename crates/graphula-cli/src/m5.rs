@@ -307,16 +307,7 @@ fn tune2d_to_json(r: &TuneReport2D) -> JsonValue {
     );
     m.insert("cells_listed".to_string(), JsonValue::Bool(r.cells_listed));
     let mut counters = BTreeMap::new();
-    for (name, count) in [
-        ("record_classifications", r.counters.record_classifications),
-        ("point_evaluations", r.counters.point_evaluations),
-        ("cells", r.counters.cells),
-        ("dual_edges", r.counters.dual_edges),
-        ("owner_updates", r.counters.owner_updates),
-        ("peak_active_cells", r.counters.peak_active_cells),
-        ("peak_queued_events", r.counters.peak_queued_events),
-        ("wide_sums", r.counters.wide_sums),
-    ] {
+    for (name, count) in r.counters.entries() {
         counters.insert(name.to_string(), JsonValue::Int(count as i128));
     }
     m.insert("counters".to_string(), JsonValue::Object(counters));

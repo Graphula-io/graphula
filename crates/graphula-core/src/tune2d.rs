@@ -1,7 +1,7 @@
 use std::cmp::Ordering;
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 
-use graphula_ir::{FormulaGraph, Outcome, Rational, WideRational, WideSum};
+use graphula_ir::{FormulaGraph, JsonValue, Outcome, Rational, WideRational, WideSum};
 
 use crate::calibrate::{
     ensure_categorical_output, exact_ratio, LabeledRecord, PredClass, TuneConstraints,
@@ -333,6 +333,113 @@ pub struct TuneCounters2D {
     /// regions the sweep line crosses. It never exceeds `peak_active_cells`. Zero when the cells
     /// were not built by sweep.
     pub peak_open_regions: usize,
+}
+
+impl TuneCounters2D {
+    /// Every counter under the name a JSON report gives it, in the order of the fields. The CLI
+    /// and the C interface both print this list, so the two cannot drift apart.
+    pub fn entries(&self) -> [(&'static str, usize); 11] {
+        [
+            ("record_classifications", self.record_classifications),
+            ("point_evaluations", self.point_evaluations),
+            ("cells", self.cells),
+            ("dual_edges", self.dual_edges),
+            ("owner_updates", self.owner_updates),
+            ("peak_active_cells", self.peak_active_cells),
+            ("peak_queued_events", self.peak_queued_events),
+            ("wide_sums", self.wide_sums),
+            ("regions", self.regions),
+            ("phantom_edges", self.phantom_edges),
+            ("peak_open_regions", self.peak_open_regions),
+        ]
+    }
+}
+
+fn region_2d_json(region: &TuneRegion2D, cell: &dyn Fn(&TuneCell2D) -> JsonValue) -> JsonValue {
+    let mut m = BTreeMap::new();
+    m.insert("index".to_string(), JsonValue::Int(region.index as i128));
+    m.insert(
+        "area".to_string(),
+        JsonValue::Str(region.area.to_exact_string()),
+    );
+    m.insert(
+        "area_fraction".to_string(),
+        JsonValue::Str(region.area_fraction.to_exact_string()),
+    );
+    m.insert("pieces".to_string(), JsonValue::Int(region.pieces as i128));
+    m.insert("largest_cell".to_string(), cell(&region.largest_cell));
+    m.insert(
+        "cells".to_string(),
+        JsonValue::Array(
+            region
+                .cells
+                .iter()
+                .map(|c| JsonValue::Int(*c as i128))
+                .collect(),
+        ),
+    );
+    let boundaries = region
+        .boundaries
+        .iter()
+        .map(|boundary| {
+            let changes = boundary
+                .changes
+                .iter()
+                .map(|change| {
+                    let mut c = BTreeMap::new();
+                    c.insert("id".to_string(), JsonValue::Str(change.id.clone()));
+                    c.insert("from".to_string(), JsonValue::Str(change.from.to_string()));
+                    c.insert("to".to_string(), JsonValue::Str(change.to.to_string()));
+                    JsonValue::Object(c)
+                })
+                .collect();
+            let mut b = BTreeMap::new();
+            b.insert(
+                "neighbor".to_string(),
+                JsonValue::Int(boundary.neighbor as i128),
+            );
+            b.insert("changes".to_string(), JsonValue::Array(changes));
+            JsonValue::Object(b)
+        })
+        .collect();
+    m.insert("boundaries".to_string(), JsonValue::Array(boundaries));
+    JsonValue::Object(m)
+}
+
+/// The entries a JSON report of 2D tuning gives for the regions: `regions_count`,
+/// `optimal_regions_count`, `best_region` and `regions`. `cell` renders a cell the way the
+/// caller renders the cells of the report. The CLI and the C interface both insert these.
+pub fn tune_regions_2d_json(
+    report: &TuneReport2D,
+    cell: &dyn Fn(&TuneCell2D) -> JsonValue,
+) -> Vec<(String, JsonValue)> {
+    vec![
+        (
+            "regions_count".to_string(),
+            JsonValue::Int(report.regions_count as i128),
+        ),
+        (
+            "optimal_regions_count".to_string(),
+            JsonValue::Int(report.optimal_regions_count as i128),
+        ),
+        (
+            "best_region".to_string(),
+            match &report.best_region {
+                Some(region) => region_2d_json(region, cell),
+                None => JsonValue::Null,
+            },
+        ),
+        (
+            "regions".to_string(),
+            JsonValue::Array(
+                report
+                    .regions
+                    .iter()
+                    .map(|region| region_2d_json(region, cell))
+                    .collect(),
+            ),
+        ),
+    ]
 }
 
 fn opt_desc(x: Option<Rational>, y: Option<Rational>) -> Ordering {

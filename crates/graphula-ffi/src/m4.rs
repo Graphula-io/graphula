@@ -948,19 +948,7 @@ pub fn dispatch_tune2d(req_json: &str) -> String {
             JsonValue::Bool(rep.cells_listed),
         );
         let mut counters = BTreeMap::new();
-        for (name, count) in [
-            (
-                "record_classifications",
-                rep.counters.record_classifications,
-            ),
-            ("point_evaluations", rep.counters.point_evaluations),
-            ("cells", rep.counters.cells),
-            ("dual_edges", rep.counters.dual_edges),
-            ("owner_updates", rep.counters.owner_updates),
-            ("peak_active_cells", rep.counters.peak_active_cells),
-            ("peak_queued_events", rep.counters.peak_queued_events),
-            ("wide_sums", rep.counters.wide_sums),
-        ] {
+        for (name, count) in rep.counters.entries() {
             counters.insert(name.to_string(), JsonValue::Int(count as i128));
         }
         out.insert("counters".to_string(), JsonValue::Object(counters));
