@@ -371,6 +371,8 @@ for n_records in (50, 200, 800, 3200):
     assert counters["record_classifications"] == n_records and counters["point_evaluations"] == 0
     assert counters["peak_active_cells"] <= lines + 1, counters
     assert counters["peak_queued_events"] <= 3 * (lines + 4), counters
+    # With F1 as the objective the plateau of these corpora sums inside i128.
+    assert counters["wide_sums"] == 0, counters
     tune2d_scaling.append((n_records, lines, doc["cells_listed"], counters, dt))
 
 # The C ABI must report the same counts as the CLI, also when the cells are not listed.
