@@ -2,6 +2,7 @@ pub mod json;
 pub mod model;
 pub mod outcome;
 pub mod rational;
+pub mod wide;
 
 pub use json::{parse_json, JsonError, JsonValue};
 pub use model::{
@@ -10,6 +11,7 @@ pub use model::{
 };
 pub use outcome::Outcome;
 pub use rational::{Rational, RationalError};
+pub use wide::{WideRational, WideSum};
 
 #[cfg(test)]
 mod tests {
