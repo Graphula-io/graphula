@@ -1428,3 +1428,127 @@ pub fn generate_tune_2d(seed: u64) -> TuneCase2D {
         ops,
     }
 }
+
+/// A 2D tuning case made to stress the arrangement itself: `lines` records, each with one class
+/// boundary, the straight line `u*x + v*y = t` across the box `[0, 64] x [0, 64]`. A share of the
+/// lines pass through a few common points or through a corner of the box, are vertical,
+/// horizontal, parallel to an earlier line or the same as an earlier line. Every line passes
+/// through the inside of the box.
+pub fn generate_line_arrangement(seed: u64, lines: usize) -> TuneCase2D {
+    let mut rng = Rng::new(seed);
+    let json = concat!(
+        "{\"schema\":\"graphula/v1\",\"id\":\"generated-lines\",\"title\":\"Generated line arrangement\",",
+        "\"params\":[{\"name\":\"x\",\"min\":\"0\",\"max\":\"64\"},{\"name\":\"y\",\"min\":\"0\",\"max\":\"64\"},",
+        "{\"name\":\"u\"},{\"name\":\"v\"},{\"name\":\"t\"}],\"circumstances\":[],",
+        "\"nodes\":[{\"id\":\"verdict\",\"expr\":{\"op\":\"when\",\"cond\":{\"op\":\"cmp\",\"cmp\":\">=\",",
+        "\"lhs\":{\"op\":\"add\",\"lhs\":{\"op\":\"mul\",\"lhs\":{\"op\":\"param\",\"name\":\"x\"},\"rhs\":{\"op\":\"param\",\"name\":\"u\"}},",
+        "\"rhs\":{\"op\":\"mul\",\"lhs\":{\"op\":\"param\",\"name\":\"y\"},\"rhs\":{\"op\":\"param\",\"name\":\"v\"}}},",
+        "\"rhs\":{\"op\":\"param\",\"name\":\"t\"}},",
+        "\"then\":{\"op\":\"sym\",\"value\":\"pos\"},\"else\":{\"op\":\"sym\",\"value\":\"neg\"}}}]}"
+    )
+    .to_string();
+    let graph = FormulaGraph::from_json_str(&json)
+        .unwrap_or_else(|e| panic!("the line-arrangement graph did not parse: {}", e));
+
+    let int = |n: i64| Rational::from_int(n as i128);
+    let half = |n: i64| Rational::new(n as i128, 2).expect("non-zero denominator");
+    // A point strictly inside the box, on the half-integer grid.
+    let inside = |rng: &mut Rng| (half(rng.range(1, 127)), half(rng.range(1, 127)));
+    let pencils = [(int(16), int(16)), (int(32), int(24)), (half(81), half(97))];
+    let corners = [
+        (int(0), int(0)),
+        (int(64), int(0)),
+        (int(0), int(64)),
+        (int(64), int(64)),
+    ];
+
+    // Each line as (u, v, t).
+    let mut drawn: Vec<(Rational, Rational, Rational)> = Vec::with_capacity(lines);
+    let through = |u: Rational, v: Rational, p: (Rational, Rational)| {
+        let t = u
+            .checked_mul(p.0)
+            .and_then(|a| v.checked_mul(p.1).and_then(|b| a.checked_add(b)))
+            .expect("small numbers");
+        (u, v, t)
+    };
+    for _ in 0..lines {
+        let slope = |rng: &mut Rng| loop {
+            let (u, v) = (rng.range(-5, 5), rng.range(-5, 5));
+            if u != 0 || v != 0 {
+                return (int(u), int(v));
+            }
+        };
+        let line = match rng.below(10) {
+            0..=2 => {
+                let (u, v) = slope(&mut rng);
+                through(u, v, pencils[rng.below(pencils.len() as u64) as usize])
+            }
+            3 => {
+                // Through a corner and a point inside, so that it enters the box.
+                let corner = corners[rng.below(4) as usize];
+                let p = inside(&mut rng);
+                let dx = p.0.checked_sub(corner.0).expect("small numbers");
+                let dy = p.1.checked_sub(corner.1).expect("small numbers");
+                through(dy, dx.checked_neg().expect("small numbers"), corner)
+            }
+            4 => through(int(1), int(0), inside(&mut rng)),
+            5 => through(int(0), int(1), inside(&mut rng)),
+            6 if !drawn.is_empty() => drawn[rng.below(drawn.len() as u64) as usize],
+            7 if !drawn.is_empty() => {
+                let (u, v, _) = drawn[rng.below(drawn.len() as u64) as usize];
+                through(u, v, inside(&mut rng))
+            }
+            // x + k*y = t for k = 1, 2, 3: the shears the sweep has to step over.
+            8 => through(int(1), int(rng.range(1, 3)), inside(&mut rng)),
+            _ => {
+                let (u, v) = slope(&mut rng);
+                through(u, v, inside(&mut rng))
+            }
+        };
+        drawn.push(line);
+    }
+
+    let records: Vec<LabeledRecord> = drawn
+        .iter()
+        .enumerate()
+        .map(|(i, (u, v, t))| {
+            let mut state = StateInput::default();
+            state.params.insert("u".to_string(), Some(*u));
+            state.params.insert("v".to_string(), Some(*v));
+            state.params.insert("t".to_string(), Some(*t));
+            let label = if rng.chance(1, 2) { "pos" } else { "neg" };
+            let mut expected = BTreeMap::new();
+            expected.insert("verdict".to_string(), ExpectedValue::Sym(label.to_string()));
+            LabeledRecord {
+                id: format!("line-{}", i),
+                state,
+                expected,
+            }
+        })
+        .collect();
+
+    let objective = [
+        TuneObjective::F1,
+        TuneObjective::Recall,
+        TuneObjective::Precision,
+        TuneObjective::Accuracy,
+        TuneObjective::Cost,
+    ][rng.below(5) as usize];
+    TuneCase2D {
+        seed,
+        json,
+        graph,
+        x_lo: int(0),
+        x_hi: int(64),
+        y_lo: int(0),
+        y_hi: int(64),
+        records,
+        output: "verdict".to_string(),
+        positive: "pos".to_string(),
+        objective,
+        fp_cost: Rational::ONE,
+        fn_cost: Rational::ONE,
+        constraints: TuneConstraints::default(),
+        ops: BTreeMap::new(),
+    }
+}

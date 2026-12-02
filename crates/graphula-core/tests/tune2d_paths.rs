@@ -1,50 +1,71 @@
-//! The two ways of counting the cells of 2D tuning, compared: slice M7.1 of
+//! The three ways `graphula-core` can tune two parameters, compared: slices M7.1 and M7.2 of
 //! `docs/design/m7-arrangement-dual-graph-tuning.md`.
 //!
-//! `tune_2d` classifies the corpus once and carries the counts across the edges that cells share.
-//! `tune_2d_by_evaluation` is the counting of M5, kept as a reference: it evaluates every record
-//! at the witness of every cell.
+//! - `tune_2d` sweeps a line across the arrangement, holds only the cells that line crosses, and
+//!   gives each new cell its counts from a neighbor (M7.2).
+//! - `tune_2d_by_walk` builds and holds every cell, classifies the corpus once and carries the
+//!   counts across the edges that cells share (M7.1). It is kept as a reference.
+//! - `tune_2d_by_evaluation` is the counting of M5, kept as a reference: it evaluates every
+//!   record at the witness of every cell.
 //!
 //! For every cell of every case the test recomputes, at the cell's witness and for every record,
 //! the class of the regimes of the record's own atlas that contain the witness (the *regime
 //! class*) and the class `eval_point` gives there. It then requires:
 //!
-//! - `tune_2d` reports the tuple of the regime classes, and the reference path the tuple of the
+//! - `tune_2d` reports the tuple of the regime classes, and the counting of M5 the tuple of the
 //!   point evaluations.
 //! - A record whose point evaluation differs from its regime class has the witness on a locus of
 //!   finding R13: some comparison ties at the witness and not at both of two nearby points. Such a
 //!   record at a witness in general position is a failure. When the test cannot decide which it
 //!   is within `i128`, the record is counted as undecided. None may be undecided on the fixture
 //!   corpus or on the pinned seeds, and at most one in ten on a generated range of 200 cases or
-//!   more. So every difference between the counts of the two reports that the test can decide is
-//!   explained by a witness on a locus.
-//! - When no cell of a case differs, the two reports are equal in every field but the counters.
+//!   more. So every difference between the counts of `tune_2d` and of M5 that the test can decide
+//!   is explained by a witness on a locus.
+//! - When no cell of a case differs, the reports of `tune_2d` and of M5 are equal in every field
+//!   but the counters.
+//! - The reports of `tune_2d` and of the walk are equal in every field but the counters, and the
+//!   two count the same cells, shared edges, owner entries applied and records read. A case in
+//!   which the walk alone leaves `i128` is counted and not compared: none is allowed on the
+//!   fixture corpus or among the dense arrangements, and at most one in twenty on a generated
+//!   range of 200 cases or more.
+//! - `tune_2d` lists its cells when there are at most `MAX_LISTED_TUNE_CELLS_2D`. With more it
+//!   lists none and chooses the same optimum, plateau and frontier as with every cell listed.
+//! - The sweep line never crosses more cells at once than there are lines, plus one, and the
+//!   sweep never has more points queued than three times the lines, plus twelve.
 //! - A record's regime class differs between two cells that share an edge exactly as often as
 //!   `tune_2d` says an owner entry was applied (Lemma 2 of the design), with the shared edges
 //!   found here by the test and not taken from the engine.
 //! - In every record's atlas, the left regime of an adjacency lies to the left of its edge and the
-//!   right regime to its right. `tune_2d` reads the side of a class change from that direction.
-//! - The counters: `tune_2d` reads every labeled record once and calls the point evaluator not at
-//!   all; the reference path calls it once for every record at every cell.
+//!   right regime to its right. Both constructions read the side of a class change from that
+//!   direction.
+//! - The counters: `tune_2d` and the walk read every labeled record once and call the point
+//!   evaluator not at all; the counting of M5 calls it once for every record at every cell.
 //!
 //! The cases are the labeled fixture corpus on every pair of bounded parameters of the two graphs
-//! it was written for, and the generated corpora of `differential_tune2d.rs` with its pinned
-//! seeds. `GRAPHULA_CHECK_SEED` and `GRAPHULA_CHECK_CASES` work as in `differential_1d.rs`.
+//! it was written for; the generated corpora of `differential_tune2d.rs` with its pinned seeds;
+//! and generated arrangements of up to 128 lines, a share of them through common points and
+//! through corners of the box, of which the largest has more cells than a report lists and is
+//! not put through the counting of M5. `GRAPHULA_CHECK_SEED` and `GRAPHULA_CHECK_CASES` work as
+//! in `differential_1d.rs`; the dense arrangements read the seed only.
 
 mod support;
 
 use std::collections::{BTreeMap, BTreeSet};
 
 use graphula_core::{
-    discretize_2d, eval_point, parse_labeled_jsonl, tune_2d, tune_2d_by_evaluation, Atlas2D,
-    CoreError, ExpectedValue, LabeledRecord, Point2D, Polygon, StateInput, TuneConstraints,
-    TuneCounters2D, TuneObjective, TuneReport2D, DEFAULT_MAX_CELLS_2D,
+    discretize_2d, eval_point, parse_labeled_jsonl, tune_2d, tune_2d_by_evaluation,
+    tune_2d_by_walk, tune_2d_listing, Atlas2D, CoreError, ExpectedValue, LabeledRecord, Point2D,
+    Polygon, StateInput, TuneCell2D, TuneConstraints, TuneCounters2D, TuneObjective, TuneReport2D,
+    DEFAULT_MAX_CELLS_2D, MAX_LISTED_TUNE_CELLS_2D,
 };
 use graphula_ir::{FormulaGraph, Rational};
 
 use support::common::{dump_graph, env_u64, fail, guarded, ties_that_do_not_persist, Failure};
 use support::confusion::{class_of, Class, Tuple};
-use support::generator::{generate_tune_2d, TUNE_2D_CASES, TUNE_2D_FIRST_SEED, TUNE_2D_R13_SEEDS};
+use support::generator::{
+    generate_line_arrangement, generate_tune_2d, TUNE_2D_CASES, TUNE_2D_FIRST_SEED,
+    TUNE_2D_R13_SEEDS,
+};
 use support::geometry::{cross, nearby, on_boundary, strictly_inside};
 use support::reference::{RefError, Reference};
 
@@ -73,6 +94,12 @@ struct Case<'a> {
     fp_cost: Rational,
     fn_cost: Rational,
     constraints: &'a TuneConstraints,
+    /// The cell budget every path is given.
+    max_cells: usize,
+    /// Whether to run the counting of M5 and recompute every cell with `eval_point`. That is one
+    /// point evaluation for every record at every cell, twice over, so the largest case leaves
+    /// it out and compares the sweep with the walk and with regime classes only.
+    with_reference: bool,
 }
 
 #[derive(Default)]
@@ -87,9 +114,22 @@ struct Stats {
     /// Cases in which the owner entries applied were compared with the class changes across
     /// shared edges. A case is left out when one of its cells could not be recomputed.
     owner_counts_checked: usize,
-    /// Cases one path refused on `i128` overflow while the other returned a report.
-    walk_alone_overflowed: usize,
+    /// Cases one path refused on `i128` overflow while `tune_2d` or the reference path returned a
+    /// report.
+    sweep_alone_overflowed: usize,
     reference_alone_overflowed: usize,
+    walk_alone_overflowed: usize,
+    /// Cases in which the report of the sweep was compared with the report of the walk.
+    sweep_and_walk_compared: usize,
+    /// Cases with more cells than a report lists.
+    cases_not_listed: usize,
+    /// The most cells the sweep line crossed at once in any case, and the most queued points.
+    peak_active_cells: usize,
+    peak_queued_events: usize,
+    /// Cases with a point inside the box where three or more lines meet, and cases with a line
+    /// through a corner of the box.
+    cases_with_many_lines_through_a_point: usize,
+    cases_with_a_line_through_a_corner: usize,
     cells: usize,
     /// Cells the test could not recompute within `i128`.
     cells_skipped: usize,
@@ -101,7 +141,8 @@ struct Stats {
     /// general position.
     records_undecided: usize,
     dual_edges: usize,
-    /// Dual edges on which the conservative check ran: those the walk did not need.
+    /// Dual edges beyond a spanning tree of the cells: each closes a cycle around which the
+    /// changes must cancel.
     edges_checked: usize,
     owner_updates: usize,
     /// Adjacencies of the records' atlases whose edge direction was checked.
@@ -145,7 +186,29 @@ fn run(case: &Case, tuner: Tuner) -> Result<TuneReport2D, CoreError> {
         case.fp_cost,
         case.fn_cost,
         case.constraints,
-        DEFAULT_MAX_CELLS_2D,
+        case.max_cells,
+    )
+}
+
+/// `tune_2d` with every cell listed, however many there are.
+fn run_listing_all(case: &Case) -> Result<TuneReport2D, CoreError> {
+    tune_2d_listing(
+        case.graph,
+        case.axis_x,
+        case.x_lo,
+        case.x_hi,
+        case.axis_y,
+        case.y_lo,
+        case.y_hi,
+        case.records,
+        case.output,
+        case.positive,
+        case.objective,
+        case.fp_cost,
+        case.fn_cost,
+        case.constraints,
+        case.max_cells,
+        usize::MAX,
     )
 }
 
@@ -229,16 +292,28 @@ fn without_counters(report: &TuneReport2D) -> TuneReport2D {
     }
 }
 
-/// The shared edges of the cells, found from the cells alone: pairs of cells that have an edge
-/// with the same two ends. Also checks Euler's formula for the subdivision of the box.
-fn shared_edges(case: &Case, report: &TuneReport2D) -> Result<Vec<(usize, usize)>, Failure> {
+/// What the cells alone say about the arrangement.
+struct Arrangement {
+    /// Pairs of cells that have an edge with the same two ends.
+    shared: Vec<(usize, usize)>,
+    /// Whether six or more cells meet at a point inside the box, as they do where three or more
+    /// lines cross.
+    many_lines_through_a_point: bool,
+    /// Whether two or more cells meet at a corner of the box, as they do where a line passes
+    /// through it.
+    line_through_a_corner: bool,
+}
+
+/// The shared edges of the cells, found from the cells alone. Also checks Euler's formula for the
+/// subdivision of the box.
+fn shared_edges(case: &Case, report: &TuneReport2D) -> Result<Arrangement, Failure> {
     let mut by_ends: BTreeMap<(Point2D, Point2D), Vec<usize>> = BTreeMap::new();
-    let mut vertices: BTreeSet<Point2D> = BTreeSet::new();
+    let mut vertices: BTreeMap<Point2D, usize> = BTreeMap::new();
     for cell in &report.cells {
         let v = &cell.polygon.vertices;
         for k in 0..v.len() {
             let (p, q) = (v[k], v[(k + 1) % v.len()]);
-            vertices.insert(p);
+            *vertices.entry(p).or_default() += 1;
             by_ends
                 .entry((p.min(q), p.max(q)))
                 .or_default()
@@ -294,23 +369,150 @@ fn shared_edges(case: &Case, report: &TuneReport2D) -> Result<Vec<(usize, usize)
             ),
         );
     }
-    Ok(shared)
+    let on_side =
+        |p: &Point2D| p.x == case.x_lo || p.x == case.x_hi || p.y == case.y_lo || p.y == case.y_hi;
+    let at_corner = |p: &Point2D| {
+        (p.x == case.x_lo || p.x == case.x_hi) && (p.y == case.y_lo || p.y == case.y_hi)
+    };
+    Ok(Arrangement {
+        shared,
+        many_lines_through_a_point: vertices.iter().any(|(p, cells)| !on_side(p) && *cells >= 6),
+        line_through_a_corner: vertices
+            .iter()
+            .any(|(p, cells)| at_corner(p) && *cells >= 2),
+    })
+}
+
+/// `swept` is the report of the sweep with every cell listed. The walk of M7.1 builds and holds
+/// every cell and must return the same report, with the same counts of work where both count.
+/// The sweep's own counters must stay within the bounds the design gives.
+fn compare_with_walk(case: &Case, swept: &TuneReport2D, stats: &mut Stats) -> Result<(), Failure> {
+    let lines = swept.separating_lines_count;
+    let c = swept.counters;
+    if c.peak_active_cells > lines + 1 || c.peak_queued_events > 3 * (lines + 4) {
+        return fail(
+            "counters",
+            format!(
+                "with {} lines the sweep line crossed {} cells at once and queued {} points",
+                lines, c.peak_active_cells, c.peak_queued_events
+            ),
+        );
+    }
+    stats.peak_active_cells = stats.peak_active_cells.max(c.peak_active_cells);
+    stats.peak_queued_events = stats.peak_queued_events.max(c.peak_queued_events);
+
+    let walked = match run(case, tune_2d_by_walk) {
+        Ok(w) => w,
+        Err(CoreError::Rational(_)) => {
+            stats.walk_alone_overflowed += 1;
+            return Ok(());
+        }
+        Err(e) => return fail("paths", format!("the walk alone failed: {}", e)),
+    };
+    let w = walked.counters;
+    if without_counters(swept) != without_counters(&walked) {
+        return fail(
+            "sweep",
+            "the sweep and the walk return different reports".to_string(),
+        );
+    }
+    if (
+        c.cells,
+        c.dual_edges,
+        c.owner_updates,
+        c.record_classifications,
+    ) != (
+        w.cells,
+        w.dual_edges,
+        w.owner_updates,
+        w.record_classifications,
+    ) || w.peak_active_cells != 0
+        || w.peak_queued_events != 0
+    {
+        return fail(
+            "counters",
+            format!("the sweep counted {:?}, the walk {:?}", c, w),
+        );
+    }
+    stats.sweep_and_walk_compared += 1;
+    Ok(())
+}
+
+/// A chosen cell with its index left out. When the cells are not listed, an index is a place in
+/// the order of the sweep and says nothing about the cell.
+fn without_index(cell: &TuneCell2D) -> TuneCell2D {
+    TuneCell2D {
+        index: 0,
+        ..cell.clone()
+    }
+}
+
+/// `tune_2d` itself lists at most `MAX_LISTED_TUNE_CELLS_2D` cells. With that many cells or
+/// fewer its report is the report with every cell listed. With more it lists none, and chooses
+/// the same optimum, plateau and frontier.
+fn compare_with_default_listing(
+    case: &Case,
+    swept: &TuneReport2D,
+    stats: &mut Stats,
+) -> Result<(), Failure> {
+    let default = match run(case, tune_2d) {
+        Ok(d) => d,
+        Err(e) => return fail("listing", format!("tune_2d failed: {}", e)),
+    };
+    if swept.cells_count <= MAX_LISTED_TUNE_CELLS_2D {
+        if default != *swept {
+            return fail(
+                "listing",
+                "tune_2d differs from the sweep with every cell listed".to_string(),
+            );
+        }
+        return Ok(());
+    }
+    stats.cases_not_listed += 1;
+    let chosen = |r: &TuneReport2D| {
+        (
+            r.best.as_ref().map(without_index),
+            r.pareto_frontier
+                .iter()
+                .map(without_index)
+                .collect::<Vec<_>>(),
+            r.optimal_area_fraction,
+            r.optimal_cells_count,
+            r.cells_count,
+            r.counters,
+        )
+    };
+    if default.cells_listed || !default.cells.is_empty() || chosen(&default) != chosen(swept) {
+        return fail(
+            "listing",
+            format!(
+                "with {} cells, tune_2d lists {} and does not choose as the sweep with every cell listed does",
+                swept.cells_count,
+                default.cells.len()
+            ),
+        );
+    }
+    Ok(())
 }
 
 /// What a case came to: the number of cells whose tuples differ between the two paths, or `None`
 /// when the two paths were not both there to compare.
 fn check_case(case: &Case, stats: &mut Stats) -> Result<Option<usize>, Failure> {
     stats.cases += 1;
-    let walk = run(case, tune_2d);
-    let reference = run(case, tune_2d_by_evaluation);
-    let (walk, reference) = match (walk, reference) {
-        (Ok(w), Ok(r)) => (w, Some(r)),
+    let swept = run_listing_all(case);
+    let reference = if case.with_reference {
+        run(case, tune_2d_by_evaluation).map(Some)
+    } else {
+        Ok(None)
+    };
+    let (swept, reference) = match (swept, reference) {
+        (Ok(w), Ok(r)) => (w, r),
         (Ok(w), Err(CoreError::Rational(_))) => {
             stats.reference_alone_overflowed += 1;
             (w, None)
         }
-        (Err(CoreError::Rational(_)), Ok(_)) => {
-            stats.walk_alone_overflowed += 1;
+        (Err(CoreError::Rational(_)), Ok(Some(_))) => {
+            stats.sweep_alone_overflowed += 1;
             return Ok(None);
         }
         (Err(w), Err(r)) => {
@@ -340,6 +542,8 @@ fn check_case(case: &Case, stats: &mut Stats) -> Result<Option<usize>, Failure> 
         (Err(w), Ok(_)) => return fail("paths", format!("tune_2d alone failed: {}", w)),
         (Ok(_), Err(r)) => return fail("paths", format!("the reference path alone failed: {}", r)),
     };
+    compare_with_walk(case, &swept, stats)?;
+    compare_with_default_listing(case, &swept, stats)?;
 
     // The records in the order both paths read them, each with its own atlas.
     let outputs = vec![case.output.to_string()];
@@ -361,7 +565,7 @@ fn check_case(case: &Case, stats: &mut Stats) -> Result<Option<usize>, Failure> 
             case.y_hi,
             &sweep_state,
             &outputs,
-            DEFAULT_MAX_CELLS_2D,
+            case.max_cells,
         ) {
             Ok(a) => a,
             Err(e) => return fail("harness", format!("discretize_2d failed: {}", e)),
@@ -392,12 +596,14 @@ fn check_case(case: &Case, stats: &mut Stats) -> Result<Option<usize>, Failure> 
     }
 
     // Counters.
-    let n_cells = walk.cells.len();
-    let c = walk.counters;
-    if c.record_classifications != walk.evaluated_records
+    let n_cells = swept.cells.len();
+    let c = swept.counters;
+    if c.record_classifications != swept.evaluated_records
         || c.point_evaluations != 0
         || c.cells != n_cells
-        || walk.evaluated_records != labeled.len()
+        || swept.cells_count != n_cells
+        || !swept.cells_listed
+        || swept.evaluated_records != labeled.len()
     {
         return fail(
             "counters",
@@ -405,7 +611,7 @@ fn check_case(case: &Case, stats: &mut Stats) -> Result<Option<usize>, Failure> 
                 "tune_2d: {:?} with {} cells and {} evaluated records of {} labeled",
                 c,
                 n_cells,
-                walk.evaluated_records,
+                swept.evaluated_records,
                 labeled.len()
             ),
         );
@@ -428,7 +634,7 @@ fn check_case(case: &Case, stats: &mut Stats) -> Result<Option<usize>, Failure> 
         }
         // The cells themselves are the same in both reports.
         let same_cells = r.cells.len() == n_cells
-            && walk.cells.iter().zip(&r.cells).all(|(a, b)| {
+            && swept.cells.iter().zip(&r.cells).all(|(a, b)| {
                 a.index == b.index
                     && a.polygon == b.polygon
                     && a.witness == b.witness
@@ -442,7 +648,7 @@ fn check_case(case: &Case, stats: &mut Stats) -> Result<Option<usize>, Failure> 
     // Both tuples at every cell, by brute force, and every record's regime class there.
     let mut classes: Vec<Option<Vec<Class>>> = Vec::with_capacity(n_cells);
     let mut differing = 0usize;
-    for cell in &walk.cells {
+    for cell in &swept.cells {
         let mut by_regime = Tuple::default();
         let mut by_point = Tuple::default();
         let mut here: Vec<Class> = Vec::with_capacity(labeled.len());
@@ -498,13 +704,13 @@ fn check_case(case: &Case, stats: &mut Stats) -> Result<Option<usize>, Failure> 
         }
         classes.push(Some(here));
 
-        let walked = Tuple::of_cell(cell);
-        if walked != by_regime {
+        let counted = Tuple::of_cell(cell);
+        if counted != by_regime {
             return fail(
-                "walk",
+                "counts",
                 format!(
                     "cell {} with witness ({}, {})\n  tune_2d: {:?}\n  regime classes: {:?}",
-                    cell.index, cell.witness.x, cell.witness.y, walked, by_regime
+                    cell.index, cell.witness.x, cell.witness.y, counted, by_regime
                 ),
             );
         }
@@ -519,7 +725,7 @@ fn check_case(case: &Case, stats: &mut Stats) -> Result<Option<usize>, Failure> 
                     ),
                 );
             }
-            if evaluated != walked {
+            if evaluated != counted {
                 differing += 1;
             }
         }
@@ -528,7 +734,10 @@ fn check_case(case: &Case, stats: &mut Stats) -> Result<Option<usize>, Failure> 
 
     // Lemma 2, counted: across every shared edge, as many records change regime class as tune_2d
     // applied owner entries.
-    let shared = shared_edges(case, &walk)?;
+    let arrangement = shared_edges(case, &swept)?;
+    stats.cases_with_many_lines_through_a_point += arrangement.many_lines_through_a_point as usize;
+    stats.cases_with_a_line_through_a_corner += arrangement.line_through_a_corner as usize;
+    let shared = arrangement.shared;
     if shared.len() != c.dual_edges {
         return fail(
             "counters",
@@ -570,7 +779,7 @@ fn check_case(case: &Case, stats: &mut Stats) -> Result<Option<usize>, Failure> 
     };
     stats.compared += 1;
     stats.point_evaluations += reference.counters.point_evaluations;
-    if differing == 0 && without_counters(&walk) != without_counters(&reference) {
+    if differing == 0 && without_counters(&swept) != without_counters(&reference) {
         return fail(
             "paths",
             "no cell differs and the two reports are not equal".to_string(),
@@ -580,7 +789,7 @@ fn check_case(case: &Case, stats: &mut Stats) -> Result<Option<usize>, Failure> 
 }
 
 #[test]
-fn the_walk_and_the_reference_path_agree_on_the_fixture_corpus() {
+fn tune_2d_agrees_with_both_references_on_the_fixture_corpus() {
     let corpus = parse_labeled_jsonl(include_str!(
         "../../../fixtures/brand-impersonation-labeled.jsonl"
     ))
@@ -638,6 +847,8 @@ fn the_walk_and_the_reference_path_agree_on_the_fixture_corpus() {
                         fp_cost: Rational::ONE,
                         fn_cost: Rational::ONE,
                         constraints: &constraints,
+                        max_cells: DEFAULT_MAX_CELLS_2D,
+                        with_reference: true,
                     };
                     if let Err(f) = check_case(&case, &mut stats) {
                         panic!(
@@ -656,7 +867,7 @@ fn the_walk_and_the_reference_path_agree_on_the_fixture_corpus() {
     }
     report("fixture corpus", &stats);
     assert_eq!(
-        stats.walk_alone_overflowed + stats.reference_alone_overflowed,
+        stats.sweep_alone_overflowed + stats.reference_alone_overflowed,
         0,
         "a path overflowed on the fixture corpus"
     );
@@ -683,6 +894,11 @@ fn the_walk_and_the_reference_path_agree_on_the_fixture_corpus() {
         stats.owner_counts_checked, stats.compared,
         "the owner entries applied were not compared in every fixture case"
     );
+    assert_eq!(
+        (stats.sweep_and_walk_compared, stats.walk_alone_overflowed),
+        (stats.compared, 0),
+        "a fixture case was not compared with the walk"
+    );
     assert!(
         stats.cells > stats.compared
             && stats.edges_checked > 0
@@ -693,7 +909,7 @@ fn the_walk_and_the_reference_path_agree_on_the_fixture_corpus() {
 }
 
 #[test]
-fn the_walk_and_the_reference_path_agree_on_generated_corpora() {
+fn tune_2d_agrees_with_both_references_on_generated_corpora() {
     let first = env_u64("GRAPHULA_CHECK_SEED", DEFAULT_FIRST_SEED);
     let cases = env_u64("GRAPHULA_CHECK_CASES", DEFAULT_CASES);
 
@@ -717,6 +933,8 @@ fn the_walk_and_the_reference_path_agree_on_generated_corpora() {
             fp_cost: generated.fp_cost,
             fn_cost: generated.fn_cost,
             constraints: &generated.constraints,
+            max_cells: DEFAULT_MAX_CELLS_2D,
+            with_reference: true,
         };
         match guarded(seed, &dump, || check_case(&case, stats)) {
             Ok(differing) => differing,
@@ -764,7 +982,7 @@ fn the_walk_and_the_reference_path_agree_on_generated_corpora() {
     // A run that checks nothing must not pass.
     let runs = cases as usize;
     assert_eq!(stats.cases, runs, "every case is counted");
-    let one_sided = stats.walk_alone_overflowed + stats.reference_alone_overflowed;
+    let one_sided = stats.sweep_alone_overflowed + stats.reference_alone_overflowed;
     assert_eq!(
         stats.compared + stats.refused_alike + one_sided,
         runs,
@@ -792,7 +1010,7 @@ fn the_walk_and_the_reference_path_agree_on_generated_corpora() {
         );
         assert!(
             stats.edges_checked > 0 && stats.owner_updates > 0 && stats.adjacencies_checked > 0,
-            "the walk was not exercised: {} edges checked, {} owner entries applied, {} adjacencies checked",
+            "the counting was not exercised: {} edges checked, {} owner entries applied, {} adjacencies checked",
             stats.edges_checked,
             stats.owner_updates,
             stats.adjacencies_checked
@@ -803,25 +1021,145 @@ fn the_walk_and_the_reference_path_agree_on_generated_corpora() {
             stats.records_undecided,
             stats.records_on_locus
         );
-        let walked = stats.compared + stats.reference_alone_overflowed;
+        let counted = stats.compared + stats.reference_alone_overflowed;
         assert!(
-            20 * (walked - stats.owner_counts_checked) <= walked,
+            20 * stats.walk_alone_overflowed <= runs,
+            "the walk alone overflowed in {} of {} cases",
+            stats.walk_alone_overflowed,
+            runs
+        );
+        assert!(
+            20 * (counted - stats.owner_counts_checked) <= counted,
             "the owner entries applied were compared in {} of {} cases",
             stats.owner_counts_checked,
-            walked
+            counted
         );
     }
 }
 
+/// Line counts of the dense arrangements, and how many cases of each. The last case is there to
+/// have more cells than a report lists, which the test asserts it does; it is compared with the
+/// walk and with regime classes, and not with the counting of M5.
+const DENSE_CASES: [(usize, u64); 6] = [(6, 12), (12, 12), (24, 8), (40, 4), (64, 2), (128, 1)];
+/// The line count from which a dense case leaves out the counting of M5.
+const DENSE_WITHOUT_REFERENCE: usize = 100;
+/// The cell budget of the dense cases. 128 lines make at most 8257 cells.
+const DENSE_MAX_CELLS: usize = 16384;
+
+#[test]
+fn tune_2d_agrees_with_both_references_on_dense_arrangements() {
+    let first = env_u64("GRAPHULA_CHECK_SEED", DEFAULT_FIRST_SEED);
+    let mut stats = Stats::default();
+    let mut seed = first;
+    for (lines, cases) in DENSE_CASES {
+        for _ in 0..cases {
+            seed = seed.wrapping_add(1);
+            let generated = guarded(seed, &|| "(not generated)".to_string(), || {
+                generate_line_arrangement(seed, lines)
+            });
+            let case = Case {
+                graph: &generated.graph,
+                axis_x: "x",
+                x_lo: generated.x_lo,
+                x_hi: generated.x_hi,
+                axis_y: "y",
+                y_lo: generated.y_lo,
+                y_hi: generated.y_hi,
+                records: &generated.records,
+                output: &generated.output,
+                positive: &generated.positive,
+                objective: generated.objective,
+                fp_cost: generated.fp_cost,
+                fn_cost: generated.fn_cost,
+                constraints: &generated.constraints,
+                max_cells: DENSE_MAX_CELLS,
+                with_reference: lines < DENSE_WITHOUT_REFERENCE,
+            };
+            let lines_drawn: Vec<String> = generated
+                .records
+                .iter()
+                .map(|r| {
+                    let get = |name: &str| r.state.params[name].expect("set by the generator");
+                    format!("{}*x + {}*y = {}", get("u"), get("v"), get("t"))
+                })
+                .collect();
+            let dump = || format!("lines: {}", lines_drawn.join("; "));
+            if let Err(f) = guarded(seed, &dump, || check_case(&case, &mut stats)) {
+                panic!(
+                    "{} failed for seed {} with {} lines\n{}\n{}",
+                    f.property,
+                    seed,
+                    lines,
+                    f.detail,
+                    dump()
+                );
+            }
+        }
+    }
+    report("dense arrangements", &stats);
+    println!(
+        "tune2d_paths: dense arrangements: {} cases with three or more lines through a point, {} with a line through a corner, {} with more cells than a report lists; at most {} cells crossed at once and {} points queued",
+        stats.cases_with_many_lines_through_a_point,
+        stats.cases_with_a_line_through_a_corner,
+        stats.cases_not_listed,
+        stats.peak_active_cells,
+        stats.peak_queued_events
+    );
+
+    let runs: usize = DENSE_CASES.iter().map(|(_, n)| *n as usize).sum();
+    let with_reference: usize = DENSE_CASES
+        .iter()
+        .filter(|(lines, _)| *lines < DENSE_WITHOUT_REFERENCE)
+        .map(|(_, n)| *n as usize)
+        .sum();
+    assert_eq!(stats.cases, runs, "every case is counted");
+    assert_eq!(
+        (stats.compared, stats.sweep_and_walk_compared),
+        (with_reference, runs),
+        "every dense case is compared with the walk, and all but the largest with the reference path"
+    );
+    assert_eq!(
+        (
+            stats.cells_skipped,
+            stats.cells_differing,
+            stats.records_on_locus
+        ),
+        (0, 0, 0),
+        "a witness of a dense case is on no line, so the counts of every path agree at every cell"
+    );
+    assert_eq!(
+        stats.owner_counts_checked, runs,
+        "the owner entries applied were compared in every dense case"
+    );
+    assert!(
+        stats.cases_with_many_lines_through_a_point >= 4
+            && stats.cases_with_a_line_through_a_corner >= 4
+            && stats.cases_not_listed >= 1,
+        "the dense cases do not exercise what they are for: {} with many lines through a point, {} with a line through a corner, {} not listed",
+        stats.cases_with_many_lines_through_a_point,
+        stats.cases_with_a_line_through_a_corner,
+        stats.cases_not_listed
+    );
+    assert!(
+        stats.cells >= 100 * runs && 2 * stats.edges_checked > stats.cells,
+        "the dense cases are not dense: {} cells and {} cycles over {} cases",
+        stats.cells,
+        stats.edges_checked,
+        runs
+    );
+}
+
 fn report(what: &str, s: &Stats) {
     println!(
-        "tune2d_paths: {}: {} cases: {} compared, {} refused alike, {} where tune_2d alone overflowed, {} where the reference path alone overflowed; {} cells, {} skipped, {} differing; {} record evaluations off their regime class, {} undecided; {} dual edges, {} checked for conservation, {} owner entries applied and compared in {} cases; {} atlas adjacencies with their direction checked; {} record classifications by tune_2d against {} point evaluations by the reference path",
+        "tune2d_paths: {}: {} cases: {} compared, {} refused alike, {} where tune_2d alone overflowed, {} where the reference path alone overflowed, {} where the walk alone overflowed, {} compared with the walk; {} cells, {} skipped, {} differing; {} record evaluations off their regime class, {} undecided; {} dual edges, {} checked for conservation, {} owner entries applied and compared in {} cases; {} atlas adjacencies with their direction checked; {} record classifications by tune_2d against {} point evaluations by the reference path",
         what,
         s.cases,
         s.compared,
         s.refused_alike,
-        s.walk_alone_overflowed,
+        s.sweep_alone_overflowed,
         s.reference_alone_overflowed,
+        s.walk_alone_overflowed,
+        s.sweep_and_walk_compared,
         s.cells,
         s.cells_skipped,
         s.cells_differing,
