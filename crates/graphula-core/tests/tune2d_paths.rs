@@ -501,6 +501,9 @@ fn compare_with_default_listing(
         return Ok(());
     }
     stats.cases_not_listed += 1;
+    // What a report chooses, whether or not it lists its cells: the best cell and the cells of
+    // the frontier without their indices, and the best region by its area, the number of its
+    // cells and its largest cell.
     let chosen = |r: &TuneReport2D| {
         (
             r.best.as_ref().map(without_index),
@@ -512,9 +515,28 @@ fn compare_with_default_listing(
             r.optimal_cells_count,
             r.cells_count,
             r.counters,
+            r.regions_count,
+            r.optimal_regions_count,
+            r.best_region.as_ref().map(|region| {
+                (
+                    region.area.clone(),
+                    region.area_fraction.clone(),
+                    region.pieces,
+                    without_index(&region.largest_cell),
+                )
+            }),
         )
     };
-    if default.cells_listed || !default.cells.is_empty() || chosen(&default) != chosen(swept) {
+    let listed_nothing = default.regions.is_empty()
+        && default
+            .best_region
+            .as_ref()
+            .map_or(true, |r| r.cells.is_empty() && r.boundaries.is_empty());
+    if default.cells_listed
+        || !default.cells.is_empty()
+        || !listed_nothing
+        || chosen(&default) != chosen(swept)
+    {
         return fail(
             "listing",
             format!(
