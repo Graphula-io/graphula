@@ -901,28 +901,43 @@ pub fn pwa_tag_if(cond: &PwaBool, label: Option<&str>, tag: &str) -> PwaVal {
     .coalesce()
 }
 
+/// One step of a left-to-right `and` (`continue_on = true`) or `or` (`continue_on = false`).
+///
+/// Where the operands so far are `Determined(continue_on)` the next operand decides, and its
+/// provenance is added. Everywhere else the result so far stands and the next operand is not
+/// consulted: an operand that is unresolved or out of scope cannot override an earlier operand
+/// that already decided the result, and it cannot be reached past one that left it undetermined.
+/// This is what the direct point evaluator does, so both give the same answer at every point
+/// whatever window is swept.
+pub(crate) fn short_circuit_step(
+    so_far: &CellVal<bool>,
+    next: &CellVal<bool>,
+    continue_on: bool,
+) -> CellVal<bool> {
+    if matches!(so_far.outcome, Outcome::Determined(v) if v == continue_on) {
+        let (branches, citations) = merge_meta(so_far, next);
+        CellVal::with_provenance(next.outcome.clone(), branches, citations)
+    } else {
+        so_far.clone()
+    }
+}
+
+/// Left-to-right conjunction of `a` then `b`; see [`short_circuit_step`].
 pub fn pwa_bool_and(a: &PwaBool, b: &PwaBool) -> Result<PwaBool, CoreError> {
     combine_pwa(a, b, |atom, va, vb| {
-        let (branches, citations) = merge_meta(va, vb);
-        let outcome = Outcome::combine(va.outcome.clone(), vb.outcome.clone(), |x, y| {
-            Ok::<bool, CoreError>(x && y)
-        })?;
         Ok(vec![Segment {
             interval: atom,
-            value: CellVal::with_provenance(outcome, branches, citations),
+            value: short_circuit_step(va, vb, true),
         }])
     })
 }
 
+/// Left-to-right disjunction of `a` then `b`; see [`short_circuit_step`].
 pub fn pwa_bool_or(a: &PwaBool, b: &PwaBool) -> Result<PwaBool, CoreError> {
     combine_pwa(a, b, |atom, va, vb| {
-        let (branches, citations) = merge_meta(va, vb);
-        let outcome = Outcome::combine(va.outcome.clone(), vb.outcome.clone(), |x, y| {
-            Ok::<bool, CoreError>(x || y)
-        })?;
         Ok(vec![Segment {
             interval: atom,
-            value: CellVal::with_provenance(outcome, branches, citations),
+            value: short_circuit_step(va, vb, false),
         }])
     })
 }

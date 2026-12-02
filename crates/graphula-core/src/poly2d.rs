@@ -4,7 +4,7 @@ use std::fmt;
 use graphula_ir::{CmpOp, Condition, Expr, FormulaGraph, MatchCase, Outcome, Rational};
 
 use crate::engine::{select_outputs, BoundaryKind, StateInput};
-use crate::pwa::{CellVal, CoreError, ScalarValue};
+use crate::pwa::{short_circuit_step, CellVal, CoreError, ScalarValue};
 
 pub const DEFAULT_MAX_CELLS_2D: usize = 2048;
 
@@ -832,14 +832,9 @@ impl<'a> Eval2DCtx<'a> {
                     }
                     let next = self.eval_cond(c)?;
                     acc = combine_2d(&acc, &next, self.max_cells, |poly, va, vb| {
-                        let (branches, citations) = merge_meta(va, vb);
-                        let outcome =
-                            Outcome::combine(va.outcome.clone(), vb.outcome.clone(), |x, y| {
-                                Ok::<bool, CoreError>(x && y)
-                            })?;
                         Ok(vec![PolyCell {
                             polygon: poly,
-                            value: CellVal::with_provenance(outcome, branches, citations),
+                            value: short_circuit_step(va, vb, true),
                         }])
                     })?;
                 }
@@ -853,14 +848,9 @@ impl<'a> Eval2DCtx<'a> {
                     }
                     let next = self.eval_cond(c)?;
                     acc = combine_2d(&acc, &next, self.max_cells, |poly, va, vb| {
-                        let (branches, citations) = merge_meta(va, vb);
-                        let outcome =
-                            Outcome::combine(va.outcome.clone(), vb.outcome.clone(), |x, y| {
-                                Ok::<bool, CoreError>(x || y)
-                            })?;
                         Ok(vec![PolyCell {
                             polygon: poly,
-                            value: CellVal::with_provenance(outcome, branches, citations),
+                            value: short_circuit_step(va, vb, false),
                         }])
                     })?;
                 }
