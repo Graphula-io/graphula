@@ -1,6 +1,6 @@
 # Limitations
 
-This page records what Graphula (`M0`–`M5`) does **not** do yet.
+This page records what Graphula (`M0`–`M6`) does **not** do yet.
 
 - **Up to 2D continuous sweeps today:** `atlas`, `optimize`, `flip`, `transition`, and `tune` operate exactly on 1D intervals, while `atlas2d`, `optimize2d`, `flip2d`, and `tune2d` discretize exact 2D convex polygons (subject to `--max-cells`, default `2048`). Full 3D+ polyhedral sweeps remain unimplemented; use `rank-axes` to identify the top 1–2 sensitive signals and slice along those axes around anchored cohorts.
 - **Affine expressions along active sweep axes:** Multiplying two expressions that both depend non-trivially on active sweep axes (quadratic or higher degree) returns an explicit `NonAffineSweep` error rather than silently approximating. Multiplying an active sweep axis (such as a tunable feature weight `w`) by an off-axis fixed parameter (such as a record's score) is strictly affine and exact.

@@ -2,7 +2,7 @@
 
 > Graphula: a standalone discretization modality for formulaic graph adaptation, built on a language-neutral exact-rational IR (`graphula/v1`) and a zero-dependency Rust reference engine, with U.S. federal taxes and personal finance as its first domain pack.
 >
-> Status: baseline design, v0.1, 2026-11-29. Initial M0 design written alongside M0 vertical-slice implementation; independent design review pending. Subsystem designs go in `docs/design/`, one file each, reviewed before significant subsystem implementation merges. Revised 2026-12-01 after a read of tagged `v0.1.0` against its own claims: findings R5–R13 in §3 and slices M6–M11 in §7. Those slices are plans; nothing in them is shipped.
+> Status: baseline design, v0.1, 2026-11-29. Initial M0 design written alongside M0 vertical-slice implementation; independent design review pending. Subsystem designs go in `docs/design/`, one file each, reviewed before significant subsystem implementation merges. Revised 2026-12-01 after a read of tagged `v0.1.0` against its own claims: findings R5–R13 in §3 and slices M6–M11 in §7. M6 is done and unreleased. M7 to M11 are plans.
 > Marks: ✅ verified (command named) · ⚠️ verified but constrained · ⬜ design claim awaiting named spike/milestone · ❌ excised. Sections and numbers follow `method/docs/design-doc-standard.md`; `docs/PHASES.md` cites them.
 
 ## 1. Context
@@ -82,7 +82,7 @@ Challenged assumptions and observed evidence:
 | CLI | User-facing binary with human tables and canonical `--json` output | `crates/graphula-cli` |
 | Bindings | C ABI, `wasm32` exports and a stdlib-only Python wrapper over the same core | `crates/graphula-ffi`, `bindings/python/graphula.py` |
 | Reference Fixtures | Synthetic domain packs: tax and finance, derived categorization, web categorization, brand impersonation | `fixtures/` |
-| Gate & Acceptance | Local commit gate, manifest validation, and one acceptance gate per milestone (`m0.sh`–`m5.sh`) | `hack/ci.sh`, `hack/acceptance/` |
+| Gate & Acceptance | Local commit gate, manifest validation, and one acceptance gate per milestone (`m0.sh`–`m6.sh`) | `hack/ci.sh`, `hack/acceptance/` |
 
 ## 5. Subsystem designs
 
@@ -107,7 +107,7 @@ Subsystem specifications under `docs/design/`:
 - [docs/design/m3-sensitivity-and-batch.md](design/m3-sensitivity-and-batch.md) (✅ M3 verified, `hack/acceptance/m3.sh`)
 - [docs/design/m4-calibration-tuning-and-explain.md](design/m4-calibration-tuning-and-explain.md) (✅ M4 verified, `hack/acceptance/m4.sh`)
 - [docs/design/m5-joint-2d-tuning-and-benchmarks.md](design/m5-joint-2d-tuning-and-benchmarks.md) (⚠️ M5 verified on the 20-record fixture, `hack/acceptance/m5.sh`; constrained by §3 findings R5–R8 and R13)
-- [docs/design/m6-randomized-differential-harness.md](design/m6-randomized-differential-harness.md) (⚠️ M6.0 to M6.2 verified, `cargo test -p graphula-core --test condition_agreement --test differential_1d --test differential_2d --test differential_tune --test differential_tune2d`; M6.3 proposed)
+- [docs/design/m6-randomized-differential-harness.md](design/m6-randomized-differential-harness.md) (✅ M6 verified, `hack/acceptance/m6.sh`)
 - [docs/design/m7-arrangement-dual-graph-tuning.md](design/m7-arrangement-dual-graph-tuning.md) (⬜ M7 proposed)
 
 ## 6. Repositories
@@ -134,7 +134,7 @@ Graphula is a **single standalone repository** (`graphula`, Apache-2.0, maintain
 
 **Planned slices for v0.2.0 (opened 2026-12-01).** Each slice is one thread: what enters, what comes out, and what proves it. They are ordered by dependency and carry no dates. Status is kept in [docs/PHASES.md](PHASES.md). Two terms recur. A *tracer bullet* is the thinnest end-to-end version of a slice, built to show that the path exists and expected to be replaced. A *steel thread* is the version that stays.
 
-- ⬜ **M6 (Randomized differential harness):** a seeded generator produces formula graphs and rational points. Three evaluators answer for every point: the regime engine, the direct point evaluator, and a reference interpreter written from `spec/graphula-v1.md` for the harness alone. M6.0 comes first and fixes R12. The slice exits when all three agree on every generated case under `sh hack/ci.sh`, and `hack/acceptance/m6.sh` shows that a failing case is reproduced from its printed seed and that a deliberately wrong reference is caught. Answers R9 and R12, and writes down the 2D contract of R13.
+- ✅ **M6 (Randomized differential harness, done 2026-12-01):** a seeded generator produces formula graphs and rational points. Three evaluators answer for every point: the regime engine, the direct point evaluator, and a reference interpreter written from `spec/graphula-v1.md` for the harness alone. M6.0 comes first and fixes R12. The slice exits when all three agree on every generated case under `sh hack/ci.sh`, and `hack/acceptance/m6.sh` shows that a failing case is reproduced from its printed seed and that a deliberately wrong reference is caught. Answers R9 and R12, and writes down the 2D contract of R13.
 - ⬜ **M7 (2D tuning over the arrangement's dual graph):** a labeled corpus and two parameters enter; the M5 report comes out, computed from regime classes carried across cell edges. M7.1 is the tracer bullet on the existing cell construction. M7.2 is the steel thread: a sweep whose own state is linear in the number of lines. M7.3 merges cells into regions and labels each boundary with the records that change class there. M7.4 keeps cross-cell sums exact where a partial sum would overflow `i128`. M7.1 and M7.2 exit on reports equal to the retained M5 path, except where an M5 witness lies on a locus of R13, and on counts of record classifications. M7.3 changes selection from cells to regions, so it exits on brute-force properties instead, in `hack/acceptance/m7.sh`. Answers R5, R6, R8 and the tuning half of R13.
 - ⬜ **M8 (Margin and held-out evidence):** a tuned region enters; its margin and its performance on records it did not see come out. M8.1 adds the max-margin witness and a minimum-margin constraint in 1D and 2D. M8.2 adds a held-out file and k-fold evaluation, with the exact intersection of the per-fold optimal sets. M8.3 rewrites the case study on a generated corpus with a held-out split. Exits on `hack/acceptance/m8.sh`. Answers R7 and R10.
 - ⬜ **M9 (Exact line search in any direction):** a start point and a rational direction through any number of parameters enter; exact constant-count intervals along that line come out, from the 1D sweep. M9.2 builds a deterministic descent from those line searches that stops with a stated certificate: no searched direction improves. M9.3 documents the limit. Each line and each 2D slice is exact; a global optimum over more than two parameters is not claimed. Exits on `hack/acceptance/m9.sh`. Bounds the open end of A3.

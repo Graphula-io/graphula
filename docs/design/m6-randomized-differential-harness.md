@@ -1,6 +1,6 @@
 # M6 Design: Randomized Differential Harness
 
-> Status: M6.0, M6.1 and M6.2 implemented and verified 2026-12-01 (`cargo test -p graphula-core --test condition_agreement --test differential_1d --test differential_2d --test differential_tune --test differential_tune2d`). M6.3 is proposed. Governs milestone M6 (`M6.0`–`M6.3`) in [docs/PHASES.md](../PHASES.md). Answers findings R9 and R12 in [docs/DESIGN.md](../DESIGN.md) §3 and writes down the 2D contract of R13.
+> Status: implemented and verified 2026-12-01 (`hack/acceptance/m6.sh`). Governs milestone M6 (`M6.0`–`M6.3`) in [docs/PHASES.md](../PHASES.md). Answers findings R9 and R12 in [docs/DESIGN.md](../DESIGN.md) §3 and writes down the 2D contract of R13.
 
 ## 1. What the harness establishes
 
@@ -133,7 +133,7 @@ A harness that cannot fail proves nothing. Three checks show that this one can.
 
 - **A wrong reference.** The gate runs the harness once against a *mutant reference*: the reference interpreter with one comparison changed, `<` read as `<=`. With the fixed seeds the harness must report a mismatch on P3. If the mutant passes, the gate fails. The mutant lives in the harness. No production code carries a fault-injection switch.
 - **A run that checks nothing.** Every test asserts floors on the cases, points and comparisons it checked, and ceilings on the share it refused, skipped or set aside. A change that left the generator producing nothing checkable fails the test.
-- **A known defect.** The R12 tests and the seeds pinned for R12 must fail against the engine as it stood in `v0.1.0`, and pass after M6.0. The acceptance gate of M6.3 shows the first half mechanically: it checks out the tag `v0.1.0` into a temporary directory, copies the harness into it, and expects those tests to fail there.
+- **A known defect.** The R12 tests and the seeds pinned for R12 must fail against the engine as it stood in `v0.1.0`, and pass after M6.0. The acceptance gate of M6.3 shows the first half mechanically: it exports the sources of the tag `v0.1.0` into a temporary directory, copies the harness into them, and expects those tests to fail there.
 
 ## 6. Where the code goes
 

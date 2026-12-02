@@ -14,10 +14,12 @@ sh hack/ci.sh
 1. Workflow hygiene check (`.github/workflows/ci.yml` must delegate directly to `sh hack/ci.sh`)
 2. `cargo fmt --all -- --check` (formatting)
 3. `cargo test --workspace` (unit and integration tests across all crates)
-4. Acceptance manifest validation (`hack/acceptance/phases.json` paths, ledger cross-check against `docs/PHASES.md`, and completed milestone gates `m0.sh`–`m5.sh`)
+4. Acceptance manifest validation (`hack/acceptance/phases.json` paths, ledger cross-check against `docs/PHASES.md`, and completed milestone gates `m0.sh`–`m6.sh`)
 5. DCO sign-off verification (`Signed-off-by:` present on every commit)
 
 GitHub Actions (`.github/workflows/ci.yml`) runs this exact script on `ubuntu-latest` and `macos-latest` with the `wasm32-unknown-unknown` target installed.
+
+The M6 gate (`hack/acceptance/m6.sh`) runs the differential harness against the sources of the tag `v0.1.0`, so your clone needs that tag. A fork made from the default branch alone does not have it; fetch tags from the upstream repository.
 
 ## Developer Certificate of Origin (DCO)
 

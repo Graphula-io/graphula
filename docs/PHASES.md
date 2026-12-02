@@ -1,9 +1,9 @@
 ---
 repo: graphula
 schema: phases/v1
-current_phase: M6-active
+current_phase: M6-complete
 updated: 2026-12-01
-updated_by: M6.2 (properties P7 to P13 over two swept parameters and over tuning, with the 2D contract stated in the specification) verified under cargo test -p graphula-core --test differential_2d --test differential_tune --test differential_tune2d and sh hack/ci.sh
+updated_by: M6 (randomized differential harness, the fix for finding R12, and the M6 acceptance gate with its run against the v0.1.0 sources) verified green under sh hack/ci.sh
 
 phases:
   - id: M0
@@ -235,7 +235,8 @@ phases:
 
   - id: M6
     title: Randomized differential harness over generated formula graphs
-    status: active
+    status: done
+    completed: 2026-12-01
     depends_on:
       - M5
     design: docs/DESIGN.md §7 (M6), docs/design/m6-randomized-differential-harness.md
@@ -278,15 +279,15 @@ phases:
             method: integration
       - id: M6.3
         title: Proof that the harness can fail, reproduction from a seed, and the soak run
-        status: open
+        status: done
         deliverables:
           - id: M6.3-d1
-            done: false
-            desc: mutant reference interpreter with one comparison flipped, seed and graph dump on failure, hack/soak.sh, and hack/acceptance/m6.sh, which also copies the harness into a temporary checkout of the tag v0.1.0 and runs it there
+            done: true
+            desc: mutant reference interpreter with one comparison flipped, seed and graph dump on failure, hack/soak.sh, and hack/acceptance/m6.sh, which also exports the sources of the tag v0.1.0 to a temporary directory, copies the harness into them and runs it there
         acceptance:
           - id: M6.3-a1
-            met: false
-            check: hack/acceptance/m6.sh passes the fixed-seed run, fails the mutant reference on P3, reproduces one case from its printed seed, prints a case count per operator with none at zero, shows the tests of M6.0 and the pinned seeds failing against the v0.1.0 sources, and completes sh hack/soak.sh at the case count that script fixes
+            met: true
+            check: hack/acceptance/m6.sh passes the fixed-seed run, fails the mutant reference on P3, reproduces one case from its printed seed, prints a case count per operator with none at zero, shows the tests of M6.0 and the pinned seeds failing against the v0.1.0 sources, and completes sh hack/soak.sh at the case count that script fixes (31 operators and predicates drawn in each sweep test; the wrong reference reproduced from its seed; 4 of 4 M6.0 tests and 3 of 3 pinned seeds failing against v0.1.0; soak at 5000 and 500 cases; 2026-12-01)
             method: e2e
 
   - id: M7
@@ -534,15 +535,17 @@ This document is the authoritative delivery ledger for Graphula. Milestone proof
 
 ## Open work
 
-M6 to M11 are the plan for `v0.2.0`. They carry no dates; order and exits are the plan.
+M6 to M11 are the plan for `v0.2.0`. M6 is done. The others carry no dates; order and exits are the plan.
 
 - **Status words:** `done`, `active`, `open`, `blocked`. A subphase is `done` when its acceptance check passes under the command it names, and not before. A check marked `manual` passes when a maintainer records its result in the evidence log.
 - **Two terms:** a *tracer bullet* is the thinnest end-to-end version of a slice, built to show that the path exists and expected to be replaced. A *steel thread* is the version that stays.
-- **How to pick work:** take the lowest-numbered `open` subphase whose milestone dependencies are `done`. M6.0 is first: it fixes a wrong result. M9 and M10 depend only on M6, so they can proceed beside M7 and M8.
+- **How to pick work:** take the lowest-numbered `open` subphase whose milestone dependencies are `done`. M9 and M10 depend only on M6, which is done, so they can proceed beside M7 and M8.
 - **Design first:** M6 and M7 have subsystem designs in [docs/design/](design/README.md). M8, M9 and M10 name a design document as their first deliverable; it is reviewed before the code it governs merges.
 - **Blocked:** M10.2 waits on something outside this repository. It does not hold the release; M11 depends on M8 and M9.
 
 ## Evidence log
+
+- **2026-12-01 (M6 complete: acceptance gate, run against v0.1.0, soak):** Added `hack/acceptance/m6.sh` and `hack/soak.sh`, and a switch that lets the main 1D test compare against the wrong reference. The gate runs every differential test on its fixed seeds; checks that both sweep tests draw all 21 expression operators and all 10 condition predicates; takes the seed at which the wrong reference was caught and shows the main test failing P3 there against the wrong reference and passing against the true one; exports the sources of the tag `v0.1.0`, copies the harness into them, and requires the four M6.0 tests and the three seeds pinned for finding R12 to fail there on P3, P7 and P10; and runs the soak at 5000 cases for each sweep test and 500 for each tuning test. This makes mechanical what the M6.0 to M6.2 entries below record as observed. The hosted workflow now fetches tags, which the gate needs. `sh hack/ci.sh` GREEN (28 tests; `m0.sh` to `m6.sh` PASS; five skeleton gates unmet).
 
 - **2026-12-01 (M6.2 complete: 2D and tuning properties):** Added `crates/graphula-core/tests/differential_2d.rs` (P7 to P9), `crates/graphula-core/tests/differential_tune.rs` (P10 and P11) and `crates/graphula-core/tests/differential_tune2d.rs` (P12 and P13). `spec/graphula-v1.md` now states what a 2D regime describes (finding R13). 2D sweeps: 1500 cases and one pinned seed, 4001 regimes, 35936 points checked in general position, 203471 comparisons, and 35 points set aside on an equality locus. 1D tuning: 300 cases and one pinned seed, 1582 intervals, 3465 confusion tuples recomputed from 508977 record evaluations. 2D tuning: 200 cases, 967 cells, 8659 points checked, and no cell set aside. Two pinned seeds reproduce the tuning half of R13: in one report 1 of 1 cells, and in the other 7 of 7, are counted by `tune_2d` from a witness on a locus, and the test requires that until M7. Each test asserts floors on what it checked. The seeds pinned for R12 in the 2D and 1D tuning tests were run with `pwa.rs` and `poly2d.rs` restored from the parent of the M6.0 fix: the first failed P7, and in the second `tune_1d` reported three records as unresolved in an interval where direct evaluation determines all of them. `sh hack/ci.sh` GREEN (28 tests: 19 unit, 4 in `condition_agreement`, 2 in `differential_1d`, 1 each in `differential_2d`, `differential_tune` and `differential_tune2d`; `m0.sh` to `m5.sh` PASS; six skeleton gates unmet).
 

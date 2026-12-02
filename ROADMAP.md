@@ -1,6 +1,6 @@
 # Graphula roadmap
 
-> This roadmap records delivered capability tracks (shipped together in tagged release **[v0.1.0](CHANGELOG.md)**) and separates verified behavior from planned work. Milestones M0 to M5 are shipped. Milestones M6 to M11 are [planned for `v0.2.0`](#planned-for-v020). Authoritative phase status and acceptance evidence live in [docs/PHASES.md](docs/PHASES.md).
+> This roadmap records delivered capability tracks (shipped together in tagged release **[v0.1.0](CHANGELOG.md)**) and separates verified behavior from planned work. Milestones M0 to M5 are shipped. Milestone M6 is done and unreleased, and M7 to M11 are planned; all six are [under `v0.2.0`](#planned-for-v020). Authoritative phase status and acceptance evidence live in [docs/PHASES.md](docs/PHASES.md).
 
 Graphula is a standalone discretization modality for formulaic graph adaptation: it partitions continuous and categorical circumstance spaces into exact discrete regimes and adapts the formula graph per regime.
 
@@ -59,11 +59,11 @@ Implemented and verified via `sh hack/ci.sh` and `sh hack/bench.sh`:
 
 # Planned for `v0.2.0`
 
-Nothing below is shipped. `v0.1.0` checked the engine on fixed fixtures. `v0.2.0` is about how strong that check is and how far the tuning reaches: fix the two wrong results the review found, check exactness on graphs nobody wrote by hand, stop 2D tuning from re-evaluating the whole corpus in every cell, report margins and held-out results beside every optimum, and say plainly where exact search stops.
+Nothing below is released. M6 is done on `main`; the rest is planned. `v0.1.0` checked the engine on fixed fixtures. `v0.2.0` is about how strong that check is and how far the tuning reaches: fix the two wrong results the review found, check exactness on graphs nobody wrote by hand, stop 2D tuning from re-evaluating the whole corpus in every cell, report margins and held-out results beside every optimum, and say plainly where exact search stops.
 
 Each milestone is one thread: what enters, what comes out, and what proves it. Milestones are ordered by dependency and carry no dates. Status and acceptance checks live in [docs/PHASES.md](docs/PHASES.md). The review that produced this plan is in [docs/DESIGN.md](docs/DESIGN.md) §3, findings R5 to R13.
 
-## Milestone M6: Randomized differential harness (planned)
+## Milestone M6: Randomized differential harness (done, unreleased)
 
 - **Started with a fix (M6.0, done):** the regime engine and the point evaluator disagreed when a later operand of `and` or `or` was not determined and an earlier one had already decided the result (finding R12). The specification now states the rule and both follow it.
 - **Enters:** a seed.
