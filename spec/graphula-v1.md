@@ -91,6 +91,19 @@ Every expression has a static value type (`Num`, `Sym`, or `Set`), verified duri
 | `unresolved` | any | `missing: "<fact>"` | Explicit unresolved outcome |
 | `outside_scope` | any | `boundary: "<reason>"` | Explicit out-of-scope outcome |
 
+### Outcomes in expressions
+
+- `add`, `sub`, `mul`, `min`, `max`, `set_union`, `set_diff`, and `linear_phaseout` over its `base` and `metric`, evaluate every operand and combine the outcomes by the precedence of §2. Among operands of equal precedence, the leftmost supplies the reported `missing` fact or `boundary`.
+- `scale`, `clamp` and `brackets` take the outcome of their operand when it is not `determined`.
+- `when` evaluates its condition and then only the branch the condition selects. If the condition is `unresolved` or `outside_scope`, so is the result, and neither branch is evaluated.
+- `first_match` evaluates its cases in order and yields the `then` of the first case whose condition is `true`. A case whose condition is `unresolved` or `outside_scope` ends the chain with that outcome. If every condition is `false`, the result is `default`.
+- `tag_if` takes the outcome of its condition when that is not `determined`.
+
+Two operators need their arithmetic stated:
+
+- `brackets`: with `u = max(0, input)`, each tier contributes `rate × max(0, min(u, up_to) − floor)`, where `floor` is the previous tier's `up_to`, or `0` for the first tier, and an open-ended tier (`up_to: null`) has no upper limit. Above the last `up_to` of a schedule with no open-ended tier, nothing more is added. Validation rejects a schedule in which an `up_to` is not above the previous tier's, or not above `0` for the first tier, and one in which an open-ended tier comes before the last.
+- `linear_phaseout`: `start` must be below `end`, and a document in which it is not is rejected. With both operands `determined`, the value is `base` when `metric <= start`, `0` when `metric >= end`, and `base × (end − metric) / (end − start)` in between.
+
 ### Supported Condition Predicates (`cond.op`)
 
 | `op` | Fields | Semantics |
