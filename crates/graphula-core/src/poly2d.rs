@@ -300,6 +300,15 @@ impl Polygon {
         })
     }
 
+    /// The same polygon with its least vertex first. Two polygons with the same vertices in the
+    /// same cyclic order then have equal vertex lists.
+    pub(crate) fn starting_at_least_vertex(mut self) -> Self {
+        if let Some(least) = (0..self.vertices.len()).min_by_key(|&i| self.vertices[i]) {
+            self.vertices.rotate_left(least);
+        }
+        self
+    }
+
     /// Whether `p` lies in the polygon, its edges and vertices included.
     pub(crate) fn contains(&self, p: Point2D) -> Result<bool, CoreError> {
         if p.x < self.min_x || p.x > self.max_x || p.y < self.min_y || p.y > self.max_y {

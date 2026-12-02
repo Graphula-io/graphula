@@ -1043,6 +1043,8 @@ impl Scoring<'_> {
         polygon: Polygon,
         tuple: Tuple,
     ) -> Result<TuneCell2D, CoreError> {
+        // Every path lists a cell's vertices from its least vertex, so equal cells compare equal.
+        let polygon = polygon.starting_at_least_vertex();
         let area = polygon.area()?;
         let area_fraction = area.checked_div(self.total_area)?;
 
