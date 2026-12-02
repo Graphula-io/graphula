@@ -18,7 +18,7 @@ Most rule systems (tax calculators, risk engines, web categorizers, brand-impers
 - **What input choice maximizes savings or clears a non-convex cliff?** (`optimize`, `optimize2d`)
 - **Which rule branch causes false alarms on labeled data, and what exact threshold or weight fixes it?** (`calibrate`, `tune`, `transition`, `batch`)
 
-Every computation uses checked `i128` rational arithmetic — zero floating-point drift, zero grid-sampling blind spots.
+Every computation uses checked `i128` rational arithmetic — zero floating-point drift, zero grid-sampling blind spots. On `main` one sum over cells in `tune2d`, the area of the optimal plateau, is taken in integers of any size so that it cannot overflow.
 
 ## 1. Formula Graph
 A Graphula model is a typed directed acyclic graph (DAG) of pure rules over two input classes:
