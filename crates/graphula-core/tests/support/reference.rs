@@ -54,6 +54,10 @@ pub struct Reference<'a> {
     params: &'a BTreeMap<String, Option<Rational>>,
     /// Evaluate `<` as `<=`. Exists only so the gate can show that the harness detects a wrong answer.
     mutant: bool,
+    /// Evaluate `and` and `or` from left to right and stop at the first operand that settles the
+    /// result or is not determined, which was the rule before operand order stopped mattering.
+    /// Exists only so a test can count the cases in which that rule depends on the order.
+    left_to_right: bool,
     memo: BTreeMap<String, Outcome<RefValue>>,
     /// Identity of every `cmp` consulted so far whose two sides were equal numbers.
     ties: BTreeSet<usize>,
@@ -70,6 +74,7 @@ impl<'a> Reference<'a> {
             circumstances,
             params,
             mutant: false,
+            left_to_right: false,
             memo: BTreeMap::new(),
             ties: BTreeSet::new(),
         }
@@ -77,6 +82,11 @@ impl<'a> Reference<'a> {
 
     pub fn mutant(mut self) -> Self {
         self.mutant = true;
+        self
+    }
+
+    pub fn left_to_right(mut self) -> Self {
+        self.left_to_right = true;
         self
     }
 
@@ -321,6 +331,15 @@ impl<'a> Reference<'a> {
     /// that sorts first is reported. With every operand determined and none deciding, the
     /// result is the other value.
     fn settle(&mut self, args: &[Condition], settles: bool) -> Res<bool> {
+        if self.left_to_right {
+            for a in args {
+                let v = self.cond(a)?;
+                if v != Outcome::Determined(!settles) {
+                    return Ok(v);
+                }
+            }
+            return Ok(Outcome::Determined(!settles));
+        }
         let mut outcomes = Vec::with_capacity(args.len());
         for a in args {
             outcomes.push(self.cond(a)?);
