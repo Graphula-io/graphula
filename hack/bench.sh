@@ -371,8 +371,25 @@ for n_records in (50, 200, 800, 3200):
     assert counters["record_classifications"] == n_records and counters["point_evaluations"] == 0
     assert counters["peak_active_cells"] <= lines + 1, counters
     assert counters["peak_queued_events"] <= 3 * (lines + 4), counters
-    # With F1 as the objective the plateau of these corpora sums inside i128.
+    # With F1 as the objective the plateau of these corpora sums inside i128, and so does the
+    # area of every region.
     assert counters["wide_sums"] == 0, counters
+    # Regions: counted whether or not they are listed, never more than the cells, and held
+    # open by the sweep in no greater number than the cells its line crosses.
+    assert counters["regions"] == doc["regions_count"], counters
+    assert 1 <= doc["regions_count"] <= doc["cells_count"], doc["regions_count"]
+    assert counters["phantom_edges"] <= counters["dual_edges"], counters
+    assert 1 <= counters["peak_open_regions"] <= counters["peak_active_cells"], counters
+    assert len(doc["regions"]) == (doc["regions_count"] if doc["cells_listed"] else 0)
+    # The cell reported as best is the one its region gives as its largest.
+    best_region = doc["best_region"]
+    assert best_region is not None and best_region["largest_cell"] == doc["best"]
+    assert len(best_region["cells"]) == (best_region["pieces"] if doc["cells_listed"] else 0)
+    # On these corpora every record changes class along one whole line, so no edge is phantom:
+    # every cell is a region of one piece, and the sweep holds as many open sets as open cells.
+    assert counters["phantom_edges"] == 0 and doc["regions_count"] == doc["cells_count"], counters
+    assert best_region["pieces"] == 1 and doc["optimal_regions_count"] == doc["optimal_cells_count"]
+    assert counters["peak_open_regions"] == counters["peak_active_cells"], counters
     tune2d_scaling.append((n_records, lines, doc["cells_listed"], counters, dt))
 
 # The C ABI must report the same counts as the CLI, also when the cells are not listed.
@@ -396,10 +413,50 @@ for n_records in (50, 800):
         objective="f1",
     )
     assert ffi_doc["ok"] is True, ffi_doc
-    for key in ("counters", "cells_count", "cells_listed", "optimal_area_fraction", "optimal_cells_count"):
-        assert ffi_doc[key] == cli_doc[key], (n_records, key, ffi_doc[key], cli_doc[key])
+    for key in (
+        "counters",
+        "cells_count",
+        "cells_listed",
+        "optimal_area_fraction",
+        "optimal_cells_count",
+        "regions_count",
+        "optimal_regions_count",
+        "best_region",
+        "regions",
+    ):
+        assert ffi_doc[key] == cli_doc[key], (n_records, key)
     assert len(ffi_doc["cells"]) == len(cli_doc["cells"]) == (cli_doc["cells_count"] if cli_doc["cells_listed"] else 0)
-assert json.loads((tmp / "tune2d-800.json").read_text(encoding="utf-8"))["cells_listed"] is False
+unlisted = json.loads((tmp / "tune2d-800.json").read_text(encoding="utf-8"))
+assert unlisted["cells_listed"] is False
+
+# The text report of a run that lists nothing says so, and names no region by number.
+unlisted_text = subprocess.run(
+    [
+        cli_bin,
+        "tune2d",
+        str(root / "fixtures" / "brand-impersonation.json"),
+        "--input",
+        str(tmp / "brand-labeled-800.jsonl"),
+        "--param-x",
+        "impersonation_threshold",
+        "--param-y",
+        "visual_weight",
+        "--output",
+        "verdict",
+        "--positive",
+        "impersonation",
+        "--objective",
+        "f1",
+    ],
+    capture_output=True,
+    text=True,
+    check=True,
+).stdout
+assert f"Regions: {unlisted['regions_count']} (" in unlisted_text, unlisted_text
+assert "The cells and the regions are not listed" in unlisted_text
+assert "  Its region: " in unlisted_text and " in 1 polygon, " in unlisted_text, unlisted_text
+assert "its borders are not given: the cells are not listed" in unlisted_text
+assert "Region #R" not in unlisted_text and "borders #R" not in unlisted_text
 
 # Benchmark 5: Python ctypes ffi.batch on 10,000 web-categorization records
 web_graph = json.loads((root / "fixtures" / "web-categorization.json").read_text(encoding="utf-8"))
@@ -427,17 +484,19 @@ print("=" * 96)
 
 print()
 print("Exact 2D tuning on generated corpora: counts of work (machine-independent), then wall-clock")
-print("=" * 118)
+print("=" * 152)
 print(
-    f"{'Records':>8} {'Lines':>6} {'Cells':>9} {'Listed':>7} {'Shared edges':>13} {'Class changes':>14} "
-    f"{'Records read':>13} {'Point evals':>12} {'Peak cells':>11} {'Peak queue':>11} {'Wall (ms)':>10}"
+    f"{'Records':>8} {'Lines':>6} {'Cells':>9} {'Regions':>9} {'Listed':>7} {'Shared edges':>13} {'Phantom edges':>14} "
+    f"{'Class changes':>14} {'Records read':>13} {'Point evals':>12} {'Peak cells':>11} {'Peak regions':>13} "
+    f"{'Peak queue':>11} {'Wall (ms)':>10}"
 )
-print("-" * 118)
+print("-" * 152)
 for n_records, lines, listed, c, sec in tune2d_scaling:
     print(
-        f"{n_records:>8,d} {lines:>6,d} {c['cells']:>9,d} {('yes' if listed else 'no'):>7} {c['dual_edges']:>13,d} "
-        f"{c['owner_updates']:>14,d} {c['record_classifications']:>13,d} {c['point_evaluations']:>12,d} "
-        f"{c['peak_active_cells']:>11,d} {c['peak_queued_events']:>11,d} {sec * 1000.0:>10.2f}"
+        f"{n_records:>8,d} {lines:>6,d} {c['cells']:>9,d} {c['regions']:>9,d} {('yes' if listed else 'no'):>7} "
+        f"{c['dual_edges']:>13,d} {c['phantom_edges']:>14,d} {c['owner_updates']:>14,d} "
+        f"{c['record_classifications']:>13,d} {c['point_evaluations']:>12,d} {c['peak_active_cells']:>11,d} "
+        f"{c['peak_open_regions']:>13,d} {c['peak_queued_events']:>11,d} {sec * 1000.0:>10.2f}"
     )
-print("=" * 118)
+print("=" * 152)
 PY
