@@ -45,9 +45,9 @@
   "M6": {
     "gate": "hack/acceptance/m6.sh",
     "tier": "e2e",
-    "requires": ["rust-toolchain", "python3"],
+    "requires": ["rust-toolchain", "python3", "git-tag-v0.1.0"],
     "manual": false,
-    "skeleton": true
+    "skeleton": false
   },
   "M7": {
     "gate": "hack/acceptance/m7.sh",
