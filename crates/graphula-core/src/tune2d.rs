@@ -10,7 +10,7 @@ use crate::calibrate::{
 use crate::engine::{eval_point, StateInput};
 use crate::poly2d::{discretize_2d, CellFormula2D, Point2D, Polygon};
 use crate::pwa::{CoreError, ScalarValue};
-use crate::sweep2d::sweep_cells;
+use crate::sweep2d::{sweep_cells, CellsOnly};
 
 /// Exact canonical line `a*x + b*y + c = 0` normalized so the first non-zero of `(a, b)` is `1`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
@@ -1112,7 +1112,7 @@ fn tune_2d_counting(
                 y_hi,
                 max_cells,
                 &mut counters,
-                &mut |polygon, tuple| collector.add(polygon, tuple),
+                &mut CellsOnly(|polygon, tuple| collector.add(polygon, tuple)),
             )?;
             collector.finish()?
         }
@@ -1766,12 +1766,118 @@ mod tests {
             int(2),
             64,
             &mut TuneCounters2D::default(),
-            &mut |_, tuple| {
+            &mut CellsOnly(|_, tuple| {
                 tuples.push(tuple);
                 Ok(())
-            },
+            }),
         )?;
         Ok(tuples)
+    }
+
+    /// Everything the sweep hands over, in order.
+    #[derive(Default)]
+    struct Recorded {
+        opened: Vec<usize>,
+        /// `(below, above, changes)` of every edge.
+        edges: Vec<(usize, usize, Vec<crate::sweep2d::ClassChange>)>,
+        /// `(number, polygon)` of every closed cell.
+        closed: Vec<(usize, Polygon)>,
+        /// Whether an edge named a cell that was not open at the time.
+        edge_to_a_cell_not_open: bool,
+    }
+
+    impl crate::sweep2d::SweepSink for Recorded {
+        fn open(&mut self, id: usize) -> Result<(), CoreError> {
+            self.opened.push(id);
+            Ok(())
+        }
+
+        fn edge(
+            &mut self,
+            below: usize,
+            above: usize,
+            changes: &[crate::sweep2d::ClassChange],
+        ) -> Result<(), CoreError> {
+            for id in [below, above] {
+                let open =
+                    self.opened.contains(&id) && !self.closed.iter().any(|(done, _)| *done == id);
+                self.edge_to_a_cell_not_open |= !open;
+            }
+            self.edges.push((below, above, changes.to_vec()));
+            Ok(())
+        }
+
+        fn cell(&mut self, id: usize, polygon: Polygon, _tuple: Tuple) -> Result<(), CoreError> {
+            self.closed.push((id, polygon));
+            Ok(())
+        }
+    }
+
+    #[test]
+    fn the_sweep_hands_over_every_edge_with_the_records_that_change_on_it() {
+        // One record is positive in the lower right quarter of the box and negative elsewhere.
+        // Its boundary is the lower half of x = 1 and the right half of y = 1. Both lines are
+        // extended across the box, so the upper half of x = 1 and the left half of y = 1 are
+        // edges of the arrangement on which nothing changes.
+        let c = corpus(
+            1,
+            &[x1(), y1()],
+            vec![
+                class_edge(0, pt(1, 0), pt(1, 1), Negative, Positive),
+                class_edge(0, pt(1, 1), pt(2, 1), Negative, Positive),
+            ],
+        );
+        let mut seen = Recorded::default();
+        crate::sweep2d::sweep_cells(
+            &c,
+            int(0),
+            int(2),
+            int(0),
+            int(2),
+            64,
+            &mut TuneCounters2D::default(),
+            &mut seen,
+        )
+        .unwrap();
+
+        // Four cells, numbered in the order in which they opened, each closed once.
+        assert_eq!(seen.opened, vec![0, 1, 2, 3]);
+        let mut closed: Vec<usize> = seen.closed.iter().map(|(id, _)| *id).collect();
+        closed.sort();
+        assert_eq!(closed, vec![0, 1, 2, 3]);
+        assert!(!seen.edge_to_a_cell_not_open);
+
+        // The quarter each cell is: (right of x = 1, above y = 1).
+        let quarter = |id: usize| -> (bool, bool) {
+            let (_, polygon) = seen.closed.iter().find(|(done, _)| *done == id).unwrap();
+            let w = polygon.centroid().unwrap();
+            (w.x > int(1), w.y > int(1))
+        };
+        let lower_right = (true, false);
+
+        // Four edges: each of the four half lines lies between two cells.
+        assert_eq!(seen.edges.len(), 4);
+        let (mut real, mut phantom) = (0, 0);
+        for (below, above, changes) in &seen.edges {
+            let (qb, qa) = (quarter(*below), quarter(*above));
+            assert_ne!(qb, qa);
+            if qb == lower_right || qa == lower_right {
+                // The record changes class, and is positive on the side of the lower right cell.
+                real += 1;
+                assert_eq!(changes.len(), 1);
+                assert_eq!(changes[0].record, 0);
+                let (in_cell, outside) = if qb == lower_right {
+                    (changes[0].below, changes[0].above)
+                } else {
+                    (changes[0].above, changes[0].below)
+                };
+                assert_eq!((in_cell, outside), (Positive, Negative));
+            } else {
+                phantom += 1;
+                assert!(changes.is_empty());
+            }
+        }
+        assert_eq!((real, phantom), (2, 2));
     }
 
     #[test]
@@ -1867,10 +1973,10 @@ mod tests {
             int(2),
             3,
             &mut TuneCounters2D::default(),
-            &mut |_, _| {
+            &mut CellsOnly(|_, _| {
                 seen += 1;
                 Ok(())
-            },
+            }),
         );
         assert!(matches!(result, Err(CoreError::CellLimitExceeded(3))));
         assert!(seen < 4);
@@ -1915,10 +2021,10 @@ mod tests {
             int(2),
             4,
             &mut TuneCounters2D::default(),
-            &mut |_, _| {
+            &mut CellsOnly(|_, _| {
                 seen += 1;
                 Ok(())
-            },
+            }),
         )
         .unwrap();
         assert_eq!(seen, 4);

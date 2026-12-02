@@ -12,7 +12,7 @@
 //! the sweep meets them uses `x'`.
 
 use std::cmp::Ordering;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use graphula_ir::Rational;
 
@@ -26,6 +26,57 @@ use crate::tune2d::{
 
 /// The order in which the sweep meets points: by sheared abscissa, then by height.
 type Key = (Rational, Rational);
+
+/// A record whose class differs across an edge between two cells: its place in the corpus, and
+/// its class in the cell below the edge and in the cell above it, in the sheared frame.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct ClassChange {
+    pub(crate) record: usize,
+    pub(crate) below: PredClass,
+    pub(crate) above: PredClass,
+}
+
+/// What the sweep hands over as its line moves across the box. Cells are numbered from zero in
+/// the order in which they open.
+pub(crate) trait SweepSink {
+    /// The sweep line has reached a new cell.
+    fn open(&mut self, id: usize) -> Result<(), CoreError>;
+
+    /// Two open cells meet along an edge that starts at the point the sweep has reached and lies
+    /// on a separating line. `changes` names every record whose class differs across the edge.
+    /// It is empty for an edge on which no record changes class.
+    fn edge(
+        &mut self,
+        below: usize,
+        above: usize,
+        changes: &[ClassChange],
+    ) -> Result<(), CoreError>;
+
+    /// The sweep line has left a cell. Every edge of the cell has been handed over by now.
+    fn cell(&mut self, id: usize, polygon: Polygon, tuple: Tuple) -> Result<(), CoreError>;
+}
+
+/// A sink that takes the cells and ignores how they meet.
+pub(crate) struct CellsOnly<F>(pub(crate) F);
+
+impl<F: FnMut(Polygon, Tuple) -> Result<(), CoreError>> SweepSink for CellsOnly<F> {
+    fn open(&mut self, _id: usize) -> Result<(), CoreError> {
+        Ok(())
+    }
+
+    fn edge(
+        &mut self,
+        _below: usize,
+        _above: usize,
+        _changes: &[ClassChange],
+    ) -> Result<(), CoreError> {
+        Ok(())
+    }
+
+    fn cell(&mut self, _id: usize, polygon: Polygon, tuple: Tuple) -> Result<(), CoreError> {
+        (self.0)(polygon, tuple)
+    }
+}
 
 /// The owner entries of one separating line, followed along the line as the sweep advances.
 struct EdgeOwners {
@@ -41,6 +92,8 @@ struct EdgeOwners {
     delta: [i64; 6],
     /// How many entries cover the current edge.
     covering: usize,
+    /// Which entries cover the current edge, as indices into `entries`.
+    current: BTreeSet<usize>,
 }
 
 impl EdgeOwners {
@@ -59,6 +112,26 @@ impl EdgeOwners {
             added,
             delta: [0; 6],
             covering: 0,
+            current: BTreeSet::new(),
+        }
+    }
+
+    /// The records whose class changes across the current edge. `up_is_positive` says whether
+    /// the cell above the edge is on the positive side of the line.
+    fn changes(&self, up_is_positive: bool, out: &mut Vec<ClassChange>) {
+        out.clear();
+        for &index in &self.current {
+            let entry = &self.entries[index];
+            let (below, above) = if up_is_positive {
+                (entry.neg, entry.pos)
+            } else {
+                (entry.pos, entry.neg)
+            };
+            out.push(ClassChange {
+                record: entry.record,
+                below,
+                above,
+            });
         }
     }
 
@@ -93,6 +166,7 @@ impl EdgeOwners {
             }
             self.apply(index, -1, truth);
             self.covering -= 1;
+            self.current.remove(&index);
             self.next_end += 1;
         }
         while self.next_start < self.by_start.len() {
@@ -110,6 +184,7 @@ impl EdgeOwners {
             self.added[index] = true;
             self.apply(index, 1, truth);
             self.covering += 1;
+            self.current.insert(index);
             self.next_start += 1;
         }
         Ok(())
@@ -176,9 +251,10 @@ impl Segment {
     }
 }
 
-/// A cell the sweep line is crossing: its tuple and the vertices met so far on its lower and
-/// upper sides, each from left to right.
+/// A cell the sweep line is crossing: its number, its tuple and the vertices met so far on its
+/// lower and upper sides, each from left to right.
 struct ActiveCell {
+    id: usize,
     tuple: Tuple,
     lower: Vec<Point2D>,
     upper: Vec<Point2D>,
@@ -390,7 +466,7 @@ pub(crate) fn sweep_cells(
     y_hi: Rational,
     max_cells: usize,
     counters: &mut TuneCounters2D,
-    emit: &mut dyn FnMut(Polygon, Tuple) -> Result<(), CoreError>,
+    sink: &mut dyn SweepSink,
 ) -> Result<(), CoreError> {
     let lines: Vec<CanonicalLine> = corpus.lines.iter().copied().collect();
     let shear = choose_shear(&lines)?;
@@ -489,6 +565,7 @@ pub(crate) fn sweep_cells(
 
     let mut opened = 0usize;
     let mut first = true;
+    let mut changes: Vec<ClassChange> = Vec::new();
     while let Some((key, event)) = sweep.queue.pop_first() {
         let p = event.point;
         // The crossings queued for this point happen now.
@@ -632,16 +709,34 @@ pub(crate) fn sweep_cells(
         } else if r > 1 {
             return internal("cells open with no neighbor to take their counts from");
         }
+        let first_new = opened;
         opened += tuples.len();
         if opened > max_cells {
             return Err(CoreError::CellLimitExceeded(max_cells));
         }
-        let new_cells = tuples.into_iter().map(|tuple| ActiveCell {
+        let new_cells = tuples.into_iter().enumerate().map(|(j, tuple)| ActiveCell {
+            id: first_new + j,
             tuple,
             lower: vec![p],
             upper: vec![p],
         });
         let closed: Vec<ActiveCell> = sweep.cells.splice(lo..above_at, new_cells).collect();
+        for id in first_new..opened {
+            sink.open(id)?;
+        }
+        // Each separating segment that leaves p lies between two open cells from here on.
+        for (j, &g) in leaving.iter().enumerate() {
+            let segment = &sweep.segments[g];
+            let Some(o) = &segment.owners else {
+                continue;
+            };
+            let at = lo + j;
+            if at == 0 || at >= sweep.cells.len() {
+                return internal("a separating segment has no cell on one side");
+            }
+            o.changes(segment.up_is_positive, &mut changes);
+            sink.edge(sweep.cells[at - 1].id, sweep.cells[at].id, &changes)?;
+        }
         for cell in closed {
             let mut vertices = cell.lower;
             vertices.push(p);
@@ -650,7 +745,7 @@ pub(crate) fn sweep_cells(
                 CoreError::Internal("the sweep closed a cell of no area".to_string())
             })?;
             counters.cells += 1;
-            emit(polygon, cell.tuple)?;
+            sink.cell(cell.id, polygon, cell.tuple)?;
         }
 
         // New neighbors may cross further on.
