@@ -1,7 +1,9 @@
 use std::cmp::Ordering;
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 
-use graphula_ir::{FormulaGraph, JsonValue, Outcome, Rational, WideRational, WideSum};
+use graphula_ir::{
+    FormulaGraph, JsonValue, Outcome, Rational, RationalError, WideRational, WideSum,
+};
 
 use crate::calibrate::{
     ensure_categorical_output, exact_ratio, LabeledRecord, PredClass, TuneConstraints,
@@ -180,8 +182,9 @@ fn scalar_pred_class(
 pub struct TuneCell2D {
     pub index: usize,
     pub polygon: Polygon,
-    pub area: Rational,
-    pub area_fraction: Rational,
+    /// Exact area of this convex polygon in integers of any size.
+    pub area: WideRational,
+    pub area_fraction: WideRational,
     pub witness: Point2D,
     pub tp: usize,
     pub fp: usize,
@@ -659,8 +662,8 @@ fn read_corpus(
     Ok(corpus)
 }
 
-/// The cells of the arrangement of `lines` inside `domain`, each with its vertex centroid, in
-/// increasing order of that centroid. Every line is cut across every cell, so two cells that
+/// The cells of the arrangement of `lines` inside `domain`, each with its interior witness, in
+/// increasing order of that witness. Every line is cut across every cell, so two cells that
 /// touch along a segment have that whole segment as a common edge.
 fn build_cells(
     domain: Polygon,
@@ -688,7 +691,7 @@ fn build_cells(
 
     let mut with_witness: Vec<(Point2D, Polygon)> = Vec::with_capacity(polys.len());
     for poly in polys {
-        let w = poly.centroid()?;
+        let w = poly.interior_witness()?;
         with_witness.push((w, poly));
     }
     with_witness.sort_by_key(|(w, _)| *w);
@@ -1392,7 +1395,7 @@ impl Scoring<'_> {
         SCORINGS.with(|n| n.set(n.get() + 1));
         // Every path lists a cell's vertices from its least vertex, so equal cells compare equal.
         let polygon = polygon.starting_at_least_vertex();
-        let area = polygon.area()?;
+        let area = polygon.wide_area()?;
         let area_fraction = area.checked_div(self.total_area)?;
 
         let tp = tuple.0[TP];
@@ -1668,8 +1671,12 @@ fn select_among_all(
             let opt_areas: Vec<Rational> = cells
                 .iter()
                 .filter(|c| c.feasible && compare_objective_2d(c, b, objective) == Ordering::Equal)
-                .map(|c| c.area)
-                .collect();
+                .map(|c| {
+                    c.area
+                        .to_rational()
+                        .ok_or_else(|| CoreError::Rational(RationalError::Overflow))
+                })
+                .collect::<Result<Vec<_>, _>>()?;
             let count = opt_areas.len();
             let area_sum = checked_sum_balanced(&opt_areas)?;
             (area_sum.checked_div(scoring.total_area)?, count)
@@ -1707,7 +1714,7 @@ fn select_among_all(
                     "two cells of one region have different counts".to_string(),
                 ));
             }
-            area.add(cell.area);
+            area.add_wide(&cell.area);
             if cell.area > largest.area
                 || (cell.area == largest.area && cell.witness < largest.witness)
             {
@@ -1889,12 +1896,12 @@ impl<'a> Collector<'a> {
             match against_plateau {
                 Ordering::Less => {
                     self.optimal_area = WideSum::new();
-                    self.optimal_area.add(cell.area);
+                    self.optimal_area.add_wide(&cell.area);
                     self.optimal_count = 1;
                     self.plateau = Some(cell.clone());
                 }
                 Ordering::Equal => {
-                    self.optimal_area.add(cell.area);
+                    self.optimal_area.add_wide(&cell.area);
                     self.optimal_count += 1;
                 }
                 Ordering::Greater => {}
@@ -2148,7 +2155,7 @@ impl SweepSink for RegionSink<'_> {
     }
 
     fn cell(&mut self, id: usize, polygon: Polygon, tuple: Tuple) -> Result<(), CoreError> {
-        let witness = polygon.centroid()?;
+        let witness = polygon.interior_witness()?;
         let cell = self.scoring.cell(id, witness, polygon, tuple)?;
         self.collector.add_cell(id, &cell);
         if !self.collector.listing() && self.edges.is_some() {
@@ -3216,7 +3223,7 @@ mod tests {
                 .cell(0, polygon.centroid().unwrap(), polygon.clone(), scored_with)
                 .unwrap();
             let mut area = WideSum::new();
-            area.add(cell.area);
+            area.add_wide(&cell.area);
             ClosedRegion {
                 key: 0,
                 tuple,

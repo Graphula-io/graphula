@@ -659,7 +659,7 @@ fn check_regions(
     // Areas, the largest cell, and one tuple for the whole region.
     let mut whole = WideSum::new();
     for cell in &report.cells {
-        whole.add(cell.area);
+        whole.add_wide(&cell.area);
     }
     if whole.total() != report.total_area {
         return fail(
@@ -672,7 +672,7 @@ fn check_regions(
         let mut largest = &report.cells[region.cells[0]];
         for &i in &region.cells {
             let cell = &report.cells[i];
-            area.add(cell.area);
+            area.add_wide(&cell.area);
             if cell.area > largest.area
                 || (cell.area == largest.area && cell.witness < largest.witness)
             {
@@ -1826,7 +1826,11 @@ fn tune_2d_sums_a_plateau_where_the_sum_of_m5_overflows() {
         went_wide += swept.counters.wide_sums;
         // The same total without a big integer: the areas sum to the area of the box modulo
         // each of five primes.
-        let areas: Vec<Rational> = swept.cells.iter().map(|c| c.area).collect();
+        let areas: Vec<Rational> = swept
+            .cells
+            .iter()
+            .map(|c| c.area.to_rational().unwrap())
+            .collect();
         match sums_to_modulo_primes(&areas, swept.total_area) {
             Some(true) => residues_checked += 1,
             Some(false) => panic!("seed {}: the cell areas do not sum to the box", seed),
@@ -1882,4 +1886,227 @@ fn tune_2d_sums_a_plateau_where_the_sum_of_m5_overflows() {
         residues_checked,
         cases
     );
+}
+
+#[test]
+fn tune_2d_handles_high_degree_cell_whose_centroid_and_area_exceed_i128() {
+    // Purely synthetic 14-row corpus over a 3-signal affine blend:
+    //   aux = (s_b + s_c) / 2
+    //   risk = (w * s_a + (100 - w) * aux) / 100
+    //   verdict = "pos" if risk >= cut else "neg"
+    // Seven upper and seven lower parabolic-tangent lines with prime slope steps enclose a
+    // central 14-gon where verdict is positive on the upper 7 records and negative on the lower 7
+    // (F1 = 1), and whose full-vertex centroid, exact area, and area_fraction all leave i128.
+    let graph_json = r#"{
+        "schema": "graphula/v1",
+        "id": "high-degree-wide-cell",
+        "title": "High-Degree 2D Cell Overflow Regression",
+        "params": [
+            {"name": "s_a", "min": "0", "max": "100", "default": "0"},
+            {"name": "s_b", "min": "0", "max": "100", "default": "0"},
+            {"name": "s_c", "min": "0", "max": "100", "default": "0"},
+            {"name": "cut", "min": "0", "max": "100", "default": "50"},
+            {"name": "w",   "min": "0", "max": "100", "default": "50"}
+        ],
+        "circumstances": [],
+        "nodes": [
+            {
+                "id": "aux",
+                "expr": {
+                    "op": "scale",
+                    "factor": "1/2",
+                    "expr": {
+                        "op": "add",
+                        "lhs": {"op": "param", "name": "s_b"},
+                        "rhs": {"op": "param", "name": "s_c"}
+                    }
+                }
+            },
+            {
+                "id": "risk",
+                "expr": {
+                    "op": "scale",
+                    "factor": "1/100",
+                    "expr": {
+                        "op": "add",
+                        "lhs": {
+                            "op": "mul",
+                            "lhs": {"op": "param", "name": "w"},
+                            "rhs": {"op": "param", "name": "s_a"}
+                        },
+                        "rhs": {
+                            "op": "mul",
+                            "lhs": {
+                                "op": "sub",
+                                "lhs": {"op": "const", "value": "100"},
+                                "rhs": {"op": "param", "name": "w"}
+                            },
+                            "rhs": {"op": "ref", "node": "aux"}
+                        }
+                    }
+                }
+            },
+            {
+                "id": "verdict",
+                "expr": {
+                    "op": "first_match",
+                    "label": "verdict",
+                    "cases": [
+                        {
+                            "name": "above_cut",
+                            "cond": {
+                                "op": "cmp",
+                                "cmp": ">=",
+                                "lhs": {"op": "ref", "node": "risk"},
+                                "rhs": {"op": "param", "name": "cut"}
+                            },
+                            "then": {"op": "sym", "value": "pos"}
+                        }
+                    ],
+                    "default": {"op": "sym", "value": "neg"}
+                }
+            }
+        ]
+    }"#;
+    let corpus_jsonl = concat!(
+        r#"{"id":"syn-01","circumstances":{},"params":{"s_a":"1207/25","s_b":"4289/50","s_c":"4289/50"},"expected":{"verdict":"pos"}}"#,
+        "\n",
+        r#"{"id":"syn-02","circumstances":{},"params":{"s_a":"5063/100","s_b":"7561/100","s_c":"3781/50"},"expected":{"verdict":"pos"}}"#,
+        "\n",
+        r#"{"id":"syn-03","circumstances":{},"params":{"s_a":"2729/50","s_b":"1674/25","s_c":"1674/25"},"expected":{"verdict":"pos"}}"#,
+        "\n",
+        r#"{"id":"syn-04","circumstances":{},"params":{"s_a":"3007/50","s_b":"2993/50","s_c":"5987/100"},"expected":{"verdict":"pos"}}"#,
+        "\n",
+        r#"{"id":"syn-05","circumstances":{},"params":{"s_a":"6733/100","s_b":"1359/25","s_c":"1359/25"},"expected":{"verdict":"pos"}}"#,
+        "\n",
+        r#"{"id":"syn-06","circumstances":{},"params":{"s_a":"3807/50","s_b":"1009/20","s_c":"2523/50"},"expected":{"verdict":"pos"}}"#,
+        "\n",
+        r#"{"id":"syn-07","circumstances":{},"params":{"s_a":"433/5","s_b":"4817/100","s_c":"4817/100"},"expected":{"verdict":"pos"}}"#,
+        "\n",
+        r#"{"id":"syn-08","circumstances":{},"params":{"s_a":"299/20","s_b":"5161/100","s_c":"2581/50"},"expected":{"verdict":"neg"}}"#,
+        "\n",
+        r#"{"id":"syn-09","circumstances":{},"params":{"s_a":"2467/100","s_b":"1232/25","s_c":"1232/25"},"expected":{"verdict":"neg"}}"#,
+        "\n",
+        r#"{"id":"syn-10","circumstances":{},"params":{"s_a":"824/25","s_b":"1137/25","s_c":"4549/100"},"expected":{"verdict":"neg"}}"#,
+        "\n",
+        r#"{"id":"syn-11","circumstances":{},"params":{"s_a":"199/5","s_b":"4021/100","s_c":"4021/100"},"expected":{"verdict":"neg"}}"#,
+        "\n",
+        r#"{"id":"syn-12","circumstances":{},"params":{"s_a":"226/5","s_b":"1671/50","s_c":"3343/100"},"expected":{"verdict":"neg"}}"#,
+        "\n",
+        r#"{"id":"syn-13","circumstances":{},"params":{"s_a":"1228/25","s_b":"1257/50","s_c":"1257/50"},"expected":{"verdict":"neg"}}"#,
+        "\n",
+        r#"{"id":"syn-14","circumstances":{},"params":{"s_a":"1031/20","s_b":"1533/100","s_c":"767/50"},"expected":{"verdict":"neg"}}"#,
+        "\n",
+    );
+
+    let graph = FormulaGraph::from_json_str(graph_json).expect("valid regression graph");
+    let records = parse_labeled_jsonl(corpus_jsonl).expect("valid regression corpus");
+    let constraints = TuneConstraints::default();
+    let zero = Rational::ZERO;
+    let hundred = Rational::from_int(100);
+
+    let swept = tune_2d(
+        &graph,
+        "cut",
+        zero,
+        hundred,
+        "w",
+        zero,
+        hundred,
+        &records,
+        "verdict",
+        "pos",
+        TuneObjective::F1,
+        Rational::ONE,
+        Rational::ONE,
+        &constraints,
+        DEFAULT_MAX_CELLS_2D,
+    )
+    .expect("tune_2d must succeed when high-degree cells exceed i128 centroid and area");
+
+    assert!(swept.cells_listed);
+    let best = swept.best.as_ref().expect("expected optimal 14-gon");
+    assert_eq!(best.f1, Some(Rational::ONE));
+    assert_eq!(best.polygon.vertices.len(), 14);
+    assert_eq!(
+        best.area.to_rational(),
+        None,
+        "optimal 14-gon area itself must exceed i128"
+    );
+    assert_eq!(
+        best.area_fraction.to_rational(),
+        None,
+        "optimal 14-gon area_fraction must exceed i128"
+    );
+    assert!(matches!(
+        best.polygon.centroid(),
+        Err(CoreError::Rational(RationalError::Overflow))
+    ));
+
+    // Confirm exact wide area conservation and strict interiority on every cell.
+    let mut wide_area_cells = 0usize;
+    let mut wide_area_fraction_cells = 0usize;
+    let mut centroid_overflow_cells = 0usize;
+    let mut total_area = WideSum::new();
+    for cell in &swept.cells {
+        total_area.add_wide(&cell.area);
+        assert_eq!(
+            strictly_inside(&cell.polygon, cell.witness),
+            Some(true),
+            "cell #{} witness {} must lie strictly inside its polygon",
+            cell.index,
+            cell.witness
+        );
+        if matches!(
+            cell.polygon.centroid(),
+            Err(CoreError::Rational(RationalError::Overflow))
+        ) {
+            centroid_overflow_cells += 1;
+        }
+        if cell.area.to_rational().is_none() {
+            wide_area_cells += 1;
+        }
+        if cell.area_fraction.to_rational().is_none() {
+            wide_area_fraction_cells += 1;
+        }
+    }
+    assert!(centroid_overflow_cells >= 1);
+    assert!(wide_area_cells >= 1);
+    assert!(wide_area_fraction_cells >= 1);
+    assert_eq!(
+        total_area.total(),
+        swept.total_area,
+        "exact wide sum of all cell areas must equal total domain area"
+    );
+
+    // HTML export renders the wide optimal cell area in full and its share as a percentage.
+    let html = graphula_core::render_tune_2d_html(&swept);
+    assert!(
+        html.contains(&best.area.to_exact_string()),
+        "HTML inspector must embed the exact wide cell area"
+    );
+
+    // The retained M5 plateau sum in tune_2d_by_walk stays in i128 and fails closed here because
+    // the optimal 14-gon's area itself exceeds i128.
+    let walked = tune_2d_by_walk(
+        &graph,
+        "cut",
+        zero,
+        hundred,
+        "w",
+        zero,
+        hundred,
+        &records,
+        "verdict",
+        "pos",
+        TuneObjective::F1,
+        Rational::ONE,
+        Rational::ONE,
+        &constraints,
+        DEFAULT_MAX_CELLS_2D,
+    );
+    assert!(matches!(
+        walked,
+        Err(CoreError::Rational(RationalError::Overflow))
+    ));
 }

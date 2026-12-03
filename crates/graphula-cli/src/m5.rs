@@ -394,10 +394,14 @@ fn print_tune2d(r: &TuneReport2D) {
                 r.axis_y,
                 format_human_rational(b.witness.y)
             );
+            let best_area = match b.area.to_rational() {
+                Some(fits) => format_human_rational(fits),
+                None => b.area.to_exact_string(),
+            };
             println!(
                 "  Polygon area: {} ({} of 2D plane) | Full optimal plateau: {} ({} polygon{})",
-                format_human_rational(b.area),
-                format_pct(b.area_fraction),
+                best_area,
+                format_pct_wide(&b.area_fraction),
                 format_pct_wide(&r.optimal_area_fraction),
                 r.optimal_cells_count,
                 if r.optimal_cells_count == 1 { "" } else { "s" }
@@ -477,7 +481,7 @@ fn print_tune2d(r: &TuneReport2D) {
             println!(
                 "  - C{:<4} area={:<8} witness=({}, {}) FPR={:<16} Recall={:<16} F1={}",
                 c.index,
-                format_pct(c.area_fraction),
+                format_pct_wide(&c.area_fraction),
                 format_human_rational(c.witness.x),
                 format_human_rational(c.witness.y),
                 fmt_opt_pct(c.fpr),

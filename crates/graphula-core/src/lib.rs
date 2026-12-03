@@ -1159,7 +1159,11 @@ mod tests {
                 }
             }
         }
-        let areas: Vec<Rational> = rep.cells.iter().map(|c| c.area).collect();
+        let areas: Vec<Rational> = rep
+            .cells
+            .iter()
+            .map(|c| c.area.to_rational().unwrap())
+            .collect();
         assert_eq!(sum_bal(&areas), Rational::from_int(7500));
 
         // Optimal cell hits exact F1 = 1 (TP=8, FP=0, TN=10, FN=0) with exact positive plateau area.

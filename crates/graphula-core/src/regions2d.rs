@@ -241,7 +241,7 @@ impl RegionTracker {
             self.open_sets -= 1;
             self.counts.regions += 1;
             let mut area = WideSum::new();
-            area.add(piece.cell.area);
+            area.add_wide(&piece.cell.area);
             return Ok(Some(ClosedRegion {
                 key: id,
                 tuple,
@@ -256,7 +256,7 @@ impl RegionTracker {
             }
             _ => live.tuple = Some(tuple),
         }
-        live.area.add(piece.cell.area);
+        live.area.add_wide(&piece.cell.area);
         live.pieces += 1;
         live.largest = Some(match live.largest.take() {
             Some(held) if !larger(&piece.cell, &held.cell) => held,
@@ -341,14 +341,14 @@ mod tests {
 
     /// A cell as the selection would hand it over. The tracker reads its area and its witness.
     fn piece(id: usize, polygon: Polygon) -> Piece {
-        let area = polygon.area().unwrap();
+        let area = polygon.wide_area().unwrap();
         Piece {
             id,
             cell: TuneCell2D {
                 index: id,
                 witness: polygon.centroid().unwrap(),
                 polygon,
-                area,
+                area: area.clone(),
                 area_fraction: area,
                 tp: 0,
                 fp: 0,

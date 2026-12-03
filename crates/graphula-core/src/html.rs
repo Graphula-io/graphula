@@ -1226,7 +1226,7 @@ pub fn render_tune_2d_html(report: &TuneReport2D) -> String {
         let title = format!(
             "Cell #{} | Area {} | F1={} | TP={} FP={} TN={} FN={}",
             cell.index,
-            format_pct(cell.area_fraction),
+            crate::calibrate::format_pct_wide(&cell.area_fraction),
             format_opt_pct(cell.f1),
             cell.tp,
             cell.fp,
@@ -1301,12 +1301,16 @@ pub fn render_tune_2d_html(report: &TuneReport2D) -> String {
             "INFEASIBLE"
         };
 
+        let cell_area_human = match cell.area.to_rational() {
+            Some(r) => format_human_rational(r),
+            None => cell.area.to_exact_string(),
+        };
         detail_json_items.push(format!(
             "{{\"index\":{},\"status\":\"{}\",\"area\":\"{}\",\"area_pct\":\"{}\",\"witness\":\"({}, {})\",\"vertices\":\"{}\",\"counts\":\"TP={} FP={} TN={} FN={}\",\"extra_counts\":\"unresolved={}, outsideScope={}\",\"metrics\":\"Precision={} | Recall={} | FPR={} | F1={} | Accuracy={} | Cost={}\",\"feasible\":{}}}",
             cell.index,
             json_escape(status_label),
-            json_escape(&format_human_rational(cell.area)),
-            json_escape(&format_pct(cell.area_fraction)),
+            json_escape(&cell_area_human),
+            json_escape(&crate::calibrate::format_pct_wide(&cell.area_fraction)),
             json_escape(&format_human_rational(cell.witness.x)),
             json_escape(&format_human_rational(cell.witness.y)),
             json_escape(&verts_text.join(" → ")),
@@ -1370,7 +1374,7 @@ pub fn render_tune_2d_html(report: &TuneReport2D) -> String {
             idx = cell.index,
             fill = fill,
             badge = badge,
-            apct = html_escape(&format_pct(cell.area_fraction)),
+            apct = html_escape(&crate::calibrate::format_pct_wide(&cell.area_fraction)),
             wx = html_escape(&format_tick(cell.witness.x)),
             wy = html_escape(&format_tick(cell.witness.y)),
             tp = cell.tp,
@@ -1393,7 +1397,7 @@ pub fn render_tune_2d_html(report: &TuneReport2D) -> String {
             wx = html_escape(&format_human_rational(b.witness.x)),
             ay = html_escape(&report.axis_y),
             wy = html_escape(&format_human_rational(b.witness.y)),
-            cpct = html_escape(&format_pct(b.area_fraction)),
+            cpct = html_escape(&crate::calibrate::format_pct_wide(&b.area_fraction)),
             region = match &report.best_region {
                 Some(r) => format!(
                     "region <code>#R{}</code> <code>{}</code> in {} polygon{} &middot; ",

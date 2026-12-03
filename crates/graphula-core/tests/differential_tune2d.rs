@@ -217,7 +217,7 @@ fn check_case(case: &TuneCase2D, stats: &mut Stats) -> Result<(), Failure> {
         .unwrap();
     let mut total = Some(Rational::ZERO);
     for c in &report.cells {
-        total = total.and_then(|t| t.checked_add(c.area).ok());
+        total = total.and_then(|t| c.area.to_rational().and_then(|a| t.checked_add(a).ok()));
     }
     match total {
         Some(sum) => {
