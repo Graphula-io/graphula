@@ -291,20 +291,40 @@ impl BigUint {
     }
 }
 
+fn try_to_rational(negative: bool, num: &BigUint, den: &BigUint) -> Option<Rational> {
+    let magnitude = num.to_u128()?;
+    let den = i128::try_from(den.to_u128()?).ok()?;
+    let num = if negative {
+        // The least i128 has a magnitude one above the greatest.
+        0i128.checked_sub_unsigned(magnitude)?
+    } else {
+        i128::try_from(magnitude).ok()?
+    };
+    Rational::new(num, den).ok()
+}
+
+/// Canonical storage for `WideRational`: `Small` whenever the reduced fraction fits `Rational`,
+/// and `Wide` only when its numerator or denominator exceeds `i128`.
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+enum WideInner {
+    Small(Rational),
+    Wide {
+        negative: bool,
+        num: BigUint,
+        den: BigUint,
+    },
+}
+
 /// An exact rational of any size, in lowest terms with a positive denominator.
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub struct WideRational {
-    negative: bool,
-    num: BigUint,
-    den: BigUint,
+    inner: WideInner,
 }
 
 impl WideRational {
     pub fn zero() -> Self {
         WideRational {
-            negative: false,
-            num: BigUint::zero(),
-            den: BigUint::one(),
+            inner: WideInner::Small(Rational::ZERO),
         }
     }
 
@@ -313,56 +333,76 @@ impl WideRational {
             return WideRational::zero();
         }
         let g = BigUint::gcd(&num, &den);
-        if g == BigUint::one() {
-            return WideRational { negative, num, den };
+        let (num, den) = if g == BigUint::one() {
+            (num, den)
+        } else {
+            (num.divrem(&g).0, den.divrem(&g).0)
+        };
+        if let Some(r) = try_to_rational(negative, &num, &den) {
+            return WideRational {
+                inner: WideInner::Small(r),
+            };
         }
         WideRational {
-            negative,
-            num: num.divrem(&g).0,
-            den: den.divrem(&g).0,
+            inner: WideInner::Wide { negative, num, den },
         }
     }
 
     pub fn from_rational(r: Rational) -> Self {
         WideRational {
-            negative: r.is_negative(),
-            num: BigUint::from_u128(r.num().unsigned_abs()),
-            den: BigUint::from_u128(r.den().unsigned_abs()),
+            inner: WideInner::Small(r),
         }
     }
 
     /// The same number as a `Rational`, when its numerator and denominator fit `i128`.
     pub fn to_rational(&self) -> Option<Rational> {
-        let magnitude = self.num.to_u128()?;
-        let den = i128::try_from(self.den.to_u128()?).ok()?;
-        let num = if self.negative {
-            // The least i128 has a magnitude one above the greatest.
-            0i128.checked_sub_unsigned(magnitude)?
-        } else {
-            i128::try_from(magnitude).ok()?
-        };
-        Rational::new(num, den).ok()
+        match &self.inner {
+            WideInner::Small(r) => Some(*r),
+            WideInner::Wide { .. } => None,
+        }
     }
 
     pub fn is_zero(&self) -> bool {
-        self.num.is_zero()
+        match &self.inner {
+            WideInner::Small(r) => r.is_zero(),
+            WideInner::Wide { num, .. } => num.is_zero(),
+        }
     }
 
     pub fn is_negative(&self) -> bool {
-        self.negative
+        match &self.inner {
+            WideInner::Small(r) => r.is_negative(),
+            WideInner::Wide { negative, .. } => *negative,
+        }
     }
 
     pub fn is_positive(&self) -> bool {
-        !self.negative && !self.num.is_zero()
+        match &self.inner {
+            WideInner::Small(r) => r.is_positive(),
+            WideInner::Wide { negative, num, .. } => !*negative && !num.is_zero(),
+        }
+    }
+
+    fn as_wide_parts(&self) -> (bool, BigUint, BigUint) {
+        match &self.inner {
+            WideInner::Small(r) => (
+                r.is_negative(),
+                BigUint::from_u128(r.num().unsigned_abs()),
+                BigUint::from_u128(r.den().unsigned_abs()),
+            ),
+            WideInner::Wide { negative, num, den } => (*negative, num.clone(), den.clone()),
+        }
     }
 
     /// This number times `factor`.
     pub fn times(&self, factor: u64) -> WideRational {
-        WideRational::reduced(
-            self.negative,
-            self.num.mul(&BigUint::from_u128(factor as u128)),
-            self.den.clone(),
-        )
+        if let WideInner::Small(r) = self.inner {
+            if let Ok(prod) = r.checked_mul(Rational::from_int(factor as i128)) {
+                return WideRational::from_rational(prod);
+            }
+        }
+        let (negative, num, den) = self.as_wide_parts();
+        WideRational::reduced(negative, num.mul(&BigUint::from_u128(factor as u128)), den)
     }
 
     /// This number divided by `divisor`.
@@ -370,63 +410,61 @@ impl WideRational {
         if divisor.is_zero() {
             return Err(RationalError::ZeroDenominator);
         }
+        if let WideInner::Small(r) = self.inner {
+            if let Ok(q) = r.checked_div(divisor) {
+                return Ok(WideRational::from_rational(q));
+            }
+        }
+        let (negative, num, den) = self.as_wide_parts();
         Ok(WideRational::reduced(
-            self.negative != divisor.is_negative(),
-            self.num
-                .mul(&BigUint::from_u128(divisor.den().unsigned_abs())),
-            self.den
-                .mul(&BigUint::from_u128(divisor.num().unsigned_abs())),
+            negative != divisor.is_negative(),
+            num.mul(&BigUint::from_u128(divisor.den().unsigned_abs())),
+            den.mul(&BigUint::from_u128(divisor.num().unsigned_abs())),
         ))
     }
 
     /// The number as `numerator/denominator` in lowest terms, with the denominator written even
     /// when it is one.
     pub fn to_fraction_string(&self) -> String {
-        let sign = if self.negative { "-" } else { "" };
-        format!(
-            "{}{}/{}",
-            sign,
-            self.num.to_decimal(),
-            self.den.to_decimal()
-        )
+        match &self.inner {
+            WideInner::Small(r) => format!("{}/{}", r.num(), r.den()),
+            WideInner::Wide { negative, num, den } => {
+                let sign = if *negative { "-" } else { "" };
+                format!("{}{}/{}", sign, num.to_decimal(), den.to_decimal())
+            }
+        }
     }
 
     /// The exact canonical string: that of `Rational` when the number fits one, and
     /// `numerator/denominator` in full otherwise.
     pub fn to_exact_string(&self) -> String {
-        if let Some(r) = self.to_rational() {
-            return r.to_exact_string();
-        }
-        let sign = if self.negative { "-" } else { "" };
-        if self.den == BigUint::one() {
-            format!("{}{}", sign, self.num.to_decimal())
-        } else {
-            format!(
-                "{}{}/{}",
-                sign,
-                self.num.to_decimal(),
-                self.den.to_decimal()
-            )
+        match &self.inner {
+            WideInner::Small(r) => r.to_exact_string(),
+            WideInner::Wide { negative, num, den } => {
+                let sign = if *negative { "-" } else { "" };
+                if *den == BigUint::one() {
+                    format!("{}{}", sign, num.to_decimal())
+                } else {
+                    format!("{}{}/{}", sign, num.to_decimal(), den.to_decimal())
+                }
+            }
         }
     }
 
     /// Rounded half away from zero to `places` decimal places, for display.
     pub fn to_fixed_decimal(&self, places: usize) -> String {
+        let (negative, num, den) = self.as_wide_parts();
         let mut scale = BigUint::one();
         for _ in 0..places {
             scale = scale.mul(&BigUint::from_u128(10));
         }
-        let (mut q, r) = self.num.mul(&scale).divrem(&self.den);
+        let (mut q, r) = num.mul(&scale).divrem(&den);
         let mut twice = r;
         twice.shl_bits(1);
-        if twice.cmp_magnitude(&self.den) != Ordering::Less {
+        if twice.cmp_magnitude(&den) != Ordering::Less {
             q = q.add(&BigUint::one());
         }
-        let sign = if self.negative && !q.is_zero() {
-            "-"
-        } else {
-            ""
-        };
+        let sign = if negative && !q.is_zero() { "-" } else { "" };
         let digits = q.to_decimal();
         if places == 0 {
             return format!("{}{}", sign, digits);
@@ -445,12 +483,17 @@ impl From<Rational> for WideRational {
 
 impl Ord for WideRational {
     fn cmp(&self, other: &Self) -> Ordering {
-        match (self.negative, other.negative) {
+        if let (WideInner::Small(a), WideInner::Small(b)) = (&self.inner, &other.inner) {
+            return a.cmp(b);
+        }
+        let (neg_a, num_a, den_a) = self.as_wide_parts();
+        let (neg_b, num_b, den_b) = other.as_wide_parts();
+        match (neg_a, neg_b) {
             (false, true) => Ordering::Greater,
             (true, false) => Ordering::Less,
             (negative, _) => {
-                let lhs = self.num.mul(&other.den);
-                let rhs = other.num.mul(&self.den);
+                let lhs = num_a.mul(&den_b);
+                let rhs = num_b.mul(&den_a);
                 let magnitude = lhs.cmp_magnitude(&rhs);
                 if negative {
                     magnitude.reverse()
@@ -565,13 +608,7 @@ impl WideSum {
         }
     }
 
-    /// Adds every term of `other` to this sum. The total is the one this sum would have had if
-    /// each of those terms had been added to it one by one.
-    pub fn absorb(&mut self, other: &WideSum) {
-        let (other_negative, other_num, other_den) = match &other.state {
-            SumState::Small(sum) => return self.add(*sum),
-            SumState::Wide { negative, num, den } => (*negative, num, den),
-        };
+    fn add_wide_parts(&mut self, other_negative: bool, other_num: &BigUint, other_den: &BigUint) {
         if let SumState::Small(sum) = &self.state {
             self.state = SumState::Wide {
                 negative: sum.is_negative(),
@@ -599,6 +636,24 @@ impl WideSum {
         *den = den.mul(&widen);
         if num.is_zero() {
             *negative = false;
+        }
+    }
+
+    /// Adds a `WideRational` term to this sum, staying in `i128` whenever the term and running
+    /// total both fit.
+    pub fn add_wide(&mut self, term: &WideRational) {
+        match &term.inner {
+            WideInner::Small(r) => self.add(*r),
+            WideInner::Wide { negative, num, den } => self.add_wide_parts(*negative, num, den),
+        }
+    }
+
+    /// Adds every term of `other` to this sum. The total is the one this sum would have had if
+    /// each of those terms had been added to it one by one.
+    pub fn absorb(&mut self, other: &WideSum) {
+        match &other.state {
+            SumState::Small(sum) => self.add(*sum),
+            SumState::Wide { negative, num, den } => self.add_wide_parts(*negative, num, den),
         }
     }
 
@@ -1008,5 +1063,80 @@ mod tests {
         // 1/3 + 1/p + 1/q is just above a third.
         assert_eq!(third_and_a_bit.to_fixed_decimal(6), "0.333333");
         assert_eq!(tiny.to_fixed_decimal(3), "0.000");
+    }
+
+    #[test]
+    fn wide_sum_add_wide_matches_absorb_and_canonicalizes_small() {
+        let (p, q) = (
+            18_446_744_073_709_551_557i128,
+            18_446_744_073_709_551_533i128,
+        );
+        // Dividing a Small rational by a large denominator crosses into Wide without overflowing.
+        let wide_a = WideRational::from_rational(r(1, p))
+            .checked_div(r(q, 1))
+            .unwrap();
+        assert_eq!(wide_a.to_rational(), None);
+
+        // Multiplying a Wide value back into i128 range canonicalizes to Small via try_to_rational.
+        let reduced_back = wide_a.times(q as u64);
+        assert_eq!(reduced_back.to_rational(), Some(r(1, p)));
+        assert_eq!(reduced_back, r(1, p));
+
+        // Cancelling opposite Wide terms in a WideSum canonicalizes back to Small zero.
+        let wide_neg = WideRational::from_rational(r(-1, p))
+            .checked_div(r(q, 1))
+            .unwrap();
+        let mut cancel = WideSum::new();
+        cancel.add_wide(&wide_a);
+        cancel.add_wide(&wide_neg);
+        assert!(cancel.is_wide());
+        assert_eq!(cancel.total(), Rational::ZERO);
+        assert_eq!(cancel.total().to_rational(), Some(Rational::ZERO));
+
+        // Adding Small terms through add_wide keeps the fast i128 path (!is_wide).
+        let mut small_only = WideSum::new();
+        small_only.add_wide(&WideRational::from_rational(r(1, 2)));
+        small_only.add_wide(&WideRational::from_rational(r(1, 3)));
+        assert!(!small_only.is_wide());
+        assert_eq!(small_only.total(), r(5, 6));
+
+        // i128::MIN boundary divisions preserve canonical Small/Wide storage.
+        let min_r = Rational::from_int(i128::MIN);
+        assert_eq!(
+            WideRational::zero().checked_div(min_r).unwrap(),
+            Rational::ZERO
+        );
+        assert_eq!(
+            WideRational::from_rational(min_r)
+                .checked_div(min_r)
+                .unwrap(),
+            Rational::ONE
+        );
+        let pos_min = WideRational::from_rational(min_r)
+            .checked_div(Rational::from_int(-1))
+            .unwrap();
+        assert_eq!(pos_min.to_rational(), None);
+        assert_eq!(
+            pos_min.to_exact_string(),
+            "170141183460469231731687303715884105728"
+        );
+
+        // Adding a mix of Small and Wide terms via add_wide equals absorbing equivalent sums.
+        let mut via_add_wide = WideSum::new();
+        via_add_wide.add_wide(&WideRational::from_rational(r(1, 2)));
+        via_add_wide.add_wide(&wide_a);
+        via_add_wide.add_wide(&WideRational::from_rational(r(1, 3)));
+
+        let mut s1 = WideSum::new();
+        s1.add(r(1, 2));
+        let mut s2 = WideSum::new();
+        s2.add_wide(&wide_a);
+        let mut s3 = WideSum::new();
+        s3.add(r(1, 3));
+        s1.absorb(&s2);
+        s1.absorb(&s3);
+
+        assert_eq!(via_add_wide.total(), s1.total());
+        assert!(via_add_wide.total() > r(5, 6));
     }
 }
