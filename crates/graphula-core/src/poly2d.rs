@@ -1,7 +1,10 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 
-use graphula_ir::{CmpOp, Condition, Expr, FormulaGraph, MatchCase, Outcome, Rational};
+use graphula_ir::{
+    CmpOp, Condition, Expr, FormulaGraph, MatchCase, Outcome, Rational, RationalError,
+    WideRational, WideSum,
+};
 
 use crate::engine::{select_outputs, BoundaryKind, StateInput};
 use crate::pwa::{first_refusal, is_refusal, prunes, settle_step, CellVal, CoreError, ScalarValue};
@@ -231,8 +234,8 @@ impl Polygon {
         if clean.len() < 3 {
             return Ok(None);
         }
-        let area2 = signed_area2(&clean)?;
-        if area2 <= Rational::ZERO {
+        let area2 = signed_area2_wide(&clean)?;
+        if !area2.is_positive() {
             return Ok(None);
         }
         let mut min_x = clean[0].x;
@@ -280,24 +283,81 @@ impl Polygon {
             && other.min_y <= self.max_y
     }
 
-    pub fn area(&self) -> Result<Rational, CoreError> {
-        let a2 = signed_area2(&self.vertices)?;
+    /// Exact area summing cross-edge shoelace terms in integers of any size, so high-degree
+    /// polygons cannot overflow `i128` during summation (individual edge coordinate products
+    /// remain `i128`).
+    pub fn wide_area(&self) -> Result<WideRational, CoreError> {
+        let a2 = signed_area2_wide(&self.vertices)?;
         Ok(a2.checked_div(Rational::from_int(2))?)
     }
 
+    pub fn area(&self) -> Result<Rational, CoreError> {
+        self.wide_area()?
+            .to_rational()
+            .ok_or_else(|| CoreError::Rational(RationalError::Overflow))
+    }
+
     /// Exact vertex centroid — strictly inside any non-degenerate convex polygon.
+    /// Sums vertex coordinates in wide integers so partial sums cannot overflow `i128`; returns
+    /// `RationalError::Overflow` only when the reduced centroid itself does not fit `i128`.
     pub fn centroid(&self) -> Result<Point2D, CoreError> {
-        let mut sx = Rational::ZERO;
-        let mut sy = Rational::ZERO;
+        let mut sx = WideSum::new();
+        let mut sy = WideSum::new();
         for v in &self.vertices {
-            sx = sx.checked_add(v.x)?;
-            sy = sy.checked_add(v.y)?;
+            sx.add(v.x);
+            sy.add(v.y);
         }
         let n = Rational::from_int(self.vertices.len() as i128);
-        Ok(Point2D {
-            x: sx.checked_div(n)?,
-            y: sy.checked_div(n)?,
-        })
+        let x = sx
+            .total()
+            .checked_div(n)?
+            .to_rational()
+            .ok_or(RationalError::Overflow)?;
+        let y = sy
+            .total()
+            .checked_div(n)?
+            .to_rational()
+            .ok_or(RationalError::Overflow)?;
+        Ok(Point2D { x, y })
+    }
+
+    /// Deterministic exact interior witness point strictly inside this convex polygon.
+    ///
+    /// Returns [`Polygon::centroid`] whenever it fits `i128`. When a high-degree polygon's
+    /// full-vertex centroid exceeds `i128`, falls back to the exact centroid of a rotation-
+    /// invariant inscribed triangle `(v[i0], v[i1], v[i2])` anchored at the least vertex, which is
+    /// strictly inside any non-degenerate convex polygon.
+    pub fn interior_witness(&self) -> Result<Point2D, CoreError> {
+        match self.centroid() {
+            Ok(pt) => Ok(pt),
+            Err(CoreError::Rational(RationalError::Overflow)) => {
+                let n = self.vertices.len();
+                let i0 = (0..n)
+                    .min_by_key(|&i| self.vertices[i])
+                    .expect("a polygon has at least three vertices");
+                let i1 = (i0 + n / 3) % n;
+                let i2 = (i0 + (2 * n) / 3) % n;
+                let mut sx = WideSum::new();
+                let mut sy = WideSum::new();
+                for idx in [i0, i1, i2] {
+                    sx.add(self.vertices[idx].x);
+                    sy.add(self.vertices[idx].y);
+                }
+                let three = Rational::from_int(3);
+                let x = sx
+                    .total()
+                    .checked_div(three)?
+                    .to_rational()
+                    .ok_or(RationalError::Overflow)?;
+                let y = sy
+                    .total()
+                    .checked_div(three)?
+                    .to_rational()
+                    .ok_or(RationalError::Overflow)?;
+                Ok(Point2D { x, y })
+            }
+            Err(e) => Err(e),
+        }
     }
 
     /// The same polygon with its least vertex first. Two polygons with the same vertices in the
@@ -480,16 +540,18 @@ impl Polygon {
     }
 }
 
-fn signed_area2(verts: &[Point2D]) -> Result<Rational, CoreError> {
-    let mut sum = Rational::ZERO;
+fn signed_area2_wide(verts: &[Point2D]) -> Result<WideRational, CoreError> {
+    let mut sum = WideSum::new();
     let n = verts.len();
     for i in 0..n {
         let a = verts[i];
         let b = verts[(i + 1) % n];
-        let term = a.x.checked_mul(b.y)?.checked_sub(b.x.checked_mul(a.y)?)?;
-        sum = sum.checked_add(term)?;
+        let pos = a.x.checked_mul(b.y)?;
+        let neg = b.x.checked_mul(a.y)?.checked_neg()?;
+        sum.add(pos);
+        sum.add(neg);
     }
-    Ok(sum)
+    Ok(sum.total())
 }
 
 /// Finds a positive-length collinear shared boundary segment between two convex polygons.
@@ -1445,7 +1507,7 @@ impl<'a> Eval2DCtx<'a> {
                                 }
                             }
                             for p in pieces {
-                                let mid = p.centroid()?;
+                                let mid = p.interior_witness()?;
                                 let u_val = aff.eval(mid)?;
                                 let mut branches = cell.value.branches.clone();
                                 let res_aff = if u_val <= Rational::ZERO {
@@ -1542,7 +1604,7 @@ impl<'a> Eval2DCtx<'a> {
                                 }
                                 let mut cells = Vec::with_capacity(pieces.len());
                                 for p in pieces {
-                                    let mid = p.centroid()?;
+                                    let mid = p.interior_witness()?;
                                     let mv = f_metric.eval(mid)?;
                                     let mut branches = base_branches.clone();
                                     let aff = if mv <= *start {
@@ -1732,10 +1794,10 @@ pub fn discretize_2d(
         joint = next;
     }
 
-    // Deterministic ordering by centroid (x, y).
+    // Deterministic ordering by interior witness (x, y).
     let mut with_witness = Vec::with_capacity(joint.len());
     for (poly, map) in joint {
-        let w = poly.centroid()?;
+        let w = poly.interior_witness()?;
         with_witness.push((w, poly, map));
     }
     with_witness.sort_by_key(|(w, _, _)| *w);
@@ -1916,4 +1978,102 @@ pub fn discretize_2d(
         regimes,
         adjacencies,
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn pt(xn: i128, xd: i128, yn: i128, yd: i128) -> Point2D {
+        Point2D {
+            x: Rational::new(xn, xd).unwrap(),
+            y: Rational::new(yn, yd).unwrap(),
+        }
+    }
+
+    #[test]
+    fn high_degree_polygon_wide_area_and_rotation_invariant_interior_witness() {
+        // Purely synthetic convex 14-gon bounded by parabolic tangents with prime slope steps.
+        // Its full-vertex centroid, its exact area, and its area/10000 share all leave i128.
+        let verts = vec![
+            pt(1_499_887, 30_038, 68_900, 15_019),
+            pt(3_508_696, 63_725, 45_700, 2_549),
+            pt(2_967_341, 50_860, 78_100, 2_543),
+            pt(15_230_001, 253_900, 110_100, 2_539),
+            pt(7_595_427, 126_550, 141_900, 2_531),
+            pt(7_368_819, 126_050, 173_100, 2_521),
+            pt(3_461_746, 62_575, 203_300, 2_503),
+            pt(18_407_926, 368_575, 1_408_900, 14_743),
+            pt(2_713_559, 61_175, 196_100, 2_447),
+            pt(505_508, 12_205, 165_700, 2_441),
+            pt(487_177, 12_185, 135_700, 2_437),
+            pt(2_424_907, 60_575, 105_500, 2_423),
+            pt(10_043_077, 241_700, 75_900, 2_417),
+            pt(10_732_121, 241_100, 46_700, 2_411),
+        ];
+        let poly = Polygon::from_ccw_vertices(verts.clone())
+            .unwrap()
+            .expect("non-degenerate synthetic 14-gon");
+        assert_eq!(poly.vertices.len(), 14);
+
+        // Full-vertex centroid, exact area, and area/10000 all overflow i128 on this 14-gon.
+        assert!(matches!(
+            poly.centroid(),
+            Err(CoreError::Rational(RationalError::Overflow))
+        ));
+        assert!(matches!(
+            poly.area(),
+            Err(CoreError::Rational(RationalError::Overflow))
+        ));
+        let wide_area = poly.wide_area().unwrap();
+        assert!(wide_area.is_positive());
+        assert_eq!(wide_area.to_rational(), None);
+        let share = wide_area.checked_div(Rational::from_int(10_000)).unwrap();
+        assert_eq!(share.to_rational(), None);
+
+        // interior_witness succeeds, lies strictly inside every edge, and is invariant to rotation.
+        let witness = poly.interior_witness().unwrap();
+        assert!(poly.contains(witness).unwrap());
+        let n = poly.vertices.len();
+        for i in 0..n {
+            let a = poly.vertices[i];
+            let b = poly.vertices[(i + 1) % n];
+            let cross =
+                b.x.checked_sub(a.x)
+                    .unwrap()
+                    .checked_mul(witness.y.checked_sub(a.y).unwrap())
+                    .unwrap()
+                    .checked_sub(
+                        b.y.checked_sub(a.y)
+                            .unwrap()
+                            .checked_mul(witness.x.checked_sub(a.x).unwrap())
+                            .unwrap(),
+                    )
+                    .unwrap();
+            assert!(
+                cross.is_positive(),
+                "witness must lie strictly inside edge {}",
+                i
+            );
+        }
+        for shift in 1..n {
+            let mut rotated = verts.clone();
+            rotated.rotate_left(shift);
+            let alt = Polygon::from_ccw_vertices(rotated).unwrap().unwrap();
+            assert_eq!(alt.interior_witness().unwrap(), witness);
+        }
+
+        // Adding a.x*b.y and -(b.x*a.y) separately into WideSum avoids checked_sub overflow
+        // when both products fit i128 near i128::MAX.
+        let p = 10_000_000_000_000_000_003i128;
+        let q = 10_000_000_000_000_000_009i128;
+        let rect = Polygon::rect(
+            Rational::new(-p + 1, p).unwrap(),
+            Rational::new(p + 1, p).unwrap(),
+            Rational::ZERO,
+            Rational::new(q + 1, q).unwrap(),
+        )
+        .unwrap();
+        assert_eq!(rect.area().unwrap(), Rational::new(2 * (q + 1), q).unwrap());
+    }
 }
