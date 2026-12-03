@@ -150,7 +150,7 @@
   .hero .lead strong { color: var(--ink); }
   .hero-cta { display: flex; justify-content: center; gap: 12px; flex-wrap: wrap; margin-bottom: 40px; }
 
-  /* Jev-Style Receipts Strip */
+  /* Receipts Strip */
   .receipts {
     display: grid;
     grid-template-columns: repeat(4, minmax(0, 1fr));
@@ -392,6 +392,35 @@
   .frame-wrap { width: 100%; height: 740px; background: #0b1120; }
   iframe { width: 100%; height: 100%; border: 0; display: block; background: #0b1120; }
 
+  /* FAQ Grid */
+  .faq-grid {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 16px;
+  }
+  @media (max-width: 780px) { .faq-grid { grid-template-columns: 1fr; } }
+  .faq-card {
+    background: var(--bg-card);
+    border: 1.2px solid var(--border);
+    border-radius: 14px;
+    padding: 20px 22px;
+  }
+  .faq-card h3 {
+    margin: 0 0 8px;
+    font-size: 1rem;
+    font-weight: 750;
+    color: var(--ink);
+    letter-spacing: -0.015em;
+  }
+  .faq-card p {
+    margin: 0;
+    font-size: 0.87rem;
+    color: var(--ink-dim);
+    line-height: 1.56;
+  }
+  .faq-card p + p { margin-top: 8px; }
+  .faq-card strong { color: var(--ink); }
+
   /* Quickstart Strip */
   .qs-grid {
     display: grid;
@@ -447,8 +476,9 @@
     </a>
     <nav class="nav">
       <a class="nav-link" href="#use-cases">Use Cases</a>
-      <a class="nav-link" href="#fit">vs. AI &amp; Code</a>
+      <a class="nav-link" href="#fit">Where It Fits</a>
       <a class="nav-link" href="#live-demos">Live Maps</a>
+      <a class="nav-link" href="#faq">FAQ</a>
       <a class="nav-link" href="https://github.com/VeronAImars/graphula/blob/main/docs/case-study-pareto-wall.md">Case Study</a>
       <a class="btn sm" href="https://github.com/VeronAImars/graphula">GitHub &nearr;</a>
     </nav>
@@ -461,8 +491,7 @@
     <div class="eyebrow"><span class="dot"></span> EXACT DECISION ENGINE · RUST · PYTHON · WASM</div>
     <h1>Ship rules you can <span class="grad">actually prove.</span></h1>
     <p class="lead">
-      Every app has rules that turn numbers and scores into verdicts — <strong>fraud alerts, AI guardrails, pricing tiers, tax cliffs, or credit checks.</strong>
-      Instead of guessing thresholds on a grid, <strong>Graphula</strong> reads your rules directly and maps every cliff, false-alarm branch, safe cutoff range, and smallest verdict-flipping change — offline, in microseconds.
+      <strong>Graphula</strong> takes rules written as formulas plus the facts of a case, and returns typed, exact answers — a <strong>number</strong> (as an exact fraction), a <strong>label</strong>, or a <strong>set of tags</strong> — each with its <strong>status</strong> (<code>decided</code>, <code>missing a fact</code>, or <code>outside scope</code>) and its <strong>reason</strong> (which rule branches and sources applied). Beyond one answer, it derives every boundary where verdicts flip, the smallest change to flip a case, the best lever setting, rule-version diffs, and exact optimal thresholds — offline, in microseconds.
     </p>
     <div class="hero-cta">
       <a class="btn primary" href="#use-cases">Explore 6 Real Use Cases &darr;</a>
@@ -470,7 +499,7 @@
       <a class="btn" href="https://github.com/VeronAImars/graphula/releases/tag/v0.1.0">v0.1.0 Release</a>
     </div>
 
-    <!-- Jev-Style Receipts Strip -->
+    <!-- Receipts Strip -->
     <div class="receipts">
       <div class="receipt c-teal">
         <div class="val">~49.7k/sec</div>
@@ -520,7 +549,7 @@
           <span class="status-chip">Pattern</span>
         </div>
         <h3>LLM &amp; Agent Tool Guardrails</h3>
-        <div class="uc-row"><b>The pain:</b> Fast models like Jev or LLMs score prompts into <code>toxicity</code>, <code>injection_risk</code>, and <code>trust</code> — where do you set block cutoffs without breaking legit users?</div>
+        <div class="uc-row"><b>The pain:</b> Upstream LLMs or ML classifiers score prompts into <code>toxicity</code>, <code>injection_risk</code>, and <code>trust</code> — where do you set block cutoffs without breaking legit users?</div>
         <div class="uc-row"><b>Graphula proves:</b> Exact safe threshold &amp; weight zones on labeled evals, mathematically unbypassable admin overrides, and instant plain-English block reasons.</div>
         <div class="uc-receipt">
           <span class="cmd">$ graphula explain</span> guardrail.json --at ...<br/>
@@ -623,41 +652,41 @@
         <div class="uc-row"><b>The pain:</b> You're shipping v2 of a routing, moderation, or risk policy across 100k accounts. Which records flip categories, and where is the worst drift?</div>
         <div class="uc-row"><b>Graphula proves:</b> Deterministic v1 &rarr; v2 migration matrix over JSONL corpora plus continuous worst-case divergence witnesses before anything hits production.</div>
         <div class="uc-receipt">
-          <span class="cmd">$ graphula batch</span> v1.json --compare v2.json<br/>
+          <span class="cmd">$ graphula calibrate</span> v1.json --compare v2.json<br/>
           &rarr; <span class="hi">Fixed: cand-09 · Regressed: 0</span><br/>
-          &rarr; 100% determined parity · 0 floats
+          &rarr; Accuracy +5.56% · 0 floats
         </div>
         <div class="uc-foot">
           <button class="uc-link" data-jump-tab="1">Open live 1D tune curve &rarr;</button>
-          <span class="uc-meta">batch · transition</span>
+          <span class="uc-meta">calibrate · batch</span>
         </div>
       </article>
     </div>
   </section>
 
-  <!-- Section 2: How Graphula Pairs With AI Decision Models Like Jev -->
+  <!-- Section 2: Where It Fits In Your Stack -->
   <section id="fit" class="block">
     <div class="sec-head">
       <div>
         <div class="sec-kicker">02 · Where It Fits In Your Stack</div>
         <h2>Probabilistic AI scores chaos. Graphula proves the decision.</h2>
-        <p class="sec-sub">Fast decision models (like Jev) excel at reading messy text and intent. Graphula is their deterministic twin: the auditable, zero-cost policy layer that turns signals and numbers into provable verdicts.</p>
+        <p class="sec-sub">Graphula does not read text or images and does not guess: inputs are numbers and categories, and anything not written in the rules is not answered. That makes it the exact deterministic policy layer right behind probabilistic models.</p>
       </div>
     </div>
 
     <div class="stack-box">
       <div class="stack-layer">
         <div class="kicker" style="color: var(--indigo);">Layer 1 · Unstructured &rarr; Signals</div>
-        <h3>LLMs, ML Classifiers, or Jev</h3>
+        <h3>LLMs &amp; ML Classifiers</h3>
         <p>Reads emails, screenshots, chat messages, or HTML and emits typed signal scores.</p>
         <div class="io">input: raw text / DOM &rarr; { visual_sim: 44, lexical_sim: 86, trust: 15 }</div>
       </div>
       <div class="stack-arrow">&rarr;</div>
       <div class="stack-layer g-layer">
         <div class="kicker" style="color: var(--teal);">Layer 2 · Signals &rarr; Provable Decision</div>
-        <h3>Graphula (Exact Rule Geometry)</h3>
-        <p>Applies your thresholds, weights, and overrides with exact math — and tunes/audits them over labeled data.</p>
-        <div class="io">output: verdict + rule citations + closest flip + safe tuning polygon</div>
+        <h3>Graphula (Exact Rule Engine)</h3>
+        <p>Combines those signals with your written rules, overrides, and thresholds — and proves every boundary and reason.</p>
+        <div class="io">output: exact verdict + status + citations + smallest flip + safe tuning zone</div>
       </div>
     </div>
 
@@ -667,7 +696,7 @@
           <tr>
             <th>Dimension</th>
             <th>Hand-coded <code>if / else</code></th>
-            <th>Fast Decision AI (e.g. Jev / LLMs)</th>
+            <th>Probabilistic AI / LLMs</th>
             <th class="col-g">Graphula (Exact Rule Engine)</th>
           </tr>
         </thead>
@@ -768,11 +797,45 @@
     </div>
   </section>
 
-  <!-- Section 4: 30-second Quickstart -->
+  <!-- Section 4: FAQ -->
+  <section id="faq" class="block">
+    <div class="sec-head">
+      <div>
+        <div class="sec-kicker">04 · Frequently Asked Questions</div>
+        <h2>Common questions &amp; honest boundaries</h2>
+      </div>
+    </div>
+    <div class="faq-grid">
+      <article class="faq-card">
+        <h3>Is Graphula similar to Jev or an LLM?</h3>
+        <p><strong>Graphula makes the opposite trade.</strong> Fast decision models like Jev read language and return a judgment with a probability — which is why they can take almost any question, while each answer stays thin.</p>
+        <p>Graphula cannot read text or images at all — only numbers and categories — so every answer is rich and exact. They fit end to end: probabilistic judgments become the signals going in, and Graphula combines them by written rules and explains the result.</p>
+      </article>
+
+      <article class="faq-card">
+        <h3>What can Graphula not do?</h3>
+        <p><strong>Its limit is the mirror of its strength:</strong> it answers only what the rules define — no free text, no images, and no opinion on anything not written down.</p>
+        <p>Continuous sweeps today cover 1D and 2D piecewise-affine rules (multiplying two swept axes fails closed with <code>NonAffineSweep</code> rather than approximating), using checked <code>i128</code> rationals.</p>
+      </article>
+
+      <article class="faq-card">
+        <h3>What happens when an input fact is missing?</h3>
+        <p>Every output carries an explicit 3-valued status: <code>outsideScope</code> &gt; <code>unresolved</code> &gt; <code>determined</code>.</p>
+        <p>Missing facts never silently coerce to <code>0</code> — Graphula fails closed and tells you which required fact was missing or which scope boundary applied.</p>
+      </article>
+
+      <article class="faq-card">
+        <h3>Why exact fractions instead of floating point?</h3>
+        <p>IEEE-754 floats silently drift across sharp thresholds and tax/pricing cliffs. Graphula represents every constant, slope, polygon vertex, and area ratio as an exact reduced rational — and rejects raw floats fail-closed in JSONL and Python FFI.</p>
+      </article>
+    </div>
+  </section>
+
+  <!-- Section 5: 30-second Quickstart -->
   <section class="block">
     <div class="sec-head">
       <div>
-        <div class="sec-kicker">04 · Try It Locally In 30 Seconds</div>
+        <div class="sec-kicker">05 · Try It Locally In 30 Seconds</div>
         <h2>Zero dependencies. Builds completely offline.</h2>
       </div>
     </div>
