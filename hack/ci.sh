@@ -11,6 +11,13 @@ if ! command -v "$CARGO" >/dev/null 2>&1 && [ -x "$HOME/.cargo/bin/cargo" ]; the
   export PATH
 fi
 
+GO="${GO:-go}"
+if ! command -v "$GO" >/dev/null 2>&1 && [ -x "/usr/local/go/bin/go" ]; then
+  GO="/usr/local/go/bin/go"
+  PATH="/usr/local/go/bin:$PATH"
+  export PATH
+fi
+
 echo "==> [ci] 1. workflow hygiene (hosted CI must delegate to local hack/ci.sh)"
 if [ -d ".github/workflows" ]; then
   if [ ! -f ".github/workflows/ci.yml" ] || ! grep -q "sh hack/ci.sh" ".github/workflows/ci.yml"; then
@@ -25,7 +32,29 @@ echo "==> [ci] 2. cargo fmt --check"
 echo "==> [ci] 3. cargo test --workspace"
 "$CARGO" test --workspace
 
-echo "==> [ci] 4. acceptance manifest dispatch and skeleton honesty"
+echo "==> [ci] 4. Go SDK checks (gofmt, go vet, CGO_ENABLED=0 go test)"
+if ! command -v "$GO" >/dev/null 2>&1; then
+  echo "FAIL: go toolchain is required to verify bindings/go (install Go 1.21+)" >&2
+  exit 1
+fi
+GOFMT="$(dirname -- "$(command -v "$GO")")/gofmt"
+if [ ! -x "$GOFMT" ]; then
+  GOFMT="gofmt"
+fi
+UNFORMATTED="$("$GOFMT" -l bindings/go)"
+if [ -n "$UNFORMATTED" ]; then
+  echo "FAIL: unformatted Go files in bindings/go:" >&2
+  echo "$UNFORMATTED" >&2
+  exit 1
+fi
+"$CARGO" build --quiet -p graphula-cli
+(
+  cd "$ROOT/bindings/go"
+  CGO_ENABLED=0 "$GO" vet ./...
+  CGO_ENABLED=0 GRAPHULA_BIN="$ROOT/target/debug/graphula" "$GO" test -count=1 ./...
+)
+
+echo "==> [ci] 5. acceptance manifest dispatch and skeleton honesty"
 python3 - "$ROOT" <<'PY'
 import json, os, re, subprocess, sys
 
@@ -70,7 +99,7 @@ for mid, row in rows.items():
         print(f"  [{mid}] PASS ({gate})")
 PY
 
-echo "==> [ci] 5. DCO sign-off check"
+echo "==> [ci] 6. DCO sign-off check"
 if GIT_CONFIG_NOSYSTEM=1 GIT_CONFIG_GLOBAL=/dev/null git rev-parse --verify HEAD >/dev/null 2>&1; then
   BAD_COMMITS=""
   for sha in $(GIT_CONFIG_NOSYSTEM=1 GIT_CONFIG_GLOBAL=/dev/null git rev-list HEAD); do
