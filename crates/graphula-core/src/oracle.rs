@@ -404,6 +404,17 @@ pub fn verify_against_oracle(
         }
     }
     let atlas = discretize_1d(graph, axis, lo, hi, state, &[output_node.to_string()])?;
+    if !atlas.missing_circumstances.is_empty() {
+        let names: Vec<&str> = atlas
+            .missing_circumstances
+            .iter()
+            .map(|s| s.as_str())
+            .collect();
+        return Err(CoreError::InvalidInput(format!(
+            "graphula.witness/v1 does not encode missing circumstances ({}); provide explicit circumstance values for verify",
+            names.join(", ")
+        )));
+    }
 
     // Collect deterministic witness points: every regime's lo, midpoint, and hi (deduplicated).
     let mut probe_pts: BTreeSet<Rational> = BTreeSet::new();

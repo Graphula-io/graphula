@@ -15,32 +15,44 @@ pub struct StateInput {
     pub circumstances: BTreeMap<String, String>,
     /// `Some(r)` = explicit rational value, `None` = explicitly omitted (exercises `Unresolved`).
     pub params: BTreeMap<String, Option<Rational>>,
+    /// Circumstances explicitly marked missing (`null` in JSON/JSONL or `--circumstance k=missing`),
+    /// which evaluate `circumstance_eq` / `circumstance_in` to `Outcome::Unresolved(name)`.
+    pub missing_circumstances: BTreeSet<String>,
+    /// When true, omitted params (except active sweep axes) and omitted circumstances resolve
+    /// to `Outcome::Unresolved(name)` instead of falling back to declared `default` values.
+    pub strict_missing: bool,
+}
+
+pub(crate) struct ResolvedInputs {
+    pub(crate) circumstances: BTreeMap<String, Option<String>>,
+    pub(crate) params: BTreeMap<String, Option<Rational>>,
+    pub(crate) defaulted: BTreeSet<String>,
+}
+
+impl ResolvedInputs {
+    pub(crate) fn split_circumstances(&self) -> (BTreeMap<String, String>, BTreeSet<String>) {
+        let mut present = BTreeMap::new();
+        let mut missing = BTreeSet::new();
+        for (k, v) in &self.circumstances {
+            match v {
+                Some(s) => {
+                    present.insert(k.clone(), s.clone());
+                }
+                None => {
+                    missing.insert(k.clone());
+                }
+            }
+        }
+        (present, missing)
+    }
 }
 
 impl StateInput {
-    pub fn resolve_circumstances(
+    fn resolve_circumstances_inner(
         &self,
         graph: &FormulaGraph,
-    ) -> Result<BTreeMap<String, String>, CoreError> {
-        let mut resolved = BTreeMap::new();
-        for c in &graph.circumstances {
-            if let Some(val) = self.circumstances.get(&c.name) {
-                if !c.values.contains(val) {
-                    return Err(CoreError::InvalidInput(format!(
-                        "circumstance '{}' value '{}' is not in declared domain {:?}",
-                        c.name, val, c.values
-                    )));
-                }
-                resolved.insert(c.name.clone(), val.clone());
-            } else if let Some(def) = &c.default {
-                resolved.insert(c.name.clone(), def.clone());
-            } else {
-                return Err(CoreError::InvalidInput(format!(
-                    "missing required circumstance '{}' (no default declared)",
-                    c.name
-                )));
-            }
-        }
+        defaulted: &mut BTreeSet<String>,
+    ) -> Result<BTreeMap<String, Option<String>>, CoreError> {
         for key in self.circumstances.keys() {
             if graph.circumstance_def(key).is_none() {
                 return Err(CoreError::InvalidInput(format!(
@@ -49,31 +61,127 @@ impl StateInput {
                 )));
             }
         }
-        Ok(resolved)
-    }
-
-    pub fn resolve_params_excluding(
-        &self,
-        graph: &FormulaGraph,
-        excluded: &[&str],
-    ) -> Result<BTreeMap<String, Option<Rational>>, CoreError> {
-        let mut resolved = BTreeMap::new();
-        for p in &graph.params {
-            if excluded.contains(&p.name.as_str()) {
-                continue;
+        for key in &self.missing_circumstances {
+            if graph.circumstance_def(key).is_none() {
+                return Err(CoreError::InvalidInput(format!(
+                    "unknown circumstance '{}'",
+                    key
+                )));
             }
-            if let Some(val) = self.params.get(&p.name) {
-                resolved.insert(p.name.clone(), *val);
-            } else {
-                resolved.insert(p.name.clone(), p.default);
+            if self.circumstances.contains_key(key) {
+                return Err(CoreError::InvalidInput(format!(
+                    "circumstance '{}' cannot be both set and marked missing",
+                    key
+                )));
             }
         }
+
+        let mut circumstances = BTreeMap::new();
+        for c in &graph.circumstances {
+            if self.missing_circumstances.contains(&c.name) {
+                circumstances.insert(c.name.clone(), None);
+            } else if let Some(val) = self.circumstances.get(&c.name) {
+                if !c.values.contains(val) {
+                    return Err(CoreError::InvalidInput(format!(
+                        "circumstance '{}' value '{}' is not in declared domain {:?}",
+                        c.name, val, c.values
+                    )));
+                }
+                circumstances.insert(c.name.clone(), Some(val.clone()));
+            } else if self.strict_missing {
+                circumstances.insert(c.name.clone(), None);
+            } else if let Some(def) = &c.default {
+                circumstances.insert(c.name.clone(), Some(def.clone()));
+                defaulted.insert(c.name.clone());
+            } else {
+                return Err(CoreError::InvalidInput(format!(
+                    "missing required circumstance '{}' (no default declared)",
+                    c.name
+                )));
+            }
+        }
+        Ok(circumstances)
+    }
+
+    fn resolve_params_inner(
+        &self,
+        graph: &FormulaGraph,
+        excluded_params: &[&str],
+        defaulted: &mut BTreeSet<String>,
+    ) -> Result<BTreeMap<String, Option<Rational>>, CoreError> {
         for key in self.params.keys() {
             if graph.param_def(key).is_none() {
                 return Err(CoreError::InvalidInput(format!("unknown param '{}'", key)));
             }
         }
-        Ok(resolved)
+
+        let mut params = BTreeMap::new();
+        for p in &graph.params {
+            if excluded_params.contains(&p.name.as_str()) {
+                continue;
+            }
+            if let Some(val) = self.params.get(&p.name) {
+                params.insert(p.name.clone(), *val);
+            } else if self.strict_missing {
+                params.insert(p.name.clone(), None);
+            } else if let Some(def) = p.default {
+                params.insert(p.name.clone(), Some(def));
+                defaulted.insert(p.name.clone());
+            } else {
+                params.insert(p.name.clone(), None);
+            }
+        }
+        Ok(params)
+    }
+
+    pub(crate) fn resolve_inputs(
+        &self,
+        graph: &FormulaGraph,
+        excluded_params: &[&str],
+    ) -> Result<ResolvedInputs, CoreError> {
+        let mut defaulted = BTreeSet::new();
+        let circumstances = self.resolve_circumstances_inner(graph, &mut defaulted)?;
+        let params = self.resolve_params_inner(graph, excluded_params, &mut defaulted)?;
+        Ok(ResolvedInputs {
+            circumstances,
+            params,
+            defaulted,
+        })
+    }
+
+    /// Resolves all declared circumstances to concrete string values, failing closed if any
+    /// circumstance is marked missing or omitted under `strict_missing`.
+    pub fn resolve_circumstances(
+        &self,
+        graph: &FormulaGraph,
+    ) -> Result<BTreeMap<String, String>, CoreError> {
+        let mut defaulted = BTreeSet::new();
+        let resolved = self.resolve_circumstances_inner(graph, &mut defaulted)?;
+        let mut out = BTreeMap::new();
+        for (k, v) in resolved {
+            match v {
+                Some(s) => {
+                    out.insert(k, s);
+                }
+                None => {
+                    return Err(CoreError::InvalidInput(format!(
+                        "circumstance '{}' is missing (unresolved)",
+                        k
+                    )))
+                }
+            }
+        }
+        Ok(out)
+    }
+
+    /// Resolves all declared params except `excluded` without consulting circumstances.
+    pub fn resolve_params_excluding(
+        &self,
+        graph: &FormulaGraph,
+        excluded: &[&str],
+    ) -> Result<BTreeMap<String, Option<Rational>>, CoreError> {
+        let mut defaulted = BTreeSet::new();
+        self.resolve_params_inner(graph, excluded, &mut defaulted)
     }
 }
 
@@ -136,7 +244,9 @@ pub struct Atlas {
     pub lo: Rational,
     pub hi: Rational,
     pub circumstances: BTreeMap<String, String>,
+    pub missing_circumstances: BTreeSet<String>,
     pub fixed_params: BTreeMap<String, Option<Rational>>,
+    pub defaulted: BTreeSet<String>,
     pub regimes: Vec<Regime>,
     pub boundaries: Vec<Boundary>,
 }
@@ -145,7 +255,9 @@ pub struct Atlas {
 pub struct PointEval {
     pub graph_id: String,
     pub circumstances: BTreeMap<String, String>,
+    pub missing_circumstances: BTreeSet<String>,
     pub params: BTreeMap<String, Option<Rational>>,
+    pub defaulted: BTreeSet<String>,
     pub outputs: BTreeMap<String, Outcome<ScalarValue>>,
     pub active_branches: BTreeSet<String>,
     pub citations: BTreeSet<String>,
@@ -187,7 +299,7 @@ struct EvalCtx<'a> {
     axis: &'a str,
     lo: Rational,
     hi: Rational,
-    circumstances: &'a BTreeMap<String, String>,
+    circumstances: &'a BTreeMap<String, Option<String>>,
     fixed_params: &'a BTreeMap<String, Option<Rational>>,
     node_values: BTreeMap<String, PwaVal>,
 }
@@ -225,24 +337,30 @@ impl<'a> EvalCtx<'a> {
                 pwa_has_tag(&v, tag)
             }
             Condition::CircumstanceEq { name, value } => {
-                let actual = self.circumstances.get(name).ok_or_else(|| {
-                    CoreError::InvalidInput(format!("missing circumstance '{}'", name))
-                })?;
-                Pwa::constant_over(
-                    self.lo,
-                    self.hi,
-                    CellVal::new(Outcome::Determined(actual == value)),
-                )
+                let outcome = match self.circumstances.get(name) {
+                    Some(Some(actual)) => Outcome::Determined(actual == value),
+                    Some(None) => Outcome::Unresolved(name.clone()),
+                    None => {
+                        return Err(CoreError::InvalidInput(format!(
+                            "missing circumstance '{}'",
+                            name
+                        )))
+                    }
+                };
+                Pwa::constant_over(self.lo, self.hi, CellVal::new(outcome))
             }
             Condition::CircumstanceIn { name, values } => {
-                let actual = self.circumstances.get(name).ok_or_else(|| {
-                    CoreError::InvalidInput(format!("missing circumstance '{}'", name))
-                })?;
-                Pwa::constant_over(
-                    self.lo,
-                    self.hi,
-                    CellVal::new(Outcome::Determined(values.contains(actual))),
-                )
+                let outcome = match self.circumstances.get(name) {
+                    Some(Some(actual)) => Outcome::Determined(values.contains(actual)),
+                    Some(None) => Outcome::Unresolved(name.clone()),
+                    None => {
+                        return Err(CoreError::InvalidInput(format!(
+                            "missing circumstance '{}'",
+                            name
+                        )))
+                    }
+                };
+                Pwa::constant_over(self.lo, self.hi, CellVal::new(outcome))
             }
             Condition::ParamMissing(name) => {
                 let missing = if name == self.axis {
@@ -562,16 +680,15 @@ pub fn discretize_1d(
             lo, hi
         )));
     }
-    let circumstances = state.resolve_circumstances(graph)?;
-    let fixed_params = state.resolve_params_excluding(graph, &[axis])?;
+    let resolved = state.resolve_inputs(graph, &[axis])?;
     let output_ids = select_outputs(graph, requested_outputs)?;
 
     let mut ctx = EvalCtx {
         axis,
         lo,
         hi,
-        circumstances: &circumstances,
-        fixed_params: &fixed_params,
+        circumstances: &resolved.circumstances,
+        fixed_params: &resolved.params,
         node_values: BTreeMap::new(),
     };
 
@@ -722,13 +839,16 @@ pub fn discretize_1d(
         });
     }
 
+    let (circumstances, missing_circumstances) = resolved.split_circumstances();
     Ok(Atlas {
         graph_id: graph.id.clone(),
         axis: axis.to_string(),
         lo,
         hi,
         circumstances,
-        fixed_params,
+        missing_circumstances,
+        fixed_params: resolved.params,
+        defaulted: resolved.defaulted,
         regimes,
         boundaries,
     })
@@ -740,17 +860,21 @@ pub fn eval_point(
     axis_window: Option<(&str, Rational, Rational)>,
     requested_outputs: &[String],
 ) -> Result<PointEval, CoreError> {
-    let circumstances = state.resolve_circumstances(graph)?;
-    let params = state.resolve_params_excluding(graph, &[])?;
+    let resolved = state.resolve_inputs(graph, &[])?;
     let output_ids = select_outputs(graph, requested_outputs)?;
 
     if let Some((axis, lo, hi)) = axis_window {
-        let axis_val = params.get(axis).copied().flatten().ok_or_else(|| {
-            CoreError::InvalidInput(format!(
-                "eval with --axis '{}' requires a numeric value for param '{}'",
-                axis, axis
-            ))
-        })?;
+        let axis_val = resolved
+            .params
+            .get(axis)
+            .copied()
+            .flatten()
+            .ok_or_else(|| {
+                CoreError::InvalidInput(format!(
+                    "eval with --axis '{}' requires a numeric value for param '{}'",
+                    axis, axis
+                ))
+            })?;
         if axis_val < lo || axis_val > hi {
             return Err(CoreError::InvalidRange(format!(
                 "param '{}' value {} lies outside axis window [{}, {}]",
@@ -774,10 +898,13 @@ pub fn eval_point(
                 marginal_slopes.insert(oid.clone(), s);
             }
         }
+        let (circumstances, missing_circumstances) = resolved.split_circumstances();
         return Ok(PointEval {
             graph_id: graph.id.clone(),
             circumstances,
-            params,
+            missing_circumstances,
+            params: resolved.params,
+            defaulted: resolved.defaulted,
             outputs,
             active_branches: regime.active_branches.clone(),
             citations: regime.citations.clone(),
@@ -788,8 +915,8 @@ pub fn eval_point(
 
     let mut ctx = PointCtx {
         graph,
-        circumstances: &circumstances,
-        params: &params,
+        circumstances: &resolved.circumstances,
+        params: &resolved.params,
         node_values: BTreeMap::new(),
     };
 
@@ -803,10 +930,13 @@ pub fn eval_point(
         outputs.insert(oid.clone(), cell.outcome);
     }
 
+    let (circumstances, missing_circumstances) = resolved.split_circumstances();
     Ok(PointEval {
         graph_id: graph.id.clone(),
         circumstances,
-        params,
+        missing_circumstances,
+        params: resolved.params,
+        defaulted: resolved.defaulted,
         outputs,
         active_branches,
         citations,
@@ -817,7 +947,7 @@ pub fn eval_point(
 
 struct PointCtx<'a> {
     graph: &'a FormulaGraph,
-    circumstances: &'a BTreeMap<String, String>,
+    circumstances: &'a BTreeMap<String, Option<String>>,
     params: &'a BTreeMap<String, Option<Rational>>,
     node_values: BTreeMap<&'a str, CellVal<ScalarValue>>,
 }
@@ -956,18 +1086,24 @@ impl<'a> PointCtx<'a> {
                 };
                 Ok(CellVal::with_provenance(outcome, v.branches, v.citations))
             }
-            Condition::CircumstanceEq { name, value } => {
-                let actual = self.circumstances.get(name).ok_or_else(|| {
-                    CoreError::InvalidInput(format!("missing circumstance '{}'", name))
-                })?;
-                Ok(CellVal::new(Outcome::Determined(actual == value)))
-            }
-            Condition::CircumstanceIn { name, values } => {
-                let actual = self.circumstances.get(name).ok_or_else(|| {
-                    CoreError::InvalidInput(format!("missing circumstance '{}'", name))
-                })?;
-                Ok(CellVal::new(Outcome::Determined(values.contains(actual))))
-            }
+            Condition::CircumstanceEq { name, value } => match self.circumstances.get(name) {
+                Some(Some(actual)) => Ok(CellVal::new(Outcome::Determined(actual == value))),
+                Some(None) => Ok(CellVal::new(Outcome::Unresolved(name.clone()))),
+                None => Err(CoreError::InvalidInput(format!(
+                    "missing circumstance '{}'",
+                    name
+                ))),
+            },
+            Condition::CircumstanceIn { name, values } => match self.circumstances.get(name) {
+                Some(Some(actual)) => {
+                    Ok(CellVal::new(Outcome::Determined(values.contains(actual))))
+                }
+                Some(None) => Ok(CellVal::new(Outcome::Unresolved(name.clone()))),
+                None => Err(CoreError::InvalidInput(format!(
+                    "missing circumstance '{}'",
+                    name
+                ))),
+            },
             Condition::ParamMissing(name) => {
                 let missing = self.params.get(name).copied().flatten().is_none();
                 Ok(CellVal::new(Outcome::Determined(missing)))

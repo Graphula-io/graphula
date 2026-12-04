@@ -208,6 +208,7 @@ pub struct BatchRecord {
 pub struct BatchEvalItem {
     pub id: String,
     pub outputs: BTreeMap<String, Outcome<ScalarValue>>,
+    pub defaulted: BTreeSet<String>,
     pub active_branches: BTreeSet<String>,
     pub compare_outputs: Option<BTreeMap<String, Outcome<ScalarValue>>>,
     pub drifted: bool,
@@ -222,6 +223,7 @@ pub struct BatchReport {
     pub graph_b_id: Option<String>,
     pub outputs: Vec<String>,
     pub total_records: usize,
+    pub defaulted_records: usize,
     pub drifted_records: usize,
     pub status_counts: BTreeMap<String, BTreeMap<String, usize>>,
     pub category_counts: BTreeMap<String, BTreeMap<String, usize>>,
@@ -256,12 +258,15 @@ pub fn parse_batch_jsonl(jsonl: &str) -> Result<Vec<BatchRecord>, CoreError> {
         if let Some(JsonValue::Object(cm)) = obj.get("circumstances") {
             for (k, v) in cm {
                 match v {
+                    JsonValue::Null => {
+                        state.missing_circumstances.insert(k.clone());
+                    }
                     JsonValue::Str(s) => {
                         state.circumstances.insert(k.clone(), s.clone());
                     }
                     _ => {
                         return Err(CoreError::InvalidInput(format!(
-                            "batch line {}: circumstance '{}' must be a string",
+                            "batch line {}: circumstance '{}' must be a string or null",
                             idx + 1,
                             k
                         )))
@@ -360,6 +365,7 @@ pub fn batch_eval(
     };
 
     let mut items = Vec::with_capacity(records.len());
+    let mut defaulted_records = 0usize;
     let mut drifted_records = 0usize;
     let mut status_counts: BTreeMap<String, BTreeMap<String, usize>> = BTreeMap::new();
     let mut category_counts: BTreeMap<String, BTreeMap<String, usize>> = BTreeMap::new();
@@ -368,6 +374,9 @@ pub fn batch_eval(
 
     for rec in records {
         let ea = eval_point(graph_a, &rec.state, None, &out_ids)?;
+        if !ea.defaulted.is_empty() {
+            defaulted_records += 1;
+        }
         for oid in &out_ids {
             let val = &ea.outputs[oid];
             *status_counts
@@ -463,6 +472,7 @@ pub fn batch_eval(
         items.push(BatchEvalItem {
             id: rec.id.clone(),
             outputs: ea.outputs,
+            defaulted: ea.defaulted,
             active_branches: ea.active_branches,
             compare_outputs,
             drifted,
@@ -477,6 +487,7 @@ pub fn batch_eval(
         graph_b_id: graph_b.map(|g| g.id.clone()),
         outputs: out_ids,
         total_records: records.len(),
+        defaulted_records,
         drifted_records,
         status_counts,
         category_counts,

@@ -57,6 +57,8 @@ pub use tune2d::{
 
 #[cfg(test)]
 mod tests {
+    use std::collections::BTreeSet;
+
     use super::*;
     use graphula_ir::{FormulaGraph, Outcome, Rational};
 
@@ -1250,5 +1252,590 @@ mod tests {
         assert!(html.contains("<svg") && html.contains("<polygon"));
         assert!(html.contains("#facc15") && html.contains("brand-impersonation-v1-synthetic"));
         assert!(!html.contains("http://") && !html.contains("https://"));
+    }
+
+    #[test]
+    fn defaulted_inputs_and_strict_missing_distinguish_absent_from_stated() {
+        let json = r#"{
+            "schema": "graphula/v1",
+            "id": "absent-vs-default",
+            "title": "Absent fact vs declared default",
+            "params": [
+                { "name": "x", "min": "0", "max": "10", "default": "0" },
+                { "name": "z", "min": "0", "max": "10" }
+            ],
+            "circumstances": [
+                { "name": "mode", "values": ["none", "active"], "default": "none" },
+                { "name": "req", "values": ["a", "b"] }
+            ],
+            "nodes": [
+                {
+                    "id": "y",
+                    "expr": {
+                        "op": "add",
+                        "lhs": { "op": "param", "name": "x" },
+                        "rhs": { "op": "const", "value": "1" }
+                    }
+                },
+                {
+                    "id": "flag",
+                    "expr": {
+                        "op": "when",
+                        "cond": { "op": "circumstance_eq", "name": "mode", "value": "active" },
+                        "then": { "op": "sym", "value": "on" },
+                        "else": { "op": "sym", "value": "off" }
+                    }
+                },
+                {
+                    "id": "req_flag",
+                    "expr": {
+                        "op": "when",
+                        "cond": { "op": "circumstance_in", "name": "req", "values": ["a"] },
+                        "then": { "op": "sym", "value": "yes" },
+                        "else": { "op": "sym", "value": "no" }
+                    }
+                },
+                {
+                    "id": "z_out",
+                    "expr": { "op": "param", "name": "z" }
+                }
+            ]
+        }"#;
+        let graph = FormulaGraph::from_json_str(json).unwrap();
+        let outs = vec![
+            "y".to_string(),
+            "flag".to_string(),
+            "req_flag".to_string(),
+            "z_out".to_string(),
+        ];
+
+        // 1. Default mode: omitting a circumstance without a default fails closed.
+        let empty = StateInput::default();
+        assert!(matches!(
+            eval_point(&graph, &empty, None, &outs),
+            Err(CoreError::InvalidInput(_))
+        ));
+
+        // 2. Default mode with required circumstance present: omitted x and mode fall back
+        // to declared defaults and are reported in `defaulted`; omitted z (no default) is unresolved.
+        let mut omitted = StateInput::default();
+        omitted
+            .circumstances
+            .insert("req".to_string(), "a".to_string());
+        let ev_omitted = eval_point(&graph, &omitted, None, &outs).unwrap();
+        assert_eq!(
+            ev_omitted.outputs["y"],
+            Outcome::Determined(ScalarValue::Num(Rational::ONE))
+        );
+        assert_eq!(
+            ev_omitted.outputs["flag"],
+            Outcome::Determined(ScalarValue::Sym("off".to_string()))
+        );
+        assert_eq!(
+            ev_omitted.outputs["req_flag"],
+            Outcome::Determined(ScalarValue::Sym("yes".to_string()))
+        );
+        assert_eq!(
+            ev_omitted.outputs["z_out"],
+            Outcome::Unresolved("z".to_string())
+        );
+        assert_eq!(
+            ev_omitted.defaulted,
+            BTreeSet::from(["mode".to_string(), "x".to_string()])
+        );
+
+        // 3. Explicitly stating the default values keeps `defaulted` empty (including literal "none").
+        let mut stated = omitted.clone();
+        stated.params.insert("x".to_string(), Some(Rational::ZERO));
+        stated
+            .circumstances
+            .insert("mode".to_string(), "none".to_string());
+        let ev_stated = eval_point(&graph, &stated, None, &outs).unwrap();
+        assert_eq!(ev_stated.outputs, ev_omitted.outputs);
+        assert!(ev_stated.defaulted.is_empty());
+
+        // 4. Explicitly missing x and mode override their declared defaults and are never defaulted.
+        let mut explicit_missing = omitted.clone();
+        explicit_missing.params.insert("x".to_string(), None);
+        explicit_missing
+            .missing_circumstances
+            .insert("mode".to_string());
+        let ev_missing = eval_point(&graph, &explicit_missing, None, &outs).unwrap();
+        assert_eq!(
+            ev_missing.outputs["y"],
+            Outcome::Unresolved("x".to_string())
+        );
+        assert_eq!(
+            ev_missing.outputs["flag"],
+            Outcome::Unresolved("mode".to_string())
+        );
+        assert!(ev_missing.defaulted.is_empty());
+        assert_eq!(
+            ev_missing.missing_circumstances,
+            BTreeSet::from(["mode".to_string()])
+        );
+
+        // 5. strict_missing treats every omitted param and circumstance (with or without default)
+        // as unresolved and leaves `defaulted` empty.
+        let mut strict = StateInput::default();
+        strict.strict_missing = true;
+        let ev_strict = eval_point(&graph, &strict, None, &outs).unwrap();
+        assert_eq!(ev_strict.outputs["y"], Outcome::Unresolved("x".to_string()));
+        assert_eq!(
+            ev_strict.outputs["flag"],
+            Outcome::Unresolved("mode".to_string())
+        );
+        assert_eq!(
+            ev_strict.outputs["req_flag"],
+            Outcome::Unresolved("req".to_string())
+        );
+        assert_eq!(
+            ev_strict.outputs["z_out"],
+            Outcome::Unresolved("z".to_string())
+        );
+        assert!(ev_strict.defaulted.is_empty());
+        assert_eq!(
+            ev_strict.missing_circumstances,
+            BTreeSet::from(["mode".to_string(), "req".to_string()])
+        );
+
+        // 6. Conflict (both set and marked missing), unknown missing circumstance, and standalone
+        // resolve_circumstances/resolve_params_excluding contracts.
+        let mut conflict = stated.clone();
+        conflict.missing_circumstances.insert("mode".to_string());
+        assert!(matches!(
+            eval_point(&graph, &conflict, None, &outs),
+            Err(CoreError::InvalidInput(_))
+        ));
+        let mut unknown = stated.clone();
+        unknown.missing_circumstances.insert("nope".to_string());
+        assert!(matches!(
+            eval_point(&graph, &unknown, None, &outs),
+            Err(CoreError::InvalidInput(_))
+        ));
+        // Standalone resolve_params_excluding succeeds even when defaultless circumstance `req` is omitted.
+        let resolved_params_only = empty.resolve_params_excluding(&graph, &[]).unwrap();
+        assert_eq!(resolved_params_only["x"], Some(Rational::ZERO));
+        // Standalone resolve_circumstances fails closed when a circumstance is missing.
+        assert!(matches!(
+            explicit_missing.resolve_circumstances(&graph),
+            Err(CoreError::InvalidInput(_))
+        ));
+
+        // 7. eval_point with axis_window defaults omitted axis under standard mode and fails closed
+        // under strict_missing; ParamMissing tracks standard default vs explicit null vs strict_missing.
+        let ev_axis_default = eval_point(
+            &graph,
+            &omitted,
+            Some(("x", Rational::ZERO, Rational::from_int(10))),
+            &["y".to_string()],
+        )
+        .unwrap();
+        assert_eq!(
+            ev_axis_default.outputs["y"],
+            Outcome::Determined(ScalarValue::Num(Rational::ONE))
+        );
+        assert!(ev_axis_default.defaulted.contains("x"));
+        assert!(matches!(
+            eval_point(
+                &graph,
+                &strict,
+                Some(("x", Rational::ZERO, Rational::from_int(10))),
+                &["y".to_string()],
+            ),
+            Err(CoreError::InvalidInput(_))
+        ));
+
+        let pm_graph = FormulaGraph::from_json_str(
+            r#"{
+                "schema": "graphula/v1",
+                "id": "param-missing-test",
+                "title": "ParamMissing vs default and strict_missing",
+                "params": [{ "name": "x", "min": "0", "max": "10", "default": "0" }],
+                "circumstances": [],
+                "nodes": [
+                    {
+                        "id": "is_missing",
+                        "expr": {
+                            "op": "when",
+                            "cond": { "op": "param_missing", "name": "x" },
+                            "then": { "op": "sym", "value": "missing" },
+                            "else": { "op": "sym", "value": "present" }
+                        }
+                    }
+                ]
+            }"#,
+        )
+        .unwrap();
+        let pm_out = vec!["is_missing".to_string()];
+        let pm_def = eval_point(&pm_graph, &StateInput::default(), None, &pm_out).unwrap();
+        assert_eq!(
+            pm_def.outputs["is_missing"],
+            Outcome::Determined(ScalarValue::Sym("present".to_string()))
+        );
+        assert_eq!(pm_def.defaulted, BTreeSet::from(["x".to_string()]));
+        let mut pm_null = StateInput::default();
+        pm_null.params.insert("x".to_string(), None);
+        let pm_null_ev = eval_point(&pm_graph, &pm_null, None, &pm_out).unwrap();
+        assert_eq!(
+            pm_null_ev.outputs["is_missing"],
+            Outcome::Determined(ScalarValue::Sym("missing".to_string()))
+        );
+        assert!(pm_null_ev.defaulted.is_empty());
+        let mut pm_strict = StateInput::default();
+        pm_strict.strict_missing = true;
+        let pm_strict_ev = eval_point(&pm_graph, &pm_strict, None, &pm_out).unwrap();
+        assert_eq!(
+            pm_strict_ev.outputs["is_missing"],
+            Outcome::Determined(ScalarValue::Sym("missing".to_string()))
+        );
+        assert!(pm_strict_ev.defaulted.is_empty());
+
+        // 8. verify_against_oracle fails closed rather than dropping missing circumstances.
+        let verify_err = verify_against_oracle(
+            &graph,
+            "true",
+            "test.rule",
+            "x",
+            Rational::ZERO,
+            Rational::from_int(10),
+            &strict,
+            "y",
+            "usd",
+            &std::collections::BTreeMap::new(),
+            None,
+        )
+        .unwrap_err();
+        assert!(matches!(verify_err, CoreError::InvalidInput(_)));
+    }
+
+    #[test]
+    fn missing_circumstance_agrees_across_point_1d_and_2d_and_boolean_order() {
+        let json = r#"{
+            "schema": "graphula/v1",
+            "id": "missing-circ-agreement",
+            "title": "Missing circumstance agreement across evaluators",
+            "params": [
+                { "name": "x", "min": "0", "max": "100", "default": "10" },
+                { "name": "y", "min": "0", "max": "100", "default": "20" },
+                { "name": "extra", "min": "0", "max": "10", "default": "5" }
+            ],
+            "circumstances": [
+                { "name": "tier", "values": ["std", "vip"], "default": "std" },
+                { "name": "region", "values": ["us", "eu", "uk"], "default": "us" }
+            ],
+            "nodes": [
+                {
+                    "id": "and_ab",
+                    "expr": {
+                        "op": "when",
+                        "cond": {
+                            "op": "and",
+                            "args": [
+                                { "op": "circumstance_eq", "name": "tier", "value": "vip" },
+                                { "op": "cmp", "cmp": ">=", "lhs": { "op": "param", "name": "x" }, "rhs": { "op": "const", "value": "50" } }
+                            ]
+                        },
+                        "then": { "op": "sym", "value": "yes" },
+                        "else": { "op": "sym", "value": "no" }
+                    }
+                },
+                {
+                    "id": "and_ba",
+                    "expr": {
+                        "op": "when",
+                        "cond": {
+                            "op": "and",
+                            "args": [
+                                { "op": "cmp", "cmp": ">=", "lhs": { "op": "param", "name": "x" }, "rhs": { "op": "const", "value": "50" } },
+                                { "op": "circumstance_eq", "name": "tier", "value": "vip" }
+                            ]
+                        },
+                        "then": { "op": "sym", "value": "yes" },
+                        "else": { "op": "sym", "value": "no" }
+                    }
+                },
+                {
+                    "id": "or_ab",
+                    "expr": {
+                        "op": "when",
+                        "cond": {
+                            "op": "or",
+                            "args": [
+                                { "op": "circumstance_in", "name": "region", "values": ["eu", "uk"] },
+                                { "op": "cmp", "cmp": ">=", "lhs": { "op": "param", "name": "y" }, "rhs": { "op": "const", "value": "80" } }
+                            ]
+                        },
+                        "then": { "op": "sym", "value": "hit" },
+                        "else": { "op": "sym", "value": "miss" }
+                    }
+                }
+            ]
+        }"#;
+        let graph = FormulaGraph::from_json_str(json).unwrap();
+        let outs = vec![
+            "and_ab".to_string(),
+            "and_ba".to_string(),
+            "or_ab".to_string(),
+        ];
+
+        // Standard atlas2d reports non-swept defaulted inputs only (excludes x and y).
+        let default_a2d = discretize_2d(
+            &graph,
+            "x",
+            Rational::ZERO,
+            Rational::from_int(100),
+            "y",
+            Rational::ZERO,
+            Rational::from_int(100),
+            &StateInput::default(),
+            &outs,
+            DEFAULT_MAX_CELLS_2D,
+        )
+        .unwrap();
+        assert_eq!(
+            default_a2d.defaulted,
+            BTreeSet::from([
+                "extra".to_string(),
+                "region".to_string(),
+                "tier".to_string()
+            ])
+        );
+
+        // Under strict_missing, x and y are swept cleanly while tier, region, extra are unresolved.
+        let mut strict = StateInput::default();
+        strict.strict_missing = true;
+        let a2d = discretize_2d(
+            &graph,
+            "x",
+            Rational::ZERO,
+            Rational::from_int(100),
+            "y",
+            Rational::ZERO,
+            Rational::from_int(100),
+            &strict,
+            &outs,
+            DEFAULT_MAX_CELLS_2D,
+        )
+        .unwrap();
+        assert!(a2d.defaulted.is_empty());
+        assert_eq!(
+            a2d.missing_circumstances,
+            BTreeSet::from(["region".to_string(), "tier".to_string()])
+        );
+        assert_eq!(a2d.regimes.len(), 4);
+
+        // Verify 2D regimes, 1D slices, and direct point evaluation agree at every quadrant witness.
+        for reg in &a2d.regimes {
+            assert_eq!(
+                reg.outputs["and_ab"].at_witness,
+                reg.outputs["and_ba"].at_witness
+            );
+            let mut pt_state = strict.clone();
+            pt_state.params.insert("x".to_string(), Some(reg.witness.x));
+            pt_state.params.insert("y".to_string(), Some(reg.witness.y));
+            let pt = eval_point(&graph, &pt_state, None, &outs).unwrap();
+            let a1d = discretize_1d(
+                &graph,
+                "x",
+                Rational::ZERO,
+                Rational::from_int(100),
+                &pt_state,
+                &outs,
+            )
+            .unwrap();
+            assert!(a1d.defaulted.is_empty());
+            let r1d = a1d
+                .regimes
+                .iter()
+                .find(|r| r.interval.contains(reg.witness.x))
+                .unwrap();
+            for oid in &outs {
+                let v1d = r1d.outputs[oid]
+                    .formula
+                    .clone()
+                    .try_map(|f| f.eval_at(reg.witness.x))
+                    .unwrap();
+                assert_eq!(pt.outputs[oid], reg.outputs[oid].at_witness);
+                assert_eq!(v1d, reg.outputs[oid].at_witness);
+            }
+            // Spot-check settling semantics: x < 50 settles `and` to "no" despite missing tier.
+            if reg.witness.x < Rational::from_int(50) {
+                assert_eq!(
+                    pt.outputs["and_ab"],
+                    Outcome::Determined(ScalarValue::Sym("no".to_string()))
+                );
+            } else {
+                assert_eq!(
+                    pt.outputs["and_ab"],
+                    Outcome::Unresolved("tier".to_string())
+                );
+            }
+            // y >= 80 settles `or` to "hit" despite missing region.
+            if reg.witness.y >= Rational::from_int(80) {
+                assert_eq!(
+                    pt.outputs["or_ab"],
+                    Outcome::Determined(ScalarValue::Sym("hit".to_string()))
+                );
+            } else {
+                assert_eq!(
+                    pt.outputs["or_ab"],
+                    Outcome::Unresolved("region".to_string())
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn batch_explain_and_tune_respect_missing_circumstances_and_strict_missing() {
+        let brand =
+            FormulaGraph::from_json_str(include_str!("../../../fixtures/brand-impersonation.json"))
+                .unwrap();
+
+        // Batch JSONL supports null circumstances alongside omitted defaults.
+        let batch_jsonl = concat!(
+            r#"{"id":"r1","circumstances":{},"params":{"visual_similarity":"90"}}"#,
+            "\n",
+            r#"{"id":"r2","circumstances":{"allowlist_status":null,"tld_tier":"standard","content_availability":"rendered"},"params":{"visual_similarity":"90","lexical_similarity":"90","login_form_score":"90","domain_age_days":"5","cert_age_days":"5","hosting_trust":"10"}}"#,
+            "\n"
+        );
+        let mut records = parse_batch_jsonl(batch_jsonl).unwrap();
+        let rep_default = batch_eval(&brand, None, &records, &["verdict".to_string()]).unwrap();
+        assert_eq!(rep_default.defaulted_records, 2);
+        assert!(rep_default.items[0].defaulted.contains("allowlist_status"));
+        assert!(rep_default.items[0]
+            .defaulted
+            .contains("lexical_similarity"));
+        // r2 explicitly marked allowlist_status null -> unresolved(allowlist_status), NOT defaulted!
+        assert!(!rep_default.items[1].defaulted.contains("allowlist_status"));
+        assert_eq!(
+            rep_default.items[1].outputs["verdict"],
+            Outcome::Unresolved("allowlist_status".to_string())
+        );
+
+        // Enabling strict_missing eliminates all defaulting on r1 and turns omitted inputs unresolved.
+        for rec in &mut records {
+            rec.state.strict_missing = true;
+        }
+        let rep_strict = batch_eval(&brand, None, &records, &["verdict".to_string()]).unwrap();
+        assert_eq!(rep_strict.defaulted_records, 0);
+        assert!(rep_strict.items[0].defaulted.is_empty());
+        assert!(matches!(
+            rep_strict.items[0].outputs["verdict"],
+            Outcome::Unresolved(_)
+        ));
+
+        // Explain surfaces defaulted inputs under default mode and clears them under strict_missing.
+        let mut st = StateInput::default();
+        st.params.insert(
+            "visual_similarity".to_string(),
+            Some(Rational::from_int(80)),
+        );
+        let exp_default = explain_point(&brand, &st, &["verdict".to_string()], &[], None).unwrap();
+        assert!(exp_default.defaulted.contains("allowlist_status"));
+        assert!(!exp_default.defaulted.contains("visual_similarity"));
+        st.strict_missing = true;
+        let exp_strict = explain_point(&brand, &st, &["verdict".to_string()], &[], None).unwrap();
+        assert!(exp_strict.defaulted.is_empty());
+        assert!(matches!(
+            exp_strict.base_outputs["verdict"],
+            Outcome::Unresolved(_)
+        ));
+
+        // Labeled JSONL also accepts null circumstances and strict_missing during tune_1d & tune_2d:
+        // l1 is fully specified (impersonation), l2 has explicit null circumstance (always unresolved),
+        // l3 omits defaulted `lexical_similarity` (benign under standard defaults, unresolved under strict_missing).
+        let labeled_jsonl = concat!(
+            r#"{"id":"l1","circumstances":{"allowlist_status":"none","tld_tier":"standard","content_availability":"rendered"},"params":{"visual_similarity":"90","lexical_similarity":"90","login_form_score":"90","domain_age_days":"5","cert_age_days":"5","hosting_trust":"10","impersonation_threshold":"65","visual_weight":"50"},"expected":{"verdict":"impersonation"}}"#,
+            "\n",
+            r#"{"id":"l2","circumstances":{"allowlist_status":null,"tld_tier":"standard","content_availability":"rendered"},"params":{"visual_similarity":"10","lexical_similarity":"10","login_form_score":"10","domain_age_days":"300","cert_age_days":"100","hosting_trust":"90","impersonation_threshold":"65","visual_weight":"50"},"expected":{"verdict":"benign"}}"#,
+            "\n",
+            r#"{"id":"l3","circumstances":{"allowlist_status":"none","tld_tier":"standard","content_availability":"rendered"},"params":{"visual_similarity":"10","login_form_score":"10","domain_age_days":"300","cert_age_days":"100","hosting_trust":"90","impersonation_threshold":"65","visual_weight":"50"},"expected":{"verdict":"benign"}}"#,
+            "\n"
+        );
+        let labeled_default = parse_labeled_jsonl(labeled_jsonl).unwrap();
+        let t1_def = tune_1d(
+            &brand,
+            "visual_weight",
+            Rational::ZERO,
+            Rational::from_int(100),
+            &labeled_default,
+            "verdict",
+            "impersonation",
+            TuneObjective::F1,
+            Rational::ONE,
+            Rational::ONE,
+            &TuneConstraints::default(),
+        )
+        .unwrap();
+        assert_eq!(t1_def.best.as_ref().unwrap().tp, 1);
+        assert_eq!(t1_def.best.as_ref().unwrap().tn, 1);
+        assert_eq!(t1_def.best.as_ref().unwrap().unresolved, 1);
+
+        let t2_def = tune_2d(
+            &brand,
+            "impersonation_threshold",
+            Rational::from_int(20),
+            Rational::from_int(95),
+            "visual_weight",
+            Rational::ZERO,
+            Rational::from_int(100),
+            &labeled_default,
+            "verdict",
+            "impersonation",
+            TuneObjective::F1,
+            Rational::ONE,
+            Rational::ONE,
+            &TuneConstraints::default(),
+            DEFAULT_MAX_CELLS_2D,
+        )
+        .unwrap();
+        assert_eq!(t2_def.best.as_ref().unwrap().tp, 1);
+        assert_eq!(t2_def.best.as_ref().unwrap().tn, 1);
+        assert_eq!(t2_def.best.as_ref().unwrap().unresolved, 1);
+
+        let mut labeled_strict = labeled_default;
+        for rec in &mut labeled_strict {
+            rec.state.strict_missing = true;
+        }
+        let t1_strict = tune_1d(
+            &brand,
+            "visual_weight",
+            Rational::ZERO,
+            Rational::from_int(100),
+            &labeled_strict,
+            "verdict",
+            "impersonation",
+            TuneObjective::F1,
+            Rational::ONE,
+            Rational::ONE,
+            &TuneConstraints::default(),
+        )
+        .unwrap();
+        assert_eq!(t1_strict.best.as_ref().unwrap().tp, 1);
+        assert_eq!(t1_strict.best.as_ref().unwrap().tn, 0);
+        assert_eq!(t1_strict.best.as_ref().unwrap().unresolved, 2);
+
+        let t2_strict = tune_2d(
+            &brand,
+            "impersonation_threshold",
+            Rational::from_int(20),
+            Rational::from_int(95),
+            "visual_weight",
+            Rational::ZERO,
+            Rational::from_int(100),
+            &labeled_strict,
+            "verdict",
+            "impersonation",
+            TuneObjective::F1,
+            Rational::ONE,
+            Rational::ONE,
+            &TuneConstraints::default(),
+            DEFAULT_MAX_CELLS_2D,
+        )
+        .unwrap();
+        assert_eq!(t2_strict.best.as_ref().unwrap().tp, 1);
+        assert_eq!(t2_strict.best.as_ref().unwrap().tn, 0);
+        assert_eq!(t2_strict.best.as_ref().unwrap().unresolved, 2);
     }
 }
