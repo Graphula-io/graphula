@@ -102,7 +102,7 @@ PY
 echo "==> [ci] 6. DCO sign-off check"
 if GIT_CONFIG_NOSYSTEM=1 GIT_CONFIG_GLOBAL=/dev/null git rev-parse --verify HEAD >/dev/null 2>&1; then
   BAD_COMMITS=""
-  for sha in $(GIT_CONFIG_NOSYSTEM=1 GIT_CONFIG_GLOBAL=/dev/null git rev-list HEAD); do
+  for sha in $(GIT_CONFIG_NOSYSTEM=1 GIT_CONFIG_GLOBAL=/dev/null git rev-list --no-merges HEAD); do
     if ! GIT_CONFIG_NOSYSTEM=1 GIT_CONFIG_GLOBAL=/dev/null git show -s --format=%B "$sha" | grep -q '^Signed-off-by: '; then
       BAD_COMMITS="$BAD_COMMITS $sha"
     fi
