@@ -29,5 +29,11 @@ jobs:
           components: rustfmt
           targets: wasm32-unknown-unknown
 
+      - name: Install Go toolchain (for bindings/go)
+        uses: actions/setup-go@v5
+        with:
+          go-version: '1.23'
+          cache: false
+
       - name: Run local commit gate
         run: sh hack/ci.sh
