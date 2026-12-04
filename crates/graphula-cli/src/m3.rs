@@ -9,13 +9,14 @@ use graphula_core::{
 use graphula_ir::{JsonValue, Outcome, Rational, SCHEMA_V1};
 
 use crate::{
-    label_flips_to_json, load_graph, next_arg, outcome_scalar_to_json, parse_kv, parse_param_val,
-    set_to_json, tag_flips_to_json,
+    apply_circumstance_args, label_flips_to_json, load_graph, next_arg, outcome_scalar_to_json,
+    parse_kv, parse_param_val, set_to_json, tag_flips_to_json,
 };
 
 pub fn cmd_rank_axes(args: &[String]) -> Result<(), String> {
     let mut path: Option<String> = None;
     let mut state = StateInput::default();
+    let mut raw_circs: Vec<(String, String)> = Vec::new();
     let mut outputs: Vec<String> = Vec::new();
     let mut json = false;
 
@@ -24,12 +25,13 @@ pub fn cmd_rank_axes(args: &[String]) -> Result<(), String> {
         match args[i].as_str() {
             "--circumstance" | "-c" => {
                 let (k, v) = parse_kv(next_arg(args, &mut i, "--circumstance")?, "--circumstance")?;
-                state.circumstances.insert(k, v);
+                raw_circs.push((k, v));
             }
             "--param" | "-p" => {
                 let (k, v) = parse_kv(next_arg(args, &mut i, "--param")?, "--param")?;
                 state.params.insert(k, parse_param_val(&v)?);
             }
+            "--strict-missing" => state.strict_missing = true,
             "--output" | "-o" => outputs.push(next_arg(args, &mut i, "--output")?.to_string()),
             "--json" => json = true,
             a if a.starts_with('-') => return Err(format!("unknown flag '{}'", a)),
@@ -46,6 +48,7 @@ pub fn cmd_rank_axes(args: &[String]) -> Result<(), String> {
 
     let path = path.ok_or_else(|| "rank-axes requires <graph.json>".to_string())?;
     let graph = load_graph(&path)?;
+    apply_circumstance_args(&graph, &mut state, &raw_circs);
     let report = rank_axes(&graph, &state, &outputs).map_err(|e| e.to_string())?;
     if json {
         println!("{}", rank_axes_to_json(&report).to_pretty_string());
@@ -61,6 +64,7 @@ pub fn cmd_batch(args: &[String]) -> Result<(), String> {
     let mut input_path: Option<String> = None;
     let mut outputs: Vec<String> = Vec::new();
     let mut drifted_only = false;
+    let mut strict_missing = false;
     let mut json = false;
 
     let mut i = 0;
@@ -70,6 +74,7 @@ pub fn cmd_batch(args: &[String]) -> Result<(), String> {
             "--compare" => compare_path = Some(next_arg(args, &mut i, "--compare")?.to_string()),
             "--output" | "-o" => outputs.push(next_arg(args, &mut i, "--output")?.to_string()),
             "--drifted-only" => drifted_only = true,
+            "--strict-missing" => strict_missing = true,
             "--json" => json = true,
             a if a.starts_with('-') => return Err(format!("unknown flag '{}'", a)),
             a => {
@@ -103,7 +108,12 @@ pub fn cmd_batch(args: &[String]) -> Result<(), String> {
             .map_err(|e| format!("failed to read '{}': {}", input_path, e))?
     };
 
-    let records = parse_batch_jsonl(&raw_jsonl).map_err(|e| e.to_string())?;
+    let mut records = parse_batch_jsonl(&raw_jsonl).map_err(|e| e.to_string())?;
+    if strict_missing {
+        for rec in &mut records {
+            rec.state.strict_missing = true;
+        }
+    }
     let report =
         batch_eval(&graph_a, graph_b.as_ref(), &records, &outputs).map_err(|e| e.to_string())?;
 
@@ -294,6 +304,10 @@ fn batch_to_json(rep: &BatchReport, drifted_only: bool) -> JsonValue {
         JsonValue::Int(rep.total_records as i128),
     );
     root.insert(
+        "defaulted_records".to_string(),
+        JsonValue::Int(rep.defaulted_records as i128),
+    );
+    root.insert(
         "drifted_records".to_string(),
         JsonValue::Int(rep.drifted_records as i128),
     );
@@ -339,6 +353,7 @@ fn batch_to_json(rep: &BatchReport, drifted_only: bool) -> JsonValue {
                         .collect(),
                 ),
             );
+            m.insert("defaulted".to_string(), set_to_json(&it.defaulted));
             m.insert(
                 "active_branches".to_string(),
                 set_to_json(&it.active_branches),
@@ -464,6 +479,12 @@ fn print_batch(rep: &BatchReport, drifted_only: bool) {
             "Graphula Batch Evaluation — {} ({} records)",
             rep.graph_a_id, rep.total_records
         ),
+    }
+    if rep.defaulted_records > 0 {
+        println!(
+            "Defaulted records (Graph A): {} of {}",
+            rep.defaulted_records, rep.total_records
+        );
     }
     if !rep.category_counts.is_empty() {
         println!("\nCategory distribution (Graph A):");

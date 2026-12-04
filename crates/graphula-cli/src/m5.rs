@@ -58,6 +58,7 @@ pub fn cmd_tune2d(args: &[String]) -> Result<i32, String> {
     let mut fp_cost = Rational::ONE;
     let mut fn_cost = Rational::ONE;
     let mut constraints = TuneConstraints::default();
+    let mut strict_missing = false;
     let mut html_out: Option<String> = None;
     let mut json = false;
 
@@ -132,6 +133,7 @@ pub fn cmd_tune2d(args: &[String]) -> Result<i32, String> {
                         .map_err(|e| e.to_string())?,
                 );
             }
+            "--strict-missing" => strict_missing = true,
             "--html" => html_out = Some(next_arg(args, &mut i, "--html")?.to_string()),
             "--json" => json = true,
             a if a.starts_with('-') => return Err(format!("unknown flag '{}'", a)),
@@ -158,7 +160,12 @@ pub fn cmd_tune2d(args: &[String]) -> Result<i32, String> {
     let (x_lo, x_hi) = resolve_bounds(&graph, &ax, min_x, max_x)?;
     let (y_lo, y_hi) = resolve_bounds(&graph, &ay, min_y, max_y)?;
     let raw = read_jsonl_input(&input_path)?;
-    let records = parse_labeled_jsonl(&raw).map_err(|e| e.to_string())?;
+    let mut records = parse_labeled_jsonl(&raw).map_err(|e| e.to_string())?;
+    if strict_missing {
+        for rec in &mut records {
+            rec.state.strict_missing = true;
+        }
+    }
 
     let report = tune_2d(
         &graph,

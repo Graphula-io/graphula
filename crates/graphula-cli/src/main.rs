@@ -37,68 +37,75 @@ fn usage() -> &'static str {
     "Usage:
   graphula version [--json]
   graphula validate <graph.json> [--json]
-  graphula eval <graph.json> [--circumstance k=v]... [--param k=v|missing]...
-                [--axis name [--min lo] [--max hi]] [--output id]... [--json]
+  graphula eval <graph.json> [--circumstance k=v|missing]... [--param k=v|missing]...
+                [--strict-missing] [--axis name [--min lo] [--max hi]] [--output id]... [--json]
   graphula atlas <graph.json> --axis name [--min lo] [--max hi]
-                 [--circumstance k=v]... [--param k=v|missing]... [--output id]... [--json]
+                 [--circumstance k=v|missing]... [--param k=v|missing]... [--strict-missing]
+                 [--output id]... [--json]
   graphula atlas2d <graph.json> --axis-x name [--min-x lo] [--max-x hi]
                    --axis-y name [--min-y lo] [--max-y hi] [--max-cells N]
-                   [--circumstance k=v]... [--param k=v|missing]... [--output id]... [--json]
+                   [--circumstance k=v|missing]... [--param k=v|missing]... [--strict-missing]
+                   [--output id]... [--json]
   graphula cliffs <graph.json> --axis name [--min lo] [--max hi] [--at val]
-                  [--circumstance k=v]... [--param k=v|missing]... [--output id]... [--json]
+                  [--circumstance k=v|missing]... [--param k=v|missing]... [--strict-missing]
+                  [--output id]... [--json]
   graphula diff <graph.json> [--axis name [--min lo] [--max hi]]
-                [--a-circumstance k=v]... [--a-param k=v|missing]...
-                [--b-circumstance k=v]... [--b-param k=v|missing]...
-                [--output id]... [--json]
+                [--a-circumstance k=v|missing]... [--a-param k=v|missing]...
+                [--b-circumstance k=v|missing]... [--b-param k=v|missing]...
+                [--strict-missing] [--output id]... [--json]
   graphula verify <graph.json> --oracle <cmd> --rule <rule_id> --axis name [--min lo] [--max hi]
                   --output <node> [--unit usd] [--grid step] [--context k=v]...
-                  [--circumstance k=v]... [--param k=v|missing]... [--json]
+                  [--circumstance k=v|missing]... [--param k=v|missing]... [--strict-missing] [--json]
   graphula probe --oracle <cmd> --rule <rule_id> --axis name --min lo --max hi
                  [--max-depth 8] [--min-span 1] [--grid step] [--unit usd] [--context k=v]...
                  [--circumstance k=v]... [--param k=v|missing]... [--json]
   graphula optimize <graph.json> --axis name [--min lo] [--max hi]
                     (--maximize node | --minimize node) [--where expr]...
-                    [--circumstance k=v]... [--param k=v|missing]... [--output id]... [--json]
+                    [--circumstance k=v|missing]... [--param k=v|missing]... [--strict-missing]
+                    [--output id]... [--json]
   graphula optimize2d <graph.json> --axis-x name [--min-x lo] [--max-x hi]
                       --axis-y name [--min-y lo] [--max-y hi] [--max-cells N]
                       (--maximize node | --minimize node) [--where expr]...
-                      [--circumstance k=v]... [--param k=v|missing]... [--output id]... [--json]
+                      [--circumstance k=v|missing]... [--param k=v|missing]... [--strict-missing]
+                      [--output id]... [--json]
   graphula flip <graph.json> --axis name [--min lo] [--max hi] --at val --target expr...
-                [--step val] [--circumstance k=v]... [--param k=v|missing]... [--output id]... [--json]
+                [--step val] [--circumstance k=v|missing]... [--param k=v|missing]...
+                [--strict-missing] [--output id]... [--json]
   graphula flip2d <graph.json> --axis-x name [--min-x lo] [--max-x hi] --at-x val
                   --axis-y name [--min-y lo] [--max-y hi] --at-y val
                   [--weight-x 1] [--weight-y 1] [--step val] [--max-cells N] --target expr...
-                  [--circumstance k=v]... [--param k=v|missing]... [--output id]... [--json]
+                  [--circumstance k=v|missing]... [--param k=v|missing]... [--strict-missing]
+                  [--output id]... [--json]
   graphula transition <graph_a.json> <graph_b.json> --axis name [--min lo] [--max hi]
-                      [--circumstance k=v]... [--param k=v|missing]...
-                      [--a-circumstance k=v]... [--a-param k=v|missing]...
-                      [--b-circumstance k=v]... [--b-param k=v|missing]...
-                      [--output id]... [--json]
-  graphula rank-axes <graph.json> [--circumstance k=v]... [--param k=v|missing]...
-                     [--output id]... [--json]
+                      [--circumstance k=v|missing]... [--param k=v|missing]...
+                      [--a-circumstance k=v|missing]... [--a-param k=v|missing]...
+                      [--b-circumstance k=v|missing]... [--b-param k=v|missing]...
+                      [--strict-missing] [--output id]... [--json]
+  graphula rank-axes <graph.json> [--circumstance k=v|missing]... [--param k=v|missing]...
+                     [--strict-missing] [--output id]... [--json]
   graphula batch <graph.json> --input <file.jsonl|-> [--compare <graph_b.json>]
-                 [--output id]... [--drifted-only] [--json]
-  graphula explain <graph.json> [--circumstance k=v]... [--param k=v|missing]...
-                   [--output id]... [--target expr]... [--step val] [--json]
+                 [--output id]... [--drifted-only] [--strict-missing] [--json]
+  graphula explain <graph.json> [--circumstance k=v|missing]... [--param k=v|missing]...
+                   [--strict-missing] [--output id]... [--target expr]... [--step val] [--json]
   graphula calibrate <graph.json> --input <file.jsonl|-> --output <node>
-                     [--positive label] [--compare <graph_b.json>] [--json]
+                     [--positive label] [--compare <graph_b.json>] [--strict-missing] [--json]
   graphula tune <graph.json> --input <file.jsonl|-> --param <axis> [--min lo] [--max hi]
                 --output <node> --positive <label>
                 [--objective f1|cost|recall|precision|accuracy]
                 [--fp-cost 1] [--fn-cost 1] [--max-fpr q] [--min-precision q] [--min-recall q]
-                [--html file.html] [--json]
+                [--strict-missing] [--html file.html] [--json]
   graphula tune2d <graph.json> --input <file.jsonl|-> --param-x <ax> [--min-x lo] [--max-x hi]
                   --param-y <ay> [--min-y lo] [--max-y hi] [--max-cells N]
                   --output <node> --positive <label>
                   [--objective f1|cost|recall|precision|accuracy]
                   [--fp-cost 1] [--fn-cost 1] [--max-fpr q] [--min-precision q] [--min-recall q]
-                  [--html file.html] [--json]
+                  [--strict-missing] [--html file.html] [--json]
   graphula export-html <graph.json> (--axis name [--min lo] [--max hi] |
                        --axis-x name [--min-x lo] [--max-x hi] --axis-y name [--min-y lo] [--max-y hi])
                        [--maximize node | --minimize node] [--where expr]...
                        [--flip-at-x val --flip-at-y val --target expr... [--step val]]
-                       [--circumstance k=v]... [--param k=v|missing]... [--output id]...
-                       [--out file.html]"
+                       [--circumstance k=v|missing]... [--param k=v|missing]... [--strict-missing]
+                       [--output id]... [--out file.html]"
 }
 
 fn run(args: &[String]) -> Result<i32, String> {
@@ -154,6 +161,54 @@ pub(crate) fn parse_param_val(v: &str) -> Result<Option<Rational>, String> {
             .map(Some)
             .map_err(|e| e.to_string())
     }
+}
+
+pub(crate) fn apply_circumstance_args(
+    graph: &FormulaGraph,
+    state: &mut StateInput,
+    raw_circs: &[(String, String)],
+) {
+    for (k, v) in raw_circs {
+        let is_declared_val = graph
+            .circumstance_def(k)
+            .map_or(false, |c| c.values.contains(v));
+        if !is_declared_val && (v.eq_ignore_ascii_case("missing") || v.eq_ignore_ascii_case("null"))
+        {
+            state.circumstances.remove(k);
+            state.missing_circumstances.insert(k.clone());
+        } else {
+            state.missing_circumstances.remove(k);
+            state.circumstances.insert(k.clone(), v.clone());
+        }
+    }
+}
+
+pub(crate) fn circumstances_to_json(
+    present: &BTreeMap<String, String>,
+    missing: &BTreeSet<String>,
+) -> JsonValue {
+    let mut map = BTreeMap::new();
+    for (k, v) in present {
+        map.insert(k.clone(), JsonValue::Str(v.clone()));
+    }
+    for k in missing {
+        map.insert(k.clone(), JsonValue::Null);
+    }
+    JsonValue::Object(map)
+}
+
+fn format_circumstance_list(
+    present: &BTreeMap<String, String>,
+    missing: &BTreeSet<String>,
+) -> Vec<String> {
+    let mut entries: BTreeMap<&str, String> = BTreeMap::new();
+    for (k, v) in present {
+        entries.insert(k.as_str(), format!("{}={}", k, v));
+    }
+    for k in missing {
+        entries.insert(k.as_str(), format!("{}=missing", k));
+    }
+    entries.into_values().collect()
 }
 
 pub(crate) fn resolve_axis_bounds(
@@ -255,6 +310,7 @@ fn cmd_validate(args: &[String]) -> Result<(), String> {
 fn cmd_eval(args: &[String]) -> Result<(), String> {
     let mut path: Option<String> = None;
     let mut state = StateInput::default();
+    let mut raw_circs: Vec<(String, String)> = Vec::new();
     let mut axis: Option<String> = None;
     let mut min_val: Option<Rational> = None;
     let mut max_val: Option<Rational> = None;
@@ -266,12 +322,13 @@ fn cmd_eval(args: &[String]) -> Result<(), String> {
         match args[i].as_str() {
             "--circumstance" | "-c" => {
                 let (k, v) = parse_kv(next_arg(args, &mut i, "--circumstance")?, "--circumstance")?;
-                state.circumstances.insert(k, v);
+                raw_circs.push((k, v));
             }
             "--param" | "-p" => {
                 let (k, v) = parse_kv(next_arg(args, &mut i, "--param")?, "--param")?;
                 state.params.insert(k, parse_param_val(&v)?);
             }
+            "--strict-missing" => state.strict_missing = true,
             "--axis" => axis = Some(next_arg(args, &mut i, "--axis")?.to_string()),
             "--min" => {
                 min_val = Some(
@@ -301,6 +358,7 @@ fn cmd_eval(args: &[String]) -> Result<(), String> {
 
     let path = path.ok_or_else(|| "eval requires <graph.json>".to_string())?;
     let graph = load_graph(&path)?;
+    apply_circumstance_args(&graph, &mut state, &raw_circs);
     let axis_window = match axis.as_deref() {
         Some(ax) => {
             let (lo, hi) = resolve_axis_bounds(&graph, ax, min_val, max_val)?;
@@ -320,6 +378,7 @@ fn cmd_eval(args: &[String]) -> Result<(), String> {
 fn cmd_atlas(args: &[String]) -> Result<(), String> {
     let mut path: Option<String> = None;
     let mut state = StateInput::default();
+    let mut raw_circs: Vec<(String, String)> = Vec::new();
     let mut axis: Option<String> = None;
     let mut min_val: Option<Rational> = None;
     let mut max_val: Option<Rational> = None;
@@ -331,12 +390,13 @@ fn cmd_atlas(args: &[String]) -> Result<(), String> {
         match args[i].as_str() {
             "--circumstance" | "-c" => {
                 let (k, v) = parse_kv(next_arg(args, &mut i, "--circumstance")?, "--circumstance")?;
-                state.circumstances.insert(k, v);
+                raw_circs.push((k, v));
             }
             "--param" | "-p" => {
                 let (k, v) = parse_kv(next_arg(args, &mut i, "--param")?, "--param")?;
                 state.params.insert(k, parse_param_val(&v)?);
             }
+            "--strict-missing" => state.strict_missing = true,
             "--axis" => axis = Some(next_arg(args, &mut i, "--axis")?.to_string()),
             "--min" => {
                 min_val = Some(
@@ -367,6 +427,7 @@ fn cmd_atlas(args: &[String]) -> Result<(), String> {
     let path = path.ok_or_else(|| "atlas requires <graph.json>".to_string())?;
     let axis = axis.ok_or_else(|| "atlas requires --axis <param>".to_string())?;
     let graph = load_graph(&path)?;
+    apply_circumstance_args(&graph, &mut state, &raw_circs);
     let (lo, hi) = resolve_axis_bounds(&graph, &axis, min_val, max_val)?;
     let atlas =
         discretize_1d(&graph, &axis, lo, hi, &state, &outputs).map_err(|e| e.to_string())?;
@@ -381,6 +442,7 @@ fn cmd_atlas(args: &[String]) -> Result<(), String> {
 fn cmd_atlas2d(args: &[String]) -> Result<(), String> {
     let mut path: Option<String> = None;
     let mut state = StateInput::default();
+    let mut raw_circs: Vec<(String, String)> = Vec::new();
     let mut axis_x: Option<String> = None;
     let mut min_x: Option<Rational> = None;
     let mut max_x: Option<Rational> = None;
@@ -396,12 +458,13 @@ fn cmd_atlas2d(args: &[String]) -> Result<(), String> {
         match args[i].as_str() {
             "--circumstance" | "-c" => {
                 let (k, v) = parse_kv(next_arg(args, &mut i, "--circumstance")?, "--circumstance")?;
-                state.circumstances.insert(k, v);
+                raw_circs.push((k, v));
             }
             "--param" | "-p" => {
                 let (k, v) = parse_kv(next_arg(args, &mut i, "--param")?, "--param")?;
                 state.params.insert(k, parse_param_val(&v)?);
             }
+            "--strict-missing" => state.strict_missing = true,
             "--axis-x" => axis_x = Some(next_arg(args, &mut i, "--axis-x")?.to_string()),
             "--min-x" => {
                 min_x = Some(
@@ -451,6 +514,7 @@ fn cmd_atlas2d(args: &[String]) -> Result<(), String> {
     let ax = axis_x.ok_or_else(|| "atlas2d requires --axis-x <param>".to_string())?;
     let ay = axis_y.ok_or_else(|| "atlas2d requires --axis-y <param>".to_string())?;
     let graph = load_graph(&path)?;
+    apply_circumstance_args(&graph, &mut state, &raw_circs);
     let (x_lo, x_hi) = resolve_axis_bounds(&graph, &ax, min_x, max_x)?;
     let (y_lo, y_hi) = resolve_axis_bounds(&graph, &ay, min_y, max_y)?;
     let atlas = discretize_2d(
@@ -468,6 +532,7 @@ fn cmd_atlas2d(args: &[String]) -> Result<(), String> {
 fn cmd_cliffs(args: &[String]) -> Result<(), String> {
     let mut path: Option<String> = None;
     let mut state = StateInput::default();
+    let mut raw_circs: Vec<(String, String)> = Vec::new();
     let mut axis: Option<String> = None;
     let mut min_val: Option<Rational> = None;
     let mut max_val: Option<Rational> = None;
@@ -480,12 +545,13 @@ fn cmd_cliffs(args: &[String]) -> Result<(), String> {
         match args[i].as_str() {
             "--circumstance" | "-c" => {
                 let (k, v) = parse_kv(next_arg(args, &mut i, "--circumstance")?, "--circumstance")?;
-                state.circumstances.insert(k, v);
+                raw_circs.push((k, v));
             }
             "--param" | "-p" => {
                 let (k, v) = parse_kv(next_arg(args, &mut i, "--param")?, "--param")?;
                 state.params.insert(k, parse_param_val(&v)?);
             }
+            "--strict-missing" => state.strict_missing = true,
             "--axis" => axis = Some(next_arg(args, &mut i, "--axis")?.to_string()),
             "--min" => {
                 min_val = Some(
@@ -522,6 +588,7 @@ fn cmd_cliffs(args: &[String]) -> Result<(), String> {
     let path = path.ok_or_else(|| "cliffs requires <graph.json>".to_string())?;
     let axis = axis.ok_or_else(|| "cliffs requires --axis <param>".to_string())?;
     let graph = load_graph(&path)?;
+    apply_circumstance_args(&graph, &mut state, &raw_circs);
     let (lo, hi) = resolve_axis_bounds(&graph, &axis, min_val, max_val)?;
     let report = analyze_cliffs(&graph, &axis, lo, hi, &state, at_val, &outputs)
         .map_err(|e| e.to_string())?;
@@ -537,6 +604,8 @@ fn cmd_diff(args: &[String]) -> Result<(), String> {
     let mut path: Option<String> = None;
     let mut state_a = StateInput::default();
     let mut state_b = StateInput::default();
+    let mut raw_circs_a: Vec<(String, String)> = Vec::new();
+    let mut raw_circs_b: Vec<(String, String)> = Vec::new();
     let mut axis: Option<String> = None;
     let mut min_val: Option<Rational> = None;
     let mut max_val: Option<Rational> = None;
@@ -551,7 +620,7 @@ fn cmd_diff(args: &[String]) -> Result<(), String> {
                     next_arg(args, &mut i, "--a-circumstance")?,
                     "--a-circumstance",
                 )?;
-                state_a.circumstances.insert(k, v);
+                raw_circs_a.push((k, v));
             }
             "--a-param" => {
                 let (k, v) = parse_kv(next_arg(args, &mut i, "--a-param")?, "--a-param")?;
@@ -562,11 +631,15 @@ fn cmd_diff(args: &[String]) -> Result<(), String> {
                     next_arg(args, &mut i, "--b-circumstance")?,
                     "--b-circumstance",
                 )?;
-                state_b.circumstances.insert(k, v);
+                raw_circs_b.push((k, v));
             }
             "--b-param" => {
                 let (k, v) = parse_kv(next_arg(args, &mut i, "--b-param")?, "--b-param")?;
                 state_b.params.insert(k, parse_param_val(&v)?);
+            }
+            "--strict-missing" => {
+                state_a.strict_missing = true;
+                state_b.strict_missing = true;
             }
             "--axis" => axis = Some(next_arg(args, &mut i, "--axis")?.to_string()),
             "--min" => {
@@ -597,6 +670,8 @@ fn cmd_diff(args: &[String]) -> Result<(), String> {
 
     let path = path.ok_or_else(|| "diff requires <graph.json>".to_string())?;
     let graph = load_graph(&path)?;
+    apply_circumstance_args(&graph, &mut state_a, &raw_circs_a);
+    apply_circumstance_args(&graph, &mut state_b, &raw_circs_b);
     let axis_window = match axis.as_deref() {
         Some(ax) => {
             let (lo, hi) = resolve_axis_bounds(&graph, ax, min_val, max_val)?;
@@ -626,6 +701,7 @@ fn cmd_verify(args: &[String]) -> Result<i32, String> {
     let mut grid: Option<Rational> = None;
     let mut context = BTreeMap::new();
     let mut state = StateInput::default();
+    let mut raw_circs: Vec<(String, String)> = Vec::new();
     let mut json = false;
 
     let mut i = 0;
@@ -660,12 +736,13 @@ fn cmd_verify(args: &[String]) -> Result<i32, String> {
             }
             "--circumstance" | "-c" => {
                 let (k, v) = parse_kv(next_arg(args, &mut i, "--circumstance")?, "--circumstance")?;
-                state.circumstances.insert(k, v);
+                raw_circs.push((k, v));
             }
             "--param" | "-p" => {
                 let (k, v) = parse_kv(next_arg(args, &mut i, "--param")?, "--param")?;
                 state.params.insert(k, parse_param_val(&v)?);
             }
+            "--strict-missing" => state.strict_missing = true,
             "--json" => json = true,
             a if a.starts_with('-') => return Err(format!("unknown flag '{}'", a)),
             a => {
@@ -685,6 +762,7 @@ fn cmd_verify(args: &[String]) -> Result<i32, String> {
     let axis = axis.ok_or_else(|| "verify requires --axis <param>".to_string())?;
     let output = output.ok_or_else(|| "verify requires --output <node>".to_string())?;
     let graph = load_graph(&path)?;
+    apply_circumstance_args(&graph, &mut state, &raw_circs);
     let (lo, hi) = resolve_axis_bounds(&graph, &axis, min_val, max_val)?;
     let report = verify_against_oracle(
         &graph,
@@ -1084,13 +1162,9 @@ fn atlas_to_json(a: &Atlas) -> JsonValue {
     );
     root.insert(
         "circumstances".to_string(),
-        JsonValue::Object(
-            a.circumstances
-                .iter()
-                .map(|(k, v)| (k.clone(), JsonValue::Str(v.clone())))
-                .collect(),
-        ),
+        circumstances_to_json(&a.circumstances, &a.missing_circumstances),
     );
+    root.insert("defaulted".to_string(), set_to_json(&a.defaulted));
     root.insert(
         "fixed_params".to_string(),
         JsonValue::Object(
@@ -1162,13 +1236,9 @@ fn atlas2d_to_json(a: &Atlas2D) -> JsonValue {
     );
     root.insert(
         "circumstances".to_string(),
-        JsonValue::Object(
-            a.circumstances
-                .iter()
-                .map(|(k, v)| (k.clone(), JsonValue::Str(v.clone())))
-                .collect(),
-        ),
+        circumstances_to_json(&a.circumstances, &a.missing_circumstances),
     );
+    root.insert("defaulted".to_string(), set_to_json(&a.defaulted));
     let regimes = a
         .regimes
         .iter()
@@ -1274,13 +1344,9 @@ fn point_eval_to_json(p: &PointEval) -> JsonValue {
     obj.insert("graph_id".to_string(), JsonValue::Str(p.graph_id.clone()));
     obj.insert(
         "circumstances".to_string(),
-        JsonValue::Object(
-            p.circumstances
-                .iter()
-                .map(|(k, v)| (k.clone(), JsonValue::Str(v.clone())))
-                .collect(),
-        ),
+        circumstances_to_json(&p.circumstances, &p.missing_circumstances),
     );
+    obj.insert("defaulted".to_string(), set_to_json(&p.defaulted));
     obj.insert(
         "params".to_string(),
         JsonValue::Object(
@@ -1564,13 +1630,13 @@ fn probe_report_to_json(r: &ProbeReport) -> JsonValue {
 
 fn print_point_eval(p: &PointEval) {
     println!("Graph: {}", p.graph_id);
-    if !p.circumstances.is_empty() {
-        let cs: Vec<String> = p
-            .circumstances
-            .iter()
-            .map(|(k, v)| format!("{}={}", k, v))
-            .collect();
+    let cs = format_circumstance_list(&p.circumstances, &p.missing_circumstances);
+    if !cs.is_empty() {
         println!("Circumstances: {}", cs.join(", "));
+    }
+    if !p.defaulted.is_empty() {
+        let defs: Vec<&str> = p.defaulted.iter().map(|s| s.as_str()).collect();
+        println!("Defaulted: {}", defs.join(", "));
     }
     if let Some(intv) = p.regime_interval {
         println!("Active regime: {}", intv);
@@ -1599,13 +1665,13 @@ fn print_atlas(a: &Atlas) {
         "Graphula Regime Atlas — {} (axis: {} in [{}, {}])",
         a.graph_id, a.axis, a.lo, a.hi
     );
-    if !a.circumstances.is_empty() {
-        let cs: Vec<String> = a
-            .circumstances
-            .iter()
-            .map(|(k, v)| format!("{}={}", k, v))
-            .collect();
+    let cs = format_circumstance_list(&a.circumstances, &a.missing_circumstances);
+    if !cs.is_empty() {
         println!("Stratum: {}", cs.join(", "));
+    }
+    if !a.defaulted.is_empty() {
+        let defs: Vec<&str> = a.defaulted.iter().map(|s| s.as_str()).collect();
+        println!("Defaulted: {}", defs.join(", "));
     }
     println!(
         "Regimes: {} | Boundaries: {}\n",
@@ -1652,6 +1718,14 @@ fn print_atlas2d(a: &Atlas2D) {
         "Graphula 2D Regime Atlas — {} ({} in [{}, {}] x {} in [{}, {}])",
         a.graph_id, a.axis_x, a.x_lo, a.x_hi, a.axis_y, a.y_lo, a.y_hi
     );
+    let cs = format_circumstance_list(&a.circumstances, &a.missing_circumstances);
+    if !cs.is_empty() {
+        println!("Stratum: {}", cs.join(", "));
+    }
+    if !a.defaulted.is_empty() {
+        let defs: Vec<&str> = a.defaulted.iter().map(|s| s.as_str()).collect();
+        println!("Defaulted: {}", defs.join(", "));
+    }
     println!(
         "Regimes: {} | Adjacencies: {} | Total Area: {}\n",
         a.regimes.len(),
