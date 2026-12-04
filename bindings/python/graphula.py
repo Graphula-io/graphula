@@ -41,6 +41,24 @@ def exact(value: ExactScalar) -> str:
     raise TypeError(f"unsupported exact scalar type {type(value).__name__}")
 
 
+def _apply_strict_missing(req: Dict[str, Any], strict_missing: bool) -> None:
+    if not isinstance(strict_missing, bool):
+        raise TypeError(f"strict_missing must be a bool, got {type(strict_missing).__name__}")
+    if strict_missing:
+        req["strict_missing"] = True
+
+
+def _norm_circumstances(
+    circumstances: Optional[Dict[str, Optional[str]]],
+) -> Dict[str, Optional[str]]:
+    if not circumstances:
+        return {}
+    out: Dict[str, Optional[str]] = {}
+    for k, v in circumstances.items():
+        out[str(k)] = None if v is None else str(v)
+    return out
+
+
 def _norm_params(params: Optional[Dict[str, Optional[ExactScalar]]]) -> Dict[str, Optional[str]]:
     if not params:
         return {}
@@ -57,7 +75,7 @@ def _norm_records(records: Sequence[Dict[str, Any]]) -> List[Dict[str, Any]]:
         if "id" in row:
             item["id"] = str(row["id"])
         if "circumstances" in row and row["circumstances"] is not None:
-            item["circumstances"] = {str(k): str(v) for k, v in row["circumstances"].items()}
+            item["circumstances"] = _norm_circumstances(row["circumstances"])
         if "params" in row and row["params"] is not None:
             item["params"] = _norm_params(row["params"])
         if "expected" in row and row["expected"] is not None:
@@ -466,16 +484,19 @@ class GraphulaFFI:
     def eval_point(
         self,
         graph: GraphInput,
-        circumstances: Optional[Dict[str, str]] = None,
+        circumstances: Optional[Dict[str, Optional[str]]] = None,
         params: Optional[Dict[str, Optional[ExactScalar]]] = None,
         outputs: Optional[List[str]] = None,
+        *,
+        strict_missing: bool = False,
     ) -> Dict[str, Any]:
-        req = {
+        req: Dict[str, Any] = {
             "graph": _to_graph_payload(graph),
-            "circumstances": circumstances or {},
+            "circumstances": _norm_circumstances(circumstances),
             "params": _norm_params(params),
             "outputs": outputs or [],
         }
+        _apply_strict_missing(req, strict_missing)
         return self._call("graphula_eval_json", json.dumps(req, separators=(",", ":")))
 
     def atlas(
@@ -484,17 +505,20 @@ class GraphulaFFI:
         axis: str,
         min_val: Optional[ExactScalar] = None,
         max_val: Optional[ExactScalar] = None,
-        circumstances: Optional[Dict[str, str]] = None,
+        circumstances: Optional[Dict[str, Optional[str]]] = None,
         params: Optional[Dict[str, Optional[ExactScalar]]] = None,
         outputs: Optional[List[str]] = None,
+        *,
+        strict_missing: bool = False,
     ) -> Dict[str, Any]:
         req: Dict[str, Any] = {
             "graph": _to_graph_payload(graph),
             "axis": axis,
-            "circumstances": circumstances or {},
+            "circumstances": _norm_circumstances(circumstances),
             "params": _norm_params(params),
             "outputs": outputs or [],
         }
+        _apply_strict_missing(req, strict_missing)
         if min_val is not None:
             req["min"] = exact(min_val)
         if max_val is not None:
@@ -511,18 +535,21 @@ class GraphulaFFI:
         min_y: Optional[ExactScalar] = None,
         max_y: Optional[ExactScalar] = None,
         max_cells: Optional[int] = None,
-        circumstances: Optional[Dict[str, str]] = None,
+        circumstances: Optional[Dict[str, Optional[str]]] = None,
         params: Optional[Dict[str, Optional[ExactScalar]]] = None,
         outputs: Optional[List[str]] = None,
+        *,
+        strict_missing: bool = False,
     ) -> Dict[str, Any]:
         req: Dict[str, Any] = {
             "graph": _to_graph_payload(graph),
             "axis_x": axis_x,
             "axis_y": axis_y,
-            "circumstances": circumstances or {},
+            "circumstances": _norm_circumstances(circumstances),
             "params": _norm_params(params),
             "outputs": outputs or [],
         }
+        _apply_strict_missing(req, strict_missing)
         if min_x is not None:
             req["min_x"] = exact(min_x)
         if max_x is not None:
@@ -544,9 +571,11 @@ class GraphulaFFI:
         constraints: Optional[List[str]] = None,
         min_val: Optional[ExactScalar] = None,
         max_val: Optional[ExactScalar] = None,
-        circumstances: Optional[Dict[str, str]] = None,
+        circumstances: Optional[Dict[str, Optional[str]]] = None,
         params: Optional[Dict[str, Optional[ExactScalar]]] = None,
         outputs: Optional[List[str]] = None,
+        *,
+        strict_missing: bool = False,
     ) -> Dict[str, Any]:
         req: Dict[str, Any] = {
             "graph": _to_graph_payload(graph),
@@ -554,10 +583,11 @@ class GraphulaFFI:
             "objective": objective,
             "direction": direction,
             "constraints": constraints or [],
-            "circumstances": circumstances or {},
+            "circumstances": _norm_circumstances(circumstances),
             "params": _norm_params(params),
             "outputs": outputs or [],
         }
+        _apply_strict_missing(req, strict_missing)
         if min_val is not None:
             req["min"] = exact(min_val)
         if max_val is not None:
@@ -575,9 +605,11 @@ class GraphulaFFI:
         weight_x: ExactScalar = "1",
         weight_y: ExactScalar = "1",
         step: Optional[ExactScalar] = None,
-        circumstances: Optional[Dict[str, str]] = None,
+        circumstances: Optional[Dict[str, Optional[str]]] = None,
         params: Optional[Dict[str, Optional[ExactScalar]]] = None,
         outputs: Optional[List[str]] = None,
+        *,
+        strict_missing: bool = False,
     ) -> Dict[str, Any]:
         req: Dict[str, Any] = {
             "graph": _to_graph_payload(graph),
@@ -588,10 +620,11 @@ class GraphulaFFI:
             "weight_x": exact(weight_x),
             "weight_y": exact(weight_y),
             "targets": targets,
-            "circumstances": circumstances or {},
+            "circumstances": _norm_circumstances(circumstances),
             "params": _norm_params(params),
             "outputs": outputs or [],
         }
+        _apply_strict_missing(req, strict_missing)
         if step is not None:
             req["step"] = exact(step)
         return self._call("graphula_flip2d_json", json.dumps(req, separators=(",", ":")))
@@ -603,18 +636,21 @@ class GraphulaFFI:
         axis: str,
         min_val: Optional[ExactScalar] = None,
         max_val: Optional[ExactScalar] = None,
-        circumstances: Optional[Dict[str, str]] = None,
+        circumstances: Optional[Dict[str, Optional[str]]] = None,
         params: Optional[Dict[str, Optional[ExactScalar]]] = None,
         outputs: Optional[List[str]] = None,
+        *,
+        strict_missing: bool = False,
     ) -> Dict[str, Any]:
         req: Dict[str, Any] = {
             "graph_a": _to_graph_payload(graph_a),
             "graph_b": _to_graph_payload(graph_b),
             "axis": axis,
-            "circumstances": circumstances or {},
+            "circumstances": _norm_circumstances(circumstances),
             "params": _norm_params(params),
             "outputs": outputs or [],
         }
+        _apply_strict_missing(req, strict_missing)
         if min_val is not None:
             req["min"] = exact(min_val)
         if max_val is not None:
@@ -624,16 +660,19 @@ class GraphulaFFI:
     def rank_axes(
         self,
         graph: GraphInput,
-        circumstances: Optional[Dict[str, str]] = None,
+        circumstances: Optional[Dict[str, Optional[str]]] = None,
         params: Optional[Dict[str, Optional[ExactScalar]]] = None,
         outputs: Optional[List[str]] = None,
+        *,
+        strict_missing: bool = False,
     ) -> Dict[str, Any]:
-        req = {
+        req: Dict[str, Any] = {
             "graph": _to_graph_payload(graph),
-            "circumstances": circumstances or {},
+            "circumstances": _norm_circumstances(circumstances),
             "params": _norm_params(params),
             "outputs": outputs or [],
         }
+        _apply_strict_missing(req, strict_missing)
         return self._call("graphula_rank_axes_json", json.dumps(req, separators=(",", ":")))
 
     def batch(
@@ -644,11 +683,13 @@ class GraphulaFFI:
         jsonl: Optional[str] = None,
         compare_graph: Optional[GraphInput] = None,
         outputs: Optional[List[str]] = None,
+        strict_missing: bool = False,
     ) -> Dict[str, Any]:
         req: Dict[str, Any] = {
             "graph": _to_graph_payload(graph),
             "outputs": outputs or [],
         }
+        _apply_strict_missing(req, strict_missing)
         if compare_graph is not None:
             req["compare_graph"] = _to_graph_payload(compare_graph)
         if jsonl is not None:
@@ -662,19 +703,22 @@ class GraphulaFFI:
     def explain(
         self,
         graph: GraphInput,
-        circumstances: Optional[Dict[str, str]] = None,
+        circumstances: Optional[Dict[str, Optional[str]]] = None,
         params: Optional[Dict[str, Optional[ExactScalar]]] = None,
         outputs: Optional[List[str]] = None,
         targets: Optional[List[str]] = None,
         step: Optional[ExactScalar] = None,
+        *,
+        strict_missing: bool = False,
     ) -> Dict[str, Any]:
         req: Dict[str, Any] = {
             "graph": _to_graph_payload(graph),
-            "circumstances": circumstances or {},
+            "circumstances": _norm_circumstances(circumstances),
             "params": _norm_params(params),
             "outputs": outputs or [],
             "targets": targets or [],
         }
+        _apply_strict_missing(req, strict_missing)
         if step is not None:
             req["step"] = exact(step)
         return self._call("graphula_explain_json", json.dumps(req, separators=(",", ":")))
@@ -688,11 +732,13 @@ class GraphulaFFI:
         jsonl: Optional[str] = None,
         positive: Optional[str] = None,
         compare_graph: Optional[GraphInput] = None,
+        strict_missing: bool = False,
     ) -> Dict[str, Any]:
         req: Dict[str, Any] = {
             "graph": _to_graph_payload(graph),
             "output": output,
         }
+        _apply_strict_missing(req, strict_missing)
         if positive is not None:
             req["positive"] = positive
         if compare_graph is not None:
@@ -722,6 +768,7 @@ class GraphulaFFI:
         max_fpr: Optional[ExactScalar] = None,
         min_precision: Optional[ExactScalar] = None,
         min_recall: Optional[ExactScalar] = None,
+        strict_missing: bool = False,
     ) -> Dict[str, Any]:
         req: Dict[str, Any] = {
             "graph": _to_graph_payload(graph),
@@ -732,6 +779,7 @@ class GraphulaFFI:
             "fp_cost": exact(fp_cost),
             "fn_cost": exact(fn_cost),
         }
+        _apply_strict_missing(req, strict_missing)
         if min_val is not None:
             req["min"] = exact(min_val)
         if max_val is not None:
@@ -771,6 +819,7 @@ class GraphulaFFI:
         max_fpr: Optional[ExactScalar] = None,
         min_precision: Optional[ExactScalar] = None,
         min_recall: Optional[ExactScalar] = None,
+        strict_missing: bool = False,
     ) -> Dict[str, Any]:
         req: Dict[str, Any] = {
             "graph": _to_graph_payload(graph),
@@ -782,6 +831,7 @@ class GraphulaFFI:
             "fp_cost": exact(fp_cost),
             "fn_cost": exact(fn_cost),
         }
+        _apply_strict_missing(req, strict_missing)
         if min_x is not None:
             req["min_x"] = exact(min_x)
         if max_x is not None:
@@ -816,9 +866,14 @@ class GraphulaFFI:
     ) -> Dict[str, Any]:
         req: Dict[str, Any] = {"mode": mode, "graph": _to_graph_payload(graph)}
         for k, v in kwargs.items():
+            if k == "strict_missing":
+                _apply_strict_missing(req, v)
+                continue
             if v is None:
                 continue
-            if k == "params":
+            if k == "circumstances":
+                req["circumstances"] = _norm_circumstances(v)
+            elif k == "params":
                 req["params"] = _norm_params(v)
             elif k == "records":
                 req["records"] = _norm_records(v)
