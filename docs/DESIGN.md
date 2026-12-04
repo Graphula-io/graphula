@@ -70,8 +70,9 @@ Challenged assumptions and observed evidence:
                      ▼                    ▼
                graphula-cli          graphula-ffi   (C ABI and wasm32 exports)
           (text and --json output)        │
-                                          ▼
-                              bindings/python/graphula.py   (stdlib ctypes)
+                     │                    ▼
+                     ▼       bindings/python/graphula.py  (secondary stdlib ctypes)
+             bindings/go/   (primary SDK: stdlib Go, CGO_ENABLED=0)
 ```
 
 | Component | Responsibility | Package or path |
@@ -80,7 +81,8 @@ Challenged assumptions and observed evidence:
 | IR & Arithmetic | Exact `i128` `Rational`, 3-valued `Outcome`, AST/DAG types, validator, zero-dep JSON codec | `crates/graphula-ir` |
 | Discretization Core | Exact 1D piecewise-affine (`Pwa`) and 2D convex-cell discretization, graph adaptation, boundary classification, optimization, counterfactuals, calibration, tuning, oracle verification | `crates/graphula-core` |
 | CLI | User-facing binary with human tables and canonical `--json` output | `crates/graphula-cli` |
-| Bindings | C ABI, `wasm32` exports and a stdlib-only Python wrapper over the same core | `crates/graphula-ffi`, `bindings/python/graphula.py` |
+| Primary SDK (Go) | Zero-dependency, `CGO_ENABLED=0` Go `GraphBuilder` DSL and CLI client across all 21 commands | `bindings/go/` |
+| Native ABI & Secondary Bindings | C ABI, `wasm32` exports, and an optional stdlib Python wrapper over the same core | `crates/graphula-ffi`, `bindings/python/graphula.py` |
 | Reference Fixtures | Synthetic domain packs: tax and finance, derived categorization, web categorization, brand impersonation | `fixtures/` |
 | Gate & Acceptance | Local commit gate, manifest validation, and one acceptance gate per milestone (`m0.sh`–`m7.sh`) | `hack/ci.sh`, `hack/acceptance/` |
 
@@ -89,7 +91,7 @@ Challenged assumptions and observed evidence:
 ### Platform constraints
 - **Language & toolchain:** Rust (2021 edition, `rustc`/`cargo`), zero external crates in M0.
 - **Host execution:** Runs locally on macOS/Linux without network access, container daemons, or external libraries.
-- **Portability:** Zero-dependency `graphula-ir` and `graphula-core` build for `wasm32-unknown-unknown` and sit behind a C ABI (`crates/graphula-ffi`) and a stdlib `ctypes` Python wrapper (`bindings/python/graphula.py`). All three shipped in M2 without changes to core logic.
+- **Portability & binding hierarchy:** Core and CLI live in zero-dependency Rust (`graphula-ir`, `graphula-core`, `graphula-cli`). Go (`bindings/go/`, stdlib-only, `CGO_ENABLED=0`) is the primary SDK over the CLI's canonical JSON/JSONL interface; `graphula-ffi` provides the C ABI and `wasm32-unknown-unknown` exports, with `bindings/python/graphula.py` maintained as a secondary stdlib `ctypes` binding.
 
 ### Schemas and contracts
 - Canonical IR and JSON output contract are specified with literal examples in [spec/graphula-v1.md](../spec/graphula-v1.md).
@@ -115,8 +117,8 @@ Subsystem specifications under `docs/design/`:
 Graphula is a **single standalone repository** (`graphula`, Apache-2.0, maintainer `@veronaimars`) with an internal Rust workspace:
 - `graphula-ir` imports nothing outside Rust `std`.
 - `graphula-core` imports `graphula-ir`.
-- `graphula-cli` imports `graphula-ir` and `graphula-core`.
-- `graphula-ffi` imports `graphula-ir` and `graphula-core`; `bindings/python/graphula.py` loads the `graphula-ffi` library through `ctypes`.
+- `graphula-cli` imports `graphula-ir` and `graphula-core`; `bindings/go/` wraps the standalone `graphula` CLI with zero external Go dependencies (`CGO_ENABLED=0`).
+- `graphula-ffi` imports `graphula-ir` and `graphula-core`; `bindings/python/graphula.py` loads `graphula-ffi` through `ctypes` as a secondary binding.
 
 **External consumer relationship (`craneq-io`):**
 - `graphula` has **zero compile-time dependency** on `craneq-io/engine` or `craneq-io/tax-sources`.

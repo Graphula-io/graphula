@@ -16,3 +16,4 @@ This repository is governed by the following authorities. Read them before chang
 3. Run `sh hack/ci.sh` before claiming green. Keep `.github/workflows/ci.yml` strictly delegating to `sh hack/ci.sh` (single gate of record).
 4. Use Conventional Commits with `git commit -s` (DCO). Never add co-author or attribution trailers.
 5. Keep all examples and fixtures strictly synthetic; no real names, emails, taxpayer data, or private workspace paths.
+6. Follow the repository language and binding hierarchy: **Rust core & CLI** (`crates/graphula-{ir,core,cli}`) -> **Go primary SDK** (`bindings/go/`, stdlib-only, `CGO_ENABLED=0`) -> **C/WASM ABI** (`crates/graphula-ffi`) -> **Python secondary binding** (`bindings/python/`). Lead new SDK features and user examples with Rust CLI and Go.

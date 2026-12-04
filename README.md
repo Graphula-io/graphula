@@ -28,7 +28,7 @@
 
 **Graphula** reads the rules inside tax engines, policy classifiers, and risk scorers and gives you **exact answers** — where every cliff sits, which rule branch caused a false alarm, what input change flips a verdict, and what exact threshold or signal weight maximizes accuracy — **without guessing on a grid or losing precision to floating-point rounding.**
 
-Most calculators and rule engines are black boxes that only score one row at a time. Graphula parses your piecewise formula graph directly and carves continuous and categorical input spaces into **exact 1D intervals and 2D convex polygons** using checked `i128` rational math — written in **zero-dependency Rust** with C, WebAssembly, and stdlib Python bindings.
+Most calculators and rule engines are black boxes that only score one row at a time. Graphula parses your piecewise formula graph directly and carves continuous and categorical input spaces into **exact 1D intervals and 2D convex polygons** using checked `i128` rational math — written in **zero-dependency Rust** with a first-class stdlib **Go SDK (`CGO_ENABLED=0`)**, a C/WebAssembly ABI, and optional Python bindings.
 
 > **Try it in your browser (zero install):** Click through 4 live zero-CDN interactive outputs — joint 2D threshold × weight tuning heatmaps, 1D cliff jumps, 2D polytope flips, and continuous Pareto step curves — at **[veronaimars.github.io/graphula](https://veronaimars.github.io/graphula/)**, or read the 2-minute **[Pareto-Wall Case Study](docs/case-study-pareto-wall.md)**.
 
@@ -97,33 +97,32 @@ OPTIMAL INTERVAL: visual_weight ∈ (16300/231, 100]  (width 29.44 (exact: 6800/
   Boundary records: left=[cand-09] | right=[]
 ```
 
-### 3. Author & tune directly from Python (zero `pip` dependencies)
+### 3. Author & tune directly from Go (zero dependencies, `CGO_ENABLED=0`)
 
-Build `libgraphula_ffi` once (`cargo build --release -p graphula-ffi`), then drive Graphula in-process with stdlib Python 3 (`bindings/python/graphula.py`):
+Build the standalone CLI once (`cargo build --release -p graphula-cli`), then drive Graphula from pure stdlib Go ([`bindings/go/`](bindings/go/README.md)):
 
-```python
-from fractions import Fraction
-from graphula import GraphBuilder, GraphulaFFI, sym, first_match, circumstance_eq
+```go
+g := graphula.NewGraph("brand-rules", "Brand Lookalike Rules")
+vis := g.Param("visual_sim", graphula.WithRange(graphula.Int(0), graphula.Int(100)), graphula.WithDefault(graphula.Int(50)))
+lex := g.Param("lexical_sim", graphula.WithRange(graphula.Int(0), graphula.Int(100)), graphula.WithDefault(graphula.Int(50)))
+w   := g.Param("visual_weight", graphula.WithRange(graphula.Int(0), graphula.Int(100)), graphula.WithDefault(graphula.Int(50)))
+cut := g.Param("cutoff", graphula.WithRange(graphula.Int(20), graphula.Int(90)), graphula.WithDefault(graphula.Int(65)))
+g.Circumstance("allowlist", []string{"none", "owner"}, "none")
 
-g = GraphBuilder("brand-rules", "Brand Lookalike Rules")
-vis = g.param("visual_sim", min=0, max=100, default=50)
-lex = g.param("lexical_sim", min=0, max=100, default=50)
-w   = g.param("visual_weight", min=0, max=100, default=50)
-cut = g.param("cutoff", min=20, max=90, default=65)
-g.circumstance("allowlist", ["none", "owner"], default="none")
+blend := g.Node("blend", w.Mul(vis).Add(graphula.Const(graphula.Int(100)).Sub(w).Mul(lex)).Scale(graphula.Frac(1, 100)))
+g.Node("verdict", graphula.FirstMatch([]graphula.MatchCase{
+    graphula.Case("owner", graphula.CircumstanceEq("allowlist", "owner"), graphula.Sym("benign")),
+    graphula.Case("alert", blend.Ge(cut), graphula.Sym("impersonation")),
+}, graphula.Sym("benign"), "verdict"))
 
-blend = g.node("blend", Fraction(1, 100) * (w * vis + (100 - w) * lex))
-g.node("verdict", first_match([
-    ("owner", circumstance_eq("allowlist", "owner"), sym("benign")),
-    ("alert", blend >= cut, sym("impersonation")),
-], sym("benign"), label="verdict"))
-
-ffi = GraphulaFFI()
-tuned = ffi.tune(g, axis="visual_weight", output="verdict", positive="impersonation", records=rows)
-print(tuned["best"]["interval"], tuned["best"]["witness"], tuned["best"]["f1"])
+client, _ := graphula.NewClient()
+tuned, _ := client.Tune(ctx, g, rows, graphula.TuneOptions{
+    Param: "visual_weight", Output: "verdict", Positive: "impersonation",
+})
+fmt.Println(tuned.Best.Interval, tuned.Best.Witness, *tuned.Best.F1)
 ```
 
-Raw Python `float` values are rejected fail-closed (`TypeError`) — pass `int`, `str`, `Decimal`, or `Fraction`.
+`graphula.Scalar` has no `float32`/`float64` constructor — pass `Int`, `Uint`, `Frac`, `Rat(*big.Rat)`, or validated decimal strings (`Dec`) so IEEE-754 drift cannot enter a graph. C/WASM embeddings use [`crates/graphula-ffi/`](crates/graphula-ffi/include/graphula.h), and a secondary stdlib Python wrapper lives in [`bindings/python/graphula.py`](bindings/python/graphula.py).
 
 ## How it works
 
@@ -144,7 +143,7 @@ Four engineering guarantees sit at the core of Graphula's architecture (formally
 
 ## Quick start
 
-Requires Rust (`rustc` / `cargo`, edition 2021). Graphula has **zero external crate dependencies** and builds completely offline:
+Requires Rust (`rustc` / `cargo`, edition 2021) and Go (`1.21+` for `bindings/go` tests). Both the Rust workspace and the Go SDK have **zero external dependencies** and build completely offline:
 
 ```sh
 cargo build --workspace
@@ -237,11 +236,12 @@ Three clean-room synthetic domain packs ship in [`fixtures/`](fixtures/) to demo
 | `crates/graphula-ir/` | Zero-dependency exact `i128` rational arithmetic, exact sums of any size (`WideSum`), 3-valued `Outcome`, IR types, validator, JSON codec |
 | `crates/graphula-core/` | 1D & 2D piecewise-affine discretizer, optimizer, counterfactuals, transitions, calibration, tuning, oracle client, HTML export |
 | `crates/graphula-cli/` | `graphula` CLI binary (21 commands, human decimal+exact formatting, canonical `--json`) |
+| [`bindings/go/`](bindings/go/README.md) | **Primary SDK:** zero-dependency, `CGO_ENABLED=0` Go `GraphBuilder` DSL + CLI client across all 21 commands |
 | `crates/graphula-ffi/` | Zero-dependency C ABI (`include/graphula.h`) and `wasm32` linear-memory exports across 14 JSON endpoints |
-| `bindings/python/` | Zero-dependency Python 3 `GraphBuilder` DSL + `ctypes` FFI wrapper (`graphula.py`) |
+| `bindings/python/` | Secondary/optional stdlib Python 3 `GraphBuilder` DSL + `ctypes` FFI wrapper (`graphula.py`) |
 | `fixtures/` | Synthetic reference domain packs (taxes/CraneQ parity, 8-signal web categorization, brand impersonation) |
 | [`docs/`](docs/user/README.md) | [Pareto-Wall Case Study](docs/case-study-pareto-wall.md), user guides ([quickstart](docs/user/quickstart.md), [concepts](docs/user/concepts.md), [limitations](docs/user/limitations.md)), [DESIGN.md](docs/DESIGN.md), and [PHASES.md](docs/PHASES.md) |
-| [`hack/ci.sh`](hack/ci.sh) | Single commit gate (`cargo fmt`, `cargo test`, `M0`–`M7` acceptance gates, DCO) mirrored by [`.github/workflows/ci.yml`](.github/workflows/ci.yml), plus [`hack/bench.sh`](hack/bench.sh) release benchmarks |
+| [`hack/ci.sh`](hack/ci.sh) | Single commit gate (`cargo fmt`, `cargo test`, `bindings/go` `gofmt`/`go vet`/`CGO_ENABLED=0 go test`, `M0`–`M7` acceptance gates, DCO) mirrored by [`.github/workflows/ci.yml`](.github/workflows/ci.yml), plus [`hack/bench.sh`](hack/bench.sh) release benchmarks |
 
 ## Maturity & boundaries
 
