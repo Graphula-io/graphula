@@ -784,7 +784,7 @@ struct Eval2DCtx<'a> {
     axis_y: &'a str,
     domain: Polygon,
     max_cells: usize,
-    circumstances: &'a BTreeMap<String, String>,
+    circumstances: &'a BTreeMap<String, Option<String>>,
     fixed_params: &'a BTreeMap<String, Option<Rational>>,
     node_values: BTreeMap<String, Pwa2DVal>,
 }
@@ -998,16 +998,36 @@ impl<'a> Eval2DCtx<'a> {
                 Ok(out)
             }
             Condition::CircumstanceEq { name, value } => {
-                let actual = self.circumstances.get(name).ok_or_else(|| {
-                    CoreError::InvalidInput(format!("missing circumstance '{}'", name))
-                })?;
-                Ok(self.const_bool(actual == value))
+                let outcome = match self.circumstances.get(name) {
+                    Some(Some(actual)) => Outcome::Determined(actual == value),
+                    Some(None) => Outcome::Unresolved(name.clone()),
+                    None => {
+                        return Err(CoreError::InvalidInput(format!(
+                            "missing circumstance '{}'",
+                            name
+                        )))
+                    }
+                };
+                Ok(vec![PolyCell {
+                    polygon: self.domain.clone(),
+                    value: CellVal::new(outcome),
+                }])
             }
             Condition::CircumstanceIn { name, values } => {
-                let actual = self.circumstances.get(name).ok_or_else(|| {
-                    CoreError::InvalidInput(format!("missing circumstance '{}'", name))
-                })?;
-                Ok(self.const_bool(values.contains(actual)))
+                let outcome = match self.circumstances.get(name) {
+                    Some(Some(actual)) => Outcome::Determined(values.contains(actual)),
+                    Some(None) => Outcome::Unresolved(name.clone()),
+                    None => {
+                        return Err(CoreError::InvalidInput(format!(
+                            "missing circumstance '{}'",
+                            name
+                        )))
+                    }
+                };
+                Ok(vec![PolyCell {
+                    polygon: self.domain.clone(),
+                    value: CellVal::new(outcome),
+                }])
             }
             Condition::ParamMissing(name) => {
                 let missing = if name == self.axis_x || name == self.axis_y {
@@ -1712,7 +1732,9 @@ pub struct Atlas2D {
     pub y_hi: Rational,
     pub total_area: Rational,
     pub circumstances: BTreeMap<String, String>,
+    pub missing_circumstances: BTreeSet<String>,
     pub fixed_params: BTreeMap<String, Option<Rational>>,
+    pub defaulted: BTreeSet<String>,
     pub regimes: Vec<Regime2D>,
     pub adjacencies: Vec<Adjacency2D>,
 }
@@ -1751,8 +1773,7 @@ pub fn discretize_2d(
     }
     let domain = Polygon::rect(x_lo, x_hi, y_lo, y_hi)?;
     let total_area = domain.area()?;
-    let circumstances = state.resolve_circumstances(graph)?;
-    let fixed_params = state.resolve_params_excluding(graph, &[axis_x, axis_y])?;
+    let resolved = state.resolve_inputs(graph, &[axis_x, axis_y])?;
     let output_ids = select_outputs(graph, requested_outputs)?;
 
     let mut ctx = Eval2DCtx {
@@ -1760,8 +1781,8 @@ pub fn discretize_2d(
         axis_y,
         domain: domain.clone(),
         max_cells,
-        circumstances: &circumstances,
-        fixed_params: &fixed_params,
+        circumstances: &resolved.circumstances,
+        fixed_params: &resolved.params,
         node_values: BTreeMap::new(),
     };
 
@@ -1964,6 +1985,7 @@ pub fn discretize_2d(
         }
     }
 
+    let (circumstances, missing_circumstances) = resolved.split_circumstances();
     Ok(Atlas2D {
         graph_id: graph.id.clone(),
         axis_x: axis_x.to_string(),
@@ -1974,7 +1996,9 @@ pub fn discretize_2d(
         y_hi,
         total_area,
         circumstances,
-        fixed_params,
+        missing_circumstances,
+        fixed_params: resolved.params,
+        defaulted: resolved.defaulted,
         regimes,
         adjacencies,
     })

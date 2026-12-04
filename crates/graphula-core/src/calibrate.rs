@@ -71,12 +71,15 @@ pub fn parse_labeled_jsonl(jsonl: &str) -> Result<Vec<LabeledRecord>, CoreError>
         if let Some(JsonValue::Object(cm)) = obj.get("circumstances") {
             for (k, v) in cm {
                 match v {
+                    JsonValue::Null => {
+                        state.missing_circumstances.insert(k.clone());
+                    }
                     JsonValue::Str(s) => {
                         state.circumstances.insert(k.clone(), s.clone());
                     }
                     _ => {
                         return Err(CoreError::InvalidInput(format!(
-                            "labeled line {}: circumstance '{}' must be a string",
+                            "labeled line {}: circumstance '{}' must be a string or null",
                             idx + 1,
                             k
                         )))
@@ -1223,6 +1226,7 @@ pub struct ExplainReport {
     pub graph_title: String,
     pub outputs: Vec<String>,
     pub base_outputs: BTreeMap<String, Outcome<ScalarValue>>,
+    pub defaulted: BTreeSet<String>,
     pub stability: StabilityLevel,
     pub headline: String,
     pub decision_lines: Vec<String>,
@@ -1537,6 +1541,7 @@ pub fn explain_point(
         graph_title: graph.title.clone(),
         outputs: out_ids,
         base_outputs: ev.outputs,
+        defaulted: ev.defaulted,
         stability,
         headline,
         decision_lines,
