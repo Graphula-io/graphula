@@ -1,0 +1,1530 @@
+package graphula
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"runtime"
+	"sort"
+	"strconv"
+	"strings"
+)
+
+// GraphSource supplies a graphula/v1 JSON document to a Client call.
+// Built-in implementations: *Graph, *GraphBuilder, GraphFile, and GraphJSON.
+type GraphSource interface {
+	materializeGraph() (path string, cleanup func(), err error)
+}
+
+// GraphFile references an existing graphula/v1 JSON file on disk without copying.
+type GraphFile string
+
+func (p GraphFile) materializeGraph() (string, func(), error) {
+	if string(p) == "" {
+		return "", func() {}, fmt.Errorf("graphula: empty graph file path")
+	}
+	return string(p), func() {}, nil
+}
+
+// GraphJSON supplies raw graphula/v1 JSON bytes.
+type GraphJSON []byte
+
+func (raw GraphJSON) materializeGraph() (string, func(), error) {
+	if len(raw) == 0 {
+		return "", func() {}, fmt.Errorf("graphula: empty graph JSON")
+	}
+	return writeTempJSON("graphula-graph-*.json", raw)
+}
+
+func (g *Graph) materializeGraph() (string, func(), error) {
+	raw, err := g.JSON()
+	if err != nil {
+		return "", func() {}, err
+	}
+	return writeTempJSON("graphula-graph-*.json", raw)
+}
+
+func (b *GraphBuilder) materializeGraph() (string, func(), error) {
+	if b == nil {
+		return "", func() {}, fmt.Errorf("graphula: nil GraphBuilder")
+	}
+	raw, err := b.JSON()
+	if err != nil {
+		return "", func() {}, err
+	}
+	return writeTempJSON("graphula-graph-*.json", raw)
+}
+
+func writeTempJSON(pattern string, data []byte) (string, func(), error) {
+	f, err := os.CreateTemp("", pattern)
+	if err != nil {
+		return "", func() {}, fmt.Errorf("graphula: create temp graph file: %w", err)
+	}
+	path := f.Name()
+	cleanup := func() { _ = os.Remove(path) }
+	if _, err := f.Write(data); err != nil {
+		_ = f.Close()
+		cleanup()
+		return "", func() {}, fmt.Errorf("graphula: write temp graph file: %w", err)
+	}
+	if err := f.Close(); err != nil {
+		cleanup()
+		return "", func() {}, fmt.Errorf("graphula: close temp graph file: %w", err)
+	}
+	return path, cleanup, nil
+}
+
+// RecordSource supplies JSONL records to Batch, Calibrate, Tune, and Tune2D.
+// Built-in implementations: Records, JSONLFile, and JSONLReader.
+type RecordSource interface {
+	bindInput() (inputFlag string, stdin io.Reader, err error)
+}
+
+// Records streams a slice of Record values as JSONL over stdin ("--input -").
+type Records []Record
+
+func (rows Records) bindInput() (string, io.Reader, error) {
+	var buf bytes.Buffer
+	for i, row := range rows {
+		line, err := json.Marshal(row)
+		if err != nil {
+			return "", nil, fmt.Errorf("graphula: marshal record[%d]: %w", i, err)
+		}
+		buf.Write(line)
+		buf.WriteByte('\n')
+	}
+	return "-", &buf, nil
+}
+
+// JSONLFile passes an existing JSONL file path directly to "--input <path>".
+// To stream from stdin, use JSONLReader(os.Stdin) rather than JSONLFile("-").
+type JSONLFile string
+
+func (p JSONLFile) bindInput() (string, io.Reader, error) {
+	if string(p) == "" {
+		return "", nil, fmt.Errorf("graphula: empty JSONL file path")
+	}
+	if string(p) == "-" {
+		return "", nil, fmt.Errorf("graphula: JSONLFile(\"-\") is unsupported; use JSONLReader(os.Stdin)")
+	}
+	return string(p), nil, nil
+}
+
+type jsonlReaderSource struct{ r io.Reader }
+
+func (s jsonlReaderSource) bindInput() (string, io.Reader, error) {
+	if s.r == nil {
+		return "", nil, fmt.Errorf("graphula: nil JSONL reader")
+	}
+	return "-", s.r, nil
+}
+
+// JSONLReader streams raw JSONL bytes from r directly over stdin ("--input -").
+func JSONLReader(r io.Reader) RecordSource {
+	return jsonlReaderSource{r: r}
+}
+
+// Client invokes the standalone Rust graphula CLI over canonical JSON/JSONL
+// with zero external dependencies and CGO_ENABLED=0.
+type Client struct {
+	binary string
+	env    []string
+}
+
+// ClientOption configures a Client created by NewClient.
+type ClientOption func(*clientConfig)
+
+type clientConfig struct {
+	binary string
+	env    []string
+}
+
+// WithBinary overrides binary discovery with an explicit path to graphula.
+func WithBinary(path string) ClientOption {
+	return func(c *clientConfig) { c.binary = path }
+}
+
+// WithEnv appends additional KEY=VALUE environment entries for subprocess calls.
+func WithEnv(env []string) ClientOption {
+	return func(c *clientConfig) { c.env = append(c.env, env...) }
+}
+
+// NewClient locates the graphula CLI binary and returns a ready Client.
+//
+// Resolution order:
+//  1. WithBinary(path)
+//  2. GRAPHULA_BIN environment variable
+//  3. Local checkout target/{release,debug}/graphula (newest build wins; release on tie)
+//  4. PATH lookup ("graphula")
+func NewClient(opts ...ClientOption) (*Client, error) {
+	var cfg clientConfig
+	for _, opt := range opts {
+		if opt != nil {
+			opt(&cfg)
+		}
+	}
+	bin, err := resolveBinary(cfg.binary)
+	if err != nil {
+		return nil, err
+	}
+	return &Client{binary: bin, env: cfg.env}, nil
+}
+
+// Binary returns the resolved path to the graphula CLI executable.
+func (c *Client) Binary() string {
+	return c.binary
+}
+
+func resolveExplicitBinary(raw, source string) (string, error) {
+	if filepath.Base(raw) == raw {
+		found, err := exec.LookPath(raw)
+		if err != nil {
+			return "", fmt.Errorf("graphula: %s %q: %w", source, raw, err)
+		}
+		return found, nil
+	}
+	abs, err := filepath.Abs(raw)
+	if err != nil {
+		return "", fmt.Errorf("graphula: %s %q: %w", source, raw, err)
+	}
+	if !isExecutableFile(abs) {
+		return "", fmt.Errorf("graphula: %s %q not found or not executable", source, raw)
+	}
+	return abs, nil
+}
+
+func resolveBinary(explicit string) (string, error) {
+	if explicit != "" {
+		return resolveExplicitBinary(explicit, "binary")
+	}
+	if envBin := strings.TrimSpace(os.Getenv("GRAPHULA_BIN")); envBin != "" {
+		return resolveExplicitBinary(envBin, "GRAPHULA_BIN")
+	}
+
+	exeName := "graphula"
+	if runtime.GOOS == "windows" {
+		exeName = "graphula.exe"
+	}
+
+	var searchRoots []string
+	if wd, err := os.Getwd(); err == nil {
+		searchRoots = append(searchRoots, wd)
+	}
+	if _, file, _, ok := runtime.Caller(0); ok {
+		searchRoots = append(searchRoots, filepath.Dir(file))
+	}
+	for _, start := range searchRoots {
+		if found := findWorkspaceBinary(start, exeName); found != "" {
+			return found, nil
+		}
+	}
+	if pathBin, err := exec.LookPath(exeName); err == nil {
+		return pathBin, nil
+	}
+	return "", fmt.Errorf("graphula: could not locate %q (set GRAPHULA_BIN, pass WithBinary, or build with cargo build -p graphula-cli)", exeName)
+}
+
+func findWorkspaceBinary(startDir, exeName string) string {
+	dir := startDir
+	for i := 0; i < 6; i++ {
+		rel := filepath.Join(dir, "target", "release", exeName)
+		dbg := filepath.Join(dir, "target", "debug", exeName)
+		relOK := isExecutableFile(rel)
+		dbgOK := isExecutableFile(dbg)
+		if relOK && dbgOK {
+			relInfo, relErr := os.Stat(rel)
+			dbgInfo, dbgErr := os.Stat(dbg)
+			if relErr == nil && dbgErr == nil && !relInfo.ModTime().Before(dbgInfo.ModTime()) {
+				return rel
+			}
+			return dbg
+		}
+		if relOK {
+			return rel
+		}
+		if dbgOK {
+			return dbg
+		}
+		parent := filepath.Dir(dir)
+		if parent == dir {
+			break
+		}
+		dir = parent
+	}
+	return ""
+}
+
+func isExecutableFile(path string) bool {
+	info, err := os.Stat(path)
+	if err != nil || info.IsDir() {
+		return false
+	}
+	if runtime.GOOS == "windows" {
+		return true
+	}
+	return info.Mode()&0o111 != 0
+}
+
+// --- Command Option Structs ---
+
+// EvalOptions configures Client.Eval.
+type EvalOptions struct {
+	Circumstances map[string]string
+	Params        map[string]Scalar
+	Axis          string
+	Min           *Scalar
+	Max           *Scalar
+	Outputs       []string
+}
+
+// AtlasOptions configures Client.Atlas.
+type AtlasOptions struct {
+	Axis          string
+	Min           *Scalar
+	Max           *Scalar
+	Circumstances map[string]string
+	Params        map[string]Scalar
+	Outputs       []string
+}
+
+// Atlas2DOptions configures Client.Atlas2D.
+type Atlas2DOptions struct {
+	AxisX         string
+	MinX          *Scalar
+	MaxX          *Scalar
+	AxisY         string
+	MinY          *Scalar
+	MaxY          *Scalar
+	MaxCells      int
+	Circumstances map[string]string
+	Params        map[string]Scalar
+	Outputs       []string
+}
+
+// CliffsOptions configures Client.Cliffs.
+type CliffsOptions struct {
+	Axis          string
+	Min           *Scalar
+	Max           *Scalar
+	At            *Scalar
+	Circumstances map[string]string
+	Params        map[string]Scalar
+	Outputs       []string
+}
+
+// DiffOptions configures Client.Diff.
+type DiffOptions struct {
+	Axis           string
+	Min            *Scalar
+	Max            *Scalar
+	ACircumstances map[string]string
+	AParams        map[string]Scalar
+	BCircumstances map[string]string
+	BParams        map[string]Scalar
+	Outputs        []string
+}
+
+// VerifyOptions configures Client.Verify.
+//
+// Security note: Oracle is passed to the graphula CLI's --oracle flag, which
+// executes the command via `sh -c`. Never populate Oracle from untrusted input.
+type VerifyOptions struct {
+	Oracle        string
+	Rule          string
+	Axis          string
+	Min           *Scalar
+	Max           *Scalar
+	Output        string
+	Unit          string
+	Grid          *Scalar
+	Context       map[string]string
+	Circumstances map[string]string
+	Params        map[string]Scalar
+}
+
+// ProbeOptions configures Client.Probe.
+//
+// Security note: Oracle is passed to the graphula CLI's --oracle flag, which
+// executes the command via `sh -c`. Never populate Oracle from untrusted input.
+type ProbeOptions struct {
+	Oracle        string
+	Rule          string
+	Axis          string
+	Min           Scalar
+	Max           Scalar
+	MaxDepth      int
+	MinSpan       *Scalar
+	Grid          *Scalar
+	Unit          string
+	Context       map[string]string
+	Circumstances map[string]string
+	Params        map[string]Scalar
+}
+
+// OptimizeOptions configures Client.Optimize.
+type OptimizeOptions struct {
+	Axis          string
+	Min           *Scalar
+	Max           *Scalar
+	Objective     string
+	Direction     Direction
+	Constraints   []string
+	Circumstances map[string]string
+	Params        map[string]Scalar
+	Outputs       []string
+}
+
+// Optimize2DOptions configures Client.Optimize2D.
+type Optimize2DOptions struct {
+	AxisX         string
+	MinX          *Scalar
+	MaxX          *Scalar
+	AxisY         string
+	MinY          *Scalar
+	MaxY          *Scalar
+	MaxCells      int
+	Objective     string
+	Direction     Direction
+	Constraints   []string
+	Circumstances map[string]string
+	Params        map[string]Scalar
+	Outputs       []string
+}
+
+// FlipOptions configures Client.Flip.
+type FlipOptions struct {
+	Axis          string
+	Min           *Scalar
+	Max           *Scalar
+	At            Scalar
+	Targets       []string
+	Step          *Scalar
+	Circumstances map[string]string
+	Params        map[string]Scalar
+	Outputs       []string
+}
+
+// Flip2DOptions configures Client.Flip2D.
+type Flip2DOptions struct {
+	AxisX         string
+	MinX          *Scalar
+	MaxX          *Scalar
+	AtX           Scalar
+	AxisY         string
+	MinY          *Scalar
+	MaxY          *Scalar
+	AtY           Scalar
+	WeightX       *Scalar
+	WeightY       *Scalar
+	Step          *Scalar
+	MaxCells      int
+	Targets       []string
+	Circumstances map[string]string
+	Params        map[string]Scalar
+	Outputs       []string
+}
+
+// TransitionOptions configures Client.Transition.
+type TransitionOptions struct {
+	Axis           string
+	Min            *Scalar
+	Max            *Scalar
+	Circumstances  map[string]string
+	Params         map[string]Scalar
+	ACircumstances map[string]string
+	AParams        map[string]Scalar
+	BCircumstances map[string]string
+	BParams        map[string]Scalar
+	Outputs        []string
+}
+
+// RankAxesOptions configures Client.RankAxes.
+type RankAxesOptions struct {
+	Circumstances map[string]string
+	Params        map[string]Scalar
+	Outputs       []string
+}
+
+// BatchOptions configures Client.Batch.
+type BatchOptions struct {
+	Compare     GraphSource
+	Outputs     []string
+	DriftedOnly bool
+}
+
+// ExplainOptions configures Client.Explain.
+type ExplainOptions struct {
+	Circumstances map[string]string
+	Params        map[string]Scalar
+	Outputs       []string
+	Targets       []string
+	Step          *Scalar
+}
+
+// CalibrateOptions configures Client.Calibrate.
+type CalibrateOptions struct {
+	Output   string
+	Positive string
+	Compare  GraphSource
+}
+
+// TuneOptions configures Client.Tune.
+type TuneOptions struct {
+	Param        string
+	Min          *Scalar
+	Max          *Scalar
+	Output       string
+	Positive     string
+	Objective    TuneObjective
+	FPCost       *Scalar
+	FNCost       *Scalar
+	MaxFPR       *Scalar
+	MinPrecision *Scalar
+	MinRecall    *Scalar
+	HTMLOut      string
+}
+
+// Tune2DOptions configures Client.Tune2D.
+type Tune2DOptions struct {
+	ParamX       string
+	MinX         *Scalar
+	MaxX         *Scalar
+	ParamY       string
+	MinY         *Scalar
+	MaxY         *Scalar
+	MaxCells     int
+	Output       string
+	Positive     string
+	Objective    TuneObjective
+	FPCost       *Scalar
+	FNCost       *Scalar
+	MaxFPR       *Scalar
+	MinPrecision *Scalar
+	MinRecall    *Scalar
+	HTMLOut      string
+}
+
+// ExportHTMLOptions configures Client.ExportHTML.
+// Set Axis for 1D explorer HTML, or AxisX + AxisY for 2D explorer HTML.
+type ExportHTMLOptions struct {
+	Axis          string
+	Min           *Scalar
+	Max           *Scalar
+	AxisX         string
+	MinX          *Scalar
+	MaxX          *Scalar
+	AxisY         string
+	MinY          *Scalar
+	MaxY          *Scalar
+	MaxCells      int
+	Objective     string
+	Direction     Direction
+	Constraints   []string
+	FlipAtX       *Scalar
+	FlipAtY       *Scalar
+	WeightX       *Scalar
+	WeightY       *Scalar
+	Step          *Scalar
+	Targets       []string
+	Circumstances map[string]string
+	Params        map[string]Scalar
+	Outputs       []string
+}
+
+// --- Client Methods ---
+
+// Version queries the CLI version and supported IR/witness schema identifiers.
+func (c *Client) Version(ctx context.Context) (*VersionInfo, error) {
+	var out VersionInfo
+	if err := c.runJSON(ctx, "version", []string{"version", "--json"}, nil, false, false, &out); err != nil {
+		return nil, err
+	}
+	return &out, nil
+}
+
+// Validate validates a graphula/v1 graph's schema, DAG acyclicity, types, and rationals.
+func (c *Client) Validate(ctx context.Context, graph GraphSource) (*ValidateReport, error) {
+	path, cleanup, err := materializeRequiredGraph(graph)
+	if err != nil {
+		return nil, err
+	}
+	defer cleanup()
+	var out ValidateReport
+	if err := c.runJSON(ctx, "validate", []string{"validate", path, "--json"}, nil, false, false, &out); err != nil {
+		return nil, err
+	}
+	return &out, nil
+}
+
+// Eval evaluates a graph at one point (optionally with an axis window for regime bounds and slopes).
+func (c *Client) Eval(ctx context.Context, graph GraphSource, opts EvalOptions) (*PointEval, error) {
+	path, cleanup, err := materializeRequiredGraph(graph)
+	if err != nil {
+		return nil, err
+	}
+	defer cleanup()
+	args := []string{"eval", path}
+	if err := appendStateFlags(&args, "--circumstance", opts.Circumstances, "--param", opts.Params); err != nil {
+		return nil, err
+	}
+	if opts.Axis != "" {
+		args = append(args, "--axis", opts.Axis)
+	}
+	if err := appendOptScalar(&args, "--min", opts.Min); err != nil {
+		return nil, err
+	}
+	if err := appendOptScalar(&args, "--max", opts.Max); err != nil {
+		return nil, err
+	}
+	appendOutputs(&args, opts.Outputs)
+	args = append(args, "--json")
+
+	var out PointEval
+	if err := c.runJSON(ctx, "eval", args, nil, false, false, &out); err != nil {
+		return nil, err
+	}
+	return &out, nil
+}
+
+// Atlas computes an exact 1D structural discretization across one parameter axis.
+func (c *Client) Atlas(ctx context.Context, graph GraphSource, opts AtlasOptions) (*Atlas, error) {
+	if opts.Axis == "" {
+		return nil, fmt.Errorf("graphula: Atlas requires Axis")
+	}
+	path, cleanup, err := materializeRequiredGraph(graph)
+	if err != nil {
+		return nil, err
+	}
+	defer cleanup()
+	args := []string{"atlas", path, "--axis", opts.Axis}
+	if err := appendOptScalar(&args, "--min", opts.Min); err != nil {
+		return nil, err
+	}
+	if err := appendOptScalar(&args, "--max", opts.Max); err != nil {
+		return nil, err
+	}
+	if err := appendStateFlags(&args, "--circumstance", opts.Circumstances, "--param", opts.Params); err != nil {
+		return nil, err
+	}
+	appendOutputs(&args, opts.Outputs)
+	args = append(args, "--json")
+
+	var out Atlas
+	if err := c.runJSON(ctx, "atlas", args, nil, false, false, &out); err != nil {
+		return nil, err
+	}
+	return &out, nil
+}
+
+// Atlas2D computes an exact 2D convex-polygon discretization across two axes.
+func (c *Client) Atlas2D(ctx context.Context, graph GraphSource, opts Atlas2DOptions) (*Atlas2D, error) {
+	if opts.AxisX == "" || opts.AxisY == "" {
+		return nil, fmt.Errorf("graphula: Atlas2D requires AxisX and AxisY")
+	}
+	path, cleanup, err := materializeRequiredGraph(graph)
+	if err != nil {
+		return nil, err
+	}
+	defer cleanup()
+	args := []string{"atlas2d", path, "--axis-x", opts.AxisX, "--axis-y", opts.AxisY}
+	if err := appendOptScalar(&args, "--min-x", opts.MinX); err != nil {
+		return nil, err
+	}
+	if err := appendOptScalar(&args, "--max-x", opts.MaxX); err != nil {
+		return nil, err
+	}
+	if err := appendOptScalar(&args, "--min-y", opts.MinY); err != nil {
+		return nil, err
+	}
+	if err := appendOptScalar(&args, "--max-y", opts.MaxY); err != nil {
+		return nil, err
+	}
+	if err := appendOptPositiveInt(&args, "--max-cells", opts.MaxCells); err != nil {
+		return nil, err
+	}
+	if err := appendStateFlags(&args, "--circumstance", opts.Circumstances, "--param", opts.Params); err != nil {
+		return nil, err
+	}
+	appendOutputs(&args, opts.Outputs)
+	args = append(args, "--json")
+
+	var out Atlas2D
+	if err := c.runJSON(ctx, "atlas2d", args, nil, false, false, &out); err != nil {
+		return nil, err
+	}
+	return &out, nil
+}
+
+// Cliffs enumerates every 1D kink, cliff, and label flip along an axis.
+func (c *Client) Cliffs(ctx context.Context, graph GraphSource, opts CliffsOptions) (*CliffReport, error) {
+	if opts.Axis == "" {
+		return nil, fmt.Errorf("graphula: Cliffs requires Axis")
+	}
+	path, cleanup, err := materializeRequiredGraph(graph)
+	if err != nil {
+		return nil, err
+	}
+	defer cleanup()
+	args := []string{"cliffs", path, "--axis", opts.Axis}
+	if err := appendOptScalar(&args, "--min", opts.Min); err != nil {
+		return nil, err
+	}
+	if err := appendOptScalar(&args, "--max", opts.Max); err != nil {
+		return nil, err
+	}
+	if err := appendOptScalar(&args, "--at", opts.At); err != nil {
+		return nil, err
+	}
+	if err := appendStateFlags(&args, "--circumstance", opts.Circumstances, "--param", opts.Params); err != nil {
+		return nil, err
+	}
+	appendOutputs(&args, opts.Outputs)
+	args = append(args, "--json")
+
+	var out CliffReport
+	if err := c.runJSON(ctx, "cliffs", args, nil, false, false, &out); err != nil {
+		return nil, err
+	}
+	return &out, nil
+}
+
+// Diff compares two parameter/circumstance scenarios on the same graph.
+func (c *Client) Diff(ctx context.Context, graph GraphSource, opts DiffOptions) (*ScenarioDiff, error) {
+	path, cleanup, err := materializeRequiredGraph(graph)
+	if err != nil {
+		return nil, err
+	}
+	defer cleanup()
+	args := []string{"diff", path}
+	if opts.Axis != "" {
+		args = append(args, "--axis", opts.Axis)
+	}
+	if err := appendOptScalar(&args, "--min", opts.Min); err != nil {
+		return nil, err
+	}
+	if err := appendOptScalar(&args, "--max", opts.Max); err != nil {
+		return nil, err
+	}
+	if err := appendStateFlags(&args, "--a-circumstance", opts.ACircumstances, "--a-param", opts.AParams); err != nil {
+		return nil, err
+	}
+	if err := appendStateFlags(&args, "--b-circumstance", opts.BCircumstances, "--b-param", opts.BParams); err != nil {
+		return nil, err
+	}
+	appendOutputs(&args, opts.Outputs)
+	args = append(args, "--json")
+
+	var out ScenarioDiff
+	if err := c.runJSON(ctx, "diff", args, nil, false, false, &out); err != nil {
+		return nil, err
+	}
+	return &out, nil
+}
+
+// Verify differentially verifies discretized witness points against an external
+// graphula.witness/v1 oracle command. Mismatches are returned in VerifyReport
+// with OK == false rather than as a transport error.
+func (c *Client) Verify(ctx context.Context, graph GraphSource, opts VerifyOptions) (*VerifyReport, error) {
+	if opts.Oracle == "" || opts.Rule == "" || opts.Axis == "" || opts.Output == "" {
+		return nil, fmt.Errorf("graphula: Verify requires Oracle, Rule, Axis, and Output")
+	}
+	path, cleanup, err := materializeRequiredGraph(graph)
+	if err != nil {
+		return nil, err
+	}
+	defer cleanup()
+	args := []string{
+		"verify", path,
+		"--oracle", opts.Oracle,
+		"--rule", opts.Rule,
+		"--axis", opts.Axis,
+		"--output", opts.Output,
+	}
+	if err := appendOptScalar(&args, "--min", opts.Min); err != nil {
+		return nil, err
+	}
+	if err := appendOptScalar(&args, "--max", opts.Max); err != nil {
+		return nil, err
+	}
+	if opts.Unit != "" {
+		args = append(args, "--unit", opts.Unit)
+	}
+	if err := appendOptScalar(&args, "--grid", opts.Grid); err != nil {
+		return nil, err
+	}
+	if err := appendKVFlags(&args, "--context", opts.Context); err != nil {
+		return nil, err
+	}
+	if err := appendStateFlags(&args, "--circumstance", opts.Circumstances, "--param", opts.Params); err != nil {
+		return nil, err
+	}
+	args = append(args, "--json")
+
+	var out VerifyReport
+	if err := c.runJSON(ctx, "verify", args, nil, false, true, &out); err != nil {
+		return nil, err
+	}
+	return &out, nil
+}
+
+// Probe adaptively bisects a black-box graphula.witness/v1 oracle over [Min, Max].
+func (c *Client) Probe(ctx context.Context, opts ProbeOptions) (*ProbeReport, error) {
+	if opts.Oracle == "" || opts.Rule == "" || opts.Axis == "" {
+		return nil, fmt.Errorf("graphula: Probe requires Oracle, Rule, and Axis")
+	}
+	if err := opts.Min.Validate(); err != nil {
+		return nil, fmt.Errorf("graphula: Probe Min: %w", err)
+	}
+	if err := opts.Max.Validate(); err != nil {
+		return nil, fmt.Errorf("graphula: Probe Max: %w", err)
+	}
+	args := []string{
+		"probe",
+		"--oracle", opts.Oracle,
+		"--rule", opts.Rule,
+		"--axis", opts.Axis,
+		"--min", string(opts.Min),
+		"--max", string(opts.Max),
+	}
+	if err := appendOptPositiveInt(&args, "--max-depth", opts.MaxDepth); err != nil {
+		return nil, err
+	}
+	if err := appendOptScalar(&args, "--min-span", opts.MinSpan); err != nil {
+		return nil, err
+	}
+	if err := appendOptScalar(&args, "--grid", opts.Grid); err != nil {
+		return nil, err
+	}
+	if opts.Unit != "" {
+		args = append(args, "--unit", opts.Unit)
+	}
+	if err := appendKVFlags(&args, "--context", opts.Context); err != nil {
+		return nil, err
+	}
+	if err := appendStateFlags(&args, "--circumstance", opts.Circumstances, "--param", opts.Params); err != nil {
+		return nil, err
+	}
+	args = append(args, "--json")
+
+	var out ProbeReport
+	if err := c.runJSON(ctx, "probe", args, nil, false, false, &out); err != nil {
+		return nil, err
+	}
+	return &out, nil
+}
+
+// Optimize solves exact 1D constrained per-regime optimization.
+func (c *Client) Optimize(ctx context.Context, graph GraphSource, opts OptimizeOptions) (*OptimizeReport1D, error) {
+	if opts.Axis == "" || opts.Objective == "" {
+		return nil, fmt.Errorf("graphula: Optimize requires Axis and Objective")
+	}
+	dirFlag, err := directionFlag(opts.Direction)
+	if err != nil {
+		return nil, err
+	}
+	path, cleanup, err := materializeRequiredGraph(graph)
+	if err != nil {
+		return nil, err
+	}
+	defer cleanup()
+	args := []string{"optimize", path, "--axis", opts.Axis, dirFlag, opts.Objective}
+	if err := appendOptScalar(&args, "--min", opts.Min); err != nil {
+		return nil, err
+	}
+	if err := appendOptScalar(&args, "--max", opts.Max); err != nil {
+		return nil, err
+	}
+	for _, w := range opts.Constraints {
+		args = append(args, "--where", w)
+	}
+	if err := appendStateFlags(&args, "--circumstance", opts.Circumstances, "--param", opts.Params); err != nil {
+		return nil, err
+	}
+	appendOutputs(&args, opts.Outputs)
+	args = append(args, "--json")
+
+	var out OptimizeReport1D
+	if err := c.runJSON(ctx, "optimize", args, nil, true, false, &out); err != nil {
+		return nil, err
+	}
+	return &out, nil
+}
+
+// Optimize2D solves exact 2D constrained polyhedral vertex optimization.
+func (c *Client) Optimize2D(ctx context.Context, graph GraphSource, opts Optimize2DOptions) (*OptimizeReport2D, error) {
+	if opts.AxisX == "" || opts.AxisY == "" || opts.Objective == "" {
+		return nil, fmt.Errorf("graphula: Optimize2D requires AxisX, AxisY, and Objective")
+	}
+	dirFlag, err := directionFlag(opts.Direction)
+	if err != nil {
+		return nil, err
+	}
+	path, cleanup, err := materializeRequiredGraph(graph)
+	if err != nil {
+		return nil, err
+	}
+	defer cleanup()
+	args := []string{"optimize2d", path, "--axis-x", opts.AxisX, "--axis-y", opts.AxisY, dirFlag, opts.Objective}
+	if err := appendOptScalar(&args, "--min-x", opts.MinX); err != nil {
+		return nil, err
+	}
+	if err := appendOptScalar(&args, "--max-x", opts.MaxX); err != nil {
+		return nil, err
+	}
+	if err := appendOptScalar(&args, "--min-y", opts.MinY); err != nil {
+		return nil, err
+	}
+	if err := appendOptScalar(&args, "--max-y", opts.MaxY); err != nil {
+		return nil, err
+	}
+	if err := appendOptPositiveInt(&args, "--max-cells", opts.MaxCells); err != nil {
+		return nil, err
+	}
+	for _, w := range opts.Constraints {
+		args = append(args, "--where", w)
+	}
+	if err := appendStateFlags(&args, "--circumstance", opts.Circumstances, "--param", opts.Params); err != nil {
+		return nil, err
+	}
+	appendOutputs(&args, opts.Outputs)
+	args = append(args, "--json")
+
+	var out OptimizeReport2D
+	if err := c.runJSON(ctx, "optimize2d", args, nil, true, false, &out); err != nil {
+		return nil, err
+	}
+	return &out, nil
+}
+
+// Flip solves exact 1D minimal-perturbation counterfactuals.
+func (c *Client) Flip(ctx context.Context, graph GraphSource, opts FlipOptions) (*FlipReport1D, error) {
+	if opts.Axis == "" || len(opts.Targets) == 0 {
+		return nil, fmt.Errorf("graphula: Flip requires Axis and at least one Target")
+	}
+	if err := opts.At.Validate(); err != nil {
+		return nil, fmt.Errorf("graphula: Flip At: %w", err)
+	}
+	path, cleanup, err := materializeRequiredGraph(graph)
+	if err != nil {
+		return nil, err
+	}
+	defer cleanup()
+	args := []string{"flip", path, "--axis", opts.Axis, "--at", string(opts.At)}
+	if err := appendOptScalar(&args, "--min", opts.Min); err != nil {
+		return nil, err
+	}
+	if err := appendOptScalar(&args, "--max", opts.Max); err != nil {
+		return nil, err
+	}
+	for _, t := range opts.Targets {
+		args = append(args, "--target", t)
+	}
+	if err := appendOptScalar(&args, "--step", opts.Step); err != nil {
+		return nil, err
+	}
+	if err := appendStateFlags(&args, "--circumstance", opts.Circumstances, "--param", opts.Params); err != nil {
+		return nil, err
+	}
+	appendOutputs(&args, opts.Outputs)
+	args = append(args, "--json")
+
+	var out FlipReport1D
+	if err := c.runJSON(ctx, "flip", args, nil, true, false, &out); err != nil {
+		return nil, err
+	}
+	return &out, nil
+}
+
+// Flip2D solves exact 2D weighted-L1 minimal-perturbation counterfactuals.
+func (c *Client) Flip2D(ctx context.Context, graph GraphSource, opts Flip2DOptions) (*FlipReport2D, error) {
+	if opts.AxisX == "" || opts.AxisY == "" || len(opts.Targets) == 0 {
+		return nil, fmt.Errorf("graphula: Flip2D requires AxisX, AxisY, and at least one Target")
+	}
+	if err := opts.AtX.Validate(); err != nil {
+		return nil, fmt.Errorf("graphula: Flip2D AtX: %w", err)
+	}
+	if err := opts.AtY.Validate(); err != nil {
+		return nil, fmt.Errorf("graphula: Flip2D AtY: %w", err)
+	}
+	path, cleanup, err := materializeRequiredGraph(graph)
+	if err != nil {
+		return nil, err
+	}
+	defer cleanup()
+	args := []string{
+		"flip2d", path,
+		"--axis-x", opts.AxisX,
+		"--at-x", string(opts.AtX),
+		"--axis-y", opts.AxisY,
+		"--at-y", string(opts.AtY),
+	}
+	if err := appendOptScalar(&args, "--min-x", opts.MinX); err != nil {
+		return nil, err
+	}
+	if err := appendOptScalar(&args, "--max-x", opts.MaxX); err != nil {
+		return nil, err
+	}
+	if err := appendOptScalar(&args, "--min-y", opts.MinY); err != nil {
+		return nil, err
+	}
+	if err := appendOptScalar(&args, "--max-y", opts.MaxY); err != nil {
+		return nil, err
+	}
+	if err := appendOptScalar(&args, "--weight-x", opts.WeightX); err != nil {
+		return nil, err
+	}
+	if err := appendOptScalar(&args, "--weight-y", opts.WeightY); err != nil {
+		return nil, err
+	}
+	if err := appendOptScalar(&args, "--step", opts.Step); err != nil {
+		return nil, err
+	}
+	if err := appendOptPositiveInt(&args, "--max-cells", opts.MaxCells); err != nil {
+		return nil, err
+	}
+	for _, t := range opts.Targets {
+		args = append(args, "--target", t)
+	}
+	if err := appendStateFlags(&args, "--circumstance", opts.Circumstances, "--param", opts.Params); err != nil {
+		return nil, err
+	}
+	appendOutputs(&args, opts.Outputs)
+	args = append(args, "--json")
+
+	var out FlipReport2D
+	if err := c.runJSON(ctx, "flip2d", args, nil, true, false, &out); err != nil {
+		return nil, err
+	}
+	return &out, nil
+}
+
+// Transition computes an exact 1D common-refinement diff between two graphs.
+func (c *Client) Transition(ctx context.Context, graphA, graphB GraphSource, opts TransitionOptions) (*TransitionReport1D, error) {
+	if opts.Axis == "" {
+		return nil, fmt.Errorf("graphula: Transition requires Axis")
+	}
+	pathA, cleanupA, err := materializeRequiredGraph(graphA)
+	if err != nil {
+		return nil, err
+	}
+	defer cleanupA()
+	pathB, cleanupB, err := materializeRequiredGraph(graphB)
+	if err != nil {
+		return nil, err
+	}
+	defer cleanupB()
+	args := []string{"transition", pathA, pathB, "--axis", opts.Axis}
+	if err := appendOptScalar(&args, "--min", opts.Min); err != nil {
+		return nil, err
+	}
+	if err := appendOptScalar(&args, "--max", opts.Max); err != nil {
+		return nil, err
+	}
+	if err := appendStateFlags(&args, "--circumstance", opts.Circumstances, "--param", opts.Params); err != nil {
+		return nil, err
+	}
+	if err := appendStateFlags(&args, "--a-circumstance", opts.ACircumstances, "--a-param", opts.AParams); err != nil {
+		return nil, err
+	}
+	if err := appendStateFlags(&args, "--b-circumstance", opts.BCircumstances, "--b-param", opts.BParams); err != nil {
+		return nil, err
+	}
+	appendOutputs(&args, opts.Outputs)
+	args = append(args, "--json")
+
+	var out TransitionReport1D
+	if err := c.runJSON(ctx, "transition", args, nil, false, false, &out); err != nil {
+		return nil, err
+	}
+	return &out, nil
+}
+
+// RankAxes sweeps every bounded numeric parameter to rank flip proximity and slopes.
+func (c *Client) RankAxes(ctx context.Context, graph GraphSource, opts RankAxesOptions) (*RankAxesReport, error) {
+	path, cleanup, err := materializeRequiredGraph(graph)
+	if err != nil {
+		return nil, err
+	}
+	defer cleanup()
+	args := []string{"rank-axes", path}
+	if err := appendStateFlags(&args, "--circumstance", opts.Circumstances, "--param", opts.Params); err != nil {
+		return nil, err
+	}
+	appendOutputs(&args, opts.Outputs)
+	args = append(args, "--json")
+
+	var out RankAxesReport
+	if err := c.runJSON(ctx, "rank-axes", args, nil, false, false, &out); err != nil {
+		return nil, err
+	}
+	return &out, nil
+}
+
+// Batch deterministically evaluates a corpus of records (and optional comparison graph).
+func (c *Client) Batch(ctx context.Context, graph GraphSource, records RecordSource, opts BatchOptions) (*BatchReport, error) {
+	if records == nil {
+		return nil, fmt.Errorf("graphula: Batch requires records")
+	}
+	path, cleanup, err := materializeRequiredGraph(graph)
+	if err != nil {
+		return nil, err
+	}
+	defer cleanup()
+	inputFlag, stdin, err := records.bindInput()
+	if err != nil {
+		return nil, err
+	}
+	args := []string{"batch", path, "--input", inputFlag}
+	if opts.Compare != nil {
+		cmpPath, cmpCleanup, err := opts.Compare.materializeGraph()
+		if err != nil {
+			return nil, err
+		}
+		defer cmpCleanup()
+		args = append(args, "--compare", cmpPath)
+	}
+	appendOutputs(&args, opts.Outputs)
+	if opts.DriftedOnly {
+		args = append(args, "--drifted-only")
+	}
+	args = append(args, "--json")
+
+	var out BatchReport
+	if err := c.runJSON(ctx, "batch", args, stdin, false, false, &out); err != nil {
+		return nil, err
+	}
+	return &out, nil
+}
+
+// Explain generates a plain-English decision card with stability classification
+// and optional smallest verified flip recommendation.
+func (c *Client) Explain(ctx context.Context, graph GraphSource, opts ExplainOptions) (*ExplainReport, error) {
+	path, cleanup, err := materializeRequiredGraph(graph)
+	if err != nil {
+		return nil, err
+	}
+	defer cleanup()
+	args := []string{"explain", path}
+	if err := appendStateFlags(&args, "--circumstance", opts.Circumstances, "--param", opts.Params); err != nil {
+		return nil, err
+	}
+	appendOutputs(&args, opts.Outputs)
+	for _, t := range opts.Targets {
+		args = append(args, "--target", t)
+	}
+	if err := appendOptScalar(&args, "--step", opts.Step); err != nil {
+		return nil, err
+	}
+	args = append(args, "--json")
+
+	var out ExplainReport
+	if err := c.runJSON(ctx, "explain", args, nil, false, false, &out); err != nil {
+		return nil, err
+	}
+	return &out, nil
+}
+
+// Calibrate scores a graph against labeled records with branch blame and error forensics.
+func (c *Client) Calibrate(ctx context.Context, graph GraphSource, records RecordSource, opts CalibrateOptions) (*CalibrateReport, error) {
+	if records == nil || opts.Output == "" {
+		return nil, fmt.Errorf("graphula: Calibrate requires records and Output")
+	}
+	path, cleanup, err := materializeRequiredGraph(graph)
+	if err != nil {
+		return nil, err
+	}
+	defer cleanup()
+	inputFlag, stdin, err := records.bindInput()
+	if err != nil {
+		return nil, err
+	}
+	args := []string{"calibrate", path, "--input", inputFlag, "--output", opts.Output}
+	if opts.Positive != "" {
+		args = append(args, "--positive", opts.Positive)
+	}
+	if opts.Compare != nil {
+		cmpPath, cmpCleanup, err := opts.Compare.materializeGraph()
+		if err != nil {
+			return nil, err
+		}
+		defer cmpCleanup()
+		args = append(args, "--compare", cmpPath)
+	}
+	args = append(args, "--json")
+
+	var out CalibrateReport
+	if err := c.runJSON(ctx, "calibrate", args, stdin, false, false, &out); err != nil {
+		return nil, err
+	}
+	return &out, nil
+}
+
+// Tune performs an exact continuous 1D sweep over a threshold or weight parameter.
+func (c *Client) Tune(ctx context.Context, graph GraphSource, records RecordSource, opts TuneOptions) (*TuneReport, error) {
+	if records == nil || opts.Param == "" || opts.Output == "" || opts.Positive == "" {
+		return nil, fmt.Errorf("graphula: Tune requires records, Param, Output, and Positive")
+	}
+	path, cleanup, err := materializeRequiredGraph(graph)
+	if err != nil {
+		return nil, err
+	}
+	defer cleanup()
+	inputFlag, stdin, err := records.bindInput()
+	if err != nil {
+		return nil, err
+	}
+	args := []string{
+		"tune", path,
+		"--input", inputFlag,
+		"--param", opts.Param,
+		"--output", opts.Output,
+		"--positive", opts.Positive,
+	}
+	if err := appendOptScalar(&args, "--min", opts.Min); err != nil {
+		return nil, err
+	}
+	if err := appendOptScalar(&args, "--max", opts.Max); err != nil {
+		return nil, err
+	}
+	if opts.Objective != "" {
+		args = append(args, "--objective", string(opts.Objective))
+	}
+	if err := appendOptScalar(&args, "--fp-cost", opts.FPCost); err != nil {
+		return nil, err
+	}
+	if err := appendOptScalar(&args, "--fn-cost", opts.FNCost); err != nil {
+		return nil, err
+	}
+	if err := appendOptScalar(&args, "--max-fpr", opts.MaxFPR); err != nil {
+		return nil, err
+	}
+	if err := appendOptScalar(&args, "--min-precision", opts.MinPrecision); err != nil {
+		return nil, err
+	}
+	if err := appendOptScalar(&args, "--min-recall", opts.MinRecall); err != nil {
+		return nil, err
+	}
+	if opts.HTMLOut != "" {
+		args = append(args, "--html", opts.HTMLOut)
+	}
+	args = append(args, "--json")
+
+	var out TuneReport
+	if err := c.runJSON(ctx, "tune", args, stdin, true, false, &out); err != nil {
+		return nil, err
+	}
+	return &out, nil
+}
+
+// Tune2D performs an exact continuous 2D joint parameter sweep over convex polygons and regions.
+func (c *Client) Tune2D(ctx context.Context, graph GraphSource, records RecordSource, opts Tune2DOptions) (*TuneReport2D, error) {
+	if records == nil || opts.ParamX == "" || opts.ParamY == "" || opts.Output == "" || opts.Positive == "" {
+		return nil, fmt.Errorf("graphula: Tune2D requires records, ParamX, ParamY, Output, and Positive")
+	}
+	path, cleanup, err := materializeRequiredGraph(graph)
+	if err != nil {
+		return nil, err
+	}
+	defer cleanup()
+	inputFlag, stdin, err := records.bindInput()
+	if err != nil {
+		return nil, err
+	}
+	args := []string{
+		"tune2d", path,
+		"--input", inputFlag,
+		"--param-x", opts.ParamX,
+		"--param-y", opts.ParamY,
+		"--output", opts.Output,
+		"--positive", opts.Positive,
+	}
+	if err := appendOptScalar(&args, "--min-x", opts.MinX); err != nil {
+		return nil, err
+	}
+	if err := appendOptScalar(&args, "--max-x", opts.MaxX); err != nil {
+		return nil, err
+	}
+	if err := appendOptScalar(&args, "--min-y", opts.MinY); err != nil {
+		return nil, err
+	}
+	if err := appendOptScalar(&args, "--max-y", opts.MaxY); err != nil {
+		return nil, err
+	}
+	if err := appendOptPositiveInt(&args, "--max-cells", opts.MaxCells); err != nil {
+		return nil, err
+	}
+	if opts.Objective != "" {
+		args = append(args, "--objective", string(opts.Objective))
+	}
+	if err := appendOptScalar(&args, "--fp-cost", opts.FPCost); err != nil {
+		return nil, err
+	}
+	if err := appendOptScalar(&args, "--fn-cost", opts.FNCost); err != nil {
+		return nil, err
+	}
+	if err := appendOptScalar(&args, "--max-fpr", opts.MaxFPR); err != nil {
+		return nil, err
+	}
+	if err := appendOptScalar(&args, "--min-precision", opts.MinPrecision); err != nil {
+		return nil, err
+	}
+	if err := appendOptScalar(&args, "--min-recall", opts.MinRecall); err != nil {
+		return nil, err
+	}
+	if opts.HTMLOut != "" {
+		args = append(args, "--html", opts.HTMLOut)
+	}
+	args = append(args, "--json")
+
+	var out TuneReport2D
+	if err := c.runJSON(ctx, "tune2d", args, stdin, true, false, &out); err != nil {
+		return nil, err
+	}
+	return &out, nil
+}
+
+// ExportHTML renders a zero-CDN single-file interactive HTML+SVG explorer for a 1D or 2D atlas.
+func (c *Client) ExportHTML(ctx context.Context, graph GraphSource, opts ExportHTMLOptions) (string, error) {
+	has1D := opts.Axis != ""
+	hasAny2D := opts.AxisX != "" || opts.AxisY != ""
+	is2D := opts.AxisX != "" && opts.AxisY != ""
+	if has1D && hasAny2D {
+		return "", fmt.Errorf("graphula: ExportHTML cannot combine Axis with AxisX/AxisY")
+	}
+	if hasAny2D && !is2D {
+		return "", fmt.Errorf("graphula: ExportHTML 2D mode requires both AxisX and AxisY")
+	}
+	if !has1D && !is2D {
+		return "", fmt.Errorf("graphula: ExportHTML requires Axis (1D) or AxisX and AxisY (2D)")
+	}
+	path, cleanup, err := materializeRequiredGraph(graph)
+	if err != nil {
+		return "", err
+	}
+	defer cleanup()
+	args := []string{"export-html", path}
+	if is2D {
+		args = append(args, "--axis-x", opts.AxisX, "--axis-y", opts.AxisY)
+		if err := appendOptScalar(&args, "--min-x", opts.MinX); err != nil {
+			return "", err
+		}
+		if err := appendOptScalar(&args, "--max-x", opts.MaxX); err != nil {
+			return "", err
+		}
+		if err := appendOptScalar(&args, "--min-y", opts.MinY); err != nil {
+			return "", err
+		}
+		if err := appendOptScalar(&args, "--max-y", opts.MaxY); err != nil {
+			return "", err
+		}
+		if err := appendOptPositiveInt(&args, "--max-cells", opts.MaxCells); err != nil {
+			return "", err
+		}
+	} else {
+		args = append(args, "--axis", opts.Axis)
+		if err := appendOptScalar(&args, "--min", opts.Min); err != nil {
+			return "", err
+		}
+		if err := appendOptScalar(&args, "--max", opts.Max); err != nil {
+			return "", err
+		}
+	}
+	if opts.Objective != "" || opts.Direction != "" {
+		if opts.Objective == "" {
+			return "", fmt.Errorf("graphula: ExportHTML Direction requires Objective")
+		}
+		dirFlag, err := directionFlag(opts.Direction)
+		if err != nil {
+			return "", err
+		}
+		args = append(args, dirFlag, opts.Objective)
+	}
+	for _, w := range opts.Constraints {
+		args = append(args, "--where", w)
+	}
+	if err := appendOptScalar(&args, "--flip-at-x", opts.FlipAtX); err != nil {
+		return "", err
+	}
+	if err := appendOptScalar(&args, "--flip-at-y", opts.FlipAtY); err != nil {
+		return "", err
+	}
+	if err := appendOptScalar(&args, "--weight-x", opts.WeightX); err != nil {
+		return "", err
+	}
+	if err := appendOptScalar(&args, "--weight-y", opts.WeightY); err != nil {
+		return "", err
+	}
+	if err := appendOptScalar(&args, "--step", opts.Step); err != nil {
+		return "", err
+	}
+	for _, t := range opts.Targets {
+		args = append(args, "--target", t)
+	}
+	if err := appendStateFlags(&args, "--circumstance", opts.Circumstances, "--param", opts.Params); err != nil {
+		return "", err
+	}
+	appendOutputs(&args, opts.Outputs)
+
+	stdout, stderr, exitCode, runErr := c.execCLI(ctx, args, nil)
+	if runErr != nil {
+		return "", &CLIError{Command: "export-html", ExitCode: exitCode, Stderr: stderr, Err: runErr}
+	}
+	return string(stdout), nil
+}
+
+// --- Subprocess & Flag Helpers ---
+
+func (c *Client) runJSON(
+	ctx context.Context,
+	subcommand string,
+	args []string,
+	stdin io.Reader,
+	allowExit2 bool,
+	allowExit1JSON bool,
+	dst any,
+) error {
+	stdout, stderr, exitCode, runErr := c.execCLI(ctx, args, stdin)
+	if runErr != nil {
+		allowed := (allowExit2 && exitCode == 2) || (allowExit1JSON && exitCode == 1)
+		if !allowed || len(bytes.TrimSpace(stdout)) == 0 {
+			return &CLIError{Command: subcommand, ExitCode: exitCode, Stderr: stderr, Err: runErr}
+		}
+	}
+	if err := json.Unmarshal(stdout, dst); err != nil {
+		return &CLIError{
+			Command:  subcommand,
+			ExitCode: exitCode,
+			Stderr:   stderr,
+			Err:      fmt.Errorf("decode JSON output: %w", err),
+		}
+	}
+	return nil
+}
+
+func (c *Client) execCLI(ctx context.Context, args []string, stdin io.Reader) (stdout []byte, stderr string, exitCode int, err error) {
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	cmd := exec.CommandContext(ctx, c.binary, args...)
+	if len(c.env) > 0 {
+		cmd.Env = append(os.Environ(), c.env...)
+	}
+	if stdin != nil {
+		cmd.Stdin = stdin
+	}
+	var outBuf, errBuf bytes.Buffer
+	cmd.Stdout = &outBuf
+	cmd.Stderr = &errBuf
+
+	err = cmd.Run()
+	stderr = strings.TrimSpace(errBuf.String())
+	if err != nil {
+		var exitErr *exec.ExitError
+		if errors.As(err, &exitErr) {
+			exitCode = exitErr.ExitCode()
+		} else {
+			exitCode = -1
+		}
+	}
+	return outBuf.Bytes(), stderr, exitCode, err
+}
+
+func materializeRequiredGraph(src GraphSource) (string, func(), error) {
+	if src == nil {
+		return "", func() {}, fmt.Errorf("graphula: nil GraphSource")
+	}
+	return src.materializeGraph()
+}
+
+func directionFlag(dir Direction) (string, error) {
+	switch dir {
+	case DirectionMaximize:
+		return "--maximize", nil
+	case DirectionMinimize:
+		return "--minimize", nil
+	default:
+		return "", fmt.Errorf("graphula: invalid Direction %q (expected %q or %q)", dir, DirectionMaximize, DirectionMinimize)
+	}
+}
+
+func appendOptScalar(args *[]string, flag string, v *Scalar) error {
+	if v == nil {
+		return nil
+	}
+	if err := v.Validate(); err != nil {
+		return fmt.Errorf("graphula: %s: %w", flag, err)
+	}
+	*args = append(*args, flag, string(*v))
+	return nil
+}
+
+func appendOptPositiveInt(args *[]string, flag string, v int) error {
+	if v < 0 {
+		return fmt.Errorf("graphula: %s cannot be negative (%d)", flag, v)
+	}
+	if v > 0 {
+		*args = append(*args, flag, strconv.Itoa(v))
+	}
+	return nil
+}
+
+func appendKVFlags(args *[]string, flag string, kv map[string]string) error {
+	if len(kv) == 0 {
+		return nil
+	}
+	keys := make([]string, 0, len(kv))
+	for k := range kv {
+		if k == "" || strings.ContainsRune(k, '=') {
+			return fmt.Errorf("graphula: %s key %q cannot be empty or contain '='", flag, k)
+		}
+		keys = append(keys, k)
+	}
+	sort.Strings(keys)
+	for _, k := range keys {
+		*args = append(*args, flag, k+"="+kv[k])
+	}
+	return nil
+}
+
+func appendStateFlags(args *[]string, circFlag string, circ map[string]string, paramFlag string, params map[string]Scalar) error {
+	if err := appendKVFlags(args, circFlag, circ); err != nil {
+		return err
+	}
+	if len(params) == 0 {
+		return nil
+	}
+	keys := make([]string, 0, len(params))
+	for k := range params {
+		if k == "" || strings.ContainsRune(k, '=') {
+			return fmt.Errorf("graphula: %s key %q cannot be empty or contain '='", paramFlag, k)
+		}
+		keys = append(keys, k)
+	}
+	sort.Strings(keys)
+	for _, k := range keys {
+		v := params[k]
+		if v.IsMissing() {
+			*args = append(*args, paramFlag, k+"=missing")
+			continue
+		}
+		if err := v.Validate(); err != nil {
+			return fmt.Errorf("graphula: %s %q: %w", paramFlag, k, err)
+		}
+		*args = append(*args, paramFlag, k+"="+string(v))
+	}
+	return nil
+}
+
+func appendOutputs(args *[]string, outputs []string) {
+	for _, o := range outputs {
+		if o != "" {
+			*args = append(*args, "--output", o)
+		}
+	}
+}

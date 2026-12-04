@@ -1,0 +1,941 @@
+package graphula
+
+import (
+	"encoding/json"
+	"fmt"
+	"math/big"
+)
+
+// Direction selects maximization or minimization for 1D and 2D optimization.
+type Direction string
+
+const (
+	DirectionMaximize Direction = "maximize"
+	DirectionMinimize Direction = "minimize"
+)
+
+// TuneObjective selects the exact metric maximized (or minimized, for cost)
+// during continuous 1D/2D parameter tuning.
+type TuneObjective string
+
+const (
+	ObjectiveF1        TuneObjective = "f1"
+	ObjectiveCost      TuneObjective = "cost"
+	ObjectiveRecall    TuneObjective = "recall"
+	ObjectivePrecision TuneObjective = "precision"
+	ObjectiveAccuracy  TuneObjective = "accuracy"
+)
+
+// CLIError is returned when the graphula binary exits with a failure status
+// and does not produce a structured domain report.
+type CLIError struct {
+	Command  string
+	ExitCode int
+	Stderr   string
+	Err      error
+}
+
+func (e *CLIError) Error() string {
+	if e.Stderr != "" {
+		return fmt.Sprintf("graphula %s (exit %d): %s", e.Command, e.ExitCode, e.Stderr)
+	}
+	if e.Err != nil {
+		return fmt.Sprintf("graphula %s (exit %d): %v", e.Command, e.ExitCode, e.Err)
+	}
+	return fmt.Sprintf("graphula %s failed with exit %d", e.Command, e.ExitCode)
+}
+
+func (e *CLIError) Unwrap() error {
+	return e.Err
+}
+
+// Record represents one evaluation or labeled calibration/tuning row.
+// Use Missing as a Params value to encode JSON null (explicitly missing input).
+// Expected encodes symbolic label expectations; for Set-typed expected tags,
+// stream raw JSONL via JSONLReader or JSONLFile.
+type Record struct {
+	ID            string            `json:"id,omitempty"`
+	Circumstances map[string]string `json:"circumstances,omitempty"`
+	Params        map[string]Scalar `json:"params,omitempty"`
+	Expected      map[string]string `json:"expected,omitempty"`
+}
+
+// MarshalJSON encodes Record into Graphula JSONL format, validating every
+// numeric Scalar and encoding Missing as JSON null.
+func (r Record) MarshalJSON() ([]byte, error) {
+	wire := make(map[string]any, 4)
+	if r.ID != "" {
+		wire["id"] = r.ID
+	}
+	if len(r.Circumstances) > 0 {
+		wire["circumstances"] = r.Circumstances
+	}
+	if len(r.Params) > 0 {
+		params := make(map[string]any, len(r.Params))
+		for k, v := range r.Params {
+			if k == "" {
+				return nil, fmt.Errorf("graphula: record %q has empty param name", r.ID)
+			}
+			if v.IsMissing() {
+				params[k] = nil
+				continue
+			}
+			if err := v.Validate(); err != nil {
+				return nil, fmt.Errorf("graphula: record %q param %q: %w", r.ID, k, err)
+			}
+			params[k] = string(v)
+		}
+		wire["params"] = params
+	}
+	if len(r.Expected) > 0 {
+		wire["expected"] = r.Expected
+	}
+	return json.Marshal(wire)
+}
+
+// Point2D is an exact rational coordinate in 2D parameter space.
+type Point2D struct {
+	X Scalar `json:"x"`
+	Y Scalar `json:"y"`
+}
+
+// Interval is an exact 1D interval with open/closed endpoint flags.
+type Interval struct {
+	Lo          Scalar `json:"lo"`
+	LoInclusive bool   `json:"lo_inclusive"`
+	Hi          Scalar `json:"hi"`
+	HiInclusive bool   `json:"hi_inclusive"`
+	Notation    string `json:"notation"`
+}
+
+// OutcomeScalar is a 3-valued scalar evaluation outcome: determined (num, sym,
+// or set), unresolved, or outsideScope.
+type OutcomeScalar struct {
+	Status   string   `json:"status"`
+	Type     string   `json:"type,omitempty"`
+	Value    Scalar   `json:"value,omitempty"`
+	Sym      string   `json:"sym,omitempty"`
+	Tags     []string `json:"tags,omitempty"`
+	Missing  string   `json:"missing,omitempty"`
+	Boundary string   `json:"boundary,omitempty"`
+}
+
+// ParseRat parses the exact numeric Value as a *big.Rat when Status=="determined"
+// and Type=="num".
+func (o OutcomeScalar) ParseRat() (*big.Rat, error) {
+	if o.Status != "determined" || o.Type != "num" {
+		return nil, fmt.Errorf("graphula: outcome is not a determined number (status=%q, type=%q)", o.Status, o.Type)
+	}
+	return o.Value.ParseRat()
+}
+
+// OutcomeFormula is a 3-valued 1D cell formula (affine num, constant sym/set,
+// unresolved, or outsideScope).
+type OutcomeFormula struct {
+	Status    string   `json:"status"`
+	Type      string   `json:"type,omitempty"`
+	Slope     Scalar   `json:"slope,omitempty"`
+	Intercept Scalar   `json:"intercept,omitempty"`
+	Expr      string   `json:"expr,omitempty"`
+	Sym       string   `json:"sym,omitempty"`
+	Tags      []string `json:"tags,omitempty"`
+	Missing   string   `json:"missing,omitempty"`
+	Boundary  string   `json:"boundary,omitempty"`
+}
+
+// OutcomeFormula2D is a 3-valued 2D cell formula (affine num, constant sym/set,
+// unresolved, or outsideScope).
+type OutcomeFormula2D struct {
+	Status    string   `json:"status"`
+	Type      string   `json:"type,omitempty"`
+	SlopeX    Scalar   `json:"slope_x,omitempty"`
+	SlopeY    Scalar   `json:"slope_y,omitempty"`
+	Intercept Scalar   `json:"intercept,omitempty"`
+	Expr      string   `json:"expr,omitempty"`
+	Sym       string   `json:"sym,omitempty"`
+	Tags      []string `json:"tags,omitempty"`
+	Missing   string   `json:"missing,omitempty"`
+	Boundary  string   `json:"boundary,omitempty"`
+}
+
+// LabelFlip records a symbolic label transition from one value to another.
+type LabelFlip struct {
+	From string `json:"from"`
+	To   string `json:"to"`
+}
+
+// TagFlip records tags added and removed across a boundary or scenario diff.
+type TagFlip struct {
+	Added   []string `json:"added"`
+	Removed []string `json:"removed"`
+}
+
+// Boundary describes an exact 1D regime transition point.
+type Boundary struct {
+	At                  Scalar               `json:"at"`
+	LeftRegime          int                  `json:"left_regime"`
+	RightRegime         int                  `json:"right_regime"`
+	Kind                string               `json:"kind"`
+	ValueJumps          map[string]Scalar    `json:"value_jumps"`
+	SlopeJumps          map[string]Scalar    `json:"slope_jumps"`
+	LabelFlips          map[string]LabelFlip `json:"label_flips"`
+	TagFlips            map[string]TagFlip   `json:"tag_flips"`
+	ActivatedBranches   []string             `json:"activated_branches"`
+	DeactivatedBranches []string             `json:"deactivated_branches"`
+}
+
+// VersionInfo is returned by Client.Version.
+type VersionInfo struct {
+	Version       string `json:"version"`
+	Schema        string `json:"schema"`
+	WitnessSchema string `json:"witness_schema"`
+}
+
+// ValidateReport is returned by Client.Validate.
+type ValidateReport struct {
+	Valid         bool   `json:"valid"`
+	ID            string `json:"id"`
+	Schema        string `json:"schema"`
+	Params        int    `json:"params"`
+	Circumstances int    `json:"circumstances"`
+	Nodes         int    `json:"nodes"`
+}
+
+// PointEval is returned by Client.Eval.
+type PointEval struct {
+	Schema         string                   `json:"schema"`
+	GraphID        string                   `json:"graph_id"`
+	Circumstances  map[string]string        `json:"circumstances"`
+	Params         map[string]*Scalar       `json:"params"`
+	Outputs        map[string]OutcomeScalar `json:"outputs"`
+	MarginalSlopes map[string]Scalar        `json:"marginal_slopes"`
+	RegimeInterval *Interval                `json:"regime_interval"`
+	ActiveBranches []string                 `json:"active_branches"`
+	Citations      []string                 `json:"citations"`
+}
+
+// RegimeOutput holds an output's 1D collapsed formula and endpoint values.
+type RegimeOutput struct {
+	Formula       OutcomeFormula `json:"formula"`
+	AtLo          OutcomeScalar  `json:"at_lo"`
+	AtHi          OutcomeScalar  `json:"at_hi"`
+	MarginalSlope *Scalar        `json:"marginal_slope"`
+}
+
+// AtlasRegime is one exact 1D piecewise-affine interval regime.
+type AtlasRegime struct {
+	Index          int                     `json:"index"`
+	Interval       Interval                `json:"interval"`
+	Outputs        map[string]RegimeOutput `json:"outputs"`
+	ActiveBranches []string                `json:"active_branches"`
+	Citations      []string                `json:"citations"`
+}
+
+// Atlas is returned by Client.Atlas.
+type Atlas struct {
+	Schema        string             `json:"schema"`
+	GraphID       string             `json:"graph_id"`
+	Axis          string             `json:"axis"`
+	Range         Interval           `json:"range"`
+	Circumstances map[string]string  `json:"circumstances"`
+	FixedParams   map[string]*Scalar `json:"fixed_params"`
+	Regimes       []AtlasRegime      `json:"regimes"`
+	Boundaries    []Boundary         `json:"boundaries"`
+}
+
+// Regime2DOutput holds an output's 2D collapsed formula and witness value.
+type Regime2DOutput struct {
+	Formula   OutcomeFormula2D `json:"formula"`
+	AtWitness OutcomeScalar    `json:"at_witness"`
+}
+
+// Atlas2DRegime is one exact 2D convex polygon cell.
+type Atlas2DRegime struct {
+	Index          int                       `json:"index"`
+	Vertices       []Point2D                 `json:"vertices"`
+	Area           Scalar                    `json:"area"`
+	AreaFraction   Scalar                    `json:"area_fraction"`
+	Witness        Point2D                   `json:"witness"`
+	Outputs        map[string]Regime2DOutput `json:"outputs"`
+	ActiveBranches []string                  `json:"active_branches"`
+	Citations      []string                  `json:"citations"`
+}
+
+// Adjacency2D describes a shared segment between two 2D convex cells.
+type Adjacency2D struct {
+	LeftRegime          int                  `json:"left_regime"`
+	RightRegime         int                  `json:"right_regime"`
+	Edge                [2]Point2D           `json:"edge"`
+	Kind                string               `json:"kind"`
+	LabelFlips          map[string]LabelFlip `json:"label_flips"`
+	TagFlips            map[string]TagFlip   `json:"tag_flips"`
+	ValueJumps          map[string]Scalar    `json:"value_jumps"`
+	ActivatedBranches   []string             `json:"activated_branches"`
+	DeactivatedBranches []string             `json:"deactivated_branches"`
+}
+
+// Atlas2D is returned by Client.Atlas2D.
+type Atlas2D struct {
+	Schema        string            `json:"schema"`
+	GraphID       string            `json:"graph_id"`
+	AxisX         string            `json:"axis_x"`
+	AxisY         string            `json:"axis_y"`
+	TotalArea     Scalar            `json:"total_area"`
+	Circumstances map[string]string `json:"circumstances"`
+	Regimes       []Atlas2DRegime   `json:"regimes"`
+	Adjacencies   []Adjacency2D     `json:"adjacencies"`
+}
+
+// NearestBoundary pairs an exact distance with the nearest boundary.
+type NearestBoundary struct {
+	Distance Scalar   `json:"distance"`
+	Boundary Boundary `json:"boundary"`
+}
+
+// CliffProximity reports distance from --at to the nearest lower and upper boundaries.
+type CliffProximity struct {
+	At             Scalar           `json:"at"`
+	ActiveRegime   int              `json:"active_regime"`
+	RegimeInterval Interval         `json:"regime_interval"`
+	NearestLower   *NearestBoundary `json:"nearest_lower"`
+	NearestUpper   *NearestBoundary `json:"nearest_upper"`
+}
+
+// CliffReport is returned by Client.Cliffs.
+type CliffReport struct {
+	Schema      string          `json:"schema"`
+	GraphID     string          `json:"graph_id"`
+	Axis        string          `json:"axis"`
+	RegimeCount int             `json:"regime_count"`
+	Boundaries  []Boundary      `json:"boundaries"`
+	Proximity   *CliffProximity `json:"proximity"`
+}
+
+// ScenarioDiff is returned by Client.Diff.
+type ScenarioDiff struct {
+	Schema              string               `json:"schema"`
+	GraphID             string               `json:"graph_id"`
+	A                   PointEval            `json:"a"`
+	B                   PointEval            `json:"b"`
+	OutputDeltas        map[string]*Scalar   `json:"output_deltas"`
+	LabelChanges        map[string]LabelFlip `json:"label_changes"`
+	TagChanges          map[string]TagFlip   `json:"tag_changes"`
+	SlopeDeltas         map[string]Scalar    `json:"slope_deltas"`
+	ActivatedBranches   []string             `json:"activated_branches"`
+	DeactivatedBranches []string             `json:"deactivated_branches"`
+	AddedCitations      []string             `json:"added_citations"`
+	RemovedCitations    []string             `json:"removed_citations"`
+}
+
+// VerifyMismatch describes a single differential witness disagreement.
+type VerifyMismatch struct {
+	WitnessID string        `json:"witness_id"`
+	Label     string        `json:"label"`
+	Expected  OutcomeScalar `json:"expected"`
+	Actual    OutcomeScalar `json:"actual"`
+}
+
+// VerifyReport is returned by Client.Verify.
+type VerifyReport struct {
+	Schema         string           `json:"schema"`
+	GraphID        string           `json:"graph_id"`
+	Rule           string           `json:"rule"`
+	Output         string           `json:"output"`
+	TotalWitnesses int              `json:"total_witnesses"`
+	Passed         int              `json:"passed"`
+	OK             bool             `json:"ok"`
+	Mismatches     []VerifyMismatch `json:"mismatches"`
+}
+
+// ProbedRegime is one regime discovered by adaptive black-box oracle probing.
+type ProbedRegime struct {
+	Index     int      `json:"index"`
+	Interval  Interval `json:"interval"`
+	Kind      string   `json:"kind"`
+	Expr      string   `json:"expr,omitempty"`
+	Slope     Scalar   `json:"slope,omitempty"`
+	Intercept Scalar   `json:"intercept,omitempty"`
+	Sym       string   `json:"sym,omitempty"`
+	Tags      []string `json:"tags,omitempty"`
+	Missing   string   `json:"missing,omitempty"`
+	Boundary  string   `json:"boundary,omitempty"`
+}
+
+// ProbeReport is returned by Client.Probe.
+type ProbeReport struct {
+	Schema               string         `json:"schema"`
+	Rule                 string         `json:"rule"`
+	Axis                 string         `json:"axis"`
+	TotalOracleQueries   int            `json:"total_oracle_queries"`
+	DiscoveredBoundaries []Scalar       `json:"discovered_boundaries"`
+	Regimes              []ProbedRegime `json:"regimes"`
+}
+
+// RegimeOpt1D is one feasible regime optimum for 1D constrained optimization.
+type RegimeOpt1D struct {
+	RegimeIndex      int                      `json:"regime_index"`
+	FeasibleInterval Interval                 `json:"feasible_interval"`
+	OptimalAt        Scalar                   `json:"optimal_at"`
+	ObjectiveValue   Scalar                   `json:"objective_value"`
+	Attained         bool                     `json:"attained"`
+	Plateau          bool                     `json:"plateau"`
+	Formula          string                   `json:"formula"`
+	Outputs          map[string]OutcomeScalar `json:"outputs"`
+	ActiveBranches   []string                 `json:"active_branches"`
+	Citations        []string                 `json:"citations"`
+}
+
+// OptimizeReport1D is returned by Client.Optimize.
+// When no regime satisfies all constraints, Best is nil (even though the CLI
+// exits with status 2).
+type OptimizeReport1D struct {
+	Schema            string        `json:"schema"`
+	GraphID           string        `json:"graph_id"`
+	Axis              string        `json:"axis"`
+	Objective         string        `json:"objective"`
+	Direction         Direction     `json:"direction"`
+	Constraints       []string      `json:"constraints"`
+	TotalRegimes      int           `json:"total_regimes"`
+	FeasibleRegimes   int           `json:"feasible_regimes"`
+	InfeasibleRegimes int           `json:"infeasible_regimes"`
+	Best              *RegimeOpt1D  `json:"best"`
+	PerRegime         []RegimeOpt1D `json:"per_regime"`
+}
+
+// RegimeOpt2D is one feasible cell optimum for 2D polyhedral optimization.
+type RegimeOpt2D struct {
+	RegimeIndex      int                      `json:"regime_index"`
+	FeasibleVertices []Point2D                `json:"feasible_vertices"`
+	OptimalAt        Point2D                  `json:"optimal_at"`
+	ObjectiveValue   Scalar                   `json:"objective_value"`
+	Attained         bool                     `json:"attained"`
+	Formula          string                   `json:"formula"`
+	Outputs          map[string]OutcomeScalar `json:"outputs"`
+	ActiveBranches   []string                 `json:"active_branches"`
+	Citations        []string                 `json:"citations"`
+}
+
+// OptimizeReport2D is returned by Client.Optimize2D.
+type OptimizeReport2D struct {
+	Schema            string        `json:"schema"`
+	GraphID           string        `json:"graph_id"`
+	AxisX             string        `json:"axis_x"`
+	AxisY             string        `json:"axis_y"`
+	Objective         string        `json:"objective"`
+	Direction         Direction     `json:"direction"`
+	Constraints       []string      `json:"constraints"`
+	TotalRegimes      int           `json:"total_regimes"`
+	FeasibleRegimes   int           `json:"feasible_regimes"`
+	InfeasibleRegimes int           `json:"infeasible_regimes"`
+	Best              *RegimeOpt2D  `json:"best"`
+	PerRegime         []RegimeOpt2D `json:"per_regime"`
+}
+
+// ActionableFlip1D is a step-snapped, re-verified 1D counterfactual point.
+type ActionableFlip1D struct {
+	Step     Scalar                   `json:"step"`
+	TargetAt Scalar                   `json:"target_at"`
+	Delta    Scalar                   `json:"delta"`
+	Distance Scalar                   `json:"distance"`
+	Outputs  map[string]OutcomeScalar `json:"outputs"`
+}
+
+// FlipCandidate1D is one 1D counterfactual flip candidate.
+type FlipCandidate1D struct {
+	RegimeIndex    int                      `json:"regime_index"`
+	TargetAt       Scalar                   `json:"target_at"`
+	Delta          Scalar                   `json:"delta"`
+	Distance       Scalar                   `json:"distance"`
+	Attained       bool                     `json:"attained"`
+	Actionable     *ActionableFlip1D        `json:"actionable"`
+	Outputs        map[string]OutcomeScalar `json:"outputs"`
+	ActiveBranches []string                 `json:"active_branches"`
+	Citations      []string                 `json:"citations"`
+}
+
+// FlipReport1D is returned by Client.Flip.
+type FlipReport1D struct {
+	Schema           string            `json:"schema"`
+	GraphID          string            `json:"graph_id"`
+	Axis             string            `json:"axis"`
+	StartAt          Scalar            `json:"start_at"`
+	AlreadySatisfied bool              `json:"already_satisfied"`
+	Targets          []string          `json:"targets"`
+	Best             *FlipCandidate1D  `json:"best"`
+	Candidates       []FlipCandidate1D `json:"candidates"`
+}
+
+// ActionableFlip2D is a step-snapped, re-verified 2D counterfactual point.
+type ActionableFlip2D struct {
+	Step               Scalar                   `json:"step"`
+	TargetAt           Point2D                  `json:"target_at"`
+	DeltaX             Scalar                   `json:"delta_x"`
+	DeltaY             Scalar                   `json:"delta_y"`
+	WeightedL1Distance Scalar                   `json:"weighted_l1_distance"`
+	Outputs            map[string]OutcomeScalar `json:"outputs"`
+}
+
+// FlipCandidate2D is one 2D weighted-L1 counterfactual flip candidate.
+type FlipCandidate2D struct {
+	RegimeIndex        int                      `json:"regime_index"`
+	TargetAt           Point2D                  `json:"target_at"`
+	DeltaX             Scalar                   `json:"delta_x"`
+	DeltaY             Scalar                   `json:"delta_y"`
+	WeightedL1Distance Scalar                   `json:"weighted_l1_distance"`
+	Attained           bool                     `json:"attained"`
+	Actionable         *ActionableFlip2D        `json:"actionable"`
+	Outputs            map[string]OutcomeScalar `json:"outputs"`
+	ActiveBranches     []string                 `json:"active_branches"`
+	Citations          []string                 `json:"citations"`
+}
+
+// FlipReport2D is returned by Client.Flip2D.
+type FlipReport2D struct {
+	Schema           string            `json:"schema"`
+	GraphID          string            `json:"graph_id"`
+	AxisX            string            `json:"axis_x"`
+	AxisY            string            `json:"axis_y"`
+	StartAt          Point2D           `json:"start_at"`
+	WeightX          Scalar            `json:"weight_x"`
+	WeightY          Scalar            `json:"weight_y"`
+	AlreadySatisfied bool              `json:"already_satisfied"`
+	Targets          []string          `json:"targets"`
+	Best             *FlipCandidate2D  `json:"best"`
+	Candidates       []FlipCandidate2D `json:"candidates"`
+}
+
+// MaxNumericDivergence records the point of maximum numeric delta between two graphs.
+type MaxNumericDivergence struct {
+	At       Scalar `json:"at"`
+	Delta    Scalar `json:"delta"`
+	AbsDelta Scalar `json:"abs_delta"`
+}
+
+// OutputTransition describes how one output changed across a refined segment
+// between Graph A and Graph B. Depending on Kind ("num_delta", "sym_transition",
+// "set_transition", or "status_change"), the corresponding typed fields are set.
+type OutputTransition struct {
+	Kind        string          `json:"kind"`
+	Changed     bool            `json:"changed,omitempty"`
+	DeltaExpr   string          `json:"delta_expr,omitempty"`
+	DeltaSlope  Scalar          `json:"delta_slope,omitempty"`
+	DeltaAtLo   Scalar          `json:"delta_at_lo,omitempty"`
+	DeltaAtHi   Scalar          `json:"delta_at_hi,omitempty"`
+	FromSym     string          `json:"-"`
+	ToSym       string          `json:"-"`
+	Flipped     bool            `json:"flipped,omitempty"`
+	Added       []string        `json:"added,omitempty"`
+	Removed     []string        `json:"removed,omitempty"`
+	FromOutcome *OutcomeFormula `json:"-"`
+	ToOutcome   *OutcomeFormula `json:"-"`
+}
+
+// UnmarshalJSON decodes both symbolic string and status_change formula object
+// shapes for "from" and "to".
+func (t *OutputTransition) UnmarshalJSON(data []byte) error {
+	type rawTransition struct {
+		Kind       string          `json:"kind"`
+		Changed    bool            `json:"changed"`
+		DeltaExpr  string          `json:"delta_expr"`
+		DeltaSlope Scalar          `json:"delta_slope"`
+		DeltaAtLo  Scalar          `json:"delta_at_lo"`
+		DeltaAtHi  Scalar          `json:"delta_at_hi"`
+		From       json.RawMessage `json:"from"`
+		To         json.RawMessage `json:"to"`
+		Flipped    bool            `json:"flipped"`
+		Added      []string        `json:"added"`
+		Removed    []string        `json:"removed"`
+	}
+	var raw rawTransition
+	if err := json.Unmarshal(data, &raw); err != nil {
+		return err
+	}
+	*t = OutputTransition{
+		Kind:       raw.Kind,
+		Changed:    raw.Changed,
+		DeltaExpr:  raw.DeltaExpr,
+		DeltaSlope: raw.DeltaSlope,
+		DeltaAtLo:  raw.DeltaAtLo,
+		DeltaAtHi:  raw.DeltaAtHi,
+		Flipped:    raw.Flipped,
+		Added:      raw.Added,
+		Removed:    raw.Removed,
+	}
+	switch raw.Kind {
+	case "sym_transition":
+		if len(raw.From) > 0 {
+			if err := json.Unmarshal(raw.From, &t.FromSym); err != nil {
+				return fmt.Errorf("graphula: decode sym_transition.from: %w", err)
+			}
+		}
+		if len(raw.To) > 0 {
+			if err := json.Unmarshal(raw.To, &t.ToSym); err != nil {
+				return fmt.Errorf("graphula: decode sym_transition.to: %w", err)
+			}
+		}
+	case "status_change":
+		if len(raw.From) > 0 {
+			var f OutcomeFormula
+			if err := json.Unmarshal(raw.From, &f); err != nil {
+				return fmt.Errorf("graphula: decode status_change.from: %w", err)
+			}
+			t.FromOutcome = &f
+		}
+		if len(raw.To) > 0 {
+			var f OutcomeFormula
+			if err := json.Unmarshal(raw.To, &f); err != nil {
+				return fmt.Errorf("graphula: decode status_change.to: %w", err)
+			}
+			t.ToOutcome = &f
+		}
+	}
+	return nil
+}
+
+// TransitionSegment1D is one common-refinement interval comparing two graphs.
+type TransitionSegment1D struct {
+	Index     int                         `json:"index"`
+	Interval  Interval                    `json:"interval"`
+	RegimeA   int                         `json:"regime_a"`
+	RegimeB   int                         `json:"regime_b"`
+	AnyChange bool                        `json:"any_change"`
+	Outputs   map[string]OutputTransition `json:"outputs"`
+}
+
+// TransitionReport1D is returned by Client.Transition.
+type TransitionReport1D struct {
+	Schema                string                          `json:"schema"`
+	GraphAID              string                          `json:"graph_a_id"`
+	GraphBID              string                          `json:"graph_b_id"`
+	Axis                  string                          `json:"axis"`
+	ChangedSegments       int                             `json:"changed_segments"`
+	ChangedDomainFraction Scalar                          `json:"changed_domain_fraction"`
+	MaxNumericDivergences map[string]MaxNumericDivergence `json:"max_numeric_divergences"`
+	SymFlipFractions      map[string]Scalar               `json:"sym_flip_fractions"`
+	Segments              []TransitionSegment1D           `json:"segments"`
+}
+
+// BoundaryJumpInfo summarizes the nearest boundary or label flip on one axis.
+type BoundaryJumpInfo struct {
+	At               Scalar               `json:"at"`
+	Distance         Scalar               `json:"distance"`
+	SignedDelta      Scalar               `json:"signed_delta"`
+	NormalizedMargin Scalar               `json:"normalized_margin"`
+	Kind             string               `json:"kind"`
+	LabelFlips       map[string]LabelFlip `json:"label_flips"`
+	TagFlips         map[string]TagFlip   `json:"tag_flips"`
+	ValueJumps       map[string]Scalar    `json:"value_jumps"`
+	SlopeJumps       map[string]Scalar    `json:"slope_jumps"`
+}
+
+// AxisSensitivity reports exact local slope and nearest flips for one bounded axis.
+type AxisSensitivity struct {
+	Axis                string            `json:"axis"`
+	Unit                *string           `json:"unit"`
+	CurrentValue        Scalar            `json:"current_value"`
+	Min                 Scalar            `json:"min"`
+	Max                 Scalar            `json:"max"`
+	RegimesCount        int               `json:"regimes_count"`
+	BoundariesCount     int               `json:"boundaries_count"`
+	PrunedZeroInfluence bool              `json:"pruned_zero_influence"`
+	LocalSlopes         map[string]Scalar `json:"local_slopes"`
+	NearestBoundary     *BoundaryJumpInfo `json:"nearest_boundary"`
+	NearestLabelFlip    *BoundaryJumpInfo `json:"nearest_label_flip"`
+}
+
+// RankAxesReport is returned by Client.RankAxes.
+type RankAxesReport struct {
+	Schema               string                   `json:"schema"`
+	GraphID              string                   `json:"graph_id"`
+	Outputs              []string                 `json:"outputs"`
+	BaseOutputs          map[string]OutcomeScalar `json:"base_outputs"`
+	Axes                 []AxisSensitivity        `json:"axes"`
+	SkippedUnboundedAxes []string                 `json:"skipped_unbounded_axes"`
+}
+
+// MaxRecordDelta identifies the record with largest numeric drift in batch --compare.
+type MaxRecordDelta struct {
+	RecordID string `json:"record_id"`
+	Delta    Scalar `json:"delta"`
+}
+
+// BatchItem is one evaluated record in BatchReport.
+type BatchItem struct {
+	ID             string                   `json:"id"`
+	Outputs        map[string]OutcomeScalar `json:"outputs"`
+	ActiveBranches []string                 `json:"active_branches"`
+	CompareOutputs map[string]OutcomeScalar `json:"compare_outputs,omitempty"`
+	Drifted        bool                     `json:"drifted,omitempty"`
+	LabelChanges   map[string]LabelFlip     `json:"label_changes,omitempty"`
+	NumericDeltas  map[string]Scalar        `json:"numeric_deltas,omitempty"`
+	TagChanges     map[string]TagFlip       `json:"tag_changes,omitempty"`
+}
+
+// BatchReport is returned by Client.Batch.
+type BatchReport struct {
+	Schema           string                    `json:"schema"`
+	GraphAID         string                    `json:"graph_a_id"`
+	GraphBID         *string                   `json:"graph_b_id"`
+	TotalRecords     int                       `json:"total_records"`
+	DriftedRecords   int                       `json:"drifted_records"`
+	StatusCounts     map[string]map[string]int `json:"status_counts"`
+	CategoryCounts   map[string]map[string]int `json:"category_counts"`
+	TransitionMatrix map[string]map[string]int `json:"transition_matrix"`
+	MaxNumericDeltas map[string]MaxRecordDelta `json:"max_numeric_deltas"`
+	Items            []BatchItem               `json:"items"`
+}
+
+// ActiveRule is a node provenance entry inside ExplainReport.
+type ActiveRule struct {
+	NodeID      string   `json:"node_id"`
+	Description *string  `json:"description"`
+	Citations   []string `json:"citations"`
+}
+
+// ExplainRecommendation summarizes the smallest verified flip for ExplainReport.
+type ExplainRecommendation struct {
+	Axis             string  `json:"axis"`
+	CurrentValue     Scalar  `json:"current_value"`
+	ExactTarget      Scalar  `json:"exact_target"`
+	ExactDelta       Scalar  `json:"exact_delta"`
+	Attained         bool    `json:"attained"`
+	ActionableTarget *Scalar `json:"actionable_target"`
+	ActionableDelta  *Scalar `json:"actionable_delta"`
+	Step             *Scalar `json:"step"`
+	Summary          string  `json:"summary"`
+}
+
+// ExplainReport is returned by Client.Explain.
+type ExplainReport struct {
+	Schema              string                   `json:"schema"`
+	GraphID             string                   `json:"graph_id"`
+	GraphTitle          string                   `json:"graph_title"`
+	Stability           string                   `json:"stability"`
+	Headline            string                   `json:"headline"`
+	DecisionLines       []string                 `json:"decision_lines"`
+	StabilitySummary    string                   `json:"stability_summary"`
+	ClosestTippingPoint *string                  `json:"closest_tipping_point"`
+	BaseOutputs         map[string]OutcomeScalar `json:"base_outputs"`
+	ActiveBranches      []string                 `json:"active_branches"`
+	ActiveRules         []ActiveRule             `json:"active_rules"`
+	Recommendation      *ExplainRecommendation   `json:"recommendation"`
+}
+
+// BinaryMetrics holds exact rational binary classification metrics.
+type BinaryMetrics struct {
+	PositiveLabel string  `json:"positive_label"`
+	TP            int     `json:"tp"`
+	FP            int     `json:"fp"`
+	TN            int     `json:"tn"`
+	FN            int     `json:"fn"`
+	Precision     *Scalar `json:"precision"`
+	Recall        *Scalar `json:"recall"`
+	FPR           *Scalar `json:"fpr"`
+	FNR           *Scalar `json:"fnr"`
+	F1            *Scalar `json:"f1"`
+}
+
+// BranchBlame tracks per-branch correct/incorrect/FP/FN counts.
+type BranchBlame struct {
+	BranchID  string `json:"branch_id"`
+	Total     int    `json:"total"`
+	Correct   int    `json:"correct"`
+	Incorrect int    `json:"incorrect"`
+	FP        int    `json:"fp"`
+	FN        int    `json:"fn"`
+}
+
+// ErrorForensic describes one misclassified record and its closest flip axis.
+type ErrorForensic struct {
+	ID                      string   `json:"id"`
+	Expected                string   `json:"expected"`
+	Predicted               string   `json:"predicted"`
+	ErrorKind               string   `json:"error_kind"`
+	MarginClass             string   `json:"margin_class"`
+	ActiveBranches          []string `json:"active_branches"`
+	ClosestAxis             *string  `json:"closest_axis"`
+	ClosestDelta            *Scalar  `json:"closest_delta"`
+	ClosestNormalizedMargin *Scalar  `json:"closest_normalized_margin"`
+	FlipDetail              *string  `json:"flip_detail"`
+}
+
+// SingleCalibration holds calibration results for one graph.
+type SingleCalibration struct {
+	GraphID             string                    `json:"graph_id"`
+	TotalRecords        int                       `json:"total_records"`
+	LabeledRecords      int                       `json:"labeled_records"`
+	DeterminedRecords   int                       `json:"determined_records"`
+	UnresolvedRecords   int                       `json:"unresolved_records"`
+	OutsideScopeRecords int                       `json:"outside_scope_records"`
+	CorrectRecords      int                       `json:"correct_records"`
+	IncorrectRecords    int                       `json:"incorrect_records"`
+	Accuracy            *Scalar                   `json:"accuracy"`
+	ConfusionMatrix     map[string]map[string]int `json:"confusion_matrix"`
+	Binary              *BinaryMetrics            `json:"binary"`
+	BranchBlame         []BranchBlame             `json:"branch_blame"`
+	ErrorForensics      []ErrorForensic           `json:"error_forensics"`
+}
+
+// CalibrationComparison compares Graph A against Graph B on the same corpus.
+type CalibrationComparison struct {
+	GraphB        SingleCalibration `json:"graph_b"`
+	FixedIDs      []string          `json:"fixed_ids"`
+	RegressedIDs  []string          `json:"regressed_ids"`
+	StillWrongIDs []string          `json:"still_wrong_ids"`
+	AccuracyDelta *Scalar           `json:"accuracy_delta"`
+	FPDelta       *int              `json:"fp_delta"`
+	FNDelta       *int              `json:"fn_delta"`
+}
+
+// CalibrateReport is returned by Client.Calibrate.
+type CalibrateReport struct {
+	Schema        string                 `json:"schema"`
+	Output        string                 `json:"output"`
+	PositiveLabel *string                `json:"positive_label"`
+	Primary       SingleCalibration      `json:"primary"`
+	Comparison    *CalibrationComparison `json:"comparison,omitempty"`
+}
+
+// TuneInterval is one exact constant-confusion 1D interval from Client.Tune.
+type TuneInterval struct {
+	Index        int      `json:"index"`
+	Interval     string   `json:"interval"`
+	Lo           Scalar   `json:"lo"`
+	LoInc        bool     `json:"lo_inc"`
+	Hi           Scalar   `json:"hi"`
+	HiInc        bool     `json:"hi_inc"`
+	Width        Scalar   `json:"width"`
+	Witness      Scalar   `json:"witness"`
+	TP           int      `json:"tp"`
+	FP           int      `json:"fp"`
+	TN           int      `json:"tn"`
+	FN           int      `json:"fn"`
+	Unresolved   int      `json:"unresolved"`
+	OutsideScope int      `json:"outside_scope"`
+	Precision    *Scalar  `json:"precision"`
+	Recall       *Scalar  `json:"recall"`
+	FPR          *Scalar  `json:"fpr"`
+	FNR          *Scalar  `json:"fnr"`
+	Accuracy     *Scalar  `json:"accuracy"`
+	F1           *Scalar  `json:"f1"`
+	WeightedCost Scalar   `json:"weighted_cost"`
+	Feasible     bool     `json:"feasible"`
+	LeftFlipIDs  []string `json:"left_flip_ids"`
+	RightFlipIDs []string `json:"right_flip_ids"`
+}
+
+// TuneReport is returned by Client.Tune.
+type TuneReport struct {
+	Schema           string         `json:"schema"`
+	GraphID          string         `json:"graph_id"`
+	Axis             string         `json:"axis"`
+	Lo               Scalar         `json:"lo"`
+	Hi               Scalar         `json:"hi"`
+	Output           string         `json:"output"`
+	PositiveLabel    string         `json:"positive_label"`
+	Objective        TuneObjective  `json:"objective"`
+	FPCost           Scalar         `json:"fp_cost"`
+	FNCost           Scalar         `json:"fn_cost"`
+	TotalRecords     int            `json:"total_records"`
+	EvaluatedRecords int            `json:"evaluated_records"`
+	SkippedUnlabeled int            `json:"skipped_unlabeled"`
+	Best             *TuneInterval  `json:"best"`
+	ParetoFrontier   []TuneInterval `json:"pareto_frontier"`
+	Intervals        []TuneInterval `json:"intervals"`
+}
+
+// TuneCounters2D exposes machine-independent work counts from exact 2D tuning.
+type TuneCounters2D struct {
+	RecordClassifications int `json:"record_classifications"`
+	PointEvaluations      int `json:"point_evaluations"`
+	Cells                 int `json:"cells"`
+	DualEdges             int `json:"dual_edges"`
+	OwnerUpdates          int `json:"owner_updates"`
+	PeakActiveCells       int `json:"peak_active_cells"`
+	PeakQueuedEvents      int `json:"peak_queued_events"`
+	WideSums              int `json:"wide_sums"`
+	Regions               int `json:"regions"`
+	PhantomEdges          int `json:"phantom_edges"`
+	PeakOpenRegions       int `json:"peak_open_regions"`
+}
+
+// TuneCell2D is one exact convex polygon cell in 2D joint parameter tuning.
+type TuneCell2D struct {
+	Index        int       `json:"index"`
+	Vertices     []Point2D `json:"vertices"`
+	Area         Scalar    `json:"area"`
+	AreaFraction Scalar    `json:"area_fraction"`
+	Witness      Point2D   `json:"witness"`
+	TP           int       `json:"tp"`
+	FP           int       `json:"fp"`
+	TN           int       `json:"tn"`
+	FN           int       `json:"fn"`
+	Unresolved   int       `json:"unresolved"`
+	OutsideScope int       `json:"outside_scope"`
+	Precision    *Scalar   `json:"precision"`
+	Recall       *Scalar   `json:"recall"`
+	FPR          *Scalar   `json:"fpr"`
+	FNR          *Scalar   `json:"fnr"`
+	Accuracy     *Scalar   `json:"accuracy"`
+	F1           *Scalar   `json:"f1"`
+	WeightedCost Scalar    `json:"weighted_cost"`
+	Feasible     bool      `json:"feasible"`
+}
+
+// RegionBoundaryChange names a record whose class changes across a region border.
+type RegionBoundaryChange struct {
+	ID   string `json:"id"`
+	From string `json:"from"`
+	To   string `json:"to"`
+}
+
+// RegionBoundary2D describes the border between a region and a neighboring region.
+type RegionBoundary2D struct {
+	Neighbor int                    `json:"neighbor"`
+	Changes  []RegionBoundaryChange `json:"changes"`
+}
+
+// TuneRegion2D is a maximal union of adjacent 2D cells with identical record classes.
+type TuneRegion2D struct {
+	Index        int                `json:"index"`
+	Area         Scalar             `json:"area"`
+	AreaFraction Scalar             `json:"area_fraction"`
+	Pieces       int                `json:"pieces"`
+	LargestCell  TuneCell2D         `json:"largest_cell"`
+	Cells        []int              `json:"cells"`
+	Boundaries   []RegionBoundary2D `json:"boundaries"`
+}
+
+// TuneReport2D is returned by Client.Tune2D.
+type TuneReport2D struct {
+	Schema               string         `json:"schema"`
+	GraphID              string         `json:"graph_id"`
+	AxisX                string         `json:"axis_x"`
+	XLo                  Scalar         `json:"x_lo"`
+	XHi                  Scalar         `json:"x_hi"`
+	AxisY                string         `json:"axis_y"`
+	YLo                  Scalar         `json:"y_lo"`
+	YHi                  Scalar         `json:"y_hi"`
+	TotalArea            Scalar         `json:"total_area"`
+	Output               string         `json:"output"`
+	PositiveLabel        string         `json:"positive_label"`
+	Objective            TuneObjective  `json:"objective"`
+	FPCost               Scalar         `json:"fp_cost"`
+	FNCost               Scalar         `json:"fn_cost"`
+	TotalRecords         int            `json:"total_records"`
+	EvaluatedRecords     int            `json:"evaluated_records"`
+	SkippedUnlabeled     int            `json:"skipped_unlabeled"`
+	SeparatingLinesCount int            `json:"separating_lines_count"`
+	CellsCount           int            `json:"cells_count"`
+	CellsListed          bool           `json:"cells_listed"`
+	Counters             TuneCounters2D `json:"counters"`
+	RegionsCount         int            `json:"regions_count"`
+	OptimalRegionsCount  int            `json:"optimal_regions_count"`
+	BestRegion           *TuneRegion2D  `json:"best_region"`
+	Regions              []TuneRegion2D `json:"regions"`
+	OptimalAreaFraction  Scalar         `json:"optimal_area_fraction"`
+	OptimalCellsCount    int            `json:"optimal_cells_count"`
+	Best                 *TuneCell2D    `json:"best"`
+	ParetoFrontier       []TuneCell2D   `json:"pareto_frontier"`
+	Cells                []TuneCell2D   `json:"cells"`
+}

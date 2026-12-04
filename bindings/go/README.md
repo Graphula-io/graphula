@@ -1,0 +1,88 @@
+# Graphula Go SDK (`bindings/go`)
+
+Zero-dependency, `CGO_ENABLED=0` Go SDK for the Graphula exact-rational discretization engine.
+
+- **Exact scalars at compile time:** `Scalar` only accepts `Int`, `Uint`, `Frac`, `Rat(*big.Rat)`, or validated decimal/rational strings (`Dec`). Raw `float32`/`float64` values have no constructor, keeping IEEE-754 drift out of graphs and queries.
+- **Fluent `GraphBuilder` DSL:** Author complete `graphula/v1` graphs in pure Go (`NewGraph`, `Param`, `Circumstance`, `Node`, `FirstMatch`, `When`, `Brackets`, `LinearPhaseout`, `TagIf`, `SetUnion`, `SetDiff`).
+- **Zero-CGo CLI transport:** `Client` invokes the standalone Rust `graphula` binary over canonical `--json` and stdin JSONL (`--input -`) with `context.Context` support across all 21 CLI subcommands. Works across OS/architectures and scratch/distroless containers without a C toolchain.
+
+## Quick start
+
+Build the Rust CLI once:
+
+```sh
+cargo build --release -p graphula-cli
+```
+
+Author a rule graph and run exact 1D tuning in Go:
+
+```go
+package main
+
+import (
+	"context"
+	"fmt"
+	"log"
+
+	graphula "github.com/veronaimars/graphula/bindings/go"
+)
+
+func main() {
+	g := graphula.NewGraph("brand-rules", "Brand Lookalike Rules")
+	vis := g.Param("visual_sim", graphula.WithRange(graphula.Int(0), graphula.Int(100)), graphula.WithDefault(graphula.Int(50)))
+	lex := g.Param("lexical_sim", graphula.WithRange(graphula.Int(0), graphula.Int(100)), graphula.WithDefault(graphula.Int(50)))
+	w := g.Param("visual_weight", graphula.WithRange(graphula.Int(0), graphula.Int(100)), graphula.WithDefault(graphula.Int(50)))
+	cut := g.Param("cutoff", graphula.WithRange(graphula.Int(20), graphula.Int(90)), graphula.WithDefault(graphula.Int(65)))
+	g.Circumstance("allowlist", []string{"none", "owner"}, "none")
+
+	blend := g.Node("blend", w.Mul(vis).Add(graphula.Const(graphula.Int(100)).Sub(w).Mul(lex)).Scale(graphula.Frac(1, 100)))
+	g.Node("verdict", graphula.FirstMatch([]graphula.MatchCase{
+		graphula.Case("owner", graphula.CircumstanceEq("allowlist", "owner"), graphula.Sym("benign")),
+		graphula.Case("alert", blend.Ge(cut), graphula.Sym("impersonation")),
+	}, graphula.Sym("benign"), "verdict"))
+
+	client, err := graphula.NewClient()
+	if err != nil {
+		log.Fatal(err)
+	}
+
+	rows := graphula.Records{
+		{
+			ID:       "r1",
+			Params:   map[string]graphula.Scalar{"visual_sim": graphula.Int(90), "lexical_sim": graphula.Int(40)},
+			Expected: map[string]string{"verdict": "impersonation"},
+		},
+		{
+			ID:       "r2",
+			Params:   map[string]graphula.Scalar{"visual_sim": graphula.Int(20), "lexical_sim": graphula.Int(85)},
+			Expected: map[string]string{"verdict": "benign"},
+		},
+	}
+
+	tuned, err := client.Tune(context.Background(), g, rows, graphula.TuneOptions{
+		Param:    "visual_weight",
+		Output:   "verdict",
+		Positive: "impersonation",
+	})
+	if err != nil {
+		log.Fatal(err)
+	}
+	fmt.Println(tuned.Best.Interval, tuned.Best.Witness, *tuned.Best.F1)
+}
+```
+
+## Binary discovery
+
+`NewClient()` checks, in order:
+
+1. `WithBinary(path)`
+2. `GRAPHULA_BIN` environment variable
+3. Local checkout `target/release/graphula` or `target/debug/graphula` (newest build wins)
+4. `graphula` on `PATH`
+
+## Testing
+
+```sh
+cargo build -p graphula-cli
+cd bindings/go && CGO_ENABLED=0 go test -v ./...
+```
