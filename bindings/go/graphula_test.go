@@ -1,0 +1,1154 @@
+package graphula_test
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"math/big"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strings"
+	"testing"
+
+	graphula "github.com/veronaimars/graphula/bindings/go"
+)
+
+func repoRoot(t *testing.T) string {
+	t.Helper()
+	wd, err := os.Getwd()
+	if err != nil {
+		t.Fatalf("getwd: %v", err)
+	}
+	root := filepath.Clean(filepath.Join(wd, "..", ".."))
+	if _, err := os.Stat(filepath.Join(root, "fixtures", "us-tax-2024.json")); err != nil {
+		t.Fatalf("could not find repo root from %s: %v", wd, err)
+	}
+	return root
+}
+
+func testClient(t *testing.T) *graphula.Client {
+	t.Helper()
+	c, err := graphula.NewClient()
+	if err != nil {
+		t.Fatalf("NewClient() failed (build graphula-cli first with cargo build -p graphula-cli): %v", err)
+	}
+	return c
+}
+
+func TestScalarValidation(t *testing.T) {
+	valid := []struct {
+		sc   graphula.Scalar
+		want string
+	}{
+		{graphula.Int(0), "0"},
+		{graphula.Int(-42), "-42"},
+		{graphula.Uint(100000), "100000"},
+		{graphula.Frac(3, 4), "3/4"},
+		{graphula.Frac(-6, 4), "-3/2"},
+		{graphula.Rat(big.NewRat(5, 8)), "5/8"},
+		{graphula.Dec("0.25"), "1/4"},
+		{graphula.Dec("-12.50"), "-25/2"},
+		// Leading zeros and signed denominators must parse in strict base-10,
+		// matching Rust Rational::parse_exact (never octal).
+		{graphula.Dec("010"), "10"},
+		{graphula.Dec("010/3"), "10/3"},
+		{graphula.Dec("1/010"), "1/10"},
+		{graphula.Dec("08/3"), "8/3"},
+		{graphula.Dec("1/-2"), "-1/2"},
+		{graphula.Dec("1/+2"), "1/2"},
+		{graphula.Dec("010.50"), "21/2"},
+		{graphula.Dec("-00.25"), "-1/4"},
+	}
+	for _, tc := range valid {
+		if err := tc.sc.Validate(); err != nil {
+			t.Errorf("Validate(%q) unexpected error: %v", tc.sc, err)
+		}
+		rat, err := tc.sc.ParseRat()
+		if err != nil {
+			t.Errorf("ParseRat(%q) unexpected error: %v", tc.sc, err)
+			continue
+		}
+		if got := rat.RatString(); got != tc.want {
+			t.Errorf("ParseRat(%q) = %s, want %s", tc.sc, got, tc.want)
+		}
+	}
+
+	parsed, err := graphula.ParseScalar(" 7/3 ")
+	if err != nil || parsed != "7/3" {
+		t.Fatalf("ParseScalar(\" 7/3 \") = (%q, %v), want (\"7/3\", nil)", parsed, err)
+	}
+
+	invalid := []graphula.Scalar{
+		"",
+		"   ",
+		graphula.Frac(1, 0),
+		graphula.Rat(nil),
+		graphula.Dec("1e5"),
+		graphula.Dec("1E-3"),
+		graphula.Dec("NaN"),
+		graphula.Dec("Inf"),
+		graphula.Dec("1/2/3"),
+		graphula.Dec("1.2.3"),
+		graphula.Dec("abc"),
+		graphula.Missing,
+	}
+	for _, sc := range invalid {
+		if err := sc.Validate(); !errors.Is(err, graphula.ErrInvalidScalar) {
+			t.Errorf("Validate(%q) = %v, want ErrInvalidScalar", sc, err)
+		}
+	}
+}
+
+func TestGraphBuilderAllOpsValidateAndEval(t *testing.T) {
+	ctx := context.Background()
+	client := testClient(t)
+
+	g := graphula.NewGraph("go-all-ops", "Go SDK Full IR Coverage").
+		Description("Synthetic graph exercising every graphula/v1 expression and condition op").
+		Domain("testing")
+
+	x := g.Param("x",
+		graphula.WithUnit("points"),
+		graphula.WithRange(graphula.Int(0), graphula.Int(100)),
+		graphula.WithDefault(graphula.Int(40)),
+	)
+	y := g.Param("y",
+		graphula.WithRange(graphula.Int(0), graphula.Int(100)),
+		graphula.WithDefault(graphula.Int(10)),
+	)
+	opt := g.Param("opt", graphula.WithMin(graphula.Int(0)), graphula.WithMax(graphula.Int(50)))
+	g.Circumstance("mode", []string{"standard", "strict", "exempt"}, "standard")
+
+	arith := g.Node("arith",
+		graphula.Max(
+			graphula.Min(
+				x.Add(y).Sub(graphula.Const(graphula.Int(5))).Scale(graphula.Frac(1, 2)),
+				graphula.Const(graphula.Int(100)),
+			),
+			graphula.Const(graphula.Int(0)),
+		).Clamp(graphula.Int(0), graphula.Int(80)),
+		graphula.WithNodeDescription("clamped linear expression"),
+		graphula.WithCitations("GO-TEST-1"),
+	)
+	scaledProd := g.Node("prod", graphula.Const(graphula.Int(2)).Mul(y))
+	prog := g.Node("prog", graphula.Brackets(x, []graphula.BracketTier{
+		graphula.Tier(graphula.Int(20), graphula.Dec("0.10"), "t1"),
+		graphula.TopTier(graphula.Dec("0.25"), "t2"),
+	}, "prog_brackets"))
+	phased := g.Node("phased", graphula.LinearPhaseout(
+		graphula.Const(graphula.Int(100)),
+		x,
+		graphula.Int(20),
+		graphula.Int(60),
+		"phaseout",
+	))
+	tags := g.Node("flags", graphula.SetDiff(
+		graphula.SetUnion(
+			graphula.Tags("base", "drop_me"),
+			graphula.TagIf(
+				graphula.And(
+					arith.Ge(graphula.Const(graphula.Int(20))),
+					y.Gt(graphula.Const(graphula.Int(0))),
+					y.Le(graphula.Const(graphula.Int(10))),
+				),
+				"high",
+				"tag_high",
+			),
+		),
+		graphula.Tags("drop_me"),
+	))
+	label := g.Node("label", graphula.FirstMatch([]graphula.MatchCase{
+		graphula.Case("exempt", graphula.CircumstanceEq("mode", "exempt"), graphula.Sym("skip")),
+		graphula.Case("strict_or_eq",
+			graphula.Or(
+				graphula.CircumstanceIn("mode", "strict"),
+				scaledProd.Eq(graphula.Const(graphula.Int(999))),
+			),
+			graphula.Sym("strict_hit"),
+		),
+		graphula.Case("high_tag", tags.HasTag("high").And(x.Lt(graphula.Const(graphula.Int(10))).Not()), graphula.Sym("elevated")),
+	}, graphula.Sym("normal"), "label_rule"))
+	epistemic := g.Node("epistemic", graphula.When(
+		graphula.ParamMissing("opt"),
+		graphula.Unresolved("opt"),
+		graphula.When(
+			label.SymEq("skip").Or(label.SymIn("strict_hit")),
+			graphula.OutsideScope("special_mode"),
+			opt.Add(graphula.Const(graphula.Int(1))),
+			"scope_gate",
+		),
+		"opt_gate",
+	))
+	_ = prog
+	_ = phased
+	_ = epistemic
+
+	built, err := g.Build()
+	if err != nil {
+		t.Fatalf("Build() failed: %v", err)
+	}
+	val, err := client.Validate(ctx, built)
+	if err != nil {
+		t.Fatalf("Validate() failed: %v", err)
+	}
+	if !val.Valid || val.ID != "go-all-ops" || val.Params != 3 || val.Circumstances != 1 || val.Nodes != 7 {
+		t.Fatalf("unexpected ValidateReport: %+v", val)
+	}
+
+	// Evaluate default state with missing opt -> epistemic=unresolved(opt)
+	ev, err := client.Eval(ctx, built, graphula.EvalOptions{
+		Params:  map[string]graphula.Scalar{"opt": graphula.Missing},
+		Outputs: []string{"arith", "prog", "phased", "flags", "label", "epistemic"},
+	})
+	if err != nil {
+		t.Fatalf("Eval() failed: %v", err)
+	}
+	// arith = (40 + 10 - 5) / 2 = 45/2
+	arithRat, err := ev.Outputs["arith"].ParseRat()
+	if err != nil || arithRat.RatString() != "45/2" {
+		t.Fatalf("arith = %+v (err=%v), want 45/2", ev.Outputs["arith"], err)
+	}
+	// prog = 20*0.10 + 20*0.25 = 2 + 5 = 7
+	progRat, err := ev.Outputs["prog"].ParseRat()
+	if err != nil || progRat.RatString() != "7" {
+		t.Fatalf("prog = %+v (err=%v), want 7", ev.Outputs["prog"], err)
+	}
+	// phased at x=40 in [20,60] = 50
+	phasedRat, err := ev.Outputs["phased"].ParseRat()
+	if err != nil || phasedRat.RatString() != "50" {
+		t.Fatalf("phased = %+v (err=%v), want 50", ev.Outputs["phased"], err)
+	}
+	if len(ev.Outputs["flags"].Tags) != 2 || ev.Outputs["flags"].Tags[0] != "base" || ev.Outputs["flags"].Tags[1] != "high" {
+		t.Fatalf("flags = %+v, want [base high]", ev.Outputs["flags"])
+	}
+	if ev.Outputs["label"].Sym != "elevated" {
+		t.Fatalf("label = %+v, want elevated", ev.Outputs["label"])
+	}
+	if ev.Outputs["epistemic"].Status != "unresolved" || ev.Outputs["epistemic"].Missing != "opt" {
+		t.Fatalf("epistemic = %+v, want unresolved(opt)", ev.Outputs["epistemic"])
+	}
+
+	// Evaluate exempt mode with opt=5 -> epistemic=outsideScope(special_mode)
+	ev2, err := client.Eval(ctx, built, graphula.EvalOptions{
+		Circumstances: map[string]string{"mode": "exempt"},
+		Params:        map[string]graphula.Scalar{"opt": graphula.Int(5)},
+		Outputs:       []string{"label", "epistemic"},
+	})
+	if err != nil {
+		t.Fatalf("Eval(exempt) failed: %v", err)
+	}
+	if ev2.Outputs["label"].Sym != "skip" || ev2.Outputs["epistemic"].Status != "outsideScope" || ev2.Outputs["epistemic"].Boundary != "special_mode" {
+		t.Fatalf("unexpected exempt eval: %+v", ev2.Outputs)
+	}
+}
+
+func TestGraphBuilderFailClosedErrors(t *testing.T) {
+	cases := []struct {
+		name string
+		fn   func() (*graphula.Graph, error)
+	}{
+		{"empty id", func() (*graphula.Graph, error) {
+			g := graphula.NewGraph("", "Title")
+			g.Node("y", graphula.Const(graphula.Int(1)))
+			return g.Build()
+		}},
+		{"empty nodes", func() (*graphula.Graph, error) {
+			return graphula.NewGraph("id", "Title").Build()
+		}},
+		{"zero denominator", func() (*graphula.Graph, error) {
+			g := graphula.NewGraph("id", "Title")
+			g.Node("y", graphula.Const(graphula.Frac(1, 0)))
+			return g.Build()
+		}},
+		{"const missing", func() (*graphula.Graph, error) {
+			g := graphula.NewGraph("id", "Title")
+			g.Node("y", graphula.Const(graphula.Missing))
+			return g.Build()
+		}},
+		{"clamp min > max", func() (*graphula.Graph, error) {
+			g := graphula.NewGraph("id", "Title")
+			x := g.Param("x", graphula.WithRange(graphula.Int(0), graphula.Int(10)))
+			g.Node("y", x.Clamp(graphula.Int(10), graphula.Int(5)))
+			return g.Build()
+		}},
+		{"clamp leading-zero base-10 min > max", func() (*graphula.Graph, error) {
+			// 010/3 is 10/3 (> 3), never octal 8/3 (< 3)
+			g := graphula.NewGraph("id", "Title")
+			x := g.Param("x", graphula.WithRange(graphula.Int(0), graphula.Int(10)))
+			g.Node("y", x.Clamp(graphula.Dec("010/3"), graphula.Int(3)))
+			return g.Build()
+		}},
+		{"nil GraphBuilder", func() (*graphula.Graph, error) {
+			var g *graphula.GraphBuilder
+			return g.Build()
+		}},
+		{"Tier extra label", func() (*graphula.Graph, error) {
+			g := graphula.NewGraph("id", "Title")
+			x := g.Param("x")
+			g.Node("y", graphula.Brackets(x, []graphula.BracketTier{
+				graphula.Tier(graphula.Int(10), graphula.Dec("0.1"), "a", "b"),
+			}))
+			return g.Build()
+		}},
+		{"phaseout start >= end", func() (*graphula.Graph, error) {
+			g := graphula.NewGraph("id", "Title")
+			x := g.Param("x")
+			g.Node("y", graphula.LinearPhaseout(graphula.Const(graphula.Int(10)), x, graphula.Int(50), graphula.Int(50)))
+			return g.Build()
+		}},
+		{"empty And", func() (*graphula.Graph, error) {
+			g := graphula.NewGraph("id", "Title")
+			g.Node("y", graphula.When(graphula.And(), graphula.Const(graphula.Int(1)), graphula.Const(graphula.Int(0))))
+			return g.Build()
+		}},
+		{"empty FirstMatch", func() (*graphula.Graph, error) {
+			g := graphula.NewGraph("id", "Title")
+			g.Node("y", graphula.FirstMatch(nil, graphula.Sym("a")))
+			return g.Build()
+		}},
+		{"zero value Expr", func() (*graphula.Graph, error) {
+			g := graphula.NewGraph("id", "Title")
+			g.Node("y", graphula.Expr{})
+			return g.Build()
+		}},
+		{"extra circumstance default", func() (*graphula.Graph, error) {
+			g := graphula.NewGraph("id", "Title")
+			g.Circumstance("m", []string{"a", "b"}, "a", "b")
+			g.Node("y", graphula.Const(graphula.Int(1)))
+			return g.Build()
+		}},
+	}
+	for _, tc := range cases {
+		if _, err := tc.fn(); err == nil {
+			t.Errorf("%s: expected error, got nil", tc.name)
+		}
+	}
+}
+
+func TestClientEndToEndAllCommands(t *testing.T) {
+	ctx := context.Background()
+	client := testClient(t)
+	root := repoRoot(t)
+
+	tax2024 := graphula.GraphFile(filepath.Join(root, "fixtures", "us-tax-2024.json"))
+	tax2025 := graphula.GraphFile(filepath.Join(root, "fixtures", "us-tax-2025.json"))
+	derived := graphula.GraphFile(filepath.Join(root, "fixtures", "derived-categorization.json"))
+	webV1 := graphula.GraphFile(filepath.Join(root, "fixtures", "web-categorization.json"))
+	webV2 := graphula.GraphFile(filepath.Join(root, "fixtures", "web-categorization-v2.json"))
+	webSample := graphula.JSONLFile(filepath.Join(root, "fixtures", "web-categorization-sample.jsonl"))
+	brandV1 := graphula.GraphFile(filepath.Join(root, "fixtures", "brand-impersonation.json"))
+	brandV2 := graphula.GraphFile(filepath.Join(root, "fixtures", "brand-impersonation-v2.json"))
+	brandLabeled := graphula.JSONLFile(filepath.Join(root, "fixtures", "brand-impersonation-labeled.jsonl"))
+
+	// 1. Version
+	ver, err := client.Version(ctx)
+	if err != nil {
+		t.Fatalf("Version() failed: %v", err)
+	}
+	if ver.Schema != graphula.SchemaV1 || ver.WitnessSchema != graphula.WitnessSchemaV1 || ver.Version == "" {
+		t.Fatalf("unexpected VersionInfo: %+v", ver)
+	}
+
+	// 2. Validate via GraphFile & GraphJSON
+	rawTax, err := os.ReadFile(string(tax2024))
+	if err != nil {
+		t.Fatalf("read tax2024: %v", err)
+	}
+	val, err := client.Validate(ctx, graphula.GraphJSON(rawTax))
+	if err != nil || !val.Valid {
+		t.Fatalf("Validate(GraphJSON) = (%+v, %v)", val, err)
+	}
+
+	// 3. Eval with axis window
+	ev, err := client.Eval(ctx, tax2024, graphula.EvalOptions{
+		Circumstances: map[string]string{"filing_status": "single", "qualifying_children": "0"},
+		Params:        map[string]graphula.Scalar{"salary": graphula.Int(100000), "pretax_401k": graphula.Int(0)},
+		Axis:          "salary",
+		Min:           graphula.Opt(graphula.Int(0)),
+		Max:           graphula.Opt(graphula.Int(400000)),
+		Outputs:       []string{"total_tax", "net_cash"},
+	})
+	if err != nil {
+		t.Fatalf("Eval() failed: %v", err)
+	}
+	if ev.RegimeInterval == nil || ev.Outputs["total_tax"].Status != "determined" {
+		t.Fatalf("unexpected Eval: %+v", ev)
+	}
+
+	// 4. Atlas (1D)
+	atlas, err := client.Atlas(ctx, tax2024, graphula.AtlasOptions{
+		Axis:          "salary",
+		Min:           graphula.Opt(graphula.Int(0)),
+		Max:           graphula.Opt(graphula.Int(400000)),
+		Circumstances: map[string]string{"filing_status": "single"},
+		Params:        map[string]graphula.Scalar{"pretax_401k": graphula.Int(0)},
+		Outputs:       []string{"total_tax"},
+	})
+	if err != nil {
+		t.Fatalf("Atlas() failed: %v", err)
+	}
+	if len(atlas.Regimes) < 5 || len(atlas.Boundaries) < 4 {
+		t.Fatalf("unexpected Atlas: regimes=%d boundaries=%d", len(atlas.Regimes), len(atlas.Boundaries))
+	}
+
+	// 5. Atlas2D
+	atlas2d, err := client.Atlas2D(ctx, derived, graphula.Atlas2DOptions{
+		AxisX:   "anomaly_score",
+		MinX:    graphula.Opt(graphula.Int(0)),
+		MaxX:    graphula.Opt(graphula.Int(100)),
+		AxisY:   "trust_score",
+		MinY:    graphula.Opt(graphula.Int(0)),
+		MaxY:    graphula.Opt(graphula.Int(100)),
+		Outputs: []string{"verdict"},
+	})
+	if err != nil {
+		t.Fatalf("Atlas2D() failed: %v", err)
+	}
+	if len(atlas2d.Regimes) == 0 || len(atlas2d.Adjacencies) == 0 {
+		t.Fatalf("unexpected Atlas2D: regimes=%d adj=%d", len(atlas2d.Regimes), len(atlas2d.Adjacencies))
+	}
+
+	// 6. Cliffs with --at proximity
+	cliffs, err := client.Cliffs(ctx, tax2024, graphula.CliffsOptions{
+		Axis:          "salary",
+		Min:           graphula.Opt(graphula.Int(0)),
+		Max:           graphula.Opt(graphula.Int(200000)),
+		At:            graphula.Opt(graphula.Int(100000)),
+		Circumstances: map[string]string{"filing_status": "single"},
+		Outputs:       []string{"total_tax"},
+	})
+	if err != nil {
+		t.Fatalf("Cliffs() failed: %v", err)
+	}
+	if cliffs.Proximity == nil || cliffs.RegimeCount < 2 {
+		t.Fatalf("unexpected Cliffs: %+v", cliffs)
+	}
+
+	// 7. Diff
+	diff, err := client.Diff(ctx, derived, graphula.DiffOptions{
+		AParams: map[string]graphula.Scalar{"anomaly_score": graphula.Int(10), "trust_score": graphula.Int(90)},
+		BParams: map[string]graphula.Scalar{"anomaly_score": graphula.Int(90), "trust_score": graphula.Int(10)},
+		Outputs: []string{"composite_risk", "verdict"},
+	})
+	if err != nil {
+		t.Fatalf("Diff() failed: %v", err)
+	}
+	if _, ok := diff.LabelChanges["verdict"]; !ok {
+		t.Fatalf("expected verdict label change in Diff, got %+v", diff.LabelChanges)
+	}
+
+	// 8. Optimize (1D feasible + exit-2 infeasible)
+	opt1d, err := client.Optimize(ctx, tax2024, graphula.OptimizeOptions{
+		Axis:          "pretax_401k",
+		Min:           graphula.Opt(graphula.Int(0)),
+		Max:           graphula.Opt(graphula.Int(23000)),
+		Objective:     "total_tax",
+		Direction:     graphula.DirectionMinimize,
+		Constraints:   []string{"net_cash>=32600"},
+		Circumstances: map[string]string{"filing_status": "single", "qualifying_children": "0"},
+		Params:        map[string]graphula.Scalar{"salary": graphula.Int(42000)},
+		Outputs:       []string{"savers_credit_cliff"},
+	})
+	if err != nil {
+		t.Fatalf("Optimize() failed: %v", err)
+	}
+	if opt1d.Best == nil || opt1d.FeasibleRegimes == 0 {
+		t.Fatalf("expected feasible Optimize1D, got %+v", opt1d)
+	}
+	optInfeas, err := client.Optimize(ctx, tax2024, graphula.OptimizeOptions{
+		Axis:          "pretax_401k",
+		Min:           graphula.Opt(graphula.Int(0)),
+		Max:           graphula.Opt(graphula.Int(23000)),
+		Objective:     "total_tax",
+		Direction:     graphula.DirectionMinimize,
+		Constraints:   []string{"net_cash>=999999999"},
+		Circumstances: map[string]string{"filing_status": "single"},
+		Params:        map[string]graphula.Scalar{"salary": graphula.Int(42000)},
+	})
+	if err != nil {
+		t.Fatalf("infeasible Optimize() should decode exit-2 JSON report without error, got: %v", err)
+	}
+	if optInfeas.Best != nil || optInfeas.FeasibleRegimes != 0 {
+		t.Fatalf("expected infeasible Optimize1D Best==nil, got %+v", optInfeas)
+	}
+
+	// 9. Optimize2D (feasible + exit-2 infeasible)
+	opt2d, err := client.Optimize2D(ctx, tax2024, graphula.Optimize2DOptions{
+		AxisX:         "salary",
+		MinX:          graphula.Opt(graphula.Int(120000)),
+		MaxX:          graphula.Opt(graphula.Int(220000)),
+		AxisY:         "pretax_401k",
+		MinY:          graphula.Opt(graphula.Int(0)),
+		MaxY:          graphula.Opt(graphula.Int(23000)),
+		Objective:     "net_cash",
+		Direction:     graphula.DirectionMaximize,
+		Constraints:   []string{"roth_eligibility_tier==full"},
+		Circumstances: map[string]string{"filing_status": "single", "qualifying_children": "0"},
+		Outputs:       []string{"roth_ira_limit"},
+	})
+	if err != nil {
+		t.Fatalf("Optimize2D() failed: %v", err)
+	}
+	if opt2d.Best == nil {
+		t.Fatalf("expected feasible Optimize2D, got %+v", opt2d)
+	}
+	opt2dInfeas, err := client.Optimize2D(ctx, tax2024, graphula.Optimize2DOptions{
+		AxisX:         "salary",
+		MinX:          graphula.Opt(graphula.Int(120000)),
+		MaxX:          graphula.Opt(graphula.Int(220000)),
+		AxisY:         "pretax_401k",
+		MinY:          graphula.Opt(graphula.Int(0)),
+		MaxY:          graphula.Opt(graphula.Int(23000)),
+		Objective:     "net_cash",
+		Direction:     graphula.DirectionMaximize,
+		Constraints:   []string{"net_cash>=999999999"},
+		Circumstances: map[string]string{"filing_status": "single"},
+	})
+	if err != nil {
+		t.Fatalf("infeasible Optimize2D() returned error: %v", err)
+	}
+	if opt2dInfeas.Best != nil || opt2dInfeas.FeasibleRegimes != 0 {
+		t.Fatalf("expected infeasible Optimize2D Best==nil, got %+v", opt2dInfeas)
+	}
+
+	// 10. Flip (1D feasible with --step + exit-2 infeasible)
+	flip1d, err := client.Flip(ctx, derived, graphula.FlipOptions{
+		Axis:    "anomaly_score",
+		Min:     graphula.Opt(graphula.Int(0)),
+		Max:     graphula.Opt(graphula.Int(100)),
+		At:      graphula.Int(75),
+		Params:  map[string]graphula.Scalar{"trust_score": graphula.Int(20)},
+		Targets: []string{"verdict==allow"},
+		Step:    graphula.Opt(graphula.Int(1)),
+		Outputs: []string{"composite_risk"},
+	})
+	if err != nil {
+		t.Fatalf("Flip() failed: %v", err)
+	}
+	if flip1d.Best == nil || flip1d.Best.Actionable == nil {
+		t.Fatalf("expected actionable Flip1D, got %+v", flip1d)
+	}
+	flipInfeas, err := client.Flip(ctx, derived, graphula.FlipOptions{
+		Axis:          "anomaly_score",
+		Min:           graphula.Opt(graphula.Int(0)),
+		Max:           graphula.Opt(graphula.Int(100)),
+		At:            graphula.Int(75),
+		Circumstances: map[string]string{"override_policy": "blocklist"},
+		Params:        map[string]graphula.Scalar{"trust_score": graphula.Int(20)},
+		Targets:       []string{"verdict==allow"},
+	})
+	if err != nil {
+		t.Fatalf("infeasible Flip() returned error: %v", err)
+	}
+	if flipInfeas.Best != nil {
+		t.Fatalf("expected infeasible Flip1D Best==nil, got %+v", flipInfeas)
+	}
+
+	// 11. Flip2D (feasible + exit-2 infeasible)
+	flip2d, err := client.Flip2D(ctx, derived, graphula.Flip2DOptions{
+		AxisX:   "anomaly_score",
+		MinX:    graphula.Opt(graphula.Int(0)),
+		MaxX:    graphula.Opt(graphula.Int(100)),
+		AtX:     graphula.Int(75),
+		AxisY:   "trust_score",
+		MinY:    graphula.Opt(graphula.Int(0)),
+		MaxY:    graphula.Opt(graphula.Int(100)),
+		AtY:     graphula.Int(20),
+		WeightX: graphula.Opt(graphula.Int(2)),
+		WeightY: graphula.Opt(graphula.Int(1)),
+		Step:    graphula.Opt(graphula.Int(1)),
+		Targets: []string{"verdict==allow"},
+		Outputs: []string{"composite_risk"},
+	})
+	if err != nil {
+		t.Fatalf("Flip2D() failed: %v", err)
+	}
+	if flip2d.Best == nil || flip2d.Best.Actionable == nil {
+		t.Fatalf("expected actionable Flip2D, got %+v", flip2d)
+	}
+	flip2dInfeas, err := client.Flip2D(ctx, derived, graphula.Flip2DOptions{
+		AxisX:         "anomaly_score",
+		MinX:          graphula.Opt(graphula.Int(0)),
+		MaxX:          graphula.Opt(graphula.Int(100)),
+		AtX:           graphula.Int(75),
+		AxisY:         "trust_score",
+		MinY:          graphula.Opt(graphula.Int(0)),
+		MaxY:          graphula.Opt(graphula.Int(100)),
+		AtY:           graphula.Int(20),
+		Circumstances: map[string]string{"override_policy": "blocklist"},
+		Targets:       []string{"verdict==allow"},
+	})
+	if err != nil {
+		t.Fatalf("infeasible Flip2D() returned error: %v", err)
+	}
+	if flip2dInfeas.Best != nil {
+		t.Fatalf("expected infeasible Flip2D Best==nil, got %+v", flip2dInfeas)
+	}
+
+	// 12. Transition (tax num_delta + synthetic sym_transition, set_transition, and status_change)
+	trTax, err := client.Transition(ctx, tax2024, tax2025, graphula.TransitionOptions{
+		Axis:          "salary",
+		Min:           graphula.Opt(graphula.Int(0)),
+		Max:           graphula.Opt(graphula.Int(200000)),
+		Circumstances: map[string]string{"filing_status": "single"},
+		Outputs:       []string{"total_tax"},
+	})
+	if err != nil {
+		t.Fatalf("Transition(tax) failed: %v", err)
+	}
+	if trTax.ChangedSegments == 0 || len(trTax.Segments) == 0 {
+		t.Fatalf("expected changed segments in tax Transition, got %+v", trTax)
+	}
+
+	// Synthetic Transition pinning OutputTransition.UnmarshalJSON across all 4 kinds,
+	// also exercising negative CLI range bounds (--min -10).
+	gA := graphula.NewGraph("tr-a", "Transition A")
+	axA := gA.Param("x", graphula.WithRange(graphula.Int(-10), graphula.Int(10)), graphula.WithDefault(graphula.Int(0)))
+	gA.Node("lbl", graphula.When(axA.Ge(graphula.Const(graphula.Int(5))), graphula.Sym("hi"), graphula.Sym("lo")))
+	gA.Node("tset", graphula.Tags("old"))
+	gA.Node("st", graphula.When(axA.Ge(graphula.Const(graphula.Int(5))), graphula.Unresolved("k"), graphula.Const(graphula.Int(1))))
+
+	gB := graphula.NewGraph("tr-b", "Transition B")
+	axB := gB.Param("x", graphula.WithRange(graphula.Int(-10), graphula.Int(10)), graphula.WithDefault(graphula.Int(0)))
+	gB.Node("lbl", graphula.When(axB.Ge(graphula.Const(graphula.Int(3))), graphula.Sym("hi"), graphula.Sym("lo")))
+	gB.Node("tset", graphula.Tags("new"))
+	gB.Node("st", graphula.Const(graphula.Int(2)))
+
+	trMix, err := client.Transition(ctx, gA, gB, graphula.TransitionOptions{
+		Axis:    "x",
+		Min:     graphula.Opt(graphula.Int(-10)),
+		Max:     graphula.Opt(graphula.Int(10)),
+		Outputs: []string{"lbl", "tset", "st"},
+	})
+	if err != nil {
+		t.Fatalf("Transition(synthetic) failed: %v", err)
+	}
+	sawNumDelta := false
+	sawSymFlip := false
+	sawSetChange := false
+	sawStatusChange := false
+	for _, seg := range trMix.Segments {
+		if o, ok := seg.Outputs["st"]; ok && o.Kind == "num_delta" && o.Changed {
+			sawNumDelta = true
+		}
+		if o, ok := seg.Outputs["lbl"]; ok && o.Kind == "sym_transition" && o.Flipped && o.FromSym == "lo" && o.ToSym == "hi" {
+			sawSymFlip = true
+		}
+		if o, ok := seg.Outputs["tset"]; ok && o.Kind == "set_transition" && o.Changed && len(o.Added) == 1 && o.Added[0] == "new" && len(o.Removed) == 1 && o.Removed[0] == "old" {
+			sawSetChange = true
+		}
+		if o, ok := seg.Outputs["st"]; ok && o.Kind == "status_change" && o.FromOutcome != nil && o.FromOutcome.Missing == "k" && o.ToOutcome != nil && o.ToOutcome.Status == "determined" {
+			sawStatusChange = true
+		}
+	}
+	if !sawNumDelta || !sawSymFlip || !sawSetChange || !sawStatusChange {
+		t.Fatalf("Transition UnmarshalJSON missed variant: num=%v sym=%v set=%v status=%v segments=%+v", sawNumDelta, sawSymFlip, sawSetChange, sawStatusChange, trMix.Segments)
+	}
+
+	// 13. RankAxes
+	rank, err := client.RankAxes(ctx, webV1, graphula.RankAxesOptions{
+		Circumstances: map[string]string{"known_publisher": "false"},
+		Params: map[string]graphula.Scalar{
+			"lexical_entropy":     graphula.Int(60),
+			"domain_age_days":     graphula.Int(10),
+			"brand_similarity":    graphula.Int(60),
+			"outbound_link_ratio": graphula.Int(25),
+			"commerce_signal":     graphula.Int(10),
+			"editorial_signal":    graphula.Int(10),
+			"script_obfuscation":  graphula.Int(35),
+			"reputation_score":    graphula.Int(20),
+		},
+		Outputs: []string{"content_category", "action"},
+	})
+	if err != nil {
+		t.Fatalf("RankAxes() failed: %v", err)
+	}
+	if len(rank.Axes) == 0 {
+		t.Fatalf("expected non-empty RankAxes, got %+v", rank)
+	}
+
+	// 14. Batch via Records (including Missing -> JSON null), JSONLReader, and JSONLFile + Compare
+	batchMem, err := client.Batch(ctx, webV1, graphula.Records{
+		{
+			ID:            "mem-missing-age",
+			Circumstances: map[string]string{"known_publisher": "false"},
+			Params: map[string]graphula.Scalar{
+				"lexical_entropy":     graphula.Int(40),
+				"domain_age_days":     graphula.Missing,
+				"brand_similarity":    graphula.Int(25),
+				"outbound_link_ratio": graphula.Int(20),
+				"commerce_signal":     graphula.Int(15),
+				"editorial_signal":    graphula.Int(20),
+				"script_obfuscation":  graphula.Int(15),
+				"reputation_score":    graphula.Int(50),
+			},
+		},
+	}, graphula.BatchOptions{Outputs: []string{"content_category", "action"}})
+	if err != nil {
+		t.Fatalf("Batch(Records) failed: %v", err)
+	}
+	if batchMem.TotalRecords != 1 || batchMem.Items[0].Outputs["action"].Status != "unresolved" || batchMem.Items[0].Outputs["action"].Missing != "domain_age_days" {
+		t.Fatalf("unexpected Batch(Records) with Missing param: %+v", batchMem)
+	}
+
+	batchCmp, err := client.Batch(ctx, webV1, webSample, graphula.BatchOptions{
+		Compare:     webV2,
+		Outputs:     []string{"content_category", "action"},
+		DriftedOnly: true,
+	})
+	if err != nil {
+		t.Fatalf("Batch(JSONLFile, Compare) failed: %v", err)
+	}
+	if batchCmp.TotalRecords != 12 || batchCmp.GraphBID == nil {
+		t.Fatalf("unexpected Batch(Compare): %+v", batchCmp)
+	}
+
+	jsonlLine := `{"id":"reader-1","circumstances":{"known_publisher":"true"},"params":{"lexical_entropy":"20","domain_age_days":"2200","brand_similarity":"5","outbound_link_ratio":"15","commerce_signal":"10","editorial_signal":"82","script_obfuscation":"5","reputation_score":"90"}}` + "\n"
+	batchReader, err := client.Batch(ctx, webV1, graphula.JSONLReader(strings.NewReader(jsonlLine)), graphula.BatchOptions{Outputs: []string{"content_category", "action"}})
+	if err != nil || batchReader.TotalRecords != 1 {
+		t.Fatalf("Batch(JSONLReader) = (%+v, %v)", batchReader, err)
+	}
+
+	// 15. Explain
+	expl, err := client.Explain(ctx, brandV1, graphula.ExplainOptions{
+		Params: map[string]graphula.Scalar{
+			"visual_similarity":  graphula.Int(44),
+			"lexical_similarity": graphula.Int(86),
+			"login_form_score":   graphula.Int(72),
+			"domain_age_days":    graphula.Int(45),
+			"cert_age_days":      graphula.Int(12),
+			"hosting_trust":      graphula.Int(15),
+		},
+		Outputs: []string{"composite_risk", "verdict"},
+		Targets: []string{"verdict==benign"},
+		Step:    graphula.Opt(graphula.Int(1)),
+	})
+	if err != nil {
+		t.Fatalf("Explain() failed: %v", err)
+	}
+	if expl.Stability != "borderline" || expl.Recommendation == nil || expl.Recommendation.Axis != "lexical_similarity" {
+		t.Fatalf("unexpected ExplainReport: %+v", expl)
+	}
+
+	// 16. Calibrate with Compare
+	cal, err := client.Calibrate(ctx, brandV1, brandLabeled, graphula.CalibrateOptions{
+		Output:   "verdict",
+		Positive: "impersonation",
+		Compare:  brandV2,
+	})
+	if err != nil {
+		t.Fatalf("Calibrate() failed: %v", err)
+	}
+	if cal.Primary.LabeledRecords != 20 || cal.Primary.Binary == nil || cal.Comparison == nil {
+		t.Fatalf("unexpected CalibrateReport: %+v", cal)
+	}
+
+	// 17. Tune (1D feasible + HTMLOut + exit-2 infeasible)
+	tuneHTML := filepath.Join(t.TempDir(), "tune.html")
+	tuned, err := client.Tune(ctx, brandV1, brandLabeled, graphula.TuneOptions{
+		Param:     "visual_weight",
+		Output:    "verdict",
+		Positive:  "impersonation",
+		Objective: graphula.ObjectiveF1,
+		HTMLOut:   tuneHTML,
+	})
+	if err != nil {
+		t.Fatalf("Tune() failed: %v", err)
+	}
+	if tuned.Best == nil || tuned.Best.F1 == nil || *tuned.Best.F1 != "1" {
+		t.Fatalf("expected optimal F1=1 in Tune, got %+v", tuned.Best)
+	}
+	htmlBytes, err := os.ReadFile(tuneHTML)
+	if err != nil || !strings.Contains(string(htmlBytes), "<svg") {
+		t.Fatalf("expected Tune HTML output at %s, err=%v", tuneHTML, err)
+	}
+
+	tunedInfeas, err := client.Tune(ctx, brandV1, brandLabeled, graphula.TuneOptions{
+		Param:        "impersonation_threshold",
+		Output:       "verdict",
+		Positive:     "impersonation",
+		MinPrecision: graphula.Opt(graphula.Int(1)),
+		MinRecall:    graphula.Opt(graphula.Int(1)),
+	})
+	if err != nil {
+		t.Fatalf("infeasible Tune() returned error: %v", err)
+	}
+	if tunedInfeas.Best != nil {
+		t.Fatalf("expected infeasible Tune Best==nil, got %+v", tunedInfeas.Best)
+	}
+
+	// 18. Tune2D (feasible + exit-2 infeasible)
+	tuned2d, err := client.Tune2D(ctx, brandV1, brandLabeled, graphula.Tune2DOptions{
+		ParamX:    "impersonation_threshold",
+		ParamY:    "visual_weight",
+		Output:    "verdict",
+		Positive:  "impersonation",
+		Objective: graphula.ObjectiveF1,
+	})
+	if err != nil {
+		t.Fatalf("Tune2D() failed: %v", err)
+	}
+	if tuned2d.Best == nil || tuned2d.BestRegion == nil || tuned2d.RegionsCount == 0 || tuned2d.Counters.PointEvaluations != 0 || tuned2d.Counters.RecordClassifications == 0 {
+		t.Fatalf("unexpected TuneReport2D: best=%+v region=%+v counters=%+v", tuned2d.Best, tuned2d.BestRegion, tuned2d.Counters)
+	}
+	tuned2dInfeas, err := client.Tune2D(ctx, brandV1, brandLabeled, graphula.Tune2DOptions{
+		ParamX:       "impersonation_threshold",
+		MinX:         graphula.Opt(graphula.Int(80)),
+		MaxX:         graphula.Opt(graphula.Int(90)),
+		ParamY:       "visual_weight",
+		MinY:         graphula.Opt(graphula.Int(0)),
+		MaxY:         graphula.Opt(graphula.Int(10)),
+		Output:       "verdict",
+		Positive:     "impersonation",
+		MinPrecision: graphula.Opt(graphula.Int(1)),
+		MinRecall:    graphula.Opt(graphula.Int(1)),
+	})
+	if err != nil {
+		t.Fatalf("infeasible Tune2D() returned error: %v", err)
+	}
+	if tuned2dInfeas.Best != nil {
+		t.Fatalf("expected infeasible Tune2D Best==nil, got %+v", tuned2dInfeas.Best)
+	}
+
+	// 19. ExportHTML (1D and 2D)
+	html1d, err := client.ExportHTML(ctx, tax2024, graphula.ExportHTMLOptions{
+		Axis:          "salary",
+		Min:           graphula.Opt(graphula.Int(0)),
+		Max:           graphula.Opt(graphula.Int(200000)),
+		Circumstances: map[string]string{"filing_status": "single"},
+		Outputs:       []string{"total_tax"},
+	})
+	if err != nil || !strings.Contains(html1d, "<svg") {
+		t.Fatalf("ExportHTML(1D) failed: err=%v len=%d", err, len(html1d))
+	}
+	html2d, err := client.ExportHTML(ctx, derived, graphula.ExportHTMLOptions{
+		AxisX:   "anomaly_score",
+		MinX:    graphula.Opt(graphula.Int(0)),
+		MaxX:    graphula.Opt(graphula.Int(100)),
+		AxisY:   "trust_score",
+		MinY:    graphula.Opt(graphula.Int(0)),
+		MaxY:    graphula.Opt(graphula.Int(100)),
+		Outputs: []string{"verdict"},
+	})
+	if err != nil || !strings.Contains(html2d, "<svg") {
+		t.Fatalf("ExportHTML(2D) failed: err=%v len=%d", err, len(html2d))
+	}
+
+	// 20 & 21. Verify (pass + exit-1 mismatch + unit protocol error) and Probe against craneq_oracle_stub.py
+	t.Run("VerifyAndProbe", func(t *testing.T) {
+		pyPath, err := exec.LookPath("python3")
+		if err != nil {
+			t.Fatalf("python3 is required to verify Verify and Probe against craneq_oracle_stub.py: %v", err)
+		}
+		stub := filepath.Join(root, "hack", "acceptance", "craneq_oracle_stub.py")
+		shellQuote := func(s string) string {
+			return "'" + strings.ReplaceAll(s, "'", "'\"'\"'") + "'"
+		}
+		oracleCmd := shellQuote(pyPath) + " " + shellQuote(stub) + " --strict-nat"
+		craneqGraph := graphula.GraphFile(filepath.Join(root, "fixtures", "craneq-parity.json"))
+
+		verOK, err := client.Verify(ctx, craneqGraph, graphula.VerifyOptions{
+			Oracle:        oracleCmd,
+			Rule:          "us.irc.property_basis.realized2024",
+			Axis:          "proceeds",
+			Min:           graphula.Opt(graphula.Int(0)),
+			Max:           graphula.Opt(graphula.Int(20000)),
+			Output:        "realized_gain_loss",
+			Unit:          "usd_cents",
+			Grid:          graphula.Opt(graphula.Int(1)),
+			Context:       map[string]string{"jurisdiction": "usFederal", "period": "calendarYear:2024"},
+			Circumstances: map[string]string{"basis_mode": "outright_gift"},
+			Params: map[string]graphula.Scalar{
+				"carryover_basis": graphula.Int(10000),
+				"gift_fmv":        graphula.Int(8000),
+			},
+		})
+		if err != nil {
+			t.Fatalf("Verify(pass) failed: %v", err)
+		}
+		if !verOK.OK || verOK.TotalWitnesses == 0 || len(verOK.Mismatches) != 0 {
+			t.Fatalf("expected passing VerifyReport, got %+v", verOK)
+		}
+
+		// Injected 1-cent oracle bug triggers a witness mismatch (CLI exits 1 with valid JSON report)
+		verBad, err := client.Verify(ctx, craneqGraph, graphula.VerifyOptions{
+			Oracle:        shellQuote(pyPath) + " " + shellQuote(stub) + " --inject-bug --strict-nat",
+			Rule:          "us.irc.property_basis.realized2024",
+			Axis:          "proceeds",
+			Min:           graphula.Opt(graphula.Int(0)),
+			Max:           graphula.Opt(graphula.Int(20000)),
+			Output:        "realized_gain_loss",
+			Unit:          "usd_cents",
+			Grid:          graphula.Opt(graphula.Int(1)),
+			Context:       map[string]string{"jurisdiction": "usFederal", "period": "calendarYear:2024"},
+			Circumstances: map[string]string{"basis_mode": "outright_gift"},
+			Params: map[string]graphula.Scalar{
+				"carryover_basis": graphula.Int(10000),
+				"gift_fmv":        graphula.Int(8000),
+			},
+		})
+		if err != nil {
+			t.Fatalf("Verify(mismatch) should decode exit-1 JSON report, got err=%v", err)
+		}
+		if verBad.OK || len(verBad.Mismatches) == 0 {
+			t.Fatalf("expected VerifyReport with mismatches, got %+v", verBad)
+		}
+
+		// Unit mismatch fails closed at the oracle protocol layer as *CLIError
+		_, unitErr := client.Verify(ctx, craneqGraph, graphula.VerifyOptions{
+			Oracle:        oracleCmd,
+			Rule:          "us.irc.property_basis.realized2024",
+			Axis:          "proceeds",
+			Min:           graphula.Opt(graphula.Int(0)),
+			Max:           graphula.Opt(graphula.Int(20000)),
+			Output:        "realized_gain_loss",
+			Unit:          "usd",
+			Grid:          graphula.Opt(graphula.Int(1)),
+			Context:       map[string]string{"jurisdiction": "usFederal", "period": "calendarYear:2024"},
+			Circumstances: map[string]string{"basis_mode": "outright_gift"},
+			Params: map[string]graphula.Scalar{
+				"carryover_basis": graphula.Int(10000),
+				"gift_fmv":        graphula.Int(8000),
+			},
+		})
+		var unitCLIErr *graphula.CLIError
+		if !errors.As(unitErr, &unitCLIErr) || unitCLIErr.ExitCode == 0 {
+			t.Fatalf("Verify(unit mismatch) expected non-zero *CLIError, got %v", unitErr)
+		}
+
+		probed, err := client.Probe(ctx, graphula.ProbeOptions{
+			Oracle:        oracleCmd,
+			Rule:          "us.irc.property_basis.realized2024",
+			Axis:          "proceeds",
+			Min:           graphula.Int(0),
+			Max:           graphula.Int(20000),
+			MaxDepth:      12,
+			MinSpan:       graphula.Opt(graphula.Int(10)),
+			Unit:          "usd_cents",
+			Grid:          graphula.Opt(graphula.Int(1)),
+			Context:       map[string]string{"jurisdiction": "usFederal", "period": "calendarYear:2024"},
+			Circumstances: map[string]string{"basis_mode": "outright_gift"},
+			Params: map[string]graphula.Scalar{
+				"carryover_basis": graphula.Int(10000),
+				"gift_fmv":        graphula.Int(8000),
+			},
+		})
+		if err != nil {
+			t.Fatalf("Probe() failed: %v", err)
+		}
+		if probed.TotalOracleQueries == 0 || len(probed.Regimes) < 3 {
+			t.Fatalf("unexpected ProbeReport: %+v", probed)
+		}
+	})
+}
+
+func TestClientErrorAndCancellationPaths(t *testing.T) {
+	if _, err := graphula.NewClient(graphula.WithBinary("/nonexistent/path/to/graphula")); err == nil {
+		t.Fatalf("NewClient(nonexistent) expected error")
+	}
+
+	client := testClient(t)
+
+	// Invalid JSON graph returns *CLIError
+	_, err := client.Validate(context.Background(), graphula.GraphJSON([]byte(`{"schema":"bad"}`)))
+	var cliErr *graphula.CLIError
+	if !errors.As(err, &cliErr) || cliErr.ExitCode == 0 {
+		t.Fatalf("expected non-zero *CLIError for invalid graph, got %v", err)
+	}
+
+	// Pre-flight validation rejects invalid scalars and '=' keys before running subprocess
+	if _, err := client.Eval(context.Background(), graphula.GraphFile("ignored.json"), graphula.EvalOptions{
+		Params: map[string]graphula.Scalar{"x": graphula.Dec("1e5")},
+	}); !errors.Is(err, graphula.ErrInvalidScalar) {
+		t.Fatalf("expected ErrInvalidScalar for 1e5, got %v", err)
+	}
+	if _, err := client.Eval(context.Background(), graphula.GraphFile("ignored.json"), graphula.EvalOptions{
+		Params: map[string]graphula.Scalar{"bad=key": graphula.Int(1)},
+	}); err == nil {
+		t.Fatalf("expected error for param key containing '='")
+	}
+
+	// Record MarshalJSON rejects invalid scalar and encodes Missing as JSON null
+	badRec := graphula.Record{ID: "r1", Params: map[string]graphula.Scalar{"x": graphula.Frac(1, 0)}}
+	if _, err := json.Marshal(badRec); !errors.Is(err, graphula.ErrInvalidScalar) {
+		t.Fatalf("expected ErrInvalidScalar marshaling bad Record, got %v", err)
+	}
+	okRec := graphula.Record{ID: "r2", Params: map[string]graphula.Scalar{"x": graphula.Int(5), "y": graphula.Missing}}
+	raw, err := json.Marshal(okRec)
+	if err != nil {
+		t.Fatalf("marshal valid Record failed: %v", err)
+	}
+	if !strings.Contains(string(raw), `"y":null`) || !strings.Contains(string(raw), `"x":"5"`) {
+		t.Fatalf("unexpected Record JSON: %s", string(raw))
+	}
+
+	// Cancelled context fails cleanly
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	if _, err := client.Version(ctx); err == nil {
+		t.Fatalf("Version(cancelled ctx) expected error")
+	}
+
+	// JSONLFile("-") fails closed
+	if _, err := client.Batch(context.Background(), graphula.GraphFile("ignored.json"), graphula.JSONLFile("-"), graphula.BatchOptions{}); err == nil {
+		t.Fatalf("Batch(JSONLFile(\"-\")) expected error")
+	}
+
+	// Negative MaxCells and MaxDepth fail closed before spawning subprocess
+	if _, err := client.Atlas2D(context.Background(), graphula.GraphFile("ignored.json"), graphula.Atlas2DOptions{
+		AxisX: "x", AxisY: "y", MaxCells: -1,
+	}); err == nil {
+		t.Fatalf("Atlas2D(MaxCells=-1) expected error")
+	}
+	if _, err := client.Probe(context.Background(), graphula.ProbeOptions{
+		Oracle: "true", Rule: "r", Axis: "x", Min: graphula.Int(0), Max: graphula.Int(10), MaxDepth: -1,
+	}); err == nil {
+		t.Fatalf("Probe(MaxDepth=-1) expected error")
+	}
+
+	// Conflicting ExportHTML 1D + 2D axes fail closed
+	if _, err := client.ExportHTML(context.Background(), graphula.GraphFile("ignored.json"), graphula.ExportHTMLOptions{
+		Axis: "x", AxisX: "x", AxisY: "y",
+	}); err == nil {
+		t.Fatalf("ExportHTML(Axis + AxisX/AxisY) expected error")
+	}
+	if _, err := client.ExportHTML(context.Background(), graphula.GraphFile("ignored.json"), graphula.ExportHTMLOptions{
+		AxisX: "x",
+	}); err == nil {
+		t.Fatalf("ExportHTML(lone AxisX) expected error")
+	}
+}
+
+func TestClientBinaryResolution(t *testing.T) {
+	realClient := testClient(t)
+	realBin := realClient.Binary()
+
+	// 1. GRAPHULA_BIN set to a bare binary name on PATH resolves and works
+	pathDir := t.TempDir()
+	linked := filepath.Join(pathDir, "graphula-custom-name")
+	if err := os.Symlink(realBin, linked); err != nil {
+		t.Fatalf("symlink: %v", err)
+	}
+	t.Setenv("PATH", pathDir)
+	t.Setenv("GRAPHULA_BIN", "graphula-custom-name")
+	cPath, err := graphula.NewClient()
+	if err != nil {
+		t.Fatalf("NewClient() with bare GRAPHULA_BIN on PATH failed: %v", err)
+	}
+	if _, err := cPath.Version(context.Background()); err != nil {
+		t.Fatalf("Version() on PATH-resolved client failed: %v", err)
+	}
+
+	// 2. Bare name matching ./graphula in CWD (not on PATH) must fail closed
+	// at NewClient instead of returning an exec.ErrDot-poisoned Client.
+	dotDir := t.TempDir()
+	dotBin := filepath.Join(dotDir, "graphula")
+	if err := os.Symlink(realBin, dotBin); err != nil {
+		t.Fatalf("symlink dotBin: %v", err)
+	}
+	origWD, err := os.Getwd()
+	if err != nil {
+		t.Fatalf("getwd: %v", err)
+	}
+	t.Cleanup(func() { _ = os.Chdir(origWD) })
+	if err := os.Chdir(dotDir); err != nil {
+		t.Fatalf("chdir dotDir: %v", err)
+	}
+	t.Setenv("PATH", t.TempDir())
+	t.Setenv("GRAPHULA_BIN", "")
+
+	if _, err := graphula.NewClient(graphula.WithBinary("graphula")); err == nil {
+		t.Fatalf("WithBinary(\"graphula\") with ./graphula in CWD not on PATH expected error")
+	}
+	t.Setenv("GRAPHULA_BIN", "graphula")
+	if _, err := graphula.NewClient(); err == nil {
+		t.Fatalf("GRAPHULA_BIN=graphula with ./graphula in CWD not on PATH expected error")
+	}
+
+	// Explicit relative path ./graphula works and normalizes to an absolute path
+	t.Setenv("GRAPHULA_BIN", "")
+	cRel, err := graphula.NewClient(graphula.WithBinary("./graphula"), graphula.WithEnv([]string{"A=1"}), graphula.WithEnv([]string{"B=2"}))
+	if err != nil {
+		t.Fatalf("WithBinary(\"./graphula\") failed: %v", err)
+	}
+	if !filepath.IsAbs(cRel.Binary()) {
+		t.Fatalf("expected absolute Binary() path, got %q", cRel.Binary())
+	}
+	if _, err := cRel.Version(context.Background()); err != nil {
+		t.Fatalf("Version() on ./graphula client failed: %v", err)
+	}
+
+	// 3. Workspace discovery skips non-executable target/release/graphula and picks executable debug build
+	wsDir := t.TempDir()
+	relDir := filepath.Join(wsDir, "target", "release")
+	dbgDir := filepath.Join(wsDir, "target", "debug")
+	if err := os.MkdirAll(relDir, 0o755); err != nil {
+		t.Fatalf("mkdir relDir: %v", err)
+	}
+	if err := os.MkdirAll(dbgDir, 0o755); err != nil {
+		t.Fatalf("mkdir dbgDir: %v", err)
+	}
+	nonExecRel := filepath.Join(relDir, "graphula")
+	if err := os.WriteFile(nonExecRel, []byte("not executable"), 0o644); err != nil {
+		t.Fatalf("write nonExecRel: %v", err)
+	}
+	execDbg := filepath.Join(dbgDir, "graphula")
+	if err := os.Symlink(realBin, execDbg); err != nil {
+		t.Fatalf("symlink execDbg: %v", err)
+	}
+	if err := os.Chdir(wsDir); err != nil {
+		t.Fatalf("chdir wsDir: %v", err)
+	}
+	cWS, err := graphula.NewClient()
+	if err != nil {
+		t.Fatalf("workspace discovery failed when release file was non-executable: %v", err)
+	}
+	wantDbg, _ := filepath.EvalSymlinks(execDbg)
+	gotDbg, _ := filepath.EvalSymlinks(cWS.Binary())
+	if gotDbg != wantDbg {
+		t.Fatalf("workspace discovery picked %q, want %q", cWS.Binary(), execDbg)
+	}
+}
+
+func TestReadmeExample(t *testing.T) {
+	client := testClient(t)
+
+	g := graphula.NewGraph("brand-rules", "Brand Lookalike Rules")
+	vis := g.Param("visual_sim", graphula.WithRange(graphula.Int(0), graphula.Int(100)), graphula.WithDefault(graphula.Int(50)))
+	lex := g.Param("lexical_sim", graphula.WithRange(graphula.Int(0), graphula.Int(100)), graphula.WithDefault(graphula.Int(50)))
+	w := g.Param("visual_weight", graphula.WithRange(graphula.Int(0), graphula.Int(100)), graphula.WithDefault(graphula.Int(50)))
+	cut := g.Param("cutoff", graphula.WithRange(graphula.Int(20), graphula.Int(90)), graphula.WithDefault(graphula.Int(65)))
+	g.Circumstance("allowlist", []string{"none", "owner"}, "none")
+
+	blend := g.Node("blend", w.Mul(vis).Add(graphula.Const(graphula.Int(100)).Sub(w).Mul(lex)).Scale(graphula.Frac(1, 100)))
+	g.Node("verdict", graphula.FirstMatch([]graphula.MatchCase{
+		graphula.Case("owner", graphula.CircumstanceEq("allowlist", "owner"), graphula.Sym("benign")),
+		graphula.Case("alert", blend.Ge(cut), graphula.Sym("impersonation")),
+	}, graphula.Sym("benign"), "verdict"))
+
+	rows := graphula.Records{
+		{
+			ID:       "r1",
+			Params:   map[string]graphula.Scalar{"visual_sim": graphula.Int(90), "lexical_sim": graphula.Int(40)},
+			Expected: map[string]string{"verdict": "impersonation"},
+		},
+		{
+			ID:       "r2",
+			Params:   map[string]graphula.Scalar{"visual_sim": graphula.Int(20), "lexical_sim": graphula.Int(85)},
+			Expected: map[string]string{"verdict": "benign"},
+		},
+	}
+
+	tuned, err := client.Tune(context.Background(), g, rows, graphula.TuneOptions{
+		Param:    "visual_weight",
+		Output:   "verdict",
+		Positive: "impersonation",
+	})
+	if err != nil {
+		t.Fatalf("README example Tune failed: %v", err)
+	}
+	if tuned.Best == nil || tuned.Best.F1 == nil || *tuned.Best.F1 != "1" {
+		t.Fatalf("README example expected F1=1, got %+v", tuned.Best)
+	}
+}
