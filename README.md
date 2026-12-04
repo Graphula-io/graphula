@@ -139,7 +139,7 @@ Four engineering guarantees sit at the core of Graphula's architecture (formally
 
 - **Domain-agnostic core:** `graphula-ir`, `graphula-core`, `graphula-cli`, and `graphula-ffi` know nothing about taxes, phishing, or web policy. Every domain lives purely in data (`graphula/v1` graphs).
 - **Exact `i128` rational arithmetic:** Every threshold, slope, polygon vertex, area fraction, and Pareto coordinate is exact with checked overflow detection — zero IEEE-754 threshold drift.
-- **Three-valued epistemic outcomes:** Every expression evaluates to `outsideScope` > `unresolved` > `determined`, so missing facts and out-of-scope inputs never silently coerce to zero.
+- **Three-valued epistemic outcomes:** Every expression evaluates to `outsideScope` > `unresolved` > `determined`. Explicitly missing facts (or any omitted input under `--strict-missing`) propagate as `unresolved(name)`, and any omitted input filled from a graph's declared `default` is reported explicitly in `defaulted` rather than silently coerced.
 - **Cone-of-influence pruning:** Policy overrides (verified owners, blocklists, eligibility exclusions) prune unreachable subgraphs automatically and prove zero sensitivity on masked axes.
 
 ## Quick start
