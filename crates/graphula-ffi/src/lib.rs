@@ -72,15 +72,30 @@ pub(crate) fn outcome_scalar_json(o: &Outcome<ScalarValue>) -> JsonValue {
     JsonValue::Object(obj)
 }
 
-pub(crate) fn parse_state(obj: &BTreeMap<String, JsonValue>) -> Result<StateInput, String> {
+pub(crate) fn get_opt_bool(obj: &BTreeMap<String, JsonValue>, key: &str) -> Result<bool, String> {
+    match obj.get(key) {
+        None | Some(JsonValue::Null) => Ok(false),
+        Some(JsonValue::Bool(b)) => Ok(*b),
+        _ => Err(format!("'{}' must be a boolean", key)),
+    }
+}
+
+pub(crate) fn set_json(set: &std::collections::BTreeSet<String>) -> JsonValue {
+    JsonValue::Array(set.iter().map(|s| JsonValue::Str(s.clone())).collect())
+}
+
+pub(crate) fn parse_state_values(obj: &BTreeMap<String, JsonValue>) -> Result<StateInput, String> {
     let mut state = StateInput::default();
     if let Some(JsonValue::Object(cm)) = obj.get("circumstances") {
         for (k, v) in cm {
             match v {
+                JsonValue::Null => {
+                    state.missing_circumstances.insert(k.clone());
+                }
                 JsonValue::Str(s) => {
                     state.circumstances.insert(k.clone(), s.clone());
                 }
-                _ => return Err(format!("circumstance '{}' must be a string", k)),
+                _ => return Err(format!("circumstance '{}' must be a string or null", k)),
             }
         }
     }
@@ -107,6 +122,12 @@ pub(crate) fn parse_state(obj: &BTreeMap<String, JsonValue>) -> Result<StateInpu
             }
         }
     }
+    Ok(state)
+}
+
+pub(crate) fn parse_state(obj: &BTreeMap<String, JsonValue>) -> Result<StateInput, String> {
+    let mut state = parse_state_values(obj)?;
+    state.strict_missing = get_opt_bool(obj, "strict_missing")?;
     Ok(state)
 }
 
@@ -213,6 +234,7 @@ pub fn dispatch_eval(req_json: &str) -> String {
         let mut out = BTreeMap::new();
         out.insert("ok".to_string(), JsonValue::Bool(true));
         out.insert("graph_id".to_string(), JsonValue::Str(ev.graph_id));
+        out.insert("defaulted".to_string(), set_json(&ev.defaulted));
         out.insert(
             "outputs".to_string(),
             JsonValue::Object(
@@ -292,6 +314,7 @@ pub fn dispatch_atlas(req_json: &str) -> String {
         out.insert("ok".to_string(), JsonValue::Bool(true));
         out.insert("graph_id".to_string(), JsonValue::Str(atlas.graph_id));
         out.insert("axis".to_string(), JsonValue::Str(atlas.axis));
+        out.insert("defaulted".to_string(), set_json(&atlas.defaulted));
         out.insert("regimes".to_string(), JsonValue::Array(regimes));
         out.insert("boundaries".to_string(), JsonValue::Array(boundaries));
         Ok(JsonValue::Object(out))
@@ -969,5 +992,227 @@ mod tests {
             "got: {}",
             t2_html_res
         );
+    }
+
+    #[test]
+    fn ffi_reports_defaulted_and_supports_strict_missing_and_null_circumstances() {
+        let graph = r#"{
+            "schema": "graphula/v1",
+            "id": "absent-vs-default",
+            "title": "Absent fact with default",
+            "params": [{ "name": "x", "min": "0", "max": "10", "default": "0" }],
+            "circumstances": [{ "name": "mode", "values": ["none", "active"], "default": "none" }],
+            "nodes": [
+                {
+                    "id": "y",
+                    "expr": {
+                        "op": "when",
+                        "cond": { "op": "circumstance_eq", "name": "mode", "value": "active" },
+                        "then": { "op": "const", "value": "100" },
+                        "else": {
+                            "op": "add",
+                            "lhs": { "op": "param", "name": "x" },
+                            "rhs": { "op": "const", "value": "1" }
+                        }
+                    }
+                }
+            ]
+        }"#;
+
+        // Omitted inputs report defaulted: ["mode", "x"]
+        let ev_default = dispatch_eval(&format!(r#"{{"graph":{},"outputs":["y"]}}"#, graph));
+        assert!(
+            ev_default.contains("\"ok\":true")
+                && ev_default.contains("\"defaulted\":[\"mode\",\"x\"]")
+                && ev_default.contains("\"value\":\"1\""),
+            "got: {}",
+            ev_default
+        );
+
+        // strict_missing treats omitted inputs as unresolved and clears defaulted
+        let ev_strict = dispatch_eval(&format!(
+            r#"{{"graph":{},"outputs":["y"],"strict_missing":true}}"#,
+            graph
+        ));
+        assert!(
+            ev_strict.contains("\"ok\":true")
+                && ev_strict.contains("\"defaulted\":[]")
+                && ev_strict.contains("\"status\":\"unresolved\"")
+                && ev_strict.contains("\"missing\":\"mode\""),
+            "got: {}",
+            ev_strict
+        );
+
+        // Explicit null circumstance evaluates unresolved without strict_missing
+        let ev_null_c = dispatch_eval(&format!(
+            r#"{{"graph":{},"circumstances":{{"mode":null}},"params":{{"x":"3"}},"outputs":["y"]}}"#,
+            graph
+        ));
+        assert!(
+            ev_null_c.contains("\"ok\":true")
+                && ev_null_c.contains("\"defaulted\":[]")
+                && ev_null_c.contains("\"missing\":\"mode\""),
+            "got: {}",
+            ev_null_c
+        );
+
+        // Batch exposes per-item defaulted + defaulted_records and obeys top-level strict_missing
+        let batch_def = dispatch_batch(&format!(
+            r#"{{"graph":{},"records":[{{"id":"r1","params":{{}}}},{{"id":"r2","circumstances":{{"mode":"none"}},"params":{{"x":"0"}}}}],"outputs":["y"]}}"#,
+            graph
+        ));
+        assert!(
+            batch_def.contains("\"defaulted_records\":1")
+                && batch_def.contains("\"defaulted\":[\"mode\",\"x\"]"),
+            "got: {}",
+            batch_def
+        );
+        let batch_strict = dispatch_batch(&format!(
+            r#"{{"graph":{},"strict_missing":true,"records":[{{"id":"r1","params":{{}}}}],"outputs":["y"]}}"#,
+            graph
+        ));
+        assert!(
+            batch_strict.contains("\"defaulted_records\":0")
+                && batch_strict.contains("\"missing\":\"mode\""),
+            "got: {}",
+            batch_strict
+        );
+
+        // Non-boolean strict_missing fails closed
+        let bad = dispatch_eval(&format!(
+            r#"{{"graph":{},"strict_missing":"yes","outputs":["y"]}}"#,
+            graph
+        ));
+        assert!(bad.contains("\"ok\":false"), "got: {}", bad);
+
+        // Atlas, Atlas2D, Explain, and Transition expose defaulted / honor strict_missing & overrides.
+        let atlas_def = dispatch_atlas(&format!(
+            r#"{{"graph":{},"axis":"x","outputs":["y"]}}"#,
+            graph
+        ));
+        assert!(
+            atlas_def.contains("\"ok\":true") && atlas_def.contains("\"defaulted\":[\"mode\"]"),
+            "got: {}",
+            atlas_def
+        );
+        let atlas_strict = dispatch_atlas(&format!(
+            r#"{{"graph":{},"axis":"x","strict_missing":true,"outputs":["y"]}}"#,
+            graph
+        ));
+        assert!(
+            atlas_strict.contains("\"ok\":true")
+                && atlas_strict.contains("\"defaulted\":[]")
+                && atlas_strict.contains("unresolved(mode)"),
+            "got: {}",
+            atlas_strict
+        );
+
+        let graph_2d = r#"{
+            "schema": "graphula/v1",
+            "id": "atlas2d-default",
+            "title": "Atlas2D default test",
+            "params": [
+                { "name": "x", "min": "0", "max": "10", "default": "0" },
+                { "name": "y", "min": "0", "max": "10", "default": "0" }
+            ],
+            "circumstances": [{ "name": "mode", "values": ["none", "active"], "default": "none" }],
+            "nodes": [
+                {
+                    "id": "out",
+                    "expr": {
+                        "op": "when",
+                        "cond": { "op": "circumstance_eq", "name": "mode", "value": "active" },
+                        "then": { "op": "param", "name": "x" },
+                        "else": { "op": "param", "name": "y" }
+                    }
+                }
+            ]
+        }"#;
+        let a2d_def = dispatch_atlas2d(&format!(
+            r#"{{"graph":{},"axis_x":"x","axis_y":"y","outputs":["out"]}}"#,
+            graph_2d
+        ));
+        assert!(
+            a2d_def.contains("\"ok\":true") && a2d_def.contains("\"defaulted\":[\"mode\"]"),
+            "got: {}",
+            a2d_def
+        );
+        let a2d_strict = dispatch_atlas2d(&format!(
+            r#"{{"graph":{},"axis_x":"x","axis_y":"y","strict_missing":true,"outputs":["out"]}}"#,
+            graph_2d
+        ));
+        assert!(
+            a2d_strict.contains("\"ok\":true")
+                && a2d_strict.contains("\"defaulted\":[]")
+                && a2d_strict.contains("unresolved(mode)"),
+            "got: {}",
+            a2d_strict
+        );
+
+        let exp_def = dispatch_explain(&format!(r#"{{"graph":{},"outputs":["y"]}}"#, graph));
+        assert!(
+            exp_def.contains("\"ok\":true") && exp_def.contains("\"defaulted\":[\"mode\",\"x\"]"),
+            "got: {}",
+            exp_def
+        );
+
+        let tr_res = dispatch_transition(&format!(
+            r#"{{"graph_a":{},"graph_b":{},"axis":"x","circumstances":{{"mode":"active"}},"a_circumstances":{{"mode":null}},"outputs":["y"]}}"#,
+            graph, graph
+        ));
+        assert!(tr_res.contains("\"ok\":true"), "got: {}", tr_res);
+
+        // records vs jsonl invariance: per-record strict_missing is ignored identically in both shapes.
+        let sym_graph = r#"{
+            "schema": "graphula/v1",
+            "id": "records-vs-jsonl",
+            "title": "Records vs JSONL parity",
+            "params": [{ "name": "x", "min": "0", "max": "10", "default": "5" }],
+            "circumstances": [],
+            "nodes": [
+                {
+                    "id": "v",
+                    "expr": {
+                        "op": "when",
+                        "cond": { "op": "cmp", "cmp": ">=", "lhs": { "op": "param", "name": "x" }, "rhs": { "op": "const", "value": "3" } },
+                        "then": { "op": "sym", "value": "pos" },
+                        "else": { "op": "sym", "value": "neg" }
+                    }
+                }
+            ]
+        }"#;
+        let row_with_strict =
+            r#"{"id":"r1","strict_missing":true,"params":{},"expected":{"v":"pos"}}"#;
+        let jsonl_str = JsonValue::Str(row_with_strict.to_string()).to_compact_string();
+        let cal_records = dispatch_calibrate(&format!(
+            r#"{{"graph":{},"output":"v","positive":"pos","records":[{}]}}"#,
+            sym_graph, row_with_strict
+        ));
+        let cal_jsonl = dispatch_calibrate(&format!(
+            r#"{{"graph":{},"output":"v","positive":"pos","jsonl":{}}}"#,
+            sym_graph, jsonl_str
+        ));
+        assert_eq!(cal_records, cal_jsonl);
+        assert!(cal_records.contains("\"tp\":1"), "got: {}", cal_records);
+
+        let cal_top_strict = dispatch_calibrate(&format!(
+            r#"{{"graph":{},"output":"v","positive":"pos","strict_missing":true,"records":[{}]}}"#,
+            sym_graph, row_with_strict
+        ));
+        assert!(
+            cal_top_strict.contains("\"unresolved_records\":1"),
+            "got: {}",
+            cal_top_strict
+        );
+
+        let batch_records = dispatch_batch(&format!(
+            r#"{{"graph":{},"records":[{}],"outputs":["v"]}}"#,
+            sym_graph, row_with_strict
+        ));
+        let batch_jsonl = dispatch_batch(&format!(
+            r#"{{"graph":{},"jsonl":{},"outputs":["v"]}}"#,
+            sym_graph, jsonl_str
+        ));
+        assert_eq!(batch_records, batch_jsonl);
     }
 }

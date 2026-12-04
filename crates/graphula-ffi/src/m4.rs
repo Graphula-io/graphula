@@ -11,8 +11,8 @@ use graphula_core::{
 use graphula_ir::{parse_json, FormulaGraph, JsonValue, Outcome, Rational};
 
 use crate::{
-    err_json, get_opt_rat, get_req_str, outcome_scalar_json, parse_graph_field, parse_state,
-    parse_string_list, resolve_bounds,
+    err_json, get_opt_bool, get_opt_rat, get_req_str, outcome_scalar_json, parse_graph_field,
+    parse_state, parse_state_values, parse_string_list, resolve_bounds, set_json,
 };
 
 fn parse_graph_named(obj: &BTreeMap<String, JsonValue>, key: &str) -> Result<FormulaGraph, String> {
@@ -50,25 +50,32 @@ fn opt_rat_json(r: Option<Rational>) -> JsonValue {
 }
 
 fn parse_records_batch(obj: &BTreeMap<String, JsonValue>) -> Result<Vec<BatchRecord>, String> {
-    if let Some(JsonValue::Str(jsonl)) = obj.get("jsonl") {
-        return parse_batch_jsonl(jsonl).map_err(|e| e.to_string());
-    }
-    if let Some(JsonValue::Array(arr)) = obj.get("records") {
+    let strict_missing = get_opt_bool(obj, "strict_missing")?;
+    let mut records = if let Some(JsonValue::Str(jsonl)) = obj.get("jsonl") {
+        parse_batch_jsonl(jsonl).map_err(|e| e.to_string())?
+    } else if let Some(JsonValue::Array(arr)) = obj.get("records") {
         let mut lines = Vec::with_capacity(arr.len());
         for item in arr {
             lines.push(item.to_compact_string());
         }
-        return parse_batch_jsonl(&lines.join("\n")).map_err(|e| e.to_string());
+        parse_batch_jsonl(&lines.join("\n")).map_err(|e| e.to_string())?
+    } else {
+        return Err("expected 'records' (array) or 'jsonl' (string)".to_string());
+    };
+    if strict_missing {
+        for rec in &mut records {
+            rec.state.strict_missing = true;
+        }
     }
-    Err("expected 'records' (array) or 'jsonl' (string)".to_string())
+    Ok(records)
 }
 
 fn parse_records_labeled(obj: &BTreeMap<String, JsonValue>) -> Result<Vec<LabeledRecord>, String> {
-    if let Some(JsonValue::Str(jsonl)) = obj.get("jsonl") {
-        return parse_labeled_jsonl(jsonl).map_err(|e| e.to_string());
-    }
-    if let Some(JsonValue::Array(arr)) = obj.get("records") {
-        let mut out = Vec::with_capacity(arr.len());
+    let strict_missing = get_opt_bool(obj, "strict_missing")?;
+    let mut out = if let Some(JsonValue::Str(jsonl)) = obj.get("jsonl") {
+        parse_labeled_jsonl(jsonl).map_err(|e| e.to_string())?
+    } else if let Some(JsonValue::Array(arr)) = obj.get("records") {
+        let mut parsed = Vec::with_capacity(arr.len());
         for (idx, item) in arr.iter().enumerate() {
             let row = match item {
                 JsonValue::Object(m) => m,
@@ -78,7 +85,7 @@ fn parse_records_labeled(obj: &BTreeMap<String, JsonValue>) -> Result<Vec<Labele
                 Some(JsonValue::Str(s)) if !s.trim().is_empty() => s.clone(),
                 _ => format!("row-{}", idx + 1),
             };
-            let state = parse_state(row)?;
+            let state = parse_state_values(row)?;
             let mut expected = BTreeMap::new();
             if let Some(JsonValue::Object(em)) = row.get("expected") {
                 for (k, v) in em {
@@ -112,15 +119,22 @@ fn parse_records_labeled(obj: &BTreeMap<String, JsonValue>) -> Result<Vec<Labele
                     }
                 }
             }
-            out.push(LabeledRecord {
+            parsed.push(LabeledRecord {
                 id,
                 state,
                 expected,
             });
         }
-        return Ok(out);
+        parsed
+    } else {
+        return Err("expected 'records' (array) or 'jsonl' (string)".to_string());
+    };
+    if strict_missing {
+        for rec in &mut out {
+            rec.state.strict_missing = true;
+        }
     }
-    Err("expected 'records' (array) or 'jsonl' (string)".to_string())
+    Ok(out)
 }
 
 fn parse_state_field(
@@ -396,6 +410,7 @@ pub fn dispatch_atlas2d(req_json: &str) -> String {
         let mut out = BTreeMap::new();
         out.insert("ok".to_string(), JsonValue::Bool(true));
         out.insert("graph_id".to_string(), JsonValue::Str(atlas.graph_id));
+        out.insert("defaulted".to_string(), set_json(&atlas.defaulted));
         out.insert(
             "total_area".to_string(),
             JsonValue::Str(atlas.total_area.to_exact_string()),
@@ -435,13 +450,23 @@ pub fn dispatch_transition(req_json: &str) -> String {
         let extra_a = parse_state_field(obj, "a_circumstances", "a_params")?;
         let extra_b = parse_state_field(obj, "b_circumstances", "b_params")?;
         for (k, v) in extra_a.circumstances {
+            state_a.missing_circumstances.remove(&k);
             state_a.circumstances.insert(k, v);
+        }
+        for k in extra_a.missing_circumstances {
+            state_a.circumstances.remove(&k);
+            state_a.missing_circumstances.insert(k);
         }
         for (k, v) in extra_a.params {
             state_a.params.insert(k, v);
         }
         for (k, v) in extra_b.circumstances {
+            state_b.missing_circumstances.remove(&k);
             state_b.circumstances.insert(k, v);
+        }
+        for k in extra_b.missing_circumstances {
+            state_b.circumstances.remove(&k);
+            state_b.missing_circumstances.insert(k);
         }
         for (k, v) in extra_b.params {
             state_b.params.insert(k, v);
@@ -527,6 +552,10 @@ pub fn dispatch_batch(req_json: &str) -> String {
             JsonValue::Int(rep.total_records as i128),
         );
         out.insert(
+            "defaulted_records".to_string(),
+            JsonValue::Int(rep.defaulted_records as i128),
+        );
+        out.insert(
             "drifted_records".to_string(),
             JsonValue::Int(rep.drifted_records as i128),
         );
@@ -556,6 +585,7 @@ pub fn dispatch_batch(req_json: &str) -> String {
                     .map(|it| {
                         let mut im = BTreeMap::new();
                         im.insert("id".to_string(), JsonValue::Str(it.id.clone()));
+                        im.insert("defaulted".to_string(), set_json(&it.defaulted));
                         im.insert("drifted".to_string(), JsonValue::Bool(it.drifted));
                         im.insert(
                             "outputs".to_string(),
@@ -601,6 +631,7 @@ pub fn dispatch_explain(req_json: &str) -> String {
         let mut out = BTreeMap::new();
         out.insert("ok".to_string(), JsonValue::Bool(true));
         out.insert("graph_id".to_string(), JsonValue::Str(rep.graph_id));
+        out.insert("defaulted".to_string(), set_json(&rep.defaulted));
         out.insert(
             "stability".to_string(),
             JsonValue::Str(rep.stability.as_str().to_string()),
