@@ -13,7 +13,7 @@ Every formula evaluation yields one of three disjoint variants:
 | Variant | JSON shape | Meaning |
 |---|---|---|
 | `determined` | `{"status": "determined", "value": "<rational>"}` (point) or `{"status": "determined", "slope": "<r>", "intercept": "<r>"}` (cell affine form) | Exact value or adapted closed form |
-| `unresolved` | `{"status": "unresolved", "missing": "<fact>"}` | Required input fact was omitted (`null`/absent) |
+| `unresolved` | `{"status": "unresolved", "missing": "<fact>"}` | Required input fact was missing (`null`, omitted with no default, or omitted under `--strict-missing`) |
 | `outsideScope` | `{"status": "outsideScope", "boundary": "<reason>"}` | Input falls outside modeled statutory or domain scope |
 
 **Precedence:** `outsideScope` > `unresolved` > `determined`. A known scope mismatch overrides a missing fact.
@@ -64,6 +64,15 @@ Every formula evaluation yields one of three disjoint variants:
 }
 ```
 
+### Defaults and Missing Inputs
+
+A declared `"default"` on a `param` or `circumstance` is an **evaluation and sweep fallback**:
+
+- **Standard mode (default):** When a caller omits an input key that declares `"default"`, the engine fills that input from `"default"` and records the input's name in `"defaulted"` (`eval`, `atlas`, `atlas2d`, `batch`, and `explain`). Explicitly supplying the same value as `"default"` produces the same outputs with that input absent from `"defaulted"`, keeping *"omitted and defaulted"* distinct from *"explicitly stated as the default value"*.
+- **Inputs with no `"default"`:** Omitting a `param` with no `"default"` resolves to missing (`unresolved(<name>)` wherever read). Omitting a `circumstance` with no `"default"` under standard mode fails closed with an invalid-input error.
+- **Explicitly missing inputs:** Supplying `null` in JSON/JSONL (or `missing`/`null` on the CLI, when not a declared circumstance value; `none` also marks a numeric `param` missing) never falls back to `"default"` and resolves to missing (`unresolved(<name>)` wherever read) for both `param` and `circumstance`.
+- **Strict-missing mode (`--strict-missing` / `strict_missing: true`):** Ignores `"default"` for every omitted non-swept `param` and every omitted `circumstance`. Every omitted non-swept input resolves to missing (`unresolved(<name>)` wherever read) and `"defaulted"` is empty.
+
 ### Supported Expression Operators (`expr.op`)
 
 Every expression has a static value type (`Num`, `Sym`, or `Set`), verified during DAG validation. `unresolved` and `outside_scope` are polymorphic across all three value types.
@@ -71,7 +80,7 @@ Every expression has a static value type (`Num`, `Sym`, or `Set`), verified duri
 | `op` | Type | Fields | Exact semantics |
 |---|---|---|---|
 | `const` | `Num` | `value: "<rational>"` | Exact numeric constant |
-| `param` | `Num` | `name: "<param>"` | Ordered parameter; returns `unresolved(name)` if omitted |
+| `param` | `Num` | `name: "<param>"` | Ordered parameter; returns `unresolved(name)` when missing (explicitly `null`/`missing`, omitted with no `default`, or omitted under `--strict-missing`), otherwise falls back to declared `default` and records `name` in `defaulted` |
 | `sym` | `Sym` | `value: "<label>"` | Exact discrete symbolic verdict/category constant |
 | `tags` | `Set` | `values: ["<tag>", ...]` | Exact multi-label tag set constant |
 | `ref` | any | `node: "<node_id>"` | References an earlier node in topological order |
@@ -112,9 +121,9 @@ Two operators need their arithmetic stated:
 | `sym_eq` | `expr` (`Sym`), `value` | True when derived `Sym` expression equals `value` |
 | `sym_in` | `expr` (`Sym`), `values: [...]` | True when derived `Sym` expression is in `values` |
 | `has_tag` | `expr` (`Set`), `tag` | True when derived `Set` expression contains `tag` |
-| `circumstance_eq` | `name`, `value` | True when discrete circumstance equals `value` |
-| `circumstance_in` | `name`, `values: [...]` | True when discrete circumstance is in `values` |
-| `param_missing` | `name` | True when ordered parameter `name` is omitted |
+| `circumstance_eq` | `name`, `value` | True when discrete circumstance equals `value`; returns `unresolved(name)` when circumstance is missing |
+| `circumstance_in` | `name`, `values: [...]` | True when discrete circumstance is in `values`; returns `unresolved(name)` when circumstance is missing |
+| `param_missing` | `name` | True when ordered parameter `name` is missing (explicitly missing, omitted with no `default`, or omitted under `--strict-missing`) |
 | `and` / `or` | `args: [cond, ...]` | Boolean conjunction / disjunction |
 | `not` | `cond` | Boolean negation |
 
@@ -122,7 +131,7 @@ Two operators need their arithmetic stated:
 
 A condition evaluates to `true`, `false`, `unresolved` or `outside_scope`.
 
-- `cmp` combines the outcomes of its two operands by the precedence of §2. When both have the same precedence, the left operand supplies the reported `missing` fact or `boundary`. `sym_eq`, `sym_in` and `has_tag` take the outcome of their expression when it is not `determined`.
+- `cmp` combines the outcomes of its two operands by the precedence of §2. When both have the same precedence, the left operand supplies the reported `missing` fact or `boundary`. `sym_eq`, `sym_in` and `has_tag` take the outcome of their expression when it is not `determined`. `circumstance_eq` and `circumstance_in` return `unresolved(name)` when circumstance `name` is missing.
 - `not` swaps `true` and `false` and leaves `unresolved` and `outside_scope` unchanged.
 - The outcome of `and` and `or` does not depend on the order of their operands. An operand **settles** an `and` when it is `false`, and an `or` when it is `true`.
   1. If any operand settles the condition, that is its outcome, whatever the other operands are: `false` for an `and`, `true` for an `or`.

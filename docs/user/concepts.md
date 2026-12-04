@@ -30,7 +30,7 @@ Nodes produce statically checked `Num`, `Sym` (categorical label), or `Set` (mul
 ## 2. Three-Valued Epistemic Outcomes
 Every formula evaluates to one of three explicit states (aligned with formal rule engines such as `craneq-io/engine`):
 - **`determined(value)`** — exact value or adapted closed-form formula.
-- **`unresolved(missing)`** — a required input fact was omitted (`null` / absent).
+- **`unresolved(missing)`** — a required input fact was missing (`null`, omitted with no `default`, or omitted under `--strict-missing`). Under standard mode, an omitted input that declares a `default` falls back to that value and is listed in `defaulted`.
 - **`outsideScope(boundary)`** — an input falls outside the modeled legal or domain scope.
 
 `outsideScope` takes precedence over `unresolved`, which takes precedence over `determined`.
