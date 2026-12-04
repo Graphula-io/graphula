@@ -11,8 +11,9 @@ use graphula_core::{
 use graphula_ir::{JsonValue, Outcome, Rational, SCHEMA_V1};
 
 use crate::{
-    interval_to_json, load_graph, next_arg, outcome_formula_to_json, outcome_scalar_to_json,
-    parse_kv, parse_param_val, point2d_to_json, resolve_axis_bounds, set_to_json,
+    apply_circumstance_args, interval_to_json, load_graph, next_arg, outcome_formula_to_json,
+    outcome_scalar_to_json, parse_kv, parse_param_val, point2d_to_json, resolve_axis_bounds,
+    set_to_json,
 };
 
 pub fn cmd_optimize(args: &[String]) -> Result<i32, String> {
@@ -25,6 +26,7 @@ pub fn cmd_optimize(args: &[String]) -> Result<i32, String> {
     let mut raw_constraints: Vec<String> = Vec::new();
     let mut outputs: Vec<String> = Vec::new();
     let mut state = StateInput::default();
+    let mut raw_circs: Vec<(String, String)> = Vec::new();
     let mut json = false;
 
     let mut i = 0;
@@ -56,12 +58,13 @@ pub fn cmd_optimize(args: &[String]) -> Result<i32, String> {
             }
             "--circumstance" | "-c" => {
                 let (k, v) = parse_kv(next_arg(args, &mut i, "--circumstance")?, "--circumstance")?;
-                state.circumstances.insert(k, v);
+                raw_circs.push((k, v));
             }
             "--param" | "-p" => {
                 let (k, v) = parse_kv(next_arg(args, &mut i, "--param")?, "--param")?;
                 state.params.insert(k, parse_param_val(&v)?);
             }
+            "--strict-missing" => state.strict_missing = true,
             "--output" | "-o" => outputs.push(next_arg(args, &mut i, "--output")?.to_string()),
             "--json" => json = true,
             a if a.starts_with('-') => return Err(format!("unknown flag '{}'", a)),
@@ -82,6 +85,7 @@ pub fn cmd_optimize(args: &[String]) -> Result<i32, String> {
         .ok_or_else(|| "optimize requires --maximize <node> or --minimize <node>".to_string())?;
     let direction = direction.unwrap();
     let graph = load_graph(&path)?;
+    apply_circumstance_args(&graph, &mut state, &raw_circs);
     let (lo, hi) = resolve_axis_bounds(&graph, &axis, min_val, max_val)?;
     let mut constraints = Vec::with_capacity(raw_constraints.len());
     for rc in &raw_constraints {
@@ -123,6 +127,7 @@ pub fn cmd_optimize2d(args: &[String]) -> Result<i32, String> {
     let mut raw_constraints: Vec<String> = Vec::new();
     let mut outputs: Vec<String> = Vec::new();
     let mut state = StateInput::default();
+    let mut raw_circs: Vec<(String, String)> = Vec::new();
     let mut json = false;
 
     let mut i = 0;
@@ -172,12 +177,13 @@ pub fn cmd_optimize2d(args: &[String]) -> Result<i32, String> {
             }
             "--circumstance" | "-c" => {
                 let (k, v) = parse_kv(next_arg(args, &mut i, "--circumstance")?, "--circumstance")?;
-                state.circumstances.insert(k, v);
+                raw_circs.push((k, v));
             }
             "--param" | "-p" => {
                 let (k, v) = parse_kv(next_arg(args, &mut i, "--param")?, "--param")?;
                 state.params.insert(k, parse_param_val(&v)?);
             }
+            "--strict-missing" => state.strict_missing = true,
             "--output" | "-o" => outputs.push(next_arg(args, &mut i, "--output")?.to_string()),
             "--json" => json = true,
             a if a.starts_with('-') => return Err(format!("unknown flag '{}'", a)),
@@ -199,6 +205,7 @@ pub fn cmd_optimize2d(args: &[String]) -> Result<i32, String> {
         .ok_or_else(|| "optimize2d requires --maximize <node> or --minimize <node>".to_string())?;
     let direction = direction.unwrap();
     let graph = load_graph(&path)?;
+    apply_circumstance_args(&graph, &mut state, &raw_circs);
     let (x_lo, x_hi) = resolve_axis_bounds(&graph, &axis_x, min_x, max_x)?;
     let (y_lo, y_hi) = resolve_axis_bounds(&graph, &axis_y, min_y, max_y)?;
     let mut constraints = Vec::with_capacity(raw_constraints.len());
@@ -241,6 +248,7 @@ pub fn cmd_flip(args: &[String]) -> Result<i32, String> {
     let mut raw_targets: Vec<String> = Vec::new();
     let mut outputs: Vec<String> = Vec::new();
     let mut state = StateInput::default();
+    let mut raw_circs: Vec<(String, String)> = Vec::new();
     let mut json = false;
 
     let mut i = 0;
@@ -274,12 +282,13 @@ pub fn cmd_flip(args: &[String]) -> Result<i32, String> {
             "--target" | "-t" => raw_targets.push(next_arg(args, &mut i, "--target")?.to_string()),
             "--circumstance" | "-c" => {
                 let (k, v) = parse_kv(next_arg(args, &mut i, "--circumstance")?, "--circumstance")?;
-                state.circumstances.insert(k, v);
+                raw_circs.push((k, v));
             }
             "--param" | "-p" => {
                 let (k, v) = parse_kv(next_arg(args, &mut i, "--param")?, "--param")?;
                 state.params.insert(k, parse_param_val(&v)?);
             }
+            "--strict-missing" => state.strict_missing = true,
             "--output" | "-o" => outputs.push(next_arg(args, &mut i, "--output")?.to_string()),
             "--json" => json = true,
             a if a.starts_with('-') => return Err(format!("unknown flag '{}'", a)),
@@ -298,6 +307,7 @@ pub fn cmd_flip(args: &[String]) -> Result<i32, String> {
     let axis = axis.ok_or_else(|| "flip requires --axis <param>".to_string())?;
     let start_at = at_val.ok_or_else(|| "flip requires --at <val>".to_string())?;
     let graph = load_graph(&path)?;
+    apply_circumstance_args(&graph, &mut state, &raw_circs);
     let (lo, hi) = resolve_axis_bounds(&graph, &axis, min_val, max_val)?;
     let mut targets = Vec::with_capacity(raw_targets.len());
     for rt in &raw_targets {
@@ -333,6 +343,7 @@ pub fn cmd_flip2d(args: &[String]) -> Result<i32, String> {
     let mut raw_targets: Vec<String> = Vec::new();
     let mut outputs: Vec<String> = Vec::new();
     let mut state = StateInput::default();
+    let mut raw_circs: Vec<(String, String)> = Vec::new();
     let mut json = false;
 
     let mut i = 0;
@@ -398,12 +409,13 @@ pub fn cmd_flip2d(args: &[String]) -> Result<i32, String> {
             "--target" | "-t" => raw_targets.push(next_arg(args, &mut i, "--target")?.to_string()),
             "--circumstance" | "-c" => {
                 let (k, v) = parse_kv(next_arg(args, &mut i, "--circumstance")?, "--circumstance")?;
-                state.circumstances.insert(k, v);
+                raw_circs.push((k, v));
             }
             "--param" | "-p" => {
                 let (k, v) = parse_kv(next_arg(args, &mut i, "--param")?, "--param")?;
                 state.params.insert(k, parse_param_val(&v)?);
             }
+            "--strict-missing" => state.strict_missing = true,
             "--output" | "-o" => outputs.push(next_arg(args, &mut i, "--output")?.to_string()),
             "--json" => json = true,
             a if a.starts_with('-') => return Err(format!("unknown flag '{}'", a)),
@@ -426,6 +438,7 @@ pub fn cmd_flip2d(args: &[String]) -> Result<i32, String> {
         y: at_y.ok_or_else(|| "flip2d requires --at-y <val>".to_string())?,
     };
     let graph = load_graph(&path)?;
+    apply_circumstance_args(&graph, &mut state, &raw_circs);
     let (x_lo, x_hi) = resolve_axis_bounds(&graph, &axis_x, min_x, max_x)?;
     let (y_lo, y_hi) = resolve_axis_bounds(&graph, &axis_y, min_y, max_y)?;
     let mut targets = Vec::with_capacity(raw_targets.len());
@@ -454,6 +467,8 @@ pub fn cmd_transition(args: &[String]) -> Result<(), String> {
     let mut max_val: Option<Rational> = None;
     let mut state_a = StateInput::default();
     let mut state_b = StateInput::default();
+    let mut raw_circs_a: Vec<(String, String)> = Vec::new();
+    let mut raw_circs_b: Vec<(String, String)> = Vec::new();
     let mut outputs: Vec<String> = Vec::new();
     let mut json = false;
 
@@ -475,8 +490,8 @@ pub fn cmd_transition(args: &[String]) -> Result<(), String> {
             }
             "--circumstance" | "-c" => {
                 let (k, v) = parse_kv(next_arg(args, &mut i, "--circumstance")?, "--circumstance")?;
-                state_a.circumstances.insert(k.clone(), v.clone());
-                state_b.circumstances.insert(k, v);
+                raw_circs_a.push((k.clone(), v.clone()));
+                raw_circs_b.push((k, v));
             }
             "--param" | "-p" => {
                 let (k, v) = parse_kv(next_arg(args, &mut i, "--param")?, "--param")?;
@@ -489,7 +504,7 @@ pub fn cmd_transition(args: &[String]) -> Result<(), String> {
                     next_arg(args, &mut i, "--a-circumstance")?,
                     "--a-circumstance",
                 )?;
-                state_a.circumstances.insert(k, v);
+                raw_circs_a.push((k, v));
             }
             "--a-param" => {
                 let (k, v) = parse_kv(next_arg(args, &mut i, "--a-param")?, "--a-param")?;
@@ -500,11 +515,15 @@ pub fn cmd_transition(args: &[String]) -> Result<(), String> {
                     next_arg(args, &mut i, "--b-circumstance")?,
                     "--b-circumstance",
                 )?;
-                state_b.circumstances.insert(k, v);
+                raw_circs_b.push((k, v));
             }
             "--b-param" => {
                 let (k, v) = parse_kv(next_arg(args, &mut i, "--b-param")?, "--b-param")?;
                 state_b.params.insert(k, parse_param_val(&v)?);
+            }
+            "--strict-missing" => {
+                state_a.strict_missing = true;
+                state_b.strict_missing = true;
             }
             "--output" | "-o" => outputs.push(next_arg(args, &mut i, "--output")?.to_string()),
             "--json" => json = true,
@@ -529,6 +548,8 @@ pub fn cmd_transition(args: &[String]) -> Result<(), String> {
     let axis = axis.ok_or_else(|| "transition requires --axis <param>".to_string())?;
     let graph_a = load_graph(&path_a)?;
     let graph_b = load_graph(&path_b)?;
+    apply_circumstance_args(&graph_a, &mut state_a, &raw_circs_a);
+    apply_circumstance_args(&graph_b, &mut state_b, &raw_circs_b);
     let (lo, hi) = resolve_axis_bounds(&graph_a, &axis, min_val, max_val)?;
     let report = transition_1d(
         &graph_a, &graph_b, &axis, lo, hi, &state_a, &state_b, &outputs,
@@ -565,6 +586,7 @@ pub fn cmd_export_html(args: &[String]) -> Result<(), String> {
     let mut raw_targets: Vec<String> = Vec::new();
     let mut outputs: Vec<String> = Vec::new();
     let mut state = StateInput::default();
+    let mut raw_circs: Vec<(String, String)> = Vec::new();
     let mut out_file: Option<String> = None;
 
     let mut i = 0;
@@ -654,12 +676,13 @@ pub fn cmd_export_html(args: &[String]) -> Result<(), String> {
             "--target" | "-t" => raw_targets.push(next_arg(args, &mut i, "--target")?.to_string()),
             "--circumstance" | "-c" => {
                 let (k, v) = parse_kv(next_arg(args, &mut i, "--circumstance")?, "--circumstance")?;
-                state.circumstances.insert(k, v);
+                raw_circs.push((k, v));
             }
             "--param" | "-p" => {
                 let (k, v) = parse_kv(next_arg(args, &mut i, "--param")?, "--param")?;
                 state.params.insert(k, parse_param_val(&v)?);
             }
+            "--strict-missing" => state.strict_missing = true,
             "--output" | "-o" => outputs.push(next_arg(args, &mut i, "--output")?.to_string()),
             "--out" => out_file = Some(next_arg(args, &mut i, "--out")?.to_string()),
             a if a.starts_with('-') => return Err(format!("unknown flag '{}'", a)),
@@ -676,6 +699,7 @@ pub fn cmd_export_html(args: &[String]) -> Result<(), String> {
 
     let path = path.ok_or_else(|| "export-html requires <graph.json>".to_string())?;
     let graph = load_graph(&path)?;
+    apply_circumstance_args(&graph, &mut state, &raw_circs);
     let mut constraints = Vec::with_capacity(raw_constraints.len());
     for rc in &raw_constraints {
         constraints.push(Constraint::parse_for_graph(rc, &graph).map_err(|e| e.to_string())?);

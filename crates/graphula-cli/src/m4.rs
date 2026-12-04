@@ -9,7 +9,10 @@ use graphula_core::{
 };
 use graphula_ir::{FormulaGraph, JsonValue, Rational, SCHEMA_V1};
 
-use crate::{load_graph, next_arg, outcome_scalar_to_json, parse_kv, parse_param_val, set_to_json};
+use crate::{
+    apply_circumstance_args, load_graph, next_arg, outcome_scalar_to_json, parse_kv,
+    parse_param_val, set_to_json,
+};
 
 fn resolve_bounds(
     graph: &FormulaGraph,
@@ -45,6 +48,7 @@ fn read_jsonl_input(input_path: &str) -> Result<String, String> {
 pub fn cmd_explain(args: &[String]) -> Result<(), String> {
     let mut path: Option<String> = None;
     let mut state = StateInput::default();
+    let mut raw_circs: Vec<(String, String)> = Vec::new();
     let mut outputs: Vec<String> = Vec::new();
     let mut raw_targets: Vec<String> = Vec::new();
     let mut step: Option<Rational> = None;
@@ -55,12 +59,13 @@ pub fn cmd_explain(args: &[String]) -> Result<(), String> {
         match args[i].as_str() {
             "--circumstance" | "-c" => {
                 let (k, v) = parse_kv(next_arg(args, &mut i, "--circumstance")?, "--circumstance")?;
-                state.circumstances.insert(k, v);
+                raw_circs.push((k, v));
             }
             "--param" | "-p" => {
                 let (k, v) = parse_kv(next_arg(args, &mut i, "--param")?, "--param")?;
                 state.params.insert(k, parse_param_val(&v)?);
             }
+            "--strict-missing" => state.strict_missing = true,
             "--output" | "-o" => outputs.push(next_arg(args, &mut i, "--output")?.to_string()),
             "--target" | "-t" => raw_targets.push(next_arg(args, &mut i, "--target")?.to_string()),
             "--step" => {
@@ -82,6 +87,7 @@ pub fn cmd_explain(args: &[String]) -> Result<(), String> {
 
     let path = path.ok_or_else(|| "explain requires <graph.json>".to_string())?;
     let graph = load_graph(&path)?;
+    apply_circumstance_args(&graph, &mut state, &raw_circs);
     let mut targets = Vec::with_capacity(raw_targets.len());
     for t in &raw_targets {
         targets.push(Constraint::parse_for_graph(t, &graph).map_err(|e| e.to_string())?);
@@ -103,6 +109,7 @@ pub fn cmd_calibrate(args: &[String]) -> Result<(), String> {
     let mut input_path: Option<String> = None;
     let mut output: Option<String> = None;
     let mut positive: Option<String> = None;
+    let mut strict_missing = false;
     let mut json = false;
 
     let mut i = 0;
@@ -112,6 +119,7 @@ pub fn cmd_calibrate(args: &[String]) -> Result<(), String> {
             "--compare" => compare_path = Some(next_arg(args, &mut i, "--compare")?.to_string()),
             "--output" | "-o" => output = Some(next_arg(args, &mut i, "--output")?.to_string()),
             "--positive" => positive = Some(next_arg(args, &mut i, "--positive")?.to_string()),
+            "--strict-missing" => strict_missing = true,
             "--json" => json = true,
             a if a.starts_with('-') => return Err(format!("unknown flag '{}'", a)),
             a => {
@@ -136,7 +144,12 @@ pub fn cmd_calibrate(args: &[String]) -> Result<(), String> {
         None => None,
     };
     let raw = read_jsonl_input(&input_path)?;
-    let records = parse_labeled_jsonl(&raw).map_err(|e| e.to_string())?;
+    let mut records = parse_labeled_jsonl(&raw).map_err(|e| e.to_string())?;
+    if strict_missing {
+        for rec in &mut records {
+            rec.state.strict_missing = true;
+        }
+    }
     let report = calibrate_corpus(
         &graph_a,
         graph_b.as_ref(),
@@ -166,6 +179,7 @@ pub fn cmd_tune(args: &[String]) -> Result<i32, String> {
     let mut fp_cost = Rational::ONE;
     let mut fn_cost = Rational::ONE;
     let mut constraints = TuneConstraints::default();
+    let mut strict_missing = false;
     let mut html_out: Option<String> = None;
     let mut json = false;
 
@@ -220,6 +234,7 @@ pub fn cmd_tune(args: &[String]) -> Result<i32, String> {
                         .map_err(|e| e.to_string())?,
                 );
             }
+            "--strict-missing" => strict_missing = true,
             "--html" => html_out = Some(next_arg(args, &mut i, "--html")?.to_string()),
             "--json" => json = true,
             a if a.starts_with('-') => return Err(format!("unknown flag '{}'", a)),
@@ -244,7 +259,12 @@ pub fn cmd_tune(args: &[String]) -> Result<i32, String> {
     let graph = load_graph(&path)?;
     let (lo, hi) = resolve_bounds(&graph, &axis, min_val, max_val)?;
     let raw = read_jsonl_input(&input_path)?;
-    let records = parse_labeled_jsonl(&raw).map_err(|e| e.to_string())?;
+    let mut records = parse_labeled_jsonl(&raw).map_err(|e| e.to_string())?;
+    if strict_missing {
+        for rec in &mut records {
+            rec.state.strict_missing = true;
+        }
+    }
 
     let report = tune_1d(
         &graph,
@@ -678,6 +698,7 @@ fn explain_to_json(r: &ExplainReport) -> JsonValue {
                 .collect(),
         ),
     );
+    m.insert("defaulted".to_string(), set_to_json(&r.defaulted));
     m.insert(
         "active_branches".to_string(),
         set_to_json(&r.active_branches),
@@ -764,6 +785,14 @@ fn print_explain(r: &ExplainReport) {
     println!("Verdict:");
     for line in &r.decision_lines {
         println!("  - {}", line);
+    }
+    if !r.defaulted.is_empty() {
+        let defs: Vec<&str> = r.defaulted.iter().map(|s| s.as_str()).collect();
+        println!();
+        println!(
+            "Defaulted inputs (omitted, evaluated at declared defaults): {}",
+            defs.join(", ")
+        );
     }
     println!();
     println!("Stability: {}", r.stability_summary);
