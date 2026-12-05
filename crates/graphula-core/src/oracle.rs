@@ -1,6 +1,10 @@
 use std::collections::{BTreeMap, BTreeSet};
-use std::io::Write;
+use std::io::{ErrorKind, Read, Write};
 use std::process::{Command, Stdio};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{mpsc, Arc};
+use std::thread;
+use std::time::{Duration, Instant};
 
 use graphula_ir::{parse_json, FormulaGraph, JsonValue, Outcome, Rational, WITNESS_SCHEMA_V1};
 
@@ -276,10 +280,92 @@ fn parse_response_line(line: &str) -> Result<WitnessResponse, CoreError> {
     })
 }
 
+/// Wall-clock budget for one oracle batch invocation (spawn to exit).
+///
+/// An oracle that has not exited and closed its pipes within this time is killed and the call
+/// fails with a timeout error. 60 s is far above the cost of any legitimate batch (the
+/// reference oracle answers thousands of witnesses per second) while keeping a hung oracle
+/// from hanging graphula forever.
+pub const ORACLE_TIMEOUT: Duration = Duration::from_secs(60);
+
+/// Maximum bytes accepted from the oracle's stdout in one batch (64 MiB).
+///
+/// A response line is a compact JSON object well under 1 KiB, and batches are bounded by the
+/// probe/verify point budgets (tens of thousands of requests), so legitimate output is a few
+/// MiB at most. 64 MiB leaves more than an order of magnitude of headroom while keeping memory
+/// bounded against a flooding oracle.
+pub const ORACLE_MAX_STDOUT_BYTES: usize = 64 * 1024 * 1024;
+
+/// Maximum bytes retained from the oracle's stderr in one batch (1 MiB); stderr is only used
+/// for diagnostics, so this is deliberately small.
+pub const ORACLE_MAX_STDERR_BYTES: usize = 1024 * 1024;
+
+/// Hard ceiling for `probe --max-depth`. Work grows roughly as 2^depth, so larger values are
+/// rejected rather than silently running for ages. The CLI default is 8 and documented
+/// examples use 12.
+pub const MAX_PROBE_DEPTH: usize = 16;
+
+#[derive(Debug, Clone, Copy)]
+struct OracleLimits {
+    timeout: Duration,
+    max_stdout: usize,
+    max_stderr: usize,
+}
+
+const DEFAULT_LIMITS: OracleLimits = OracleLimits {
+    timeout: ORACLE_TIMEOUT,
+    max_stdout: ORACLE_MAX_STDOUT_BYTES,
+    max_stderr: ORACLE_MAX_STDERR_BYTES,
+};
+
+/// Reads `r` to EOF keeping at most `cap` bytes. If more than `cap` bytes arrive it sets
+/// `over`; it then stops reading (`drain_excess == false`, the caller kills the child) or keeps
+/// draining and discarding the excess (`drain_excess == true`, so the child never blocks on a
+/// full pipe and the truncated text is still returned).
+fn read_capped<R: Read>(
+    mut r: R,
+    cap: usize,
+    over: &AtomicBool,
+    drain_excess: bool,
+) -> std::io::Result<Vec<u8>> {
+    let mut buf = Vec::new();
+    let mut chunk = [0u8; 16 * 1024];
+    loop {
+        let n = match r.read(&mut chunk) {
+            Ok(0) => return Ok(buf),
+            Ok(n) => n,
+            Err(e) if e.kind() == ErrorKind::Interrupted => continue,
+            Err(e) => return Err(e),
+        };
+        if buf.len() + n > cap {
+            over.store(true, Ordering::SeqCst);
+            if !drain_excess {
+                return Ok(buf);
+            }
+            let keep = cap - buf.len();
+            buf.extend_from_slice(&chunk[..keep]);
+            continue;
+        }
+        buf.extend_from_slice(&chunk[..n]);
+    }
+}
+
 /// Runs an external oracle command in batch JSONL mode over stdin/stdout.
+///
+/// Requests are written on a dedicated thread while stdout and stderr are drained
+/// concurrently, so a large batch can never deadlock on a full pipe. The call is bounded by
+/// [`ORACLE_TIMEOUT`] and [`ORACLE_MAX_STDOUT_BYTES`]; on either the child is killed.
 pub fn invoke_oracle_batch(
     oracle_cmd: &str,
     requests: &[WitnessRequest],
+) -> Result<Vec<WitnessResponse>, CoreError> {
+    invoke_oracle_batch_with(oracle_cmd, requests, DEFAULT_LIMITS)
+}
+
+fn invoke_oracle_batch_with(
+    oracle_cmd: &str,
+    requests: &[WitnessRequest],
+    limits: OracleLimits,
 ) -> Result<Vec<WitnessResponse>, CoreError> {
     if requests.is_empty() {
         return Ok(Vec::new());
@@ -295,30 +381,136 @@ pub fn invoke_oracle_batch(
             CoreError::Oracle(format!("failed to spawn oracle '{}': {}", oracle_cmd, e))
         })?;
 
-    {
-        let stdin = child
-            .stdin
-            .as_mut()
-            .ok_or_else(|| CoreError::Oracle("failed to open oracle stdin".to_string()))?;
-        for req in requests {
-            writeln!(stdin, "{}", request_to_json(req).to_compact_string()).map_err(|e| {
-                CoreError::Oracle(format!("failed to write to oracle stdin: {}", e))
-            })?;
-        }
-    }
+    let (stdin, stdout, stderr) =
+        match (child.stdin.take(), child.stdout.take(), child.stderr.take()) {
+            (Some(i), Some(o), Some(e)) => (i, o, e),
+            _ => {
+                let _ = child.kill();
+                let _ = child.wait();
+                return Err(CoreError::Oracle("failed to open oracle pipes".to_string()));
+            }
+        };
 
-    let output = child
-        .wait_with_output()
-        .map_err(|e| CoreError::Oracle(format!("failed waiting on oracle process: {}", e)))?;
-    if !output.status.success() {
-        let stderr = String::from_utf8_lossy(&output.stderr);
+    let payload: String = requests
+        .iter()
+        .map(|r| format!("{}\n", request_to_json(r).to_compact_string()))
+        .collect();
+    let over = Arc::new(AtomicBool::new(false));
+
+    // Writer: owns stdin, closes it on drop. A broken pipe just means the oracle stopped
+    // reading early; its exit status / output then explains why.
+    let (wtx, wrx) = mpsc::channel::<Option<String>>();
+    thread::spawn(move || {
+        let mut stdin = stdin;
+        let res = stdin
+            .write_all(payload.as_bytes())
+            .and_then(|_| stdin.flush());
+        drop(stdin);
+        let _ = wtx.send(match res {
+            Err(e) if e.kind() != ErrorKind::BrokenPipe => Some(e.to_string()),
+            _ => None,
+        });
+    });
+    let (otx, orx) = mpsc::channel();
+    let o_over = Arc::clone(&over);
+    let max_stdout = limits.max_stdout;
+    thread::spawn(move || {
+        let _ = otx.send(read_capped(stdout, max_stdout, &o_over, false));
+    });
+    let (etx, erx) = mpsc::channel();
+    let e_over = Arc::new(AtomicBool::new(false));
+    let max_stderr = limits.max_stderr;
+    thread::spawn(move || {
+        let _ = etx.send(read_capped(stderr, max_stderr, &e_over, true));
+    });
+
+    let deadline = Instant::now() + limits.timeout;
+    let fail_kill = |child: &mut std::process::Child, msg: String| {
+        let _ = child.kill();
+        let _ = child.wait();
+        CoreError::Oracle(msg)
+    };
+    let status = loop {
+        if over.load(Ordering::SeqCst) {
+            return Err(fail_kill(
+                &mut child,
+                format!(
+                    "oracle stdout exceeded the {} byte limit; oracle killed",
+                    limits.max_stdout
+                ),
+            ));
+        }
+        match child.try_wait() {
+            Ok(Some(st)) => break st,
+            Ok(None) => {}
+            Err(e) => {
+                return Err(fail_kill(
+                    &mut child,
+                    format!("failed waiting on oracle process: {}", e),
+                ))
+            }
+        }
+        if Instant::now() >= deadline {
+            return Err(fail_kill(
+                &mut child,
+                format!(
+                    "oracle timed out after {} ms; oracle killed",
+                    limits.timeout.as_millis()
+                ),
+            ));
+        }
+        thread::sleep(Duration::from_millis(2));
+    };
+
+    // The child has exited; collect the drained pipes. A grandchild holding a pipe open must
+    // not extend the wall-clock budget, so wait only for what remains of it.
+    let remaining = deadline.saturating_duration_since(Instant::now());
+    let timeout_err = || {
+        CoreError::Oracle(format!(
+            "oracle timed out after {} ms; oracle killed",
+            limits.timeout.as_millis()
+        ))
+    };
+    let out_bytes = match orx.recv_timeout(remaining) {
+        Ok(Ok(b)) => b,
+        Ok(Err(e)) => {
+            return Err(CoreError::Oracle(format!(
+                "failed reading oracle stdout: {}",
+                e
+            )))
+        }
+        Err(_) => return Err(timeout_err()),
+    };
+    if over.load(Ordering::SeqCst) {
+        return Err(CoreError::Oracle(format!(
+            "oracle stdout exceeded the {} byte limit",
+            limits.max_stdout
+        )));
+    }
+    let err_bytes = erx
+        .recv_timeout(deadline.saturating_duration_since(Instant::now()))
+        .ok()
+        .and_then(|r| r.ok())
+        .unwrap_or_default();
+    let write_err = wrx
+        .recv_timeout(deadline.saturating_duration_since(Instant::now()))
+        .ok()
+        .flatten();
+    if !status.success() {
+        let stderr = String::from_utf8_lossy(&err_bytes);
         return Err(CoreError::Oracle(format!(
             "oracle exited with status {}: {}",
-            output.status,
+            status,
             stderr.trim()
         )));
     }
-    let stdout = String::from_utf8(output.stdout)
+    if let Some(e) = write_err {
+        return Err(CoreError::Oracle(format!(
+            "failed to write to oracle stdin: {}",
+            e
+        )));
+    }
+    let stdout = String::from_utf8(out_bytes)
         .map_err(|e| CoreError::Oracle(format!("oracle emitted invalid UTF-8: {}", e)))?;
     let lines: Vec<&str> = stdout
         .lines()
@@ -628,6 +820,12 @@ pub fn probe_oracle_1d(
     min_span: Rational,
     grid: Option<Rational>,
 ) -> Result<ProbeReport, CoreError> {
+    if max_depth > MAX_PROBE_DEPTH {
+        return Err(CoreError::InvalidRange(format!(
+            "probe --max-depth {} exceeds the hard ceiling of {}",
+            max_depth, MAX_PROBE_DEPTH
+        )));
+    }
     if lo >= hi {
         return Err(CoreError::InvalidRange(format!(
             "probe requires min ({}) < max ({})",
@@ -685,7 +883,13 @@ pub fn probe_oracle_1d(
                 if k >= 4 {
                     let m = a.checked_add(Rational::from_int(k / 2).checked_mul(step)?)?;
                     let q1 = a.checked_add(Rational::from_int(k / 4).checked_mul(step)?)?;
-                    let q3 = a.checked_add(Rational::from_int((3 * k) / 4).checked_mul(step)?)?;
+                    let three_k = k.checked_mul(3).ok_or_else(|| {
+                        CoreError::InvalidRange(format!(
+                            "probe --grid span of {} steps overflows exact arithmetic",
+                            k
+                        ))
+                    })?;
+                    let q3 = a.checked_add(Rational::from_int(three_k / 4).checked_mul(step)?)?;
                     batch_pts.extend([*a, q1, m, q3, *b]);
                     spans.push(SpanPlan::Continuous {
                         a: *a,
@@ -912,4 +1116,139 @@ pub fn probe_oracle_1d(
         regimes,
         discovered_boundaries,
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn req(i: usize) -> WitnessRequest {
+        WitnessRequest {
+            id: format!("w{}", i),
+            rule: "r".to_string(),
+            context: BTreeMap::new(),
+            circumstances: BTreeMap::new(),
+            params: BTreeMap::new(),
+            unit: "usd".to_string(),
+        }
+    }
+
+    fn reqs(n: usize) -> Vec<WitnessRequest> {
+        (0..n).map(req).collect()
+    }
+
+    const FAST: OracleLimits = OracleLimits {
+        timeout: Duration::from_secs(10),
+        max_stdout: ORACLE_MAX_STDOUT_BYTES,
+        max_stderr: ORACLE_MAX_STDERR_BYTES,
+    };
+
+    /// Runs `f` on a thread and fails (instead of hanging the suite) if it takes > 20 s.
+    fn guarded<T: Send + 'static>(f: impl FnOnce() -> T + Send + 'static) -> T {
+        let (tx, rx) = mpsc::channel();
+        thread::spawn(move || {
+            let _ = tx.send(f());
+        });
+        rx.recv_timeout(Duration::from_secs(20))
+            .expect("oracle call hung (deadlock regression)")
+    }
+
+    #[test]
+    fn large_batch_does_not_deadlock() {
+        // The oracle floods ~2 MiB of stdout before reading any stdin, while the request
+        // payload (~300 KiB) exceeds the pipe buffer: a write-all-then-read client deadlocks.
+        let cmd = "head -c 2097152 /dev/zero | tr '\\0' 'x'; echo; cat >/dev/null";
+        let r = guarded(move || invoke_oracle_batch(cmd, &reqs(2000)));
+        // The junk output is not valid responses, but the call must return, not hang.
+        assert!(r.is_err());
+    }
+
+    #[test]
+    fn hung_oracle_times_out_and_is_killed() {
+        let limits = OracleLimits {
+            timeout: Duration::from_millis(300),
+            ..FAST
+        };
+        let t = Instant::now();
+        let r = guarded(move || invoke_oracle_batch_with("sleep 30", &reqs(1), limits));
+        let msg = format!("{}", r.unwrap_err());
+        assert!(msg.contains("timed out"), "{}", msg);
+        assert!(t.elapsed() < Duration::from_secs(5));
+    }
+
+    #[test]
+    fn flooding_oracle_hits_stdout_cap() {
+        let limits = OracleLimits {
+            max_stdout: 4096,
+            ..FAST
+        };
+        let r = guarded(move || invoke_oracle_batch_with("yes", &reqs(1), limits));
+        let msg = format!("{}", r.unwrap_err());
+        assert!(msg.contains("exceeded"), "{}", msg);
+    }
+
+    #[test]
+    fn noisy_stderr_is_truncated_not_blocking() {
+        // ~4 MiB of stderr from the oracle process itself against a 1 KiB retention cap. The
+        // excess must be drained and dropped: closing the pipe early would kill a chatty but
+        // otherwise healthy oracle with SIGPIPE instead of letting it finish (exit 3 here).
+        let limits = OracleLimits {
+            max_stderr: 1024,
+            ..FAST
+        };
+        let cmd =
+            "i=0; while [ $i -lt 4096 ]; do printf '%01023d\\n' 0 >&2; i=$((i+1)); done; exit 3";
+        let r = guarded(move || invoke_oracle_batch_with(cmd, &reqs(1), limits));
+        let msg = format!("{}", r.unwrap_err());
+        assert!(msg.contains("exit status: 3"), "{}", msg);
+        assert!(
+            msg.len() < 4096,
+            "stderr not truncated: {} bytes",
+            msg.len()
+        );
+    }
+
+    #[test]
+    fn oracle_failure_reports_stderr() {
+        let r = guarded(|| invoke_oracle_batch_with("echo boom >&2; exit 3", &reqs(1), FAST));
+        let msg = format!("{}", r.unwrap_err());
+        assert!(msg.contains("boom"), "{}", msg);
+    }
+
+    fn probe(
+        max_depth: usize,
+        hi: Rational,
+        grid: Option<Rational>,
+    ) -> Result<ProbeReport, CoreError> {
+        probe_oracle_1d(
+            "false",
+            "r",
+            "x",
+            Rational::from_int(0),
+            hi,
+            &BTreeMap::new(),
+            &BTreeMap::new(),
+            "usd",
+            &BTreeMap::new(),
+            max_depth,
+            Rational::ONE,
+            grid,
+        )
+    }
+
+    #[test]
+    fn probe_depth_above_ceiling_is_rejected() {
+        let e = probe(MAX_PROBE_DEPTH + 1, Rational::from_int(100), None).unwrap_err();
+        assert!(matches!(e, CoreError::InvalidRange(_)));
+        // At the ceiling the request is accepted and only fails later (oracle `false`).
+        let e = probe(MAX_PROBE_DEPTH, Rational::from_int(100), None).unwrap_err();
+        assert!(matches!(e, CoreError::Oracle(_)));
+    }
+
+    #[test]
+    fn probe_grid_span_overflow_is_an_error_not_a_panic() {
+        let hi = Rational::from_int(i128::MAX / 2);
+        let e = probe(8, hi, Some(Rational::ONE)).unwrap_err();
+        assert!(format!("{}", e).contains("overflow"), "{}", e);
+    }
 }

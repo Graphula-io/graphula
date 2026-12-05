@@ -22,7 +22,7 @@ BIN="$ROOT/target/release/graphula"
 TMPDIR_BENCH="$(mktemp -d)"
 trap 'rm -rf "$TMPDIR_BENCH"' EXIT
 
-PYTHONDONTWRITEBYTECODE=1 python3 - "$ROOT" "$BIN" "$TMPDIR_BENCH" <<'PY'
+python3 -I -B - "$ROOT" "$BIN" "$TMPDIR_BENCH" <<'PY'
 from fractions import Fraction
 import json
 import os

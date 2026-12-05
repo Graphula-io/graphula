@@ -1,18 +1,18 @@
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeMap;
 
 use graphula_core::{
     batch_eval, calibrate_corpus, discretize_1d, discretize_2d, explain_point, flip_2d,
     optimize_1d, optimize_2d, parse_batch_jsonl, parse_labeled_jsonl, render_atlas_1d_html,
     render_atlas_2d_html, render_tune_2d_html, render_tune_html, transition_1d, tune_1d, tune_2d,
-    BatchRecord, BinaryMetrics, CellFormula2D, Constraint, ExpectedValue, LabeledRecord,
-    OptDirection, Point2D, SingleCalibration, StateInput, TuneCell2D, TuneConstraints,
-    TuneInterval, TuneObjective, DEFAULT_MAX_CELLS_2D, DEFAULT_MAX_TUNE_CELLS_2D,
+    BatchRecord, BinaryMetrics, CellFormula2D, Constraint, LabeledRecord, OptDirection, Point2D,
+    SingleCalibration, StateInput, TuneCell2D, TuneConstraints, TuneInterval, TuneObjective,
+    DEFAULT_MAX_CELLS_2D, DEFAULT_MAX_TUNE_CELLS_2D, MAX_CELLS_CEILING, MAX_TUNE_CELLS_CEILING,
 };
 use graphula_ir::{parse_json, FormulaGraph, JsonValue, Outcome, Rational};
 
 use crate::{
     err_json, get_opt_bool, get_opt_rat, get_req_str, outcome_scalar_json, parse_graph_field,
-    parse_state, parse_state_values, parse_string_list, resolve_bounds, set_json,
+    parse_state, parse_string_list, resolve_bounds, set_json,
 };
 
 fn parse_graph_named(obj: &BTreeMap<String, JsonValue>, key: &str) -> Result<FormulaGraph, String> {
@@ -75,57 +75,16 @@ fn parse_records_labeled(obj: &BTreeMap<String, JsonValue>) -> Result<Vec<Labele
     let mut out = if let Some(JsonValue::Str(jsonl)) = obj.get("jsonl") {
         parse_labeled_jsonl(jsonl).map_err(|e| e.to_string())?
     } else if let Some(JsonValue::Array(arr)) = obj.get("records") {
-        let mut parsed = Vec::with_capacity(arr.len());
+        // Route through the strict JSONL parser so FFI records get the same
+        // unknown-key, non-object and duplicate-id rejection as the CLI.
+        let mut lines = Vec::with_capacity(arr.len());
         for (idx, item) in arr.iter().enumerate() {
-            let row = match item {
-                JsonValue::Object(m) => m,
-                _ => return Err(format!("record {}: expected JSON object", idx)),
-            };
-            let id = match row.get("id") {
-                Some(JsonValue::Str(s)) if !s.trim().is_empty() => s.clone(),
-                _ => format!("row-{}", idx + 1),
-            };
-            let state = parse_state_values(row)?;
-            let mut expected = BTreeMap::new();
-            if let Some(JsonValue::Object(em)) = row.get("expected") {
-                for (k, v) in em {
-                    match v {
-                        JsonValue::Str(s) => {
-                            expected.insert(k.clone(), ExpectedValue::Sym(s.clone()));
-                        }
-                        JsonValue::Array(tags) => {
-                            let mut set = BTreeSet::new();
-                            for t in tags {
-                                match t {
-                                    JsonValue::Str(s) => {
-                                        set.insert(s.clone());
-                                    }
-                                    _ => {
-                                        return Err(format!(
-                                            "record {}: expected tags for '{}' must be strings",
-                                            idx, k
-                                        ))
-                                    }
-                                }
-                            }
-                            expected.insert(k.clone(), ExpectedValue::Set(set));
-                        }
-                        _ => {
-                            return Err(format!(
-                                "record {}: expected '{}' must be string or string array",
-                                idx, k
-                            ))
-                        }
-                    }
-                }
+            if !matches!(item, JsonValue::Object(_)) {
+                return Err(format!("record {}: expected JSON object", idx));
             }
-            parsed.push(LabeledRecord {
-                id,
-                state,
-                expected,
-            });
+            lines.push(item.to_compact_string());
         }
-        parsed
+        parse_labeled_jsonl(&lines.join("\n")).map_err(|e| e.to_string())?
     } else {
         return Err("expected 'records' (array) or 'jsonl' (string)".to_string());
     };
@@ -365,10 +324,7 @@ pub fn dispatch_atlas2d(req_json: &str) -> String {
             get_opt_rat(obj, "min_y")?,
             get_opt_rat(obj, "max_y")?,
         )?;
-        let max_cells = match obj.get("max_cells") {
-            Some(JsonValue::Int(n)) if *n > 0 => *n as usize,
-            _ => DEFAULT_MAX_CELLS_2D,
-        };
+        let max_cells = parse_opt_max_cells(obj, DEFAULT_MAX_CELLS_2D, MAX_CELLS_CEILING)?;
         let state = parse_state(obj)?;
         let outputs = parse_string_list(obj, "outputs")?;
         let atlas = discretize_2d(
@@ -871,10 +827,26 @@ fn tune_cell_2d_json(c: &TuneCell2D) -> JsonValue {
     JsonValue::Object(m)
 }
 
-fn parse_opt_max_cells(obj: &BTreeMap<String, JsonValue>) -> Result<usize, String> {
+/// Converts a caller-supplied `max_cells` to `usize`, rejecting negative,
+/// non-representable, or above-ceiling values.
+fn checked_max_cells(n: i128, ceiling: usize) -> Result<usize, String> {
+    let v = usize::try_from(n)
+        .map_err(|_| "'max_cells' must be a non-negative integer within range".to_string())?;
+    if v > ceiling {
+        return Err(format!("'max_cells' exceeds ceiling of {}", ceiling));
+    }
+    Ok(v)
+}
+
+/// Reads an optional `max_cells`: `default` when absent, otherwise at most `ceiling`.
+fn parse_opt_max_cells(
+    obj: &BTreeMap<String, JsonValue>,
+    default: usize,
+    ceiling: usize,
+) -> Result<usize, String> {
     match obj.get("max_cells") {
-        None | Some(JsonValue::Null) => Ok(DEFAULT_MAX_TUNE_CELLS_2D),
-        Some(JsonValue::Int(n)) if *n >= 0 => Ok(*n as usize),
+        None | Some(JsonValue::Null) => Ok(default),
+        Some(JsonValue::Int(n)) => checked_max_cells(*n, ceiling),
         _ => Err("'max_cells' must be a non-negative integer".to_string()),
     }
 }
@@ -901,7 +873,8 @@ pub fn dispatch_tune2d(req_json: &str) -> String {
             get_opt_rat(obj, "min_y")?,
             get_opt_rat(obj, "max_y")?,
         )?;
-        let max_cells = parse_opt_max_cells(obj)?;
+        let max_cells =
+            parse_opt_max_cells(obj, DEFAULT_MAX_TUNE_CELLS_2D, MAX_TUNE_CELLS_CEILING)?;
         let records = parse_records_labeled(obj)?;
         let output = get_req_str(obj, "output")?;
         let positive = get_req_str(obj, "positive")?;
@@ -1221,7 +1194,8 @@ pub fn dispatch_export_html(req_json: &str) -> String {
                     get_opt_rat(obj, "min_y")?,
                     get_opt_rat(obj, "max_y")?,
                 )?;
-                let max_cells = parse_opt_max_cells(obj)?;
+                let max_cells =
+                    parse_opt_max_cells(obj, DEFAULT_MAX_TUNE_CELLS_2D, MAX_TUNE_CELLS_CEILING)?;
                 let records = parse_records_labeled(obj)?;
                 let output = get_req_str(obj, "output")?;
                 let positive = get_req_str(obj, "positive")?;

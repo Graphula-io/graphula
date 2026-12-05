@@ -42,7 +42,7 @@ pub use oracle::{
 };
 pub use poly2d::{
     discretize_2d, Adjacency2D, Affine2D, Atlas2D, CellFormula2D, Point2D, Polygon, Regime2D,
-    RegimeOutput2D, DEFAULT_MAX_CELLS_2D,
+    RegimeOutput2D, DEFAULT_MAX_CELLS_2D, MAX_CELLS_CEILING,
 };
 pub use pwa::{
     Affine, CellFormula, CellVal, CoreError, Interval, Pwa, PwaBool, PwaNum, PwaVal, ScalarValue,
@@ -52,8 +52,11 @@ pub use tune2d::{
     compare_objective_2d, compare_tune_2d_candidates, tune_2d, tune_2d_by_evaluation,
     tune_2d_by_walk, tune_2d_listing, tune_regions_2d_json, RegionBoundary2D, RegionChange2D,
     TuneCell2D, TuneCounters2D, TuneRegion2D, TuneReport2D, DEFAULT_MAX_TUNE_CELLS_2D,
-    MAX_LISTED_TUNE_CELLS_2D,
+    MAX_LISTED_TUNE_CELLS_2D, MAX_TUNE_CELLS_CEILING,
 };
+
+#[cfg(test)]
+mod input_validation_tests;
 
 #[cfg(test)]
 mod tests {
@@ -1841,5 +1844,201 @@ mod tests {
         assert_eq!(t2_strict.best.as_ref().unwrap().tp, 1);
         assert_eq!(t2_strict.best.as_ref().unwrap().tn, 0);
         assert_eq!(t2_strict.best.as_ref().unwrap().unresolved, 2);
+    }
+
+    #[test]
+    fn html_inspectors_escape_untrusted_strings_at_innerhtml_sink() {
+        // Citations, output ids, branch ids and record ids are user-supplied free text; the
+        // inspector panels must HTML-escape them client-side, not just protect the <script>.
+        let payload = "<img src=x onerror=alert(1)>";
+        let json = format!(
+            r#"{{
+            "schema": "graphula/v1",
+            "id": "xss-probe",
+            "title": "Inspector escaping probe",
+            "params": [{{"name": "x", "min": "0", "max": "10", "default": "5"}}],
+            "nodes": [
+                {{
+                    "id": "y",
+                    "citations": ["{payload}"],
+                    "expr": {{"op": "param", "name": "x"}}
+                }}
+            ]
+        }}"#
+        );
+        let graph = FormulaGraph::from_json_str(&json).unwrap();
+        let atlas = discretize_1d(
+            &graph,
+            "x",
+            Rational::from_int(0),
+            Rational::from_int(10),
+            &StateInput::default(),
+            &["y".to_string()],
+        )
+        .unwrap();
+        let html = render_atlas_1d_html(&atlas, None);
+        assert!(
+            !html.contains(payload),
+            "raw payload leaked into exported HTML"
+        );
+        assert!(html.contains("function esc(v)"));
+        assert!(html.contains("esc(r.citations || 'none')"));
+
+        // Every inspector in every renderer must route each interpolated field through esc().
+        let src = include_str!("html.rs");
+        let mut sinks = 0;
+        for block in src.split("innerHTML =").skip(1) {
+            let body = block.split("}}").next().unwrap_or("");
+            sinks += 1;
+            for unsafe_concat in ["+ r.", "+ c.", "+ (r.", "+ (c."] {
+                assert!(
+                    !body.contains(unsafe_concat),
+                    "unescaped inspector field `{unsafe_concat}` in:\n{body}"
+                );
+            }
+        }
+        assert_eq!(sinks, 4, "expected four inspector innerHTML sinks");
+    }
+
+    fn deep_first_match_graph(n: usize) -> FormulaGraph {
+        let mut cases = String::new();
+        for i in 0..n {
+            if i > 0 {
+                cases.push(',');
+            }
+            cases.push_str(&format!(
+                r#"{{"name":"c{}","cond":{{"op":"circumstance_eq","name":"mode","value":"never"}},"then":{{"op":"const","value":"{}"}}}}"#,
+                i,
+                i % 7
+            ));
+        }
+        let json = format!(
+            r#"{{
+            "schema": "graphula/v1",
+            "id": "deep-first-match",
+            "title": "Deep first_match",
+            "params": [
+                {{"name": "x", "min": "0", "max": "100", "default": "10"}},
+                {{"name": "y", "min": "0", "max": "100", "default": "10"}}
+            ],
+            "circumstances": [
+                {{"name": "mode", "values": ["a", "never"], "default": "a"}}
+            ],
+            "nodes": [
+                {{
+                    "id": "out",
+                    "expr": {{
+                        "op": "first_match",
+                        "label": "deep",
+                        "cases": [{}],
+                        "default": {{"op": "param", "name": "x"}}
+                    }}
+                }}
+            ]
+        }}"#,
+            cases
+        );
+        FormulaGraph::from_json_str(&json).unwrap()
+    }
+
+    fn on_small_stack<F: FnOnce() + Send + 'static>(f: F) {
+        std::thread::Builder::new()
+            .stack_size(2 * 1024 * 1024)
+            .spawn(f)
+            .unwrap()
+            .join()
+            .unwrap();
+    }
+
+    #[test]
+    fn first_match_with_huge_case_count_does_not_overflow_stack_1d() {
+        on_small_stack(|| {
+            let graph = deep_first_match_graph(200_000);
+            let atlas = discretize_1d(
+                &graph,
+                "x",
+                Rational::from_int(0),
+                Rational::from_int(100),
+                &StateInput::default(),
+                &["out".to_string()],
+            )
+            .unwrap();
+            assert_eq!(atlas.regimes.len(), 1);
+            assert!(atlas.regimes[0].active_branches.contains("deep:default"));
+        });
+    }
+
+    #[test]
+    fn first_match_with_huge_case_count_does_not_overflow_stack_2d() {
+        on_small_stack(|| {
+            let graph = deep_first_match_graph(200_000);
+            let atlas = discretize_2d(
+                &graph,
+                "x",
+                Rational::from_int(0),
+                Rational::from_int(100),
+                "y",
+                Rational::from_int(0),
+                Rational::from_int(100),
+                &StateInput::default(),
+                &["out".to_string()],
+                DEFAULT_MAX_CELLS_2D,
+            )
+            .unwrap();
+            assert_eq!(atlas.regimes.len(), 1);
+        });
+    }
+
+    #[test]
+    fn first_match_branch_tags_and_regimes_are_stable() {
+        let json = r#"{
+            "schema": "graphula/v1",
+            "id": "fm-small",
+            "title": "Small first_match",
+            "params": [{"name": "x", "min": "0", "max": "100", "default": "10"}],
+            "nodes": [{
+                "id": "out",
+                "expr": {
+                    "op": "first_match",
+                    "label": "p",
+                    "cases": [
+                        {"name": "lo", "cond": {"op": "cmp", "cmp": "<", "lhs": {"op": "param", "name": "x"}, "rhs": {"op": "const", "value": "10"}}, "then": {"op": "sym", "value": "A"}},
+                        {"name": "mid", "cond": {"op": "cmp", "cmp": "<", "lhs": {"op": "param", "name": "x"}, "rhs": {"op": "const", "value": "60"}}, "then": {"op": "sym", "value": "B"}},
+                        {"name": "hi", "cond": {"op": "cmp", "cmp": "<", "lhs": {"op": "param", "name": "x"}, "rhs": {"op": "const", "value": "90"}}, "then": {"op": "sym", "value": "C"}}
+                    ],
+                    "default": {"op": "sym", "value": "D"}
+                }
+            }]
+        }"#;
+        let graph = FormulaGraph::from_json_str(json).unwrap();
+        let atlas = discretize_1d(
+            &graph,
+            "x",
+            Rational::from_int(0),
+            Rational::from_int(100),
+            &StateInput::default(),
+            &["out".to_string()],
+        )
+        .unwrap();
+        let got: Vec<(String, Vec<String>)> = atlas
+            .regimes
+            .iter()
+            .map(|r| {
+                (
+                    format!("{}", r.interval.lo),
+                    r.active_branches.iter().cloned().collect(),
+                )
+            })
+            .collect();
+        let expect: Vec<(String, Vec<String>)> = [
+            ("0", "p:lo"),
+            ("10", "p:mid"),
+            ("60", "p:hi"),
+            ("90", "p:default"),
+        ]
+        .iter()
+        .map(|(lo, tag)| (lo.to_string(), vec![tag.to_string()]))
+        .collect();
+        assert_eq!(got, expect);
     }
 }

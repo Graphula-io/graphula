@@ -85,7 +85,7 @@ echo "[m2] 5. prove zero-CDN interactive static HTML+SVG explorers (1D optimum o
   --output verdict --output derived_tags \
   --out "$TMPDIR_M2/cat_2d.html"
 
-python3 - "$OPT_CLIFF" "$OPT_ROTH" "$OPT_2D" "$FLIP_1D" "$FLIP_2D_UNIT" "$FLIP_2D_WEIGHTED" "$TRANS_TAX" "$TMPDIR_M2/tax_1d.html" "$TMPDIR_M2/cat_2d.html" <<'PY'
+python3 -I -B - "$OPT_CLIFF" "$OPT_ROTH" "$OPT_2D" "$FLIP_1D" "$FLIP_2D_UNIT" "$FLIP_2D_WEIGHTED" "$TRANS_TAX" "$TMPDIR_M2/tax_1d.html" "$TMPDIR_M2/cat_2d.html" <<'PY'
 from fractions import Fraction
 import json, pathlib, sys
 
@@ -140,7 +140,7 @@ print("[m2] all optimizer, counterfactual flip, transition, and static HTML asse
 PY
 
 echo "[m2] 6. prove live Python ctypes FFI and compiled C ABI executable against libgraphula_ffi"
-PYTHONDONTWRITEBYTECODE=1 python3 - "$ROOT" <<'PY'
+python3 -I -B - "$ROOT" <<'PY'
 from fractions import Fraction
 import json, pathlib, sys
 

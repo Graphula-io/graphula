@@ -12,7 +12,7 @@ use graphula_core::{
     analyze_cliffs, diff_scenarios, discretize_1d, discretize_2d, eval_point, probe_oracle_1d,
     verify_against_oracle, Atlas, Atlas2D, Boundary, CellFormula, CellFormula2D, CliffReport,
     Interval, Point2D, PointEval, ProbeReport, ProbedModel, ScalarValue, ScenarioDiff, StateInput,
-    VerifyReport, DEFAULT_MAX_CELLS_2D,
+    VerifyReport, DEFAULT_MAX_CELLS_2D, MAX_CELLS_CEILING,
 };
 use graphula_ir::{FormulaGraph, JsonValue, Outcome, Rational, SCHEMA_V1, WITNESS_SCHEMA_V1};
 
@@ -238,6 +238,38 @@ pub(crate) fn next_arg<'a>(
     args.get(*idx)
         .map(|s| s.as_str())
         .ok_or_else(|| format!("missing value for {}", flag))
+}
+
+/// Parses a `--max-cells` value, rejecting anything above `ceiling`: `MAX_CELLS_CEILING` for the
+/// 2D commands that hold every cell, `MAX_TUNE_CELLS_CEILING` for `tune2d`.
+pub(crate) fn parse_max_cells(v: &str, ceiling: usize) -> Result<usize, String> {
+    let n = v
+        .parse::<usize>()
+        .map_err(|_| "--max-cells expects a non-negative integer".to_string())?;
+    if n > ceiling {
+        return Err(format!(
+            "--max-cells {} exceeds the maximum of {}",
+            n, ceiling
+        ));
+    }
+    Ok(n)
+}
+
+/// Hard upper bound on `--max-depth` for `probe`.
+pub(crate) const MAX_DEPTH_CEILING: usize = 16;
+
+/// Parses a `--max-depth` value, rejecting anything above `MAX_DEPTH_CEILING`.
+pub(crate) fn parse_max_depth(v: &str) -> Result<usize, String> {
+    let n = v
+        .parse::<usize>()
+        .map_err(|_| "--max-depth expects an integer".to_string())?;
+    if n > MAX_DEPTH_CEILING {
+        return Err(format!(
+            "--max-depth {} exceeds the maximum of {}",
+            n, MAX_DEPTH_CEILING
+        ));
+    }
+    Ok(n)
 }
 
 fn cmd_version(args: &[String]) -> Result<(), String> {
@@ -492,9 +524,10 @@ fn cmd_atlas2d(args: &[String]) -> Result<(), String> {
                 )
             }
             "--max-cells" => {
-                max_cells = next_arg(args, &mut i, "--max-cells")?
-                    .parse::<usize>()
-                    .map_err(|_| "--max-cells expects a positive integer".to_string())?;
+                max_cells = crate::parse_max_cells(
+                    next_arg(args, &mut i, "--max-cells")?,
+                    MAX_CELLS_CEILING,
+                )?;
             }
             "--output" | "-o" => outputs.push(next_arg(args, &mut i, "--output")?.to_string()),
             "--json" => json = true,
@@ -821,9 +854,7 @@ fn cmd_probe(args: &[String]) -> Result<(), String> {
                 )
             }
             "--max-depth" => {
-                max_depth = next_arg(args, &mut i, "--max-depth")?
-                    .parse::<usize>()
-                    .map_err(|_| "--max-depth expects an integer".to_string())?;
+                max_depth = parse_max_depth(next_arg(args, &mut i, "--max-depth")?)?;
             }
             "--min-span" => {
                 min_span = Rational::parse_exact(next_arg(args, &mut i, "--min-span")?)

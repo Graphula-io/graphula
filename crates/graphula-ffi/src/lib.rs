@@ -605,6 +605,15 @@ fn to_c_string_ptr(s: String) -> *mut c_char {
     }
 }
 
+/// Runs `f`, converting any panic into the standard JSON error envelope so
+/// that unwinding never crosses the `extern "C"` boundary.
+pub(crate) fn guard_json<F: FnOnce() -> String>(f: F) -> String {
+    match std::panic::catch_unwind(std::panic::AssertUnwindSafe(f)) {
+        Ok(s) => s,
+        Err(_) => err_json("internal error: panic caught at FFI boundary"),
+    }
+}
+
 unsafe fn from_c_str<'a>(ptr: *const c_char) -> Result<&'a str, String> {
     if ptr.is_null() {
         return Err("null C string pointer".to_string());
@@ -616,139 +625,142 @@ unsafe fn from_c_str<'a>(ptr: *const c_char) -> Result<&'a str, String> {
 
 #[no_mangle]
 pub extern "C" fn graphula_version() -> *const c_char {
+    // Static constant pointer; cannot panic.
     VERSION_CSTR.as_ptr() as *const c_char
 }
 
 #[no_mangle]
 pub unsafe extern "C" fn graphula_validate_json(graph_json: *const c_char) -> *mut c_char {
-    let res = match from_c_str(graph_json) {
+    let res = guard_json(|| match from_c_str(graph_json) {
         Ok(s) => dispatch_validate(s),
         Err(e) => err_json(&e),
-    };
+    });
     to_c_string_ptr(res)
 }
 
 #[no_mangle]
 pub unsafe extern "C" fn graphula_eval_json(request_json: *const c_char) -> *mut c_char {
-    let res = match from_c_str(request_json) {
+    let res = guard_json(|| match from_c_str(request_json) {
         Ok(s) => dispatch_eval(s),
         Err(e) => err_json(&e),
-    };
+    });
     to_c_string_ptr(res)
 }
 
 #[no_mangle]
 pub unsafe extern "C" fn graphula_atlas_json(request_json: *const c_char) -> *mut c_char {
-    let res = match from_c_str(request_json) {
+    let res = guard_json(|| match from_c_str(request_json) {
         Ok(s) => dispatch_atlas(s),
         Err(e) => err_json(&e),
-    };
+    });
     to_c_string_ptr(res)
 }
 
 #[no_mangle]
 pub unsafe extern "C" fn graphula_optimize_json(request_json: *const c_char) -> *mut c_char {
-    let res = match from_c_str(request_json) {
+    let res = guard_json(|| match from_c_str(request_json) {
         Ok(s) => dispatch_optimize(s),
         Err(e) => err_json(&e),
-    };
+    });
     to_c_string_ptr(res)
 }
 
 #[no_mangle]
 pub unsafe extern "C" fn graphula_flip2d_json(request_json: *const c_char) -> *mut c_char {
-    let res = match from_c_str(request_json) {
+    let res = guard_json(|| match from_c_str(request_json) {
         Ok(s) => dispatch_flip2d(s),
         Err(e) => err_json(&e),
-    };
+    });
     to_c_string_ptr(res)
 }
 
 #[no_mangle]
 pub unsafe extern "C" fn graphula_rank_axes_json(request_json: *const c_char) -> *mut c_char {
-    let res = match from_c_str(request_json) {
+    let res = guard_json(|| match from_c_str(request_json) {
         Ok(s) => dispatch_rank_axes(s),
         Err(e) => err_json(&e),
-    };
+    });
     to_c_string_ptr(res)
 }
 
 #[no_mangle]
 pub unsafe extern "C" fn graphula_atlas2d_json(request_json: *const c_char) -> *mut c_char {
-    let res = match from_c_str(request_json) {
+    let res = guard_json(|| match from_c_str(request_json) {
         Ok(s) => dispatch_atlas2d(s),
         Err(e) => err_json(&e),
-    };
+    });
     to_c_string_ptr(res)
 }
 
 #[no_mangle]
 pub unsafe extern "C" fn graphula_transition_json(request_json: *const c_char) -> *mut c_char {
-    let res = match from_c_str(request_json) {
+    let res = guard_json(|| match from_c_str(request_json) {
         Ok(s) => dispatch_transition(s),
         Err(e) => err_json(&e),
-    };
+    });
     to_c_string_ptr(res)
 }
 
 #[no_mangle]
 pub unsafe extern "C" fn graphula_batch_json(request_json: *const c_char) -> *mut c_char {
-    let res = match from_c_str(request_json) {
+    let res = guard_json(|| match from_c_str(request_json) {
         Ok(s) => dispatch_batch(s),
         Err(e) => err_json(&e),
-    };
+    });
     to_c_string_ptr(res)
 }
 
 #[no_mangle]
 pub unsafe extern "C" fn graphula_explain_json(request_json: *const c_char) -> *mut c_char {
-    let res = match from_c_str(request_json) {
+    let res = guard_json(|| match from_c_str(request_json) {
         Ok(s) => dispatch_explain(s),
         Err(e) => err_json(&e),
-    };
+    });
     to_c_string_ptr(res)
 }
 
 #[no_mangle]
 pub unsafe extern "C" fn graphula_calibrate_json(request_json: *const c_char) -> *mut c_char {
-    let res = match from_c_str(request_json) {
+    let res = guard_json(|| match from_c_str(request_json) {
         Ok(s) => dispatch_calibrate(s),
         Err(e) => err_json(&e),
-    };
+    });
     to_c_string_ptr(res)
 }
 
 #[no_mangle]
 pub unsafe extern "C" fn graphula_tune_json(request_json: *const c_char) -> *mut c_char {
-    let res = match from_c_str(request_json) {
+    let res = guard_json(|| match from_c_str(request_json) {
         Ok(s) => dispatch_tune(s),
         Err(e) => err_json(&e),
-    };
+    });
     to_c_string_ptr(res)
 }
 
 #[no_mangle]
 pub unsafe extern "C" fn graphula_tune2d_json(request_json: *const c_char) -> *mut c_char {
-    let res = match from_c_str(request_json) {
+    let res = guard_json(|| match from_c_str(request_json) {
         Ok(s) => dispatch_tune2d(s),
         Err(e) => err_json(&e),
-    };
+    });
     to_c_string_ptr(res)
 }
 
 #[no_mangle]
 pub unsafe extern "C" fn graphula_export_html_json(request_json: *const c_char) -> *mut c_char {
-    let res = match from_c_str(request_json) {
+    let res = guard_json(|| match from_c_str(request_json) {
         Ok(s) => dispatch_export_html(s),
         Err(e) => err_json(&e),
-    };
+    });
     to_c_string_ptr(res)
 }
 
 #[no_mangle]
 pub unsafe extern "C" fn graphula_free_string(ptr: *mut c_char) {
     if !ptr.is_null() {
-        let _ = CString::from_raw(ptr);
+        let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            drop(CString::from_raw(ptr));
+        }));
     }
 }
 
@@ -1206,7 +1218,8 @@ mod tests {
         ));
         assert!(tr_res.contains("\"ok\":true"), "got: {}", tr_res);
 
-        // records vs jsonl invariance: per-record strict_missing is ignored identically in both shapes.
+        // records vs jsonl invariance: unknown per-record keys fail identically in both shapes,
+        // and clean records agree identically in both shapes.
         let sym_graph = r#"{
             "schema": "graphula/v1",
             "id": "records-vs-jsonl",
@@ -1237,11 +1250,49 @@ mod tests {
             sym_graph, jsonl_str
         ));
         assert_eq!(cal_records, cal_jsonl);
-        assert!(cal_records.contains("\"tp\":1"), "got: {}", cal_records);
+        assert!(
+            cal_records.contains("\"ok\":false")
+                && cal_records.contains("unknown key 'strict_missing'"),
+            "got: {}",
+            cal_records
+        );
+
+        let batch_records_bad = dispatch_batch(&format!(
+            r#"{{"graph":{},"records":[{}],"outputs":["v"]}}"#,
+            sym_graph, row_with_strict
+        ));
+        let batch_jsonl_bad = dispatch_batch(&format!(
+            r#"{{"graph":{},"jsonl":{},"outputs":["v"]}}"#,
+            sym_graph, jsonl_str
+        ));
+        assert_eq!(batch_records_bad, batch_jsonl_bad);
+        assert!(
+            batch_records_bad.contains("\"ok\":false")
+                && batch_records_bad.contains("unknown key 'strict_missing'"),
+            "got: {}",
+            batch_records_bad
+        );
+
+        let row_clean = r#"{"id":"r1","params":{},"expected":{"v":"pos"}}"#;
+        let clean_jsonl_str = JsonValue::Str(row_clean.to_string()).to_compact_string();
+        let cal_clean_records = dispatch_calibrate(&format!(
+            r#"{{"graph":{},"output":"v","positive":"pos","records":[{}]}}"#,
+            sym_graph, row_clean
+        ));
+        let cal_clean_jsonl = dispatch_calibrate(&format!(
+            r#"{{"graph":{},"output":"v","positive":"pos","jsonl":{}}}"#,
+            sym_graph, clean_jsonl_str
+        ));
+        assert_eq!(cal_clean_records, cal_clean_jsonl);
+        assert!(
+            cal_clean_records.contains("\"tp\":1"),
+            "got: {}",
+            cal_clean_records
+        );
 
         let cal_top_strict = dispatch_calibrate(&format!(
             r#"{{"graph":{},"output":"v","positive":"pos","strict_missing":true,"records":[{}]}}"#,
-            sym_graph, row_with_strict
+            sym_graph, row_clean
         ));
         assert!(
             cal_top_strict.contains("\"unresolved_records\":1"),
@@ -1251,13 +1302,18 @@ mod tests {
 
         let batch_records = dispatch_batch(&format!(
             r#"{{"graph":{},"records":[{}],"outputs":["v"]}}"#,
-            sym_graph, row_with_strict
+            sym_graph, row_clean
         ));
         let batch_jsonl = dispatch_batch(&format!(
             r#"{{"graph":{},"jsonl":{},"outputs":["v"]}}"#,
-            sym_graph, jsonl_str
+            sym_graph, clean_jsonl_str
         ));
         assert_eq!(batch_records, batch_jsonl);
+        assert!(
+            batch_records.contains("\"ok\":true"),
+            "got: {}",
+            batch_records
+        );
     }
 
     mod layout_check {
@@ -1577,5 +1633,90 @@ mod tests {
             mismatches_before,
             "allocator observed dealloc/realloc layout mismatch"
         );
+    }
+
+    fn call_json(f: unsafe extern "C" fn(*const c_char) -> *mut c_char, req: &str) -> String {
+        let c = CString::new(req).unwrap();
+        unsafe {
+            let p = f(c.as_ptr());
+            assert!(!p.is_null());
+            let out = CStr::from_ptr(p).to_str().unwrap().to_string();
+            graphula_free_string(p);
+            out
+        }
+    }
+
+    #[test]
+    fn guard_json_converts_panic_to_error_envelope() {
+        let out = guard_json(|| -> String { panic!("boom") });
+        let v = parse_json(&out).unwrap();
+        match &v {
+            JsonValue::Object(m) => {
+                assert_eq!(m.get("ok"), Some(&JsonValue::Bool(false)));
+                assert!(matches!(m.get("error"), Some(JsonValue::Str(e)) if e.contains("panic")));
+            }
+            _ => panic!("not an object"),
+        }
+        assert_eq!(guard_json(|| "fine".to_string()), "fine");
+    }
+
+    #[test]
+    fn free_string_tolerates_null() {
+        unsafe { graphula_free_string(std::ptr::null_mut()) };
+    }
+
+    fn max_cells_req(max_cells: &str) -> (String, String) {
+        let brand = include_str!("../../../fixtures/brand-impersonation.json");
+        let jsonl = include_str!("../../../fixtures/brand-impersonation-labeled.jsonl");
+        let jsonl_str = JsonValue::Str(jsonl.to_string()).to_compact_string();
+        let atlas = format!(
+            r#"{{"graph":{},"axis_x":"impersonation_threshold","axis_y":"visual_weight","outputs":["verdict"],"max_cells":{}}}"#,
+            brand, max_cells
+        );
+        let tune = format!(
+            r#"{{"graph":{},"axis_x":"impersonation_threshold","axis_y":"visual_weight","output":"verdict","positive":"impersonation","jsonl":{},"max_cells":{}}}"#,
+            brand, jsonl_str, max_cells
+        );
+        (atlas, tune)
+    }
+
+    #[test]
+    fn max_cells_rejects_out_of_range_values() {
+        let huge = "170141183460469231731687303715884105727";
+        let atlas_over = (graphula_core::MAX_CELLS_CEILING + 1).to_string();
+        let tune_over = (graphula_core::MAX_TUNE_CELLS_CEILING + 1).to_string();
+        let neg_huge = "-170141183460469231731687303715884105727";
+        let mut outs = Vec::new();
+        for v in ["-1", huge, neg_huge, atlas_over.as_str()] {
+            outs.push((v, call_json(graphula_atlas2d_json, &max_cells_req(v).0)));
+        }
+        for v in ["-1", huge, neg_huge, tune_over.as_str()] {
+            outs.push((v, call_json(graphula_tune2d_json, &max_cells_req(v).1)));
+        }
+        for (v, out) in outs {
+            assert!(
+                out.contains("\"ok\":false") && out.contains("max_cells"),
+                "max_cells={} got: {}",
+                v,
+                out
+            );
+        }
+    }
+
+    #[test]
+    fn max_cells_at_ceiling_is_accepted() {
+        let atlas = max_cells_req(&graphula_core::MAX_CELLS_CEILING.to_string()).0;
+        let tune = max_cells_req(&graphula_core::MAX_TUNE_CELLS_CEILING.to_string()).1;
+        assert!(call_json(graphula_atlas2d_json, &atlas).contains("\"ok\":true"));
+        assert!(call_json(graphula_tune2d_json, &tune).contains("\"ok\":true"));
+    }
+
+    #[test]
+    fn max_cells_null_uses_endpoint_default() {
+        // null means "use the endpoint default": 2048 for atlas2d, 1 << 20 for tune2d.
+        let atlas = max_cells_req("null").0;
+        let tune = max_cells_req("null").1;
+        assert!(call_json(graphula_atlas2d_json, &atlas).contains("\"ok\":true"));
+        assert!(call_json(graphula_tune2d_json, &tune).contains("\"ok\":true"));
     }
 }

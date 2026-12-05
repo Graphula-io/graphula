@@ -31,6 +31,10 @@ echo "==> [ci] 2. cargo fmt --check"
 
 echo "==> [ci] 3. cargo test --workspace"
 "$CARGO" test --workspace
+if command -v rustup >/dev/null 2>&1 && rustup target list --installed 2>/dev/null | grep -qx "wasm32-unknown-unknown"; then
+  echo "==> [ci] 3b. wasm32-unknown-unknown compile check (graphula-ffi)"
+  "$CARGO" check --quiet -p graphula-ffi --target wasm32-unknown-unknown
+fi
 
 echo "==> [ci] 4. Go SDK checks (gofmt, go vet, CGO_ENABLED=0 go test)"
 if ! command -v "$GO" >/dev/null 2>&1; then
@@ -55,7 +59,7 @@ fi
 )
 
 echo "==> [ci] 5. acceptance manifest dispatch and skeleton honesty"
-python3 - "$ROOT" <<'PY'
+python3 -I -B - "$ROOT" <<'PY'
 import json, os, re, subprocess, sys
 
 root = sys.argv[1]

@@ -97,9 +97,10 @@ pub fn cmd_tune2d(args: &[String]) -> Result<i32, String> {
                 );
             }
             "--max-cells" => {
-                max_cells = next_arg(args, &mut i, "--max-cells")?
-                    .parse::<usize>()
-                    .map_err(|_| "--max-cells expects a non-negative integer".to_string())?;
+                max_cells = crate::parse_max_cells(
+                    next_arg(args, &mut i, "--max-cells")?,
+                    graphula_core::MAX_TUNE_CELLS_CEILING,
+                )?;
             }
             "--output" | "-o" => output = Some(next_arg(args, &mut i, "--output")?.to_string()),
             "--positive" => positive = Some(next_arg(args, &mut i, "--positive")?.to_string()),

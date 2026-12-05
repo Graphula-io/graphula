@@ -11,6 +11,7 @@ pub enum CoreError {
     InvalidInput(String),
     TypeMismatch(String),
     CellLimitExceeded(usize),
+    SegmentLimitExceeded(usize),
     Oracle(String),
     Internal(String),
 }
@@ -25,6 +26,9 @@ impl fmt::Display for CoreError {
             CoreError::TypeMismatch(s) => write!(f, "runtime type mismatch: {}", s),
             CoreError::CellLimitExceeded(max) => {
                 write!(f, "discretization exceeded maximum cell limit ({})", max)
+            }
+            CoreError::SegmentLimitExceeded(max) => {
+                write!(f, "1D sweep exceeded maximum segment limit ({})", max)
             }
             CoreError::Oracle(s) => write!(f, "oracle error: {}", s),
             CoreError::Internal(s) => write!(f, "internal engine error: {}", s),
@@ -409,7 +413,34 @@ pub fn collect_split_points_two<A, B>(a: &Pwa<A>, b: &Pwa<B>) -> BTreeSet<Ration
     pts
 }
 
-pub fn combine_pwa<A, B, C, F>(a: &Pwa<A>, b: &Pwa<B>, mut f: F) -> Result<Pwa<C>, CoreError>
+/// Maximum number of piecewise segments a single 1D sweep operation may produce.
+/// Fail-closed analogue of the 2D `--max-cells` budget.
+pub const MAX_SEGMENTS_1D: usize = 1_000_000;
+
+fn check_segment_limit(len: usize, max: usize) -> Result<(), CoreError> {
+    if len > max {
+        Err(CoreError::SegmentLimitExceeded(max))
+    } else {
+        Ok(())
+    }
+}
+
+pub fn combine_pwa<A, B, C, F>(a: &Pwa<A>, b: &Pwa<B>, f: F) -> Result<Pwa<C>, CoreError>
+where
+    A: Clone + Eq,
+    B: Clone + Eq,
+    C: Clone + Eq,
+    F: FnMut(Interval, &A, &B) -> Result<Vec<Segment<C>>, CoreError>,
+{
+    combine_pwa_with_limit(a, b, f, MAX_SEGMENTS_1D)
+}
+
+pub(crate) fn combine_pwa_with_limit<A, B, C, F>(
+    a: &Pwa<A>,
+    b: &Pwa<B>,
+    mut f: F,
+    max_segments: usize,
+) -> Result<Pwa<C>, CoreError>
 where
     A: Clone + Eq,
     B: Clone + Eq,
@@ -418,11 +449,13 @@ where
 {
     let pts = collect_split_points_two(a, b);
     let atoms = build_atoms(pts, a.lo, a.hi);
+    check_segment_limit(atoms.len(), max_segments)?;
     let mut segments = Vec::with_capacity(atoms.len());
     for atom in atoms {
         let va = a.lookup_atom(atom)?;
         let vb = b.lookup_atom(atom)?;
         segments.extend(f(atom, va, vb)?);
+        check_segment_limit(segments.len(), max_segments)?;
     }
     Ok(Pwa {
         lo: a.lo,
@@ -1094,6 +1127,7 @@ pub fn pwa_when_val(
         }
     }
     let atoms = build_atoms(pts, cond.lo, cond.hi);
+    check_segment_limit(atoms.len(), MAX_SEGMENTS_1D)?;
     let mut segments = Vec::with_capacity(atoms.len());
     for atom in atoms {
         let vc = cond.lookup_atom(atom)?;
@@ -1191,6 +1225,7 @@ pub fn pwa_brackets(
                     }
                 }
                 let atoms = build_atoms(split_pts, seg.interval.lo, seg.interval.hi);
+                check_segment_limit(out_segments.len() + atoms.len(), MAX_SEGMENTS_1D)?;
                 for atom in atoms {
                     if atom.is_point() && !seg.interval.contains(atom.lo) {
                         continue;
@@ -1692,5 +1727,54 @@ mod tests {
             }
         }
         assert_eq!(compared, 1800);
+    }
+
+    /// Partition of `[0, k]` into `2k + 1` distinct-valued atoms (points and open spans).
+    fn staircase(k: i64) -> Pwa<i64> {
+        let mut segments = Vec::new();
+        for i in 0..k {
+            segments.push(Segment {
+                interval: Interval::point(Rational::from_int(i as i128)),
+                value: i,
+            });
+            segments.push(Segment {
+                interval: Interval::open(
+                    Rational::from_int(i as i128),
+                    Rational::from_int(i as i128 + 1),
+                ),
+                value: i,
+            });
+        }
+        segments.push(Segment {
+            interval: Interval::point(Rational::from_int(k as i128)),
+            value: k,
+        });
+        Pwa {
+            lo: Rational::from_int(0),
+            hi: Rational::from_int(k as i128),
+            segments,
+        }
+    }
+
+    #[test]
+    fn combine_pwa_fails_closed_when_segment_limit_exceeded() {
+        let k: i64 = 20;
+        let a =
+            Pwa::constant_over(Rational::from_int(0), Rational::from_int(k as i128), 0i64).unwrap();
+        let b = staircase(k);
+        let sum = |atom: Interval, x: &i64, y: &i64| {
+            Ok(vec![Segment {
+                interval: atom,
+                value: x + y,
+            }])
+        };
+        let err = combine_pwa_with_limit(&a, &b, sum, 10).unwrap_err();
+        assert_eq!(err, CoreError::SegmentLimitExceeded(10));
+        let ok = combine_pwa_with_limit(&a, &b, sum, 41).unwrap();
+        assert!(!ok.segments.is_empty());
+        let err = combine_pwa_with_limit(&a, &b, sum, 40).unwrap_err();
+        assert_eq!(err, CoreError::SegmentLimitExceeded(40));
+        // Public entry point uses the generous default and still succeeds.
+        assert!(combine_pwa(&a, &b, sum).is_ok());
     }
 }

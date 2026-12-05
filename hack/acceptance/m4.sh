@@ -58,7 +58,7 @@ echo "[m4] 4. prove plain-English explain on borderline false positive and verif
   --output verdict --json > "$TMPDIR_M4/explain-locked.json"
 
 echo "[m4] 5. verify exact numerical invariants and zero-CDN step-curve HTML"
-PYTHONDONTWRITEBYTECODE=1 python3 - "$TMPDIR_M4" <<'PY'
+python3 -I -B - "$TMPDIR_M4" <<'PY'
 from fractions import Fraction
 import json, pathlib, sys
 
@@ -115,7 +115,7 @@ if "$BIN" calibrate fixtures/brand-impersonation.json --input "$TMPDIR_M4/bad.js
 fi
 
 echo "[m4] 7. prove Python GraphBuilder DSL + full FFI parity end-to-end"
-PYTHONDONTWRITEBYTECODE=1 python3 - "$ROOT" <<'PY'
+python3 -I -B - "$ROOT" <<'PY'
 from decimal import Decimal
 from fractions import Fraction
 import json, pathlib, sys

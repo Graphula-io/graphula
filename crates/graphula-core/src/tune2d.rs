@@ -306,6 +306,10 @@ pub const MAX_LISTED_TUNE_CELLS_2D: usize = 2048;
 /// The default budget of cells for 2D tuning. A run that would make more fails closed.
 pub const DEFAULT_MAX_TUNE_CELLS_2D: usize = 1 << 20;
 
+/// Hard upper bound on a caller-supplied cell budget for 2D tuning at untrusted boundaries
+/// (FFI/WASM, CLI). Sixteen times the default; the sweep holds only the cells its line crosses.
+pub const MAX_TUNE_CELLS_CEILING: usize = 1 << 24;
+
 /// Counts of the work one run of 2D tuning did. They do not depend on the machine.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub struct TuneCounters2D {

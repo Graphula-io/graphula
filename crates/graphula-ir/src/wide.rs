@@ -451,8 +451,12 @@ impl WideRational {
         }
     }
 
+    /// Maximum decimal places accepted by [`WideRational::to_fixed_decimal`].
+    pub const MAX_FIXED_DECIMAL_PLACES: usize = 1024;
+
     /// Rounded half away from zero to `places` decimal places, for display.
     pub fn to_fixed_decimal(&self, places: usize) -> String {
+        let places = places.min(Self::MAX_FIXED_DECIMAL_PLACES);
         let (negative, num, den) = self.as_wide_parts();
         let mut scale = BigUint::one();
         for _ in 0..places {
@@ -1138,5 +1142,13 @@ mod tests {
 
         assert_eq!(via_add_wide.total(), s1.total());
         assert!(via_add_wide.total() > r(5, 6));
+    }
+
+    #[test]
+    fn to_fixed_decimal_clamps_places_to_max_bound() {
+        let half = WideRational::from_rational(Rational::new(1, 2).unwrap());
+        let s = half.to_fixed_decimal(usize::MAX);
+        assert!(s.starts_with("0.5000"));
+        assert_eq!(s.len(), 2 + WideRational::MAX_FIXED_DECIMAL_PLACES);
     }
 }
