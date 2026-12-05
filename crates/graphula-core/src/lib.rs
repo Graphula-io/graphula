@@ -1842,4 +1842,58 @@ mod tests {
         assert_eq!(t2_strict.best.as_ref().unwrap().tn, 0);
         assert_eq!(t2_strict.best.as_ref().unwrap().unresolved, 2);
     }
+
+    #[test]
+    fn html_inspectors_escape_untrusted_strings_at_innerhtml_sink() {
+        // Citations, output ids, branch ids and record ids are user-supplied free text; the
+        // inspector panels must HTML-escape them client-side, not just protect the <script>.
+        let payload = "<img src=x onerror=alert(1)>";
+        let json = format!(
+            r#"{{
+            "schema": "graphula/v1",
+            "id": "xss-probe",
+            "title": "Inspector escaping probe",
+            "params": [{{"name": "x", "min": "0", "max": "10", "default": "5"}}],
+            "nodes": [
+                {{
+                    "id": "y",
+                    "citations": ["{payload}"],
+                    "expr": {{"op": "param", "name": "x"}}
+                }}
+            ]
+        }}"#
+        );
+        let graph = FormulaGraph::from_json_str(&json).unwrap();
+        let atlas = discretize_1d(
+            &graph,
+            "x",
+            Rational::from_int(0),
+            Rational::from_int(10),
+            &StateInput::default(),
+            &["y".to_string()],
+        )
+        .unwrap();
+        let html = render_atlas_1d_html(&atlas, None);
+        assert!(
+            !html.contains(payload),
+            "raw payload leaked into exported HTML"
+        );
+        assert!(html.contains("function esc(v)"));
+        assert!(html.contains("esc(r.citations || 'none')"));
+
+        // Every inspector in every renderer must route each interpolated field through esc().
+        let src = include_str!("html.rs");
+        let mut sinks = 0;
+        for block in src.split("innerHTML =").skip(1) {
+            let body = block.split("}}").next().unwrap_or("");
+            sinks += 1;
+            for unsafe_concat in ["+ r.", "+ c.", "+ (r.", "+ (c."] {
+                assert!(
+                    !body.contains(unsafe_concat),
+                    "unescaped inspector field `{unsafe_concat}` in:\n{body}"
+                );
+            }
+        }
+        assert_eq!(sinks, 4, "expected four inspector innerHTML sinks");
+    }
 }
