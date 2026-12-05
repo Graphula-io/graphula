@@ -71,18 +71,24 @@ func main() {
 }
 ```
 
-## Binary discovery
+## Binary discovery & hardening
 
-`NewClient()` checks, in order:
+`NewClient(opts ...ClientOption)` checks, in order:
 
 1. `WithBinary(path)`
 2. `GRAPHULA_BIN` environment variable
-3. Local checkout `target/release/graphula` or `target/debug/graphula` (newest build wins)
+3. Local checkout `target/release/graphula` or `target/debug/graphula` — **only when `WithWorkspaceDiscovery()` is passed** (disabled by default so untrusted working directories cannot hijack binary resolution)
 4. `graphula` on `PATH`
+
+Default client safety bounds (overrideable via `ClientOption`):
+
+- `WithTimeout(d)` (default `DefaultTimeout = 120s`): terminates the CLI process group on deadline expiration or `ctx` cancellation.
+- `WithMaxOutputBytes(n)` (default `DefaultMaxOutputBytes = 64 MiB`): caps buffered subprocess stdout/stderr (`ErrOutputLimitExceeded`).
+- `WithCleanEnv(env)` / `WithEnv(env)`: replace or append child environment variables cleanly.
 
 ## Testing
 
 ```sh
 cargo build -p graphula-cli
-cd bindings/go && CGO_ENABLED=0 go test -v ./...
+cd bindings/go && CGO_ENABLED=0 GRAPHULA_BIN=../../target/debug/graphula go test -v ./...
 ```
