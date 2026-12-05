@@ -1192,14 +1192,35 @@ impl<'a> Eval2DCtx<'a> {
         Ok(out)
     }
 
+    /// Iterative `first_match` (stack depth independent of case count) with the
+    /// same cone-of-influence short-circuiting as the recursive formulation.
     fn eval_first_match(
         &self,
         label: Option<&str>,
         cases: &[MatchCase],
         default_expr: &Expr,
-        idx: usize,
     ) -> Result<Pwa2DVal, CoreError> {
-        if idx >= cases.len() {
+        let mut pieces = Vec::new();
+        let mut reached_default = true;
+        for case in cases {
+            let c = self.eval_cond(&case.cond)?;
+            let t = if has_true_2d(&c) {
+                Some(self.eval_expr(&case.then_expr)?)
+            } else {
+                None
+            };
+            let need_else = has_false_2d(&c);
+            let t_tag = Some(match label {
+                Some(lbl) => format!("{}:{}", lbl, case.name),
+                None => case.name.clone(),
+            });
+            pieces.push((c, t_tag, t));
+            if !need_else {
+                reached_default = false;
+                break;
+            }
+        }
+        let mut acc = if reached_default {
             let mut def = self.eval_expr(default_expr)?;
             if let Some(lbl) = label {
                 let tag = format!("{}:default", lbl);
@@ -1207,27 +1228,14 @@ impl<'a> Eval2DCtx<'a> {
                     c.value.branches.insert(tag.clone());
                 }
             }
-            return Ok(def);
+            Some(def)
+        } else {
+            None
+        };
+        while let Some((c, t_tag, t)) = pieces.pop() {
+            acc = Some(self.apply_when(&c, t_tag, None, t.as_ref(), acc.as_ref())?);
         }
-        let case = &cases[idx];
-        let c = self.eval_cond(&case.cond)?;
-        let need_then = has_true_2d(&c);
-        let need_else = has_false_2d(&c);
-        let t = if need_then {
-            Some(self.eval_expr(&case.then_expr)?)
-        } else {
-            None
-        };
-        let e = if need_else {
-            Some(self.eval_first_match(label, cases, default_expr, idx + 1)?)
-        } else {
-            None
-        };
-        let t_tag = Some(match label {
-            Some(lbl) => format!("{}:{}", lbl, case.name),
-            None => case.name.clone(),
-        });
-        self.apply_when(&c, t_tag, None, t.as_ref(), e.as_ref())
+        acc.ok_or_else(|| CoreError::Internal("first_match produced no value".to_string()))
     }
 
     fn eval_expr(&self, expr: &Expr) -> Result<Pwa2DVal, CoreError> {
@@ -1475,7 +1483,7 @@ impl<'a> Eval2DCtx<'a> {
                 label,
                 cases,
                 default_expr,
-            } => self.eval_first_match(label.as_deref(), cases, default_expr, 0),
+            } => self.eval_first_match(label.as_deref(), cases, default_expr),
             Expr::Brackets {
                 label,
                 input,
