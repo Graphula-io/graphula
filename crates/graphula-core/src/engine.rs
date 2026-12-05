@@ -554,7 +554,7 @@ impl<'a> EvalCtx<'a> {
                 label,
                 cases,
                 default_expr,
-            } => self.eval_first_match(label.as_deref(), cases, default_expr, 0),
+            } => self.eval_first_match(label.as_deref(), cases, default_expr),
             Expr::Brackets {
                 label,
                 input,
@@ -601,15 +601,37 @@ impl<'a> EvalCtx<'a> {
         }
     }
 
-    /// Evaluates `first_match` recursively with strict cone-of-influence short-circuiting.
+    /// Evaluates `first_match` iteratively (stack depth independent of case count)
+    /// with strict cone-of-influence short-circuiting: a case's `then` is evaluated
+    /// only where its condition can be true, and the remaining chain only where it
+    /// can be false.
     fn eval_first_match(
         &self,
         label: Option<&str>,
         cases: &[graphula_ir::MatchCase],
         default_expr: &Expr,
-        idx: usize,
     ) -> Result<PwaVal, CoreError> {
-        if idx >= cases.len() {
+        let mut pieces = Vec::new();
+        let mut reached_default = true;
+        for case in cases {
+            let c = self.eval_cond(&case.cond)?;
+            let t = if has_true(&c) {
+                Some(self.eval_expr(&case.then_expr)?)
+            } else {
+                None
+            };
+            let need_else = has_false(&c);
+            let t_tag = Some(match label {
+                Some(lbl) => format!("{}:{}", lbl, case.name),
+                None => case.name.clone(),
+            });
+            pieces.push((c, t_tag, t));
+            if !need_else {
+                reached_default = false;
+                break;
+            }
+        }
+        let mut acc = if reached_default {
             let mut def = self.eval_expr(default_expr)?;
             if let Some(lbl) = label {
                 let tag = format!("{}:default", lbl);
@@ -618,27 +640,14 @@ impl<'a> EvalCtx<'a> {
                 }
                 def = def.coalesce();
             }
-            return Ok(def);
+            Some(def)
+        } else {
+            None
+        };
+        while let Some((c, t_tag, t)) = pieces.pop() {
+            acc = Some(pwa_when_val(&c, t_tag, None, t.as_ref(), acc.as_ref())?);
         }
-        let case = &cases[idx];
-        let c = self.eval_cond(&case.cond)?;
-        let need_then = has_true(&c);
-        let need_else = has_false(&c);
-        let t = if need_then {
-            Some(self.eval_expr(&case.then_expr)?)
-        } else {
-            None
-        };
-        let e = if need_else {
-            Some(self.eval_first_match(label, cases, default_expr, idx + 1)?)
-        } else {
-            None
-        };
-        let t_tag = Some(match label {
-            Some(lbl) => format!("{}:{}", lbl, case.name),
-            None => case.name.clone(),
-        });
-        pwa_when_val(&c, t_tag, None, t.as_ref(), e.as_ref())
+        acc.ok_or_else(|| CoreError::Internal("first_match produced no value".to_string()))
     }
 }
 

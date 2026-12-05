@@ -1896,4 +1896,146 @@ mod tests {
         }
         assert_eq!(sinks, 4, "expected four inspector innerHTML sinks");
     }
+
+    fn deep_first_match_graph(n: usize) -> FormulaGraph {
+        let mut cases = String::new();
+        for i in 0..n {
+            if i > 0 {
+                cases.push(',');
+            }
+            cases.push_str(&format!(
+                r#"{{"name":"c{}","cond":{{"op":"circumstance_eq","name":"mode","value":"never"}},"then":{{"op":"const","value":"{}"}}}}"#,
+                i,
+                i % 7
+            ));
+        }
+        let json = format!(
+            r#"{{
+            "schema": "graphula/v1",
+            "id": "deep-first-match",
+            "title": "Deep first_match",
+            "params": [
+                {{"name": "x", "min": "0", "max": "100", "default": "10"}},
+                {{"name": "y", "min": "0", "max": "100", "default": "10"}}
+            ],
+            "circumstances": [
+                {{"name": "mode", "values": ["a", "never"], "default": "a"}}
+            ],
+            "nodes": [
+                {{
+                    "id": "out",
+                    "expr": {{
+                        "op": "first_match",
+                        "label": "deep",
+                        "cases": [{}],
+                        "default": {{"op": "param", "name": "x"}}
+                    }}
+                }}
+            ]
+        }}"#,
+            cases
+        );
+        FormulaGraph::from_json_str(&json).unwrap()
+    }
+
+    fn on_small_stack<F: FnOnce() + Send + 'static>(f: F) {
+        std::thread::Builder::new()
+            .stack_size(2 * 1024 * 1024)
+            .spawn(f)
+            .unwrap()
+            .join()
+            .unwrap();
+    }
+
+    #[test]
+    fn first_match_with_huge_case_count_does_not_overflow_stack_1d() {
+        on_small_stack(|| {
+            let graph = deep_first_match_graph(200_000);
+            let atlas = discretize_1d(
+                &graph,
+                "x",
+                Rational::from_int(0),
+                Rational::from_int(100),
+                &StateInput::default(),
+                &["out".to_string()],
+            )
+            .unwrap();
+            assert_eq!(atlas.regimes.len(), 1);
+            assert!(atlas.regimes[0].active_branches.contains("deep:default"));
+        });
+    }
+
+    #[test]
+    fn first_match_with_huge_case_count_does_not_overflow_stack_2d() {
+        on_small_stack(|| {
+            let graph = deep_first_match_graph(200_000);
+            let atlas = discretize_2d(
+                &graph,
+                "x",
+                Rational::from_int(0),
+                Rational::from_int(100),
+                "y",
+                Rational::from_int(0),
+                Rational::from_int(100),
+                &StateInput::default(),
+                &["out".to_string()],
+                DEFAULT_MAX_CELLS_2D,
+            )
+            .unwrap();
+            assert_eq!(atlas.regimes.len(), 1);
+        });
+    }
+
+    #[test]
+    fn first_match_branch_tags_and_regimes_are_stable() {
+        let json = r#"{
+            "schema": "graphula/v1",
+            "id": "fm-small",
+            "title": "Small first_match",
+            "params": [{"name": "x", "min": "0", "max": "100", "default": "10"}],
+            "nodes": [{
+                "id": "out",
+                "expr": {
+                    "op": "first_match",
+                    "label": "p",
+                    "cases": [
+                        {"name": "lo", "cond": {"op": "cmp", "cmp": "<", "lhs": {"op": "param", "name": "x"}, "rhs": {"op": "const", "value": "10"}}, "then": {"op": "sym", "value": "A"}},
+                        {"name": "mid", "cond": {"op": "cmp", "cmp": "<", "lhs": {"op": "param", "name": "x"}, "rhs": {"op": "const", "value": "60"}}, "then": {"op": "sym", "value": "B"}},
+                        {"name": "hi", "cond": {"op": "cmp", "cmp": "<", "lhs": {"op": "param", "name": "x"}, "rhs": {"op": "const", "value": "90"}}, "then": {"op": "sym", "value": "C"}}
+                    ],
+                    "default": {"op": "sym", "value": "D"}
+                }
+            }]
+        }"#;
+        let graph = FormulaGraph::from_json_str(json).unwrap();
+        let atlas = discretize_1d(
+            &graph,
+            "x",
+            Rational::from_int(0),
+            Rational::from_int(100),
+            &StateInput::default(),
+            &["out".to_string()],
+        )
+        .unwrap();
+        let got: Vec<(String, Vec<String>)> = atlas
+            .regimes
+            .iter()
+            .map(|r| {
+                (
+                    format!("{}", r.interval.lo),
+                    r.active_branches.iter().cloned().collect(),
+                )
+            })
+            .collect();
+        let expect: Vec<(String, Vec<String>)> = [
+            ("0", "p:lo"),
+            ("10", "p:mid"),
+            ("60", "p:hi"),
+            ("90", "p:default"),
+        ]
+        .iter()
+        .map(|(lo, tag)| (lo.to_string(), vec![tag.to_string()]))
+        .collect();
+        assert_eq!(got, expect);
+    }
 }
