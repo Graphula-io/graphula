@@ -139,11 +139,16 @@ pub(crate) fn exact_ratio(num: usize, den: usize) -> Option<Rational> {
     }
 }
 
+/// Formats a fraction as a percentage with two decimals.
+///
+/// If `r * 100` is not representable in `i128`, returns `"n/a"` rather than a
+/// misleading `0.00%`; the result is always valid inside HTML text and JSON
+/// strings.
 pub fn format_pct(r: Rational) -> String {
-    let pct = r
-        .checked_mul(Rational::from_int(100))
-        .unwrap_or(Rational::ZERO);
-    format!("{}%", pct.to_fixed_decimal(2))
+    match r.checked_mul(Rational::from_int(100)) {
+        Ok(pct) => format!("{}%", pct.to_fixed_decimal(2)),
+        Err(_) => "n/a".to_string(),
+    }
 }
 
 /// `format_pct` for a number that need not fit `Rational`.
