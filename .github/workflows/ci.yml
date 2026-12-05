@@ -18,19 +18,20 @@ jobs:
         os: [ubuntu-latest, macos-latest]
     steps:
       - name: Checkout full history and tags (for the DCO check and the M6 gate)
-        uses: actions/checkout@v4
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
           fetch-depth: 0
           fetch-tags: true
+          persist-credentials: false
 
       - name: Install Rust toolchain (rustfmt + wasm32 target)
-        uses: dtolnay/rust-toolchain@stable
+        uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
         with:
           components: rustfmt
           targets: wasm32-unknown-unknown
 
       - name: Install Go toolchain (for bindings/go)
-        uses: actions/setup-go@v5
+        uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5
         with:
           go-version: '1.23'
           cache: false
