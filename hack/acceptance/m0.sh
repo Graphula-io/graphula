@@ -63,7 +63,7 @@ TAX_DIFF="$("$BIN" diff fixtures/us-tax-2024.json \
   --b-param salary=250000 --b-param pretax_401k=23000 \
   --output total_tax --output roth_ira_limit --output net_cash --json)"
 
-python3 - "$PARITY_ATLAS" "$PARITY_UNRES" "$PARITY_SCOPE" "$PARITY_SEC63" "$TAX_ATLAS" "$TAX_CLIFFS" "$TAX_DIFF" <<'PY'
+python3 -I -B - "$PARITY_ATLAS" "$PARITY_UNRES" "$PARITY_SCOPE" "$PARITY_SEC63" "$TAX_ATLAS" "$TAX_CLIFFS" "$TAX_DIFF" <<'PY'
 import json, sys
 
 parity_atlas = json.loads(sys.argv[1])

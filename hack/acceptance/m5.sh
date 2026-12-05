@@ -28,7 +28,7 @@ echo "[m5] 1. run exact 2D joint tuning on brand-impersonation (impersonation_th
   --json > "$TMPDIR_M5/tune2d.json"
 
 echo "[m5] 2. verify exact area conservation, F1=1 optimum, direct CLI eval parity, and zero-CDN SVG heatmap"
-PYTHONDONTWRITEBYTECODE=1 python3 - "$ROOT" "$BIN" "$TMPDIR_M5" <<'PY'
+python3 -I -B - "$ROOT" "$BIN" "$TMPDIR_M5" <<'PY'
 from fractions import Fraction
 import json
 import pathlib
@@ -108,7 +108,7 @@ print("[m5] exact area conservation (7500), F1=1 optimum, direct CLI eval parity
 PY
 
 echo "[m5] 3. prove Python FFI tune2d + export_html(mode='tune2d') + float rejection"
-PYTHONDONTWRITEBYTECODE=1 python3 - "$ROOT" "$TMPDIR_M5" <<'PY'
+python3 -I -B - "$ROOT" "$TMPDIR_M5" <<'PY'
 from fractions import Fraction
 import json
 import os

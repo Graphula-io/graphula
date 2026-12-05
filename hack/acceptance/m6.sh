@@ -59,7 +59,7 @@ grep -q 'condition_order 2D: [0-9]' "$FIXED" || fail "the 2D order properties pr
 grep -E 'condition_order (1D|2D): [0-9]' "$FIXED"
 
 echo "[m6] 2. every expression operator and condition predicate of the specification is drawn"
-python3 - "$FIXED" <<'PY'
+python3 -I -B - "$FIXED" <<'PY'
 import re, sys
 
 expected = {

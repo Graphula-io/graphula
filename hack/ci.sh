@@ -55,7 +55,7 @@ fi
 )
 
 echo "==> [ci] 5. acceptance manifest dispatch and skeleton honesty"
-python3 - "$ROOT" <<'PY'
+python3 -I -B - "$ROOT" <<'PY'
 import json, os, re, subprocess, sys
 
 root = sys.argv[1]

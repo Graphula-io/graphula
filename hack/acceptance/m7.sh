@@ -33,7 +33,7 @@ if ! "$CARGO" test -p graphula-core --test tune2d_paths -- --nocapture >"$PATHS"
   fail "cargo test -p graphula-core --test tune2d_paths"
 fi
 # Not anchored at the start of a line: the test harness can print "test <name> ... " first.
-PYTHONDONTWRITEBYTECODE=1 python3 - "$PATHS" <<'PY'
+PYTHONDONTWRITEBYTECODE=1 python3 -I -B - "$PATHS" <<'PY'
 import re, sys
 
 text = open(sys.argv[1], encoding="utf-8").read()
@@ -77,7 +77,7 @@ PY
 echo "[m7] 2. the regions of the labeled fixture, read from the CLI and checked with exact fractions"
 "$CARGO" build -p graphula-cli -p graphula-ffi --quiet
 BIN="$ROOT/target/debug/graphula"
-PYTHONDONTWRITEBYTECODE=1 python3 - "$ROOT" "$BIN" "$TMPDIR_M7" <<'PY'
+PYTHONDONTWRITEBYTECODE=1 python3 -I -B - "$ROOT" "$BIN" "$TMPDIR_M7" <<'PY'
 from fractions import Fraction
 import itertools
 import json
@@ -298,7 +298,7 @@ assert check_text(other, "lexical_similarity", "domain_age_days", ["--objective"
 PY
 
 echo "[m7] 3. the C interface, the Python binding and the HTML export give the regions the CLI prints"
-PYTHONDONTWRITEBYTECODE=1 python3 - "$ROOT" "$TMPDIR_M7" <<'PY'
+PYTHONDONTWRITEBYTECODE=1 python3 -I -B - "$ROOT" "$TMPDIR_M7" <<'PY'
 import json
 import os
 import pathlib
@@ -402,7 +402,7 @@ cc -Wall -Wextra -Werror -I"$ROOT/crates/graphula-ffi/include" \
 "$TMPDIR_M7/c_m7"
 
 echo "[m7] 4. the reference sums are the ones hack/wide-vectors.py computes"
-python3 hack/wide-vectors.py >"$TMPDIR_M7/wide-vectors.txt"
+python3 -I -B hack/wide-vectors.py >"$TMPDIR_M7/wide-vectors.txt"
 cmp -s "$TMPDIR_M7/wide-vectors.txt" crates/graphula-ir/tests/data/wide-vectors.txt \
   || fail "crates/graphula-ir/tests/data/wide-vectors.txt is not what hack/wide-vectors.py prints"
 WIDE="$TMPDIR_M7/wide.log"
