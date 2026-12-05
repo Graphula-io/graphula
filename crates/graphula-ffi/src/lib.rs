@@ -754,37 +754,81 @@ pub unsafe extern "C" fn graphula_free_string(ptr: *mut c_char) {
 
 // --- Zero-Dependency WebAssembly Linear-Memory Exports ---
 
+#[cfg(any(target_arch = "wasm32", test))]
+mod wasm_mem {
+    /// Allocates an exact-length zero-initialized byte buffer owned by `Box<[u8]>`.
+    /// Returns null if `len > isize::MAX as usize`.
+    /// The caller must release non-null pointers via `free_boxed(ptr, len)` with the same `len`.
+    pub(crate) fn alloc_boxed(len: usize) -> *mut u8 {
+        if len > isize::MAX as usize {
+            return std::ptr::null_mut();
+        }
+        let boxed: Box<[u8]> = vec![0u8; len].into_boxed_slice();
+        Box::into_raw(boxed) as *mut u8
+    }
+
+    /// Packs a UTF-8 `String` into an exact-length `Box<[u8]>` so the deallocation layout
+    /// always matches `len`, regardless of the original `String` capacity.
+    pub(crate) fn pack_string(s: String) -> (*mut u8, usize) {
+        let boxed: Box<[u8]> = s.into_bytes().into_boxed_slice();
+        let len = boxed.len();
+        let ptr = Box::into_raw(boxed) as *mut u8;
+        (ptr, len)
+    }
+
+    /// Reads a UTF-8 string slice from caller-provided linear memory.
+    ///
+    /// # Safety
+    /// If `ptr` is non-null and `len <= isize::MAX as usize`, `ptr` must be valid for reads of
+    /// `len` initialized bytes and must not be mutated for the lifetime `'a`.
+    pub(crate) unsafe fn read_utf8<'a>(ptr: *const u8, len: usize) -> Result<&'a str, String> {
+        if ptr.is_null() {
+            return Err("null input pointer".to_string());
+        }
+        if len > isize::MAX as usize {
+            return Err("input length exceeds isize::MAX".to_string());
+        }
+        let slice = std::slice::from_raw_parts(ptr, len);
+        std::str::from_utf8(slice).map_err(|e| format!("invalid UTF-8: {}", e))
+    }
+
+    /// Frees a buffer previously allocated by `alloc_boxed(len)` or `pack_string`.
+    /// Null pointers and lengths exceeding `isize::MAX` are ignored.
+    ///
+    /// # Safety
+    /// Non-null `ptr` with `len <= isize::MAX as usize` must have been returned by
+    /// `alloc_boxed(len)` or `pack_string` with the exact same `len`, and must not be freed twice.
+    pub(crate) unsafe fn free_boxed(ptr: *mut u8, len: usize) {
+        if !ptr.is_null() && len <= isize::MAX as usize {
+            let raw = std::ptr::slice_from_raw_parts_mut(ptr, len);
+            drop(Box::from_raw(raw));
+        }
+    }
+}
+
 #[cfg(target_arch = "wasm32")]
 mod wasm_abi {
     use super::*;
 
     fn pack_result(s: String) -> u64 {
-        let mut bytes = s.into_bytes();
-        bytes.shrink_to_fit();
-        let ptr = bytes.as_mut_ptr() as u32;
-        let len = bytes.len() as u32;
-        std::mem::forget(bytes);
+        let (ptr, len) = wasm_mem::pack_string(s);
+        let ptr = ptr as usize as u32;
+        let len = len as u32;
         ((ptr as u64) << 32) | (len as u64)
     }
 
-    unsafe fn read_slice(ptr: *const u8, len: usize) -> Result<&'static str, String> {
-        let slice = std::slice::from_raw_parts(ptr, len);
-        std::str::from_utf8(slice).map_err(|e| format!("invalid UTF-8: {}", e))
+    unsafe fn read_slice<'a>(ptr: *const u8, len: usize) -> Result<&'a str, String> {
+        wasm_mem::read_utf8(ptr, len)
     }
 
     #[no_mangle]
     pub extern "C" fn graphula_wasm_alloc(len: usize) -> *mut u8 {
-        let mut buf = Vec::<u8>::with_capacity(len);
-        let ptr = buf.as_mut_ptr();
-        std::mem::forget(buf);
-        ptr
+        wasm_mem::alloc_boxed(len)
     }
 
     #[no_mangle]
     pub unsafe extern "C" fn graphula_wasm_free(ptr: *mut u8, len: usize) {
-        if !ptr.is_null() {
-            let _ = Vec::from_raw_parts(ptr, len, len);
-        }
+        wasm_mem::free_boxed(ptr, len);
     }
 
     #[no_mangle]
@@ -1214,5 +1258,324 @@ mod tests {
             sym_graph, jsonl_str
         ));
         assert_eq!(batch_records, batch_jsonl);
+    }
+
+    mod layout_check {
+        use std::alloc::{GlobalAlloc, Layout, System};
+        use std::cell::{Cell, UnsafeCell};
+        use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+
+        const CAP: usize = 1024;
+        const EMPTY: u8 = 0;
+        const OCCUPIED: u8 = 1;
+        const DELETED: u8 = 2;
+
+        #[derive(Copy, Clone)]
+        struct Slot {
+            state: u8,
+            ptr: usize,
+            size: usize,
+            align: usize,
+        }
+
+        const BLANK: Slot = Slot {
+            state: EMPTY,
+            ptr: 0,
+            size: 0,
+            align: 0,
+        };
+
+        struct Table {
+            slots: UnsafeCell<[Slot; CAP]>,
+        }
+
+        unsafe impl Sync for Table {}
+
+        static TABLE: Table = Table {
+            slots: UnsafeCell::new([BLANK; CAP]),
+        };
+        static LOCK: AtomicBool = AtomicBool::new(false);
+        static ACTIVE: AtomicUsize = AtomicUsize::new(0);
+        static MISMATCHES: AtomicUsize = AtomicUsize::new(0);
+
+        thread_local! {
+            static TRACK_THREAD: Cell<bool> = const { Cell::new(false) };
+        }
+
+        fn tracking_this_thread() -> bool {
+            TRACK_THREAD.try_with(Cell::get).unwrap_or(false)
+        }
+
+        struct SpinGuard;
+
+        impl SpinGuard {
+            fn acquire() -> Self {
+                while LOCK
+                    .compare_exchange_weak(false, true, Ordering::Acquire, Ordering::Relaxed)
+                    .is_err()
+                {
+                    std::hint::spin_loop();
+                }
+                SpinGuard
+            }
+        }
+
+        impl Drop for SpinGuard {
+            fn drop(&mut self) {
+                LOCK.store(false, Ordering::Release);
+            }
+        }
+
+        #[inline]
+        fn hash_ptr(ptr: usize) -> usize {
+            #[cfg(target_pointer_width = "64")]
+            const MUL: usize = 0x9e37_79b9_7f4a_7c15;
+            #[cfg(target_pointer_width = "32")]
+            const MUL: usize = 0x9e37_79b9;
+            (ptr.wrapping_mul(MUL)) >> (usize::BITS - 10)
+        }
+
+        unsafe fn table_insert(ptr: usize, layout: Layout) {
+            let _g = SpinGuard::acquire();
+            if ACTIVE.load(Ordering::Relaxed) >= (CAP * 3) / 4 {
+                return;
+            }
+            let slots = &mut *TABLE.slots.get();
+            let mut idx = hash_ptr(ptr);
+            let mut first_deleted: Option<usize> = None;
+            for _ in 0..CAP {
+                let s = &mut slots[idx];
+                match s.state {
+                    EMPTY => {
+                        let target = first_deleted.unwrap_or(idx);
+                        slots[target] = Slot {
+                            state: OCCUPIED,
+                            ptr,
+                            size: layout.size(),
+                            align: layout.align(),
+                        };
+                        ACTIVE.fetch_add(1, Ordering::Relaxed);
+                        return;
+                    }
+                    DELETED => {
+                        if first_deleted.is_none() {
+                            first_deleted = Some(idx);
+                        }
+                    }
+                    OCCUPIED if s.ptr == ptr => {
+                        s.size = layout.size();
+                        s.align = layout.align();
+                        return;
+                    }
+                    _ => {}
+                }
+                idx = (idx + 1) & (CAP - 1);
+            }
+        }
+
+        unsafe fn table_remove_and_check(ptr: usize, layout: Layout) -> bool {
+            let _g = SpinGuard::acquire();
+            let slots = &mut *TABLE.slots.get();
+            let mut idx = hash_ptr(ptr);
+            for _ in 0..CAP {
+                let s = &mut slots[idx];
+                match s.state {
+                    EMPTY => return false,
+                    OCCUPIED if s.ptr == ptr => {
+                        if s.size != layout.size() || s.align != layout.align() {
+                            MISMATCHES.fetch_add(1, Ordering::SeqCst);
+                        }
+                        s.state = DELETED;
+                        s.ptr = 0;
+                        ACTIVE.fetch_sub(1, Ordering::Relaxed);
+                        return true;
+                    }
+                    _ => {}
+                }
+                idx = (idx + 1) & (CAP - 1);
+            }
+            false
+        }
+
+        pub(super) fn recorded_layout(ptr: *const u8) -> Option<(usize, usize)> {
+            let addr = ptr as usize;
+            let _g = SpinGuard::acquire();
+            let slots = unsafe { &*TABLE.slots.get() };
+            let mut idx = hash_ptr(addr);
+            for _ in 0..CAP {
+                let s = &slots[idx];
+                match s.state {
+                    EMPTY => return None,
+                    OCCUPIED if s.ptr == addr => return Some((s.size, s.align)),
+                    _ => {}
+                }
+                idx = (idx + 1) & (CAP - 1);
+            }
+            None
+        }
+
+        pub(super) fn mismatches() -> usize {
+            MISMATCHES.load(Ordering::SeqCst)
+        }
+
+        pub(super) struct RecordGuard;
+
+        impl RecordGuard {
+            pub(super) fn start() -> Self {
+                TRACK_THREAD.with(|c| c.set(true));
+                RecordGuard
+            }
+        }
+
+        impl Drop for RecordGuard {
+            fn drop(&mut self) {
+                TRACK_THREAD.with(|c| c.set(false));
+            }
+        }
+
+        pub(super) struct CheckingAlloc;
+
+        unsafe impl GlobalAlloc for CheckingAlloc {
+            unsafe fn alloc(&self, layout: Layout) -> *mut u8 {
+                let ptr = System.alloc(layout);
+                if !ptr.is_null() && tracking_this_thread() {
+                    table_insert(ptr as usize, layout);
+                }
+                ptr
+            }
+
+            unsafe fn alloc_zeroed(&self, layout: Layout) -> *mut u8 {
+                let ptr = System.alloc_zeroed(layout);
+                if !ptr.is_null() && tracking_this_thread() {
+                    table_insert(ptr as usize, layout);
+                }
+                ptr
+            }
+
+            unsafe fn dealloc(&self, ptr: *mut u8, layout: Layout) {
+                if !ptr.is_null() && ACTIVE.load(Ordering::Acquire) > 0 {
+                    table_remove_and_check(ptr as usize, layout);
+                }
+                System.dealloc(ptr, layout);
+            }
+
+            unsafe fn realloc(&self, ptr: *mut u8, layout: Layout, new_size: usize) -> *mut u8 {
+                let was_tracked = if !ptr.is_null() && ACTIVE.load(Ordering::Acquire) > 0 {
+                    table_remove_and_check(ptr as usize, layout)
+                } else {
+                    false
+                };
+                let new_ptr = System.realloc(ptr, layout, new_size);
+                if !new_ptr.is_null() && (was_tracked || tracking_this_thread()) {
+                    if let Ok(new_layout) = Layout::from_size_align(new_size, layout.align()) {
+                        table_insert(new_ptr as usize, new_layout);
+                    }
+                }
+                new_ptr
+            }
+        }
+    }
+
+    #[global_allocator]
+    static TEST_ALLOC: layout_check::CheckingAlloc = layout_check::CheckingAlloc;
+
+    #[test]
+    fn wasm_boxed_buffer_round_trip_and_null_guards() {
+        let _record = layout_check::RecordGuard::start();
+        let mismatches_before = layout_check::mismatches();
+
+        unsafe {
+            // Null pointer frees are no-ops and null/oversized inputs fail closed with distinct errors.
+            let oversized = (isize::MAX as usize) + 1;
+            assert!(wasm_mem::alloc_boxed(oversized).is_null());
+            wasm_mem::free_boxed(std::ptr::null_mut(), 0);
+            wasm_mem::free_boxed(std::ptr::null_mut(), 16);
+            assert!(wasm_mem::read_utf8(std::ptr::null(), 0)
+                .unwrap_err()
+                .contains("null input pointer"));
+            assert!(wasm_mem::read_utf8(std::ptr::null(), 4)
+                .unwrap_err()
+                .contains("null input pointer"));
+
+            // Zero-length allocation performs no heap allocation and returns a non-null aligned
+            // pointer safe to read and free.
+            let p0 = wasm_mem::alloc_boxed(0);
+            assert!(!p0.is_null());
+            assert_eq!(layout_check::recorded_layout(p0), None);
+            assert!(wasm_mem::read_utf8(p0, oversized)
+                .unwrap_err()
+                .contains("isize::MAX"));
+            wasm_mem::free_boxed(p0, oversized);
+            assert_eq!(wasm_mem::read_utf8(p0, 0).unwrap(), "");
+            wasm_mem::free_boxed(p0, 0);
+
+            // Non-zero allocation has exact Layout(len, 1), is zero-initialized, ignores oversized
+            // free calls without freeing the live buffer, and deallocates with matching layout.
+            let payload = b"{\"ok\":true}";
+            let p = wasm_mem::alloc_boxed(payload.len());
+            assert!(!p.is_null());
+            assert_eq!(layout_check::recorded_layout(p), Some((payload.len(), 1)));
+            assert!(std::slice::from_raw_parts(p, payload.len())
+                .iter()
+                .all(|&b| b == 0));
+            std::ptr::copy_nonoverlapping(payload.as_ptr(), p, payload.len());
+            wasm_mem::free_boxed(p, oversized);
+            assert_eq!(layout_check::recorded_layout(p), Some((payload.len(), 1)));
+            assert_eq!(
+                wasm_mem::read_utf8(p, payload.len()).unwrap(),
+                "{\"ok\":true}"
+            );
+            wasm_mem::free_boxed(p, payload.len());
+            assert_eq!(layout_check::recorded_layout(p), None);
+
+            // Over-allocated empty String releases its heap buffer when boxed and
+            // returns a non-null dangling pointer with no live heap allocation.
+            let empty_over = String::with_capacity(4096);
+            assert!(empty_over.capacity() >= 4096 && empty_over.is_empty());
+            let orig_empty_ptr = empty_over.as_ptr();
+            let orig_empty_cap = empty_over.capacity();
+            assert_eq!(
+                layout_check::recorded_layout(orig_empty_ptr),
+                Some((orig_empty_cap, 1))
+            );
+            let (empty_ptr, empty_len) = wasm_mem::pack_string(empty_over);
+            assert!(!empty_ptr.is_null() && empty_len == 0);
+            assert_ne!(empty_ptr as *const u8, orig_empty_ptr);
+            assert_eq!(layout_check::recorded_layout(orig_empty_ptr), None);
+            assert_eq!(layout_check::recorded_layout(empty_ptr), None);
+            assert_eq!(wasm_mem::read_utf8(empty_ptr, empty_len).unwrap(), "");
+            wasm_mem::free_boxed(empty_ptr, empty_len);
+
+            // Over-allocated String (capacity >> len) shrinks to an exact Box<[u8]> whose
+            // recorded allocation and deallocation layout strictly equals (11, 1).
+            let mut over = String::with_capacity(4096);
+            over.push_str("{\"ok\":true}");
+            assert!(over.capacity() >= 4096 && over.len() == 11);
+            assert_eq!(
+                layout_check::recorded_layout(over.as_ptr()),
+                Some((over.capacity(), 1))
+            );
+            let (packed_ptr, packed_len) = wasm_mem::pack_string(over);
+            assert_eq!(packed_len, 11);
+            assert_eq!(layout_check::recorded_layout(packed_ptr), Some((11, 1)));
+            assert_eq!(
+                wasm_mem::read_utf8(packed_ptr, packed_len).unwrap(),
+                "{\"ok\":true}"
+            );
+            wasm_mem::free_boxed(packed_ptr, packed_len);
+            assert_eq!(layout_check::recorded_layout(packed_ptr), None);
+
+            // Invalid UTF-8 bytes fail closed without panicking.
+            let bad = [0xffu8, 0xfeu8];
+            assert!(wasm_mem::read_utf8(bad.as_ptr(), bad.len())
+                .unwrap_err()
+                .contains("invalid UTF-8"));
+        }
+
+        assert_eq!(
+            layout_check::mismatches(),
+            mismatches_before,
+            "allocator observed dealloc/realloc layout mismatch"
+        );
     }
 }
