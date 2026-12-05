@@ -37,7 +37,9 @@ char *graphula_optimize_json(const char *request_json);
  *                "axis_y": "...", "min_y": "...", "max_y": "...",
  *                "at_x": "...", "at_y": "...", "weight_x": "1", "weight_y": "1",
  *                "step": "1", "targets": ["verdict==allow"], "circumstances": {...},
- *                "params": {...}, "outputs": [...]}
+ *                "params": {...}, "outputs": [...], "max_cells": 2048}
+ * "max_cells" is optional (default 2048) and must be a non-negative integer no greater than
+ * 1000000; larger, negative, or out-of-range values return {"ok":false,"error":...}.
  * Caller MUST free the returned pointer with graphula_free_string(). */
 char *graphula_flip2d_json(const char *request_json);
 
@@ -49,7 +51,10 @@ char *graphula_rank_axes_json(const char *request_json);
 /* Computes an exact 2D convex-polygon regime atlas.
  * request_json: {"graph": {...}, "axis_x": "...", "axis_y": "...",
  *                "min_x": "...", "max_x": "...", "min_y": "...", "max_y": "...",
- *                "circumstances": {...}, "params": {...}, "outputs": [...]}
+ *                "circumstances": {...}, "params": {...}, "outputs": [...],
+ *                "max_cells": 2048}
+ * "max_cells" is optional (default 2048) and must be a non-negative integer no greater than
+ * 1000000; larger, negative, or out-of-range values return {"ok":false,"error":...}.
  * Caller MUST free the returned pointer with graphula_free_string(). */
 char *graphula_atlas2d_json(const char *request_json);
 
@@ -88,6 +93,9 @@ char *graphula_calibrate_json(const char *request_json);
 char *graphula_tune_json(const char *request_json);
 
 /* Tunes two bounded numeric parameters jointly over a labeled corpus via exact 2D polygons.
+ * "max_cells" is optional (default 1048576) and must be a non-negative integer no greater than
+ * 16777216; larger, negative, or out-of-range values return {"ok":false,"error":...}. Internal panics are caught at the
+ * ABI boundary and also returned as {"ok":false,"error":...}.
  * request_json: {"graph": {...}, "axis_x": "...", "min_x": "...", "max_x": "...",
  *                "axis_y": "...", "min_y": "...", "max_y": "...", "max_cells": 1048576,
  *                "records": [...] | "jsonl": "...", "output": "...", "positive": "...",
@@ -105,6 +113,8 @@ char *graphula_tune_json(const char *request_json);
 char *graphula_tune2d_json(const char *request_json);
 
 /* Renders a zero-CDN interactive HTML+SVG chart (mode: "atlas1d", "atlas2d", "tune", or "tune2d").
+ * "max_cells" applies to "atlas2d" (default 2048, at most 1000000) and "tune2d" (default 1048576,
+ * at most 16777216), as for graphula_atlas2d_json and graphula_tune2d_json.
  * Caller MUST free the returned pointer with graphula_free_string(). */
 char *graphula_export_html_json(const char *request_json);
 
