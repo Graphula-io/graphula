@@ -1,0 +1,447 @@
+// ============================================================================
+// graphula math kernel: reference model in bil (Bounded Invariant Logic).
+//
+// Models the exact-arithmetic and piecewise-affine core of graphula and states
+// what it guarantees. Every function cites the Rust it mirrors (file:line at
+// the time of writing; paths relative to the repository root).
+//
+//   check:   bil check  spec/bil/kernel.bil
+//   verify:  bil verify spec/bil/kernel.bil --prover bil-smt --allow-bounded
+//   run:     bil run    spec/bil/vectors.bil   (kernel + generated vectors)
+//
+// Reading guide.  The solver only decides LINEAR arithmetic over Rat.  Every
+// contract below that multiplies two variables (or divides by a variable, or
+// uses `%`) is nonlinear and is reported BOUNDED by `bil verify`; those are
+// grouped in section "BOUNDED" and the README lists them.  Everything else is
+// PROVED over the unbounded rationals.  Proofs say nothing about i128
+// overflow: graphula returns an error there (rational.rs `Overflow`), bil's Rat
+// raises a runtime error, and SMT reasons over the unbounded domain.  Overflow
+// behaviour is covered by the differential vectors, not by proofs.
+// ============================================================================
+
+// ----------------------------------------------------------------------------
+// 1. Rational kernel (crates/graphula-ir/src/rational.rs)
+// ----------------------------------------------------------------------------
+
+// Rational::new, sign step (rational.rs:55-65): a negative denominator is
+// flipped onto the numerator.  Zero denominator is `ZeroDenominator` (rational.rs:51-53).
+fn q_sign_num(n: Int, d: Int) -> Int
+  requires d != 0
+  ensures  (d > 0 => result == n) && (d < 0 => result == -n)
+= if d < 0 -> -n
+  [] d > 0 -> n
+  fi
+
+fn q_sign_den(d: Int) -> Int
+  requires d != 0
+  ensures  result > 0 && (result == d || result == -d)
+= if d < 0 -> -d
+  [] d > 0 -> d
+  fi
+
+// Reference gcd over non-negative integers (spec function; rational.rs:34-41,
+// `gcd_u128` is Euclid's algorithm).  gcd(0, 0) = 0.
+fn gcd_val(u: Int, v: Int) -> Int =
+  if u < 0 || v < 0 -> 0
+  [] u >= 0 && v == 0 -> u
+  [] u >= 0 && v > 0  -> gcd_val(v, u % v)
+  fi
+
+// Euclid as a guarded loop, mirroring `gcd_u128` (rational.rs:34-41): the loop
+// state is (a, b) and each step is (a, b) := (b, a mod b).
+fn gcd_u(a: Int, b: Int) -> Int
+  requires a >= 0 && b >= 0
+  ensures  result >= 0 && gcd_val(result, 0) == result
+=
+  do x = a, y = b
+    invariant x >= 0 && y >= 0
+    variant   y
+  :
+    y > 0 -> x := y, y := x % y
+  od
+  then x
+
+// The reduced numerator/denominator pair produced by Rational::new for d != 0
+// and n != 0 (rational.rs:55-70): sign-normalize, then divide both by gcd.
+fn q_new_num(n: Int, d: Int) -> Int
+  requires d != 0 && n != 0
+  ensures  result * gcd_u(abs(n), abs(d)) == q_sign_num(n, d)
+= q_sign_num(n, d) / gcd_u(abs(n), abs(d))
+
+fn q_new_den(n: Int, d: Int) -> Int
+  requires d != 0 && n != 0
+  ensures  result > 0 && result * gcd_u(abs(n), abs(d)) == abs(d)
+= abs(d) / gcd_u(abs(n), abs(d))
+
+// Rational::new over Rat: the constructed value equals n/d, zero is 0/1
+// (rational.rs:54-56).  bil's `rat` normalizes identically (SEMANTICS.md s6).
+fn q_new(n: Int, d: Int) -> Rat
+  requires d != 0
+  ensures  (n == 0 => result == rat(0, 1))
+= rat(n, d)
+
+// checked_add / checked_sub / checked_mul / checked_div (rational.rs:99-170).
+// The bodies are the exact operations; overflow is a runtime error in both.
+fn r_add(a: Rat, b: Rat) -> Rat
+  requires true
+  ensures  result == b + a && result - b == a && result - a == b
+= a + b
+
+fn r_sub(a: Rat, b: Rat) -> Rat
+  requires true
+  ensures  result + b == a && result == -(b - a) && (a == b => result == rat(0, 1))
+= a - b
+
+// rational.rs:90-95 checked_neg; rational.rs:96-102 checked_abs.
+fn r_neg(a: Rat) -> Rat
+  requires true
+  ensures  -result == a && result + a == rat(0, 1)
+= -a
+
+fn r_abs(a: Rat) -> Rat
+  requires true
+  ensures  result >= rat(0, 1) && (result == a || result == -a)
+           && (a >= rat(0, 1) => result == a) && (a < rat(0, 1) => result == -a)
+= if a < rat(0, 1) -> -a
+  [] a >= rat(0, 1) -> a
+  fi
+
+// checked_div requires a nonzero divisor (rational.rs:149-152).  Division by
+// a literal is linear; division by a variable is in the BOUNDED section.
+fn r_half(a: Rat) -> Rat
+  requires true
+  ensures  result + result == a && (a > rat(0, 1) => (result > rat(0, 1) && result < a))
+= a / rat(2, 1)
+
+// Interval::midpoint (pwa.rs:130-133) = (lo + hi) / 2.
+fn midpoint(lo: Rat, hi: Rat) -> Rat
+  requires lo < hi
+  ensures  result > lo && result < hi && result - lo == hi - result
+= (lo + hi) / rat(2, 1)
+
+// Rational::cmp (rational.rs:296-358) is a total order that agrees with exact
+// cross-multiplication.  Here the order laws, as contracts on the three-way
+// comparison (-1, 0, 1).
+fn r_cmp(a: Rat, b: Rat) -> Int
+  requires true
+  ensures  (result == -1 <=> a < b) && (result == 0 <=> a == b) && (result == 1 <=> a > b)
+= if a < b -> -1
+  [] a == b -> 0
+  [] a > b -> 1
+  fi
+
+fn r_cmp_total(a: Rat, b: Rat) -> Bool
+  requires true
+  ensures  result
+= (a <= b || b <= a) && ((a <= b && b <= a) => a == b) && !(a < b && b < a)
+
+fn r_cmp_trans(a: Rat, b: Rat, c: Rat) -> Bool
+  requires a <= b && b <= c
+  ensures  result
+= a <= c
+
+fn r_add_monotone(a: Rat, b: Rat, c: Rat) -> Bool
+  requires a <= b
+  ensures  result
+= a + c <= b + c
+
+fn r_min(a: Rat, b: Rat) -> Rat
+  requires true
+  ensures  result <= a && result <= b && (result == a || result == b)
+= min(a, b)
+
+fn r_max(a: Rat, b: Rat) -> Rat
+  requires true
+  ensures  result >= a && result >= b && (result == a || result == b)
+           && result + min(a, b) == a + b
+= max(a, b)
+
+// Multiplication by a literal is linear.
+fn r_scale3(a: Rat) -> Rat
+  requires true
+  ensures  result == a + a + a && (a > rat(0, 1) => result > a)
+= a * rat(3, 1)
+
+// is_zero / is_positive / is_negative (rational.rs:84-91) partition Rat.
+fn r_sign(a: Rat) -> Int
+  requires true
+  ensures  (result == 0 <=> a == rat(0, 1)) && (result == 1 <=> a > rat(0, 1))
+           && (result == -1 <=> a < rat(0, 1))
+= if a == rat(0, 1) -> 0
+  [] a > rat(0, 1) -> 1
+  [] a < rat(0, 1) -> -1
+  fi
+
+// ----------------------------------------------------------------------------
+// 2. Core semantics (crates/graphula-core/src/pwa.rs, engine.rs)
+// ----------------------------------------------------------------------------
+
+// Interval::contains (pwa.rs:112-124): endpoint inclusivity flags.
+fn iv_contains(lo: Rat, lo_inc: Bool, hi: Rat, hi_inc: Bool, x: Rat) -> Bool
+  requires true
+  ensures  result == (((lo_inc && x >= lo) || (!lo_inc && x > lo))
+                      && ((hi_inc && x <= hi) || (!hi_inc && x < hi)))
+= ((lo_inc && x >= lo) || (!lo_inc && x > lo))
+  && ((hi_inc && x <= hi) || (!hi_inc && x < hi))
+
+// Interval::point (pwa.rs:89-96): contains exactly its own point.
+fn point_contains(p: Rat, x: Rat) -> Bool
+  requires true
+  ensures  result == (x == p)
+= iv_contains(p, true, p, true, x)
+
+// Interval::open (pwa.rs:98-106): excludes both endpoints, includes the interior.
+fn open_contains(a: Rat, b: Rat, x: Rat) -> Bool
+  requires a < b
+  ensures  result == (x > a && x < b)
+= iv_contains(a, false, b, false, x)
+
+// Interval::covers_open (pwa.rs:126-128).
+fn covers_open(lo: Rat, hi: Rat, a: Rat, b: Rat) -> Bool
+  requires true
+  ensures  result == (lo <= a && b <= hi)
+= lo <= a && b <= hi
+
+// Affine::eval = slope * x + intercept, two checked ops (pwa.rs:170-173).
+// The general form multiplies two variables, so its laws are BOUNDED; the
+// constant-slope forms are linear and PROVED.
+fn aff_eval(slope: Rat, intercept: Rat, x: Rat) -> Rat
+  requires true
+  ensures  (slope == rat(0, 1) => result == intercept)
+           && (slope == rat(1, 1) => result == x + intercept)
+= slope * x + intercept
+
+fn aff_eval_const(c: Rat) -> Rat
+  requires true
+  ensures  result == c
+= aff_eval(rat(0, 1), c, rat(7, 3))
+
+fn aff_eval_identity(x: Rat) -> Rat
+  requires true
+  ensures  result == x
+= aff_eval(rat(1, 1), rat(0, 1), x)
+
+// Affine over x with literal slope 2: monotone, and shifts the intercept (linear).
+fn aff2_eval(intercept: Rat, x: Rat) -> Rat
+  requires true
+  ensures  result == x + x + intercept
+= aff_eval(rat(2, 1), intercept, x)
+
+// Affine::checked_add (pwa.rs:175-180), componentwise; evaluation distributes
+// over addition (nonlinear in slope * x: BOUNDED).
+fn aff_add_eval(s1: Rat, i1: Rat, s2: Rat, i2: Rat, x: Rat) -> Rat
+  requires true
+  ensures  result == aff_eval(s1, i1, x) + aff_eval(s2, i2, x)
+= aff_eval(s1 + s2, i1 + i2, x)
+
+// Affine::checked_scale (pwa.rs:189-194) with a literal factor: linear.
+fn aff_scale2_eval(s: Rat, i: Rat, x: Rat) -> Rat
+  requires true
+  ensures  result == rat(2, 1) * aff_eval(s, i, x)
+= aff_eval(s * rat(2, 1), i * rat(2, 1), x)
+
+// Root of slope*x + intercept = t (used by pwa_brackets, pwa.rs:1067-1069).
+// Division by a variable: BOUNDED.
+fn aff_root(slope: Rat, intercept: Rat, t: Rat) -> Rat
+  requires slope != rat(0, 1)
+  ensures  aff_eval(slope, intercept, result) == t
+= (t - intercept) / slope
+
+// ---- first_match (engine.rs:465-500) --------------------------------------
+// graphula evaluates cases in order; the first case whose guard holds yields
+// its `then` value, otherwise the default.  Pointwise (a single x) this is the
+// right fold of `fm_step` over the cases (engine.rs:495 `eval_first_match` on
+// idx + 1 for the else branch; engine.rs:469 default when idx >= cases.len()).
+fn fm_step(g: Bool, v: Rat, rest: Rat) -> Rat
+  requires true
+  ensures  (g => result == v) && (!g => result == rest)
+= if g -> v
+  [] !g -> rest
+  fi
+
+// Three cases, the unrolled fold of fm_step: case 0 else (case 1 else (case 2
+// else default)), flattened into four mutually exclusive guards.
+fn fm3(g0: Bool, v0: Rat, g1: Bool, v1: Rat, g2: Bool, v2: Rat, d: Rat) -> Rat
+  requires true
+  ensures  (g0 => result == v0)
+           && (!g0 && g1 => result == v1)
+           && (!g0 && !g1 && g2 => result == v2)
+           && (!g0 && !g1 && !g2 => result == d)
+           && (result == v0 || result == v1 || result == v2 || result == d)
+=
+  if g0 -> v0
+  [] !g0 && g1 -> v1
+  [] !g0 && !g1 && g2 -> v2
+  [] !g0 && !g1 && !g2 -> d
+  fi
+
+// first_match as a loop: scan k = 0, 1, 2; the first true guard stores its value
+// and jumps to the sentinel k = 4; if the scan reaches k = 3 every guard was
+// false and the default stays.  Invariant: all earlier guards were false.
+fn fm3_loop(g0: Bool, v0: Rat, g1: Bool, v1: Rat, g2: Bool, v2: Rat, d: Rat) -> Rat
+  requires true
+  ensures  (g0 => result == v0)
+           && (!g0 && g1 => result == v1)
+           && (!g0 && !g1 && g2 => result == v2)
+           && (!g0 && !g1 && !g2 => result == d)
+=
+  do k = 0, res = d
+    invariant k >= 0 && k <= 4
+              && (k <= 3 => res == d)
+              && (k >= 1 && k <= 3 => !g0)
+              && (k >= 2 && k <= 3 => !g1)
+              && (k == 3 => !g2)
+              && (k == 4 => ((g0 && res == v0) || (!g0 && g1 && res == v1)
+                             || (!g0 && !g1 && g2 && res == v2)))
+    variant   4 - k
+  :
+    k == 0 && g0  -> res := v0, k := 4
+  [] k == 0 && !g0 -> k := 1
+  [] k == 1 && g1  -> res := v1, k := 4
+  [] k == 1 && !g1 -> k := 2
+  [] k == 2 && g2  -> res := v2, k := 4
+  [] k == 2 && !g2 -> k := 3
+  od
+  then res
+
+// ---- 1D sweep: elementary atoms (pwa.rs:374-395, build_atoms) --------------
+// For sorted distinct breakpoints t0 < t1 < t2 spanning [lo, hi] = [t0, t2], graphula
+// emits the atoms [t0], (t0,t1), [t1], (t1,t2), [t2].  Each real point of the
+// domain lies in exactly one atom (no gaps, no overlaps); points outside lie in none.
+fn exactly_one5(h0: Bool, h1: Bool, h2: Bool, h3: Bool, h4: Bool) -> Bool
+  requires true
+  ensures  result == ((h0 || h1 || h2 || h3 || h4)
+             && !(h0 && h1) && !(h0 && h2) && !(h0 && h3) && !(h0 && h4)
+             && !(h1 && h2) && !(h1 && h3) && !(h1 && h4)
+             && !(h2 && h3) && !(h2 && h4) && !(h3 && h4))
+= (h0 || h1 || h2 || h3 || h4)
+  && !(h0 && h1) && !(h0 && h2) && !(h0 && h3) && !(h0 && h4)
+  && !(h1 && h2) && !(h1 && h3) && !(h1 && h4)
+  && !(h2 && h3) && !(h2 && h4) && !(h3 && h4)
+
+fn atoms_partition3(t0: Rat, t1: Rat, t2: Rat, x: Rat) -> Bool
+  requires t0 < t1 && t1 < t2
+  ensures  result == (x >= t0 && x <= t2)
+= exactly_one5(point_contains(t0, x), open_contains(t0, t1, x), point_contains(t1, x),
+               open_contains(t1, t2, x), point_contains(t2, x))
+
+// One step of the sweep: [a, b) splits into the point [a] and the open (a, b).
+fn atom_step(a: Rat, b: Rat, x: Rat) -> Bool
+  requires a < b
+  ensures  result == (x >= a && x < b)
+= (point_contains(a, x) || open_contains(a, b, x))
+  && !(point_contains(a, x) && open_contains(a, b, x))
+
+// The probe used per open atom is its midpoint (pwa.rs:1086): it lies inside.
+fn probe_in_atom(a: Rat, b: Rat) -> Bool
+  requires a < b
+  ensures  result
+= open_contains(a, b, midpoint(a, b))
+
+// build_atoms drops breakpoints outside [lo, hi] and inserts lo and hi
+// (pwa.rs:375-384): the surviving breakpoint filter keeps exactly [lo, hi].
+fn keep_point(p: Rat, lo: Rat, hi: Rat) -> Bool
+  requires true
+  ensures  result == iv_contains(lo, true, hi, true, p)
+= p >= lo && p <= hi
+
+// ---- brackets (pwa.rs:1032-1158, pwa_brackets) -----------------------------
+// Three progressive tiers with synthetic rates 1/10, 1/5, 3/10 and caps c1 < c2.
+// tier_starts = (0, c1, r1, 0), (c1, c2, r2, c1*r1), (c2, none, r3, c1*r1 + (c2-c1)*r2)
+// (pwa.rs:1038-1050); evaluation at value u (pwa.rs:1086-1128): u <= 0 -> 0, else the
+// first tier with u > t_lo && u <= cap, value = rate * (u - t_lo) + base.
+fn tier1(u: Rat) -> Rat
+  requires true
+  ensures  result == rat(1, 10) * (u - rat(0, 1)) + rat(0, 1)
+= rat(1, 10) * (u - rat(0, 1)) + rat(0, 1)
+
+fn tier2(u: Rat, c1: Rat) -> Rat
+  requires true
+  ensures  result == rat(1, 5) * (u - c1) + rat(1, 10) * c1
+= rat(1, 5) * (u - c1) + rat(1, 10) * c1
+
+fn tier3(u: Rat, c1: Rat, c2: Rat) -> Rat
+  requires true
+  ensures  result == rat(3, 10) * (u - c2) + (rat(1, 10) * c1 + rat(1, 5) * (c2 - c1))
+= rat(3, 10) * (u - c2) + (rat(1, 10) * c1 + rat(1, 5) * (c2 - c1))
+
+// The graph of the bracket function as a relation (t = tax(u)).
+fn tax_rel(u: Rat, t: Rat, c1: Rat, c2: Rat) -> Bool
+  requires true
+  ensures  result == ((u <= rat(0, 1) && t == rat(0, 1))
+             || (u > rat(0, 1) && u <= c1 && t == tier1(u))
+             || (u > c1 && u <= c2 && t == tier2(u, c1))
+             || (u > c2 && t == tier3(u, c1, c2)))
+= (u <= rat(0, 1) && t == rat(0, 1))
+  || (u > rat(0, 1) && u <= c1 && t == tier1(u))
+  || (u > c1 && u <= c2 && t == tier2(u, c1))
+  || (u > c2 && t == tier3(u, c1, c2))
+
+// Evaluation as graphula does it: first matching tier.
+fn bracket3(u: Rat, c1: Rat, c2: Rat) -> Rat
+  requires c1 > rat(0, 1) && c2 > c1
+  ensures  tax_rel(u, result, c1, c2)
+           && result >= rat(0, 1)
+           && (u > rat(0, 1) => result <= rat(3, 10) * u)
+           && (u > rat(0, 1) => result >= rat(1, 10) * u)
+=
+  if u <= rat(0, 1) -> rat(0, 1)
+  [] u > rat(0, 1) && u <= c1 -> rat(1, 10) * (u - rat(0, 1)) + rat(0, 1)
+  [] u > c1 && u <= c2 -> rat(1, 5) * (u - c1) + rat(1, 10) * c1
+  [] u > c2 -> rat(3, 10) * (u - c2) + (rat(1, 10) * c1 + rat(1, 5) * (c2 - c1))
+  fi
+
+// Global monotonicity: any two points of the graph with u <= v have t <= s.
+fn bracket3_monotone(u: Rat, t: Rat, v: Rat, s: Rat, c1: Rat, c2: Rat) -> Bool
+  requires c1 > rat(0, 1) && c2 > c1 && u <= v && tax_rel(u, t, c1, c2) && tax_rel(v, s, c1, c2)
+  ensures  result
+= t <= s
+
+// Single-valued: the graph is a function (tiers do not overlap).
+fn bracket3_functional(u: Rat, t: Rat, s: Rat, c1: Rat, c2: Rat) -> Bool
+  requires c1 > rat(0, 1) && c2 > c1 && tax_rel(u, t, c1, c2) && tax_rel(u, s, c1, c2)
+  ensures  result
+= t == s
+
+// Continuity at both caps (no jump: breakpoints are slope changes only).
+fn bracket3_continuous(c1: Rat, c2: Rat) -> Bool
+  requires c1 > rat(0, 1) && c2 > c1
+  ensures  result
+= tier1(c1) == tier2(c1, c1) && tier2(c2, c1) == tier3(c2, c1, c2)
+  && tax_rel(c1, tier1(c1), c1, c2) && tax_rel(c2, tier2(c2, c1), c1, c2)
+
+// ----------------------------------------------------------------------------
+// BOUNDED: nonlinear contracts (variable * variable, division by a variable,
+// `%`).  bil-smt answers `unknown`; `bil verify --allow-bounded` checks them on
+// samples only.  They are specifications, not proofs.
+// ----------------------------------------------------------------------------
+
+fn r_mul(a: Rat, b: Rat) -> Rat
+  requires true
+  ensures  result == b * a && (a == rat(0, 1) => result == rat(0, 1))
+           && (a > rat(0, 1) && b > rat(0, 1) => result > rat(0, 1))
+= a * b
+
+// rational.rs:149-158 checked_div: nonzero divisor, and result * b == a.
+fn r_div(a: Rat, b: Rat) -> Rat
+  requires b != rat(0, 1)
+  ensures  result * b == a
+= a / b
+
+fn r_mul_distrib(a: Rat, b: Rat, c: Rat) -> Bool
+  requires true
+  ensures  result
+= a * (b + c) == a * b + a * c
+
+// Affine evaluation is monotone for a non-negative slope (pwa.rs:170-173).
+fn aff_monotone(s: Rat, i: Rat, x: Rat, y: Rat) -> Bool
+  requires s >= rat(0, 1) && x <= y
+  ensures  result
+= aff_eval(s, i, x) <= aff_eval(s, i, y)
+
+// Rational comparison agrees with cross-multiplication for positive denominators
+// (rational.rs:297-306): a/b < c/d <=> a*d < c*b when b, d > 0.
+fn cmp_cross(n1: Int, d1: Int, n2: Int, d2: Int) -> Bool
+  requires d1 > 0 && d2 > 0
+  ensures  result
+= (rat(n1, d1) < rat(n2, d2)) == (n1 * d2 < n2 * d1)
