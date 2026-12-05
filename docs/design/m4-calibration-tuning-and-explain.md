@@ -1,6 +1,6 @@
 # M4 Design — Exact Corpus Calibration, Continuous 1D Parameter Tuning, Plain-English Explainability, and Ergonomic Python SDK
 
-> Status: Proposed / In Progress, 2026-11-30. Covers Milestone M4 (`M4.1` + `M4.2`) in [docs/PHASES.md](../PHASES.md).
+> Status: Implemented, 2026-11-30. Covers Milestone M4 (`M4.1` + `M4.2`) in [docs/PHASES.md](../PHASES.md).
 
 ## 1. Motivation
 

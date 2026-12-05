@@ -1,0 +1,29 @@
+flowchart TD
+    subgraph Spec["Specifications & Formal Reference"]
+        IRSpec["spec/graphula-v1.md"]
+        WitSpec["spec/graphula-witness-v1.md"]
+        BilRef["spec/bil/kernel.bil & vectors.bil"]
+    end
+
+    subgraph RustCore["Zero-Dependency Rust Engine"]
+        IR["crates/graphula-ir (Rational i128, WideSum, Outcome, Validator, JSON)"]
+        CORE["crates/graphula-core (Pwa 1D, Poly2D, M7 Tune2D Regions, Optimize/Flip, HTML2D & HTML3D)"]
+        CLI["crates/graphula-cli (21 Commands, Text & Canonical JSON)"]
+        FFI["crates/graphula-ffi (15 C ABI & wasm32 JSON Endpoints)"]
+    end
+
+    subgraph Clients["Primary & Secondary Interfaces"]
+        GO["bindings/go (Primary SDK: GraphBuilder, CGO_ENABLED=0, Hardened Client)"]
+        PY["bindings/python/graphula.py (Secondary ctypes Binding)"]
+        STUDIO["viz/ (Live WebGL2 + WASM 3D Studio)"]
+    end
+
+    IRSpec --> IR
+    WitSpec --> CORE
+    BilRef -.-> CORE
+    IR --> CORE
+    CORE --> CLI
+    CORE --> FFI
+    CLI --> GO
+    FFI --> PY
+    FFI --> STUDIO

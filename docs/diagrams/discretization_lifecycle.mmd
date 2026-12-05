@@ -1,0 +1,24 @@
+stateDiagram-v2
+    [*] --> ParseJSON
+    ParseJSON --> SchemaRejected: "Malformed JSON / cycle / type error / float"
+    ParseJSON --> ValidatedGraph: "Typed Num/Sym/Set DAG"
+    ValidatedGraph --> PointEval: "eval / batch / explain / calibrate"
+    ValidatedGraph --> Discretize1D: "atlas / cliffs / optimize / flip / tune"
+    ValidatedGraph --> Discretize2D: "atlas2d / optimize2d / flip2d / tune2d"
+
+    Discretize2D --> PlaneSweepM7: "tune2d separating half-spaces"
+    PlaneSweepM7 --> ConnectedRegions: "Carry edge counts & merge zero-diff cells"
+    ConnectedRegions --> Infeasible: "No region meets constraints (exit 2)"
+    ConnectedRegions --> EmittedOutput: "Regions, Pareto frontier & html3d (exit 0)"
+
+    Discretize1D --> Infeasible: "Target or constraints empty (exit 2)"
+    Discretize1D --> FailClosed: "NonAffineSweep / SegmentLimitExceeded (exit 1)"
+    Discretize2D --> FailClosed: "NonAffineSweep / CellLimitExceeded / Overflow (exit 1)"
+
+    Discretize1D --> EmittedOutput: "Exact Pwa intervals + slopes (exit 0)"
+    PointEval --> EmittedOutput: "outsideScope > unresolved > determined"
+
+    SchemaRejected --> [*]
+    FailClosed --> [*]
+    Infeasible --> [*]
+    EmittedOutput --> [*]

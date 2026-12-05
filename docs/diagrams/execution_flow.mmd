@@ -1,0 +1,23 @@
+sequenceDiagram
+    participant App as "Caller (CLI / Go SDK / Web Studio)"
+    participant Transport as "CLI Binary / C ABI / wasm-bridge.js"
+    participant IR as "graphula-ir"
+    participant Core as "graphula-core"
+    participant Viz as "JSON / HTML3D / Oracle"
+
+    App->>Transport: "Send graphula/v1 JSON + bounds + params/corpus"
+    Transport->>IR: "parse_json & FormulaGraph::validate"
+    alt Validation fails
+        IR-->>Transport: "Syntax, cycle, type, or decimal error"
+        Transport-->>App: "Exit 1 or {ok:false, error:...}"
+    else Validated DAG
+        IR-->>Core: "Validated AST + checked rationals"
+        Core->>Core: "Cone-of-influence prune + 1D/2D discretize + M7 region merge"
+        alt NonAffineSweep / CellLimitExceeded / Overflow
+            Core-->>Transport: "Fail-closed CoreError"
+            Transport-->>App: "Exit 1 or {ok:false, error:...}"
+        else Feasibility check passes
+            Core->>Viz: "Serialize canonical JSON or standalone WebGL2 HTML"
+            Viz-->>App: "Exact regimes, regions, witness, Pareto, or 3D scene"
+        end
+    end
