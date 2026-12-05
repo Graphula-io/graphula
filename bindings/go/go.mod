@@ -1,3 +1,3 @@
-module github.com/veronaimars/graphula/bindings/go
+module github.com/graphula-io/graphula/bindings/go
 
 go 1.21
