@@ -10,6 +10,8 @@ Graphula is a deterministic, zero-dependency formula-graph discretization engine
 - Path traversal or unsafe file writes in CLI commands (such as `--out` / `--html`).
 - Script injection in exported HTML (`export-html`, `tune --html`, `tune2d --html`) from untrusted graph or JSONL strings such as node ids, branch ids, `citations`, or record ids.
 
+`graphula verify` and `graphula probe` run their `--oracle <cmd>` argument through `sh -c` by design; treat an `--oracle` value like any shell command and never take one from an untrusted source. That execution is not a vulnerability in itself.
+
 ## Supported versions
 
 Graphula `v0.1.0` (`main`, milestones `M0`–`M5`) is actively maintained. Security fixes land on `main` and ship in the next tagged release.

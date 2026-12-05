@@ -7,6 +7,8 @@
 - The oracle is invoked as a subprocess (`graphula verify --oracle <cmd>` or `graphula probe --oracle <cmd>`).
 - Graphula writes one compact JSON object per line (UTF-8, `\n`-terminated) to the oracle's `stdin`, then closes `stdin`.
 - The oracle writes one compact JSON object per line to `stdout` in the **same request order**, exiting `0` on clean completion.
+- Graphula writes requests while concurrently draining `stdout` and `stderr`, so an oracle may answer incrementally or only after reading all input.
+- Each invocation is bounded: if the oracle has not exited within 60 s, or emits more than 64 MiB on `stdout` (1 MiB of `stderr` is retained), graphula kills it and fails with an error.
 - Floating-point JSON numbers are forbidden in both requests and responses; exact numbers are encoded as decimal or rational strings.
 
 ## 2. Request Record
