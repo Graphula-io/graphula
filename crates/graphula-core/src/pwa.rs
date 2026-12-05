@@ -11,6 +11,7 @@ pub enum CoreError {
     InvalidInput(String),
     TypeMismatch(String),
     CellLimitExceeded(usize),
+    SegmentLimitExceeded(usize),
     Oracle(String),
     Internal(String),
 }
@@ -25,6 +26,9 @@ impl fmt::Display for CoreError {
             CoreError::TypeMismatch(s) => write!(f, "runtime type mismatch: {}", s),
             CoreError::CellLimitExceeded(max) => {
                 write!(f, "discretization exceeded maximum cell limit ({})", max)
+            }
+            CoreError::SegmentLimitExceeded(max) => {
+                write!(f, "1D sweep exceeded maximum segment limit ({})", max)
             }
             CoreError::Oracle(s) => write!(f, "oracle error: {}", s),
             CoreError::Internal(s) => write!(f, "internal engine error: {}", s),
@@ -409,7 +413,34 @@ pub fn collect_split_points_two<A, B>(a: &Pwa<A>, b: &Pwa<B>) -> BTreeSet<Ration
     pts
 }
 
-pub fn combine_pwa<A, B, C, F>(a: &Pwa<A>, b: &Pwa<B>, mut f: F) -> Result<Pwa<C>, CoreError>
+/// Maximum number of piecewise segments a single 1D sweep operation may produce.
+/// Fail-closed analogue of the 2D `--max-cells` budget.
+pub const MAX_SEGMENTS_1D: usize = 1_000_000;
+
+fn check_segment_limit(len: usize, max: usize) -> Result<(), CoreError> {
+    if len > max {
+        Err(CoreError::SegmentLimitExceeded(max))
+    } else {
+        Ok(())
+    }
+}
+
+pub fn combine_pwa<A, B, C, F>(a: &Pwa<A>, b: &Pwa<B>, f: F) -> Result<Pwa<C>, CoreError>
+where
+    A: Clone + Eq,
+    B: Clone + Eq,
+    C: Clone + Eq,
+    F: FnMut(Interval, &A, &B) -> Result<Vec<Segment<C>>, CoreError>,
+{
+    combine_pwa_with_limit(a, b, f, MAX_SEGMENTS_1D)
+}
+
+pub(crate) fn combine_pwa_with_limit<A, B, C, F>(
+    a: &Pwa<A>,
+    b: &Pwa<B>,
+    mut f: F,
+    max_segments: usize,
+) -> Result<Pwa<C>, CoreError>
 where
     A: Clone + Eq,
     B: Clone + Eq,
@@ -418,11 +449,13 @@ where
 {
     let pts = collect_split_points_two(a, b);
     let atoms = build_atoms(pts, a.lo, a.hi);
+    check_segment_limit(atoms.len(), max_segments)?;
     let mut segments = Vec::with_capacity(atoms.len());
     for atom in atoms {
         let va = a.lookup_atom(atom)?;
         let vb = b.lookup_atom(atom)?;
         segments.extend(f(atom, va, vb)?);
+        check_segment_limit(segments.len(), max_segments)?;
     }
     Ok(Pwa {
         lo: a.lo,
@@ -1094,6 +1127,7 @@ pub fn pwa_when_val(
         }
     }
     let atoms = build_atoms(pts, cond.lo, cond.hi);
+    check_segment_limit(atoms.len(), MAX_SEGMENTS_1D)?;
     let mut segments = Vec::with_capacity(atoms.len());
     for atom in atoms {
         let vc = cond.lookup_atom(atom)?;
@@ -1191,6 +1225,10 @@ pub fn pwa_brackets(
                     }
                 }
                 let atoms = build_atoms(split_pts, seg.interval.lo, seg.interval.hi);
+                check_segment_limit(
+                    out_segments.len().saturating_add(atoms.len()),
+                    MAX_SEGMENTS_1D,
+                )?;
                 for atom in atoms {
                     if atom.is_point() && !seg.interval.contains(atom.lo) {
                         continue;
@@ -1361,6 +1399,17 @@ pub fn refine_outputs(
     hi: Rational,
     outputs: &BTreeMap<String, PwaVal>,
 ) -> Result<Vec<(Interval, BTreeMap<String, CellVal<CellFormula>>)>, CoreError> {
+    refine_outputs_with_limit(lo, hi, outputs, MAX_SEGMENTS_1D)
+}
+
+/// `refine_outputs` with an explicit segment budget. The union of every output's breakpoints
+/// can exceed what any single output holds, so the atoms are checked before any are filled.
+pub(crate) fn refine_outputs_with_limit(
+    lo: Rational,
+    hi: Rational,
+    outputs: &BTreeMap<String, PwaVal>,
+    max_segments: usize,
+) -> Result<Vec<(Interval, BTreeMap<String, CellVal<CellFormula>>)>, CoreError> {
     let mut pts = BTreeSet::new();
     pts.insert(lo);
     pts.insert(hi);
@@ -1371,6 +1420,7 @@ pub fn refine_outputs(
         }
     }
     let atoms = build_atoms(pts, lo, hi);
+    check_segment_limit(atoms.len(), max_segments)?;
     let mut raw: Vec<(Interval, BTreeMap<String, CellVal<CellFormula>>)> =
         Vec::with_capacity(atoms.len());
     for atom in atoms {
@@ -1692,5 +1742,100 @@ mod tests {
             }
         }
         assert_eq!(compared, 1800);
+    }
+
+    /// Partition of `[0, k]` into `2k + 1` distinct-valued atoms (points and open spans).
+    fn staircase(k: i64) -> Pwa<i64> {
+        let mut segments = Vec::new();
+        for i in 0..k {
+            segments.push(Segment {
+                interval: Interval::point(Rational::from_int(i as i128)),
+                value: i,
+            });
+            segments.push(Segment {
+                interval: Interval::open(
+                    Rational::from_int(i as i128),
+                    Rational::from_int(i as i128 + 1),
+                ),
+                value: i,
+            });
+        }
+        segments.push(Segment {
+            interval: Interval::point(Rational::from_int(k as i128)),
+            value: k,
+        });
+        Pwa {
+            lo: Rational::from_int(0),
+            hi: Rational::from_int(k as i128),
+            segments,
+        }
+    }
+
+    #[test]
+    fn combine_pwa_fails_closed_when_segment_limit_exceeded() {
+        let k: i64 = 20;
+        let a =
+            Pwa::constant_over(Rational::from_int(0), Rational::from_int(k as i128), 0i64).unwrap();
+        let b = staircase(k);
+        let sum = |atom: Interval, x: &i64, y: &i64| {
+            Ok(vec![Segment {
+                interval: atom,
+                value: x + y,
+            }])
+        };
+        let err = combine_pwa_with_limit(&a, &b, sum, 10).unwrap_err();
+        assert_eq!(err, CoreError::SegmentLimitExceeded(10));
+        let ok = combine_pwa_with_limit(&a, &b, sum, 41).unwrap();
+        assert!(!ok.segments.is_empty());
+        let err = combine_pwa_with_limit(&a, &b, sum, 40).unwrap_err();
+        assert_eq!(err, CoreError::SegmentLimitExceeded(40));
+        // Public entry point uses the generous default and still succeeds.
+        assert!(combine_pwa(&a, &b, sum).is_ok());
+    }
+
+    /// A symbolic output over `[lo, hi]` with a distinct value on every atom of `points`.
+    fn sym_over(points: BTreeSet<Rational>, lo: Rational, hi: Rational) -> PwaVal {
+        let segments = build_atoms(points, lo, hi)
+            .into_iter()
+            .enumerate()
+            .map(|(i, atom)| Segment {
+                interval: atom,
+                value: CellVal::new(Outcome::Determined(CellFormula::Sym(i.to_string()))),
+            })
+            .collect();
+        Pwa { lo, hi, segments }
+    }
+
+    #[test]
+    fn refine_outputs_fails_closed_when_union_of_breakpoints_exceeds_limit() {
+        // Output a breaks at every integer in [0, 10] (21 atoms); output b at 0, 10 and every
+        // half-integer between (23 atoms). Their union has 21 breakpoints and 41 atoms, more
+        // than either output alone holds.
+        let lo = Rational::from_int(0);
+        let hi = Rational::from_int(10);
+        let ints: BTreeSet<Rational> = (0..=10).map(Rational::from_int).collect();
+        let mut halves: BTreeSet<Rational> = (0..10)
+            .map(|i| Rational::new(2 * i + 1, 2).unwrap())
+            .collect();
+        halves.insert(lo);
+        halves.insert(hi);
+        let outputs: BTreeMap<String, PwaVal> = [
+            ("a".to_string(), sym_over(ints, lo, hi)),
+            ("b".to_string(), sym_over(halves, lo, hi)),
+        ]
+        .into_iter()
+        .collect();
+        assert!(outputs.values().all(|p| p.segments.len() <= 23));
+        assert_eq!(
+            refine_outputs_with_limit(lo, hi, &outputs, 40).unwrap_err(),
+            CoreError::SegmentLimitExceeded(40)
+        );
+        assert_eq!(
+            refine_outputs_with_limit(lo, hi, &outputs, 41)
+                .unwrap()
+                .len(),
+            41
+        );
+        assert!(refine_outputs(lo, hi, &outputs).is_ok());
     }
 }
