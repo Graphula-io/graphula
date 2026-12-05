@@ -11,7 +11,9 @@ fi
 
 "$CARGO" build --quiet -p graphula-cli
 BIN="$ROOT/target/debug/graphula"
-ORACLE="python3 $ROOT/hack/acceptance/craneq_oracle_stub.py"
+# Relative to $ROOT (the cwd): the CLI runs --oracle through sh -c, so an
+# interpolated absolute path would be word-split if it contained spaces.
+ORACLE="python3 -I hack/acceptance/craneq_oracle_stub.py"
 
 echo "[m1] 1. validate clean-room derived-categorization fixture and upgraded tax fixture"
 "$BIN" validate fixtures/derived-categorization.json >/dev/null
@@ -88,7 +90,7 @@ PROBE_GIFT="$("$BIN" probe \
   --param carryover_basis=10000 --param gift_fmv=8000 \
   --max-depth 12 --min-span 10 --json)"
 
-python3 - "$CAT_ATLAS" "$CAT_PRUNED" "$CAT_DIFF" "$TAX_2D" "$CAT_2D" "$VERIFY_GIFT" "$VERIFY_MISSING_BASIS" "$VERIFY_SEC63" "$PROBE_GIFT" <<'PY'
+python3 -I -B - "$CAT_ATLAS" "$CAT_PRUNED" "$CAT_DIFF" "$TAX_2D" "$CAT_2D" "$VERIFY_GIFT" "$VERIFY_MISSING_BASIS" "$VERIFY_SEC63" "$PROBE_GIFT" <<'PY'
 from fractions import Fraction
 import json, sys
 

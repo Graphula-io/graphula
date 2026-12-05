@@ -74,7 +74,7 @@ echo "[m3] 5. prove upgraded 1D SVG curve + cliff arrows and 2D counterfactual f
   --output action --output content_category \
   --out "$TMPDIR_M3/web_flip.html"
 
-python3 - "$OPT_HUMAN" "$FLIP_STEP1" "$FLIP_STEP001" "$RANK_WEB" "$RANK_PRUNED" "$BATCH_CMP" "$TRANS_WEB" "$TMPDIR_M3/tax_curve.html" "$TMPDIR_M3/web_flip.html" <<'PY'
+python3 -I -B - "$OPT_HUMAN" "$FLIP_STEP1" "$FLIP_STEP001" "$RANK_WEB" "$RANK_PRUNED" "$BATCH_CMP" "$TRANS_WEB" "$TMPDIR_M3/tax_curve.html" "$TMPDIR_M3/web_flip.html" <<'PY'
 from fractions import Fraction
 import json, pathlib, sys
 
@@ -132,7 +132,7 @@ print("[m3] all human-UX, --step, rank-axes, batch, transition, and visual SVG a
 PY
 
 echo "[m3] 6. prove Python ctypes FFI rank_axes and flip2d(step=1)"
-PYTHONDONTWRITEBYTECODE=1 python3 - "$ROOT" <<'PY'
+python3 -I -B - "$ROOT" <<'PY'
 import json, pathlib, sys
 root = pathlib.Path(sys.argv[1])
 sys.path.insert(0, str(root / "bindings" / "python"))
