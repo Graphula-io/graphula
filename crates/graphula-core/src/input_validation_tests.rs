@@ -77,6 +77,23 @@ fn labeled_duplicate_ids_with_expected_are_rejected() {
 }
 
 #[test]
+fn format_pct_still_formats_normal_values() {
+    use crate::format_pct;
+    use graphula_ir::Rational;
+    assert_eq!(format_pct(Rational::new(1, 3).unwrap()), "33.33%");
+    assert_eq!(format_pct(Rational::ZERO), "0.00%");
+}
+
+#[test]
+fn format_pct_unrepresentable_is_not_zero() {
+    use crate::format_pct;
+    use graphula_ir::Rational;
+    let s = format_pct(Rational::from_int(i128::MAX / 2));
+    assert_eq!(s, "n/a");
+    assert_ne!(s, "0.00%");
+}
+
+#[test]
 fn null_circumstance_value_marks_missing_in_both_readers() {
     let line = "{\"id\":\"m\",\"circumstances\":{\"k\":null},\"params\":{\"x\":\"1\"},\"expected\":{\"o\":\"y\"}}";
     let b = parse_batch_jsonl(line).unwrap();
