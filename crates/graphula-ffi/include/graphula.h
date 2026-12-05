@@ -32,6 +32,14 @@ char *graphula_atlas_json(const char *request_json);
  * Caller MUST free the returned pointer with graphula_free_string(). */
 char *graphula_optimize_json(const char *request_json);
 
+/* Computes an exact 2D constrained polyhedral vertex optimum.
+ * request_json: {"graph": {...}, "axis_x": "...", "min_x": "...", "max_x": "...",
+ *                "axis_y": "...", "min_y": "...", "max_y": "...", "max_cells": 2048,
+ *                "objective": "...", "direction": "minimize"|"maximize",
+ *                "constraints": [...], "circumstances": {...}, "params": {...}, "outputs": [...]}
+ * Caller MUST free the returned pointer with graphula_free_string(). */
+char *graphula_optimize2d_json(const char *request_json);
+
 /* Computes an exact 2D weighted-L1 minimal-perturbation counterfactual flip.
  * request_json: {"graph": {...}, "axis_x": "...", "min_x": "...", "max_x": "...",
  *                "axis_y": "...", "min_y": "...", "max_y": "...",
@@ -104,7 +112,7 @@ char *graphula_tune_json(const char *request_json);
  * Caller MUST free the returned pointer with graphula_free_string(). */
 char *graphula_tune2d_json(const char *request_json);
 
-/* Renders a zero-CDN interactive HTML+SVG chart (mode: "atlas1d", "atlas2d", "tune", or "tune2d").
+/* Renders a zero-CDN interactive HTML chart (mode: "atlas1d", "atlas2d", "atlas2d_3d", "tune", "tune2d", or "tune2d_3d").
  * Caller MUST free the returned pointer with graphula_free_string(). */
 char *graphula_export_html_json(const char *request_json);
 

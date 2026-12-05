@@ -2,6 +2,7 @@ pub mod analysis;
 pub mod calibrate;
 pub mod engine;
 pub mod html;
+pub mod html3d;
 pub mod optimize;
 pub mod oracle;
 pub mod poly2d;
@@ -30,6 +31,7 @@ pub use html::{
     format_human_rational, render_atlas_1d_html, render_atlas_2d_html, render_tune_2d_html,
     render_tune_html,
 };
+pub use html3d::{render_atlas_2d_3d_html, render_tune_2d_3d_html};
 pub use optimize::{
     flip_1d, flip_2d, optimize_1d, optimize_2d, transition_1d, ActionableFlip1D, ActionableFlip2D,
     Constraint, FlipCandidate1D, FlipCandidate2D, FlipReport1D, FlipReport2D, MaxDivergence,
@@ -1841,5 +1843,166 @@ mod tests {
         assert_eq!(t2_strict.best.as_ref().unwrap().tp, 1);
         assert_eq!(t2_strict.best.as_ref().unwrap().tn, 0);
         assert_eq!(t2_strict.best.as_ref().unwrap().unresolved, 2);
+    }
+
+    #[test]
+    fn html3d_renders_atlas_and_tune_zero_cdn_and_escapes_xss() {
+        let tax = FormulaGraph::from_json_str(include_str!("../../../fixtures/us-tax-2024.json"))
+            .unwrap();
+        let mut st = StateInput::default();
+        st.circumstances
+            .insert("filing_status".to_string(), "single".to_string());
+        let a2d = discretize_2d(
+            &tax,
+            "salary",
+            Rational::ZERO,
+            Rational::from_int(250_000),
+            "pretax_401k",
+            Rational::ZERO,
+            Rational::from_int(23_000),
+            &st,
+            &["total_tax".to_string(), "net_cash".to_string()],
+            DEFAULT_MAX_CELLS_2D,
+        )
+        .unwrap();
+        let opt = optimize_2d(
+            &tax,
+            "salary",
+            Rational::ZERO,
+            Rational::from_int(250_000),
+            "pretax_401k",
+            Rational::ZERO,
+            Rational::from_int(23_000),
+            &st,
+            "net_cash",
+            OptDirection::Maximize,
+            &[],
+            &["total_tax".to_string(), "net_cash".to_string()],
+            DEFAULT_MAX_CELLS_2D,
+        )
+        .unwrap();
+        let h3d = render_atlas_2d_3d_html(&a2d, Some("total_tax"), Some(&opt), None);
+        assert!(h3d.contains("<!DOCTYPE html>"));
+        assert!(h3d.contains("#version 300 es"));
+        assert!(h3d.contains("\"mode\":\"atlas2d\""));
+        assert!(!h3d.contains("http://") && !h3d.contains("https://"));
+
+        let derived = FormulaGraph::from_json_str(include_str!(
+            "../../../fixtures/derived-categorization.json"
+        ))
+        .unwrap();
+        let derived_outs = vec!["composite_risk".to_string(), "verdict".to_string()];
+        let da2d = discretize_2d(
+            &derived,
+            "anomaly_score",
+            Rational::ZERO,
+            Rational::from_int(100),
+            "trust_score",
+            Rational::ZERO,
+            Rational::from_int(100),
+            &StateInput::default(),
+            &derived_outs,
+            DEFAULT_MAX_CELLS_2D,
+        )
+        .unwrap();
+        let dflip = flip_2d(
+            &derived,
+            "anomaly_score",
+            Rational::ZERO,
+            Rational::from_int(100),
+            "trust_score",
+            Rational::ZERO,
+            Rational::from_int(100),
+            Point2D {
+                x: Rational::from_int(75),
+                y: Rational::from_int(20),
+            },
+            Rational::from_int(2),
+            Rational::ONE,
+            &StateInput::default(),
+            &[Constraint::parse_for_graph("verdict==allow", &derived).unwrap()],
+            &derived_outs,
+            DEFAULT_MAX_CELLS_2D,
+            Some(Rational::ONE),
+        )
+        .unwrap();
+        let d3d = render_atlas_2d_3d_html(&da2d, Some("composite_risk"), None, Some(&dflip));
+        assert!(
+            d3d.contains("\"flip\":{") && !d3d.contains("http://") && !d3d.contains("https://")
+        );
+
+        let brand =
+            FormulaGraph::from_json_str(include_str!("../../../fixtures/brand-impersonation.json"))
+                .unwrap();
+        let records = parse_labeled_jsonl(include_str!(
+            "../../../fixtures/brand-impersonation-labeled.jsonl"
+        ))
+        .unwrap();
+        let tune_rep = tune_2d(
+            &brand,
+            "impersonation_threshold",
+            Rational::from_int(20),
+            Rational::from_int(95),
+            "visual_weight",
+            Rational::ZERO,
+            Rational::from_int(100),
+            &records,
+            "verdict",
+            "impersonation",
+            TuneObjective::F1,
+            Rational::ONE,
+            Rational::ONE,
+            &TuneConstraints::default(),
+            DEFAULT_MAX_CELLS_2D,
+        )
+        .unwrap();
+        let t3d = render_tune_2d_3d_html(&tune_rep);
+        assert!(t3d.contains("<!DOCTYPE html>"));
+        assert!(t3d.contains("#version 300 es"));
+        assert!(t3d.contains("\"mode\":\"tune2d\""));
+        assert!(!t3d.contains("http://") && !t3d.contains("https://"));
+
+        // XSS escaping check across html3d.rs sinks.
+        let payload = "<img src=x onerror=alert(1)>";
+        let xss_json = format!(
+            r#"{{
+                "schema": "graphula/v1",
+                "id": "xss-3d",
+                "title": "3D XSS probe",
+                "params": [
+                    {{"name": "x", "min": "0", "max": "10", "default": "5"}},
+                    {{"name": "y", "min": "0", "max": "10", "default": "5"}}
+                ],
+                "nodes": [{{"id": "z", "citations": ["{payload}"], "expr": {{"op": "param", "name": "x"}}}}]
+            }}"#
+        );
+        let xss_graph = FormulaGraph::from_json_str(&xss_json).unwrap();
+        let xss_atlas = discretize_2d(
+            &xss_graph,
+            "x",
+            Rational::ZERO,
+            Rational::from_int(10),
+            "y",
+            Rational::ZERO,
+            Rational::from_int(10),
+            &StateInput::default(),
+            &["z".to_string()],
+            DEFAULT_MAX_CELLS_2D,
+        )
+        .unwrap();
+        let xss_html = render_atlas_2d_3d_html(&xss_atlas, Some("z"), None, None);
+        assert!(!xss_html.contains(payload));
+        assert!(xss_html.contains("function esc(v)"));
+
+        let src = include_str!("html3d.rs");
+        for block in src.split("innerHTML =").skip(1) {
+            let body = block.split(';').next().unwrap_or("");
+            for unsafe_concat in ["+ r.", "+ c.", "+ (r.", "+ (c.", "+ SCENE."] {
+                assert!(
+                    !body.contains(unsafe_concat),
+                    "unescaped field `{unsafe_concat}` in html3d.rs:\n{body}"
+                );
+            }
+        }
     }
 }

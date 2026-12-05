@@ -1,3 +1,6 @@
 /target/
 *.swp
 .DS_Store
+viz/assets/graphula_ffi.wasm
+viz/assets/fixtures/
+viz/exports/
