@@ -38,7 +38,7 @@ pub use optimize::{
 };
 pub use oracle::{
     invoke_oracle_batch, probe_oracle_1d, verify_against_oracle, ProbeReport, ProbedModel,
-    ProbedRegime, VerifyReport, WitnessMismatch, WitnessRequest, WitnessResponse,
+    ProbedRegime, VerifyReport, WitnessMismatch, WitnessRequest, WitnessResponse, MAX_PROBE_DEPTH,
 };
 pub use poly2d::{
     discretize_2d, Adjacency2D, Affine2D, Atlas2D, CellFormula2D, Point2D, Polygon, Regime2D,

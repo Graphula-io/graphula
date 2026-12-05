@@ -12,7 +12,7 @@ use graphula_core::{
     analyze_cliffs, diff_scenarios, discretize_1d, discretize_2d, eval_point, probe_oracle_1d,
     verify_against_oracle, Atlas, Atlas2D, Boundary, CellFormula, CellFormula2D, CliffReport,
     Interval, Point2D, PointEval, ProbeReport, ProbedModel, ScalarValue, ScenarioDiff, StateInput,
-    VerifyReport, DEFAULT_MAX_CELLS_2D,
+    VerifyReport, DEFAULT_MAX_CELLS_2D, MAX_PROBE_DEPTH,
 };
 use graphula_ir::{FormulaGraph, JsonValue, Outcome, Rational, SCHEMA_V1, WITNESS_SCHEMA_V1};
 
@@ -238,6 +238,20 @@ pub(crate) fn next_arg<'a>(
     args.get(*idx)
         .map(|s| s.as_str())
         .ok_or_else(|| format!("missing value for {}", flag))
+}
+
+/// Parses a `--max-depth` value, rejecting anything above `MAX_PROBE_DEPTH`.
+pub(crate) fn parse_max_depth(v: &str) -> Result<usize, String> {
+    let n = v
+        .parse::<usize>()
+        .map_err(|_| "--max-depth expects an integer".to_string())?;
+    if n > MAX_PROBE_DEPTH {
+        return Err(format!(
+            "--max-depth {} exceeds the maximum of {}",
+            n, MAX_PROBE_DEPTH
+        ));
+    }
+    Ok(n)
 }
 
 fn cmd_version(args: &[String]) -> Result<(), String> {
@@ -821,9 +835,7 @@ fn cmd_probe(args: &[String]) -> Result<(), String> {
                 )
             }
             "--max-depth" => {
-                max_depth = next_arg(args, &mut i, "--max-depth")?
-                    .parse::<usize>()
-                    .map_err(|_| "--max-depth expects an integer".to_string())?;
+                max_depth = parse_max_depth(next_arg(args, &mut i, "--max-depth")?)?;
             }
             "--min-span" => {
                 min_span = Rational::parse_exact(next_arg(args, &mut i, "--min-span")?)
