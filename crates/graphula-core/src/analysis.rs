@@ -232,8 +232,114 @@ pub struct BatchReport {
     pub items: Vec<BatchEvalItem>,
 }
 
+/// Top-level keys accepted in a batch/labeled JSONL record. `expected` is only
+/// consumed by `calibrate`/`tune`; `batch` accepts and ignores it so one labeled
+/// corpus can be reused across commands.
+pub(crate) const RECORD_KEYS: [&str; 4] = ["id", "circumstances", "params", "expected"];
+
+/// Human-readable record locator: `batch line 3 (id 'x')` (id only when explicit).
+pub(crate) fn record_context(kind: &str, line: usize, obj: &BTreeMap<String, JsonValue>) -> String {
+    match obj.get("id") {
+        Some(JsonValue::Str(s)) if !s.trim().is_empty() => {
+            format!("{} line {} (id '{}')", kind, line, s)
+        }
+        _ => format!("{} line {}", kind, line),
+    }
+}
+
+pub(crate) fn duplicate_id_error(kind: &str, id: &str, first: usize, second: usize) -> CoreError {
+    CoreError::InvalidInput(format!(
+        "{} JSONL: duplicate record id '{}' on lines {} and {}",
+        kind, id, first, second
+    ))
+}
+
+/// Fail-closed record parse: rejects unknown top-level keys and non-object
+/// `params`/`circumstances`, then builds the exact `StateInput`.
+pub(crate) fn parse_record_state(
+    obj: &BTreeMap<String, JsonValue>,
+    ctx: &str,
+) -> Result<StateInput, CoreError> {
+    for k in obj.keys() {
+        if !RECORD_KEYS.contains(&k.as_str()) {
+            return Err(CoreError::InvalidInput(format!(
+                "{}: unknown key '{}' (allowed: {})",
+                ctx,
+                k,
+                RECORD_KEYS.join(", ")
+            )));
+        }
+    }
+    let mut state = StateInput::default();
+    match obj.get("circumstances") {
+        None => {}
+        Some(JsonValue::Object(cm)) => {
+            for (k, v) in cm {
+                match v {
+                    JsonValue::Null => {
+                        state.missing_circumstances.insert(k.clone());
+                    }
+                    JsonValue::Str(s) => {
+                        state.circumstances.insert(k.clone(), s.clone());
+                    }
+                    _ => {
+                        return Err(CoreError::InvalidInput(format!(
+                            "{}: circumstance '{}' must be a string or null",
+                            ctx, k
+                        )))
+                    }
+                }
+            }
+        }
+        Some(_) => {
+            return Err(CoreError::InvalidInput(format!(
+                "{}: 'circumstances' must be a JSON object",
+                ctx
+            )))
+        }
+    }
+    match obj.get("params") {
+        None => {}
+        Some(JsonValue::Object(pm)) => {
+            for (k, v) in pm {
+                match v {
+                    JsonValue::Null => {
+                        state.params.insert(k.clone(), None);
+                    }
+                    JsonValue::Str(s) => {
+                        state.params.insert(k.clone(), Some(Rational::parse_exact(s)?));
+                    }
+                    JsonValue::Int(n) => {
+                        state.params.insert(k.clone(), Some(Rational::from_int(*n)));
+                    }
+                    JsonValue::Float(raw) => {
+                        return Err(CoreError::InvalidInput(format!(
+                            "{}: floating-point literal '{}' is forbidden for param '{}'; encode exact decimals as strings",
+                            ctx, raw, k
+                        )))
+                    }
+                    _ => {
+                        return Err(CoreError::InvalidInput(format!(
+                            "{}: invalid value for param '{}'",
+                            ctx, k
+                        )))
+                    }
+                }
+            }
+        }
+        Some(_) => {
+            return Err(CoreError::InvalidInput(format!(
+                "{}: 'params' must be a JSON object",
+                ctx
+            )))
+        }
+    }
+    Ok(state)
+}
+
 pub fn parse_batch_jsonl(jsonl: &str) -> Result<Vec<BatchRecord>, CoreError> {
     let mut records = Vec::new();
+    let mut seen_ids: BTreeMap<String, usize> = BTreeMap::new();
     for (idx, raw_line) in jsonl.lines().enumerate() {
         let line = raw_line.trim();
         if line.is_empty() {
@@ -254,55 +360,10 @@ pub fn parse_batch_jsonl(jsonl: &str) -> Result<Vec<BatchRecord>, CoreError> {
             Some(JsonValue::Str(s)) if !s.trim().is_empty() => s.clone(),
             _ => format!("row-{}", idx + 1),
         };
-        let mut state = StateInput::default();
-        if let Some(JsonValue::Object(cm)) = obj.get("circumstances") {
-            for (k, v) in cm {
-                match v {
-                    JsonValue::Null => {
-                        state.missing_circumstances.insert(k.clone());
-                    }
-                    JsonValue::Str(s) => {
-                        state.circumstances.insert(k.clone(), s.clone());
-                    }
-                    _ => {
-                        return Err(CoreError::InvalidInput(format!(
-                            "batch line {}: circumstance '{}' must be a string or null",
-                            idx + 1,
-                            k
-                        )))
-                    }
-                }
-            }
-        }
-        if let Some(JsonValue::Object(pm)) = obj.get("params") {
-            for (k, v) in pm {
-                match v {
-                    JsonValue::Null => {
-                        state.params.insert(k.clone(), None);
-                    }
-                    JsonValue::Str(s) => {
-                        state.params.insert(k.clone(), Some(Rational::parse_exact(s)?));
-                    }
-                    JsonValue::Int(n) => {
-                        state.params.insert(k.clone(), Some(Rational::from_int(*n)));
-                    }
-                    JsonValue::Float(raw) => {
-                        return Err(CoreError::InvalidInput(format!(
-                            "batch line {}: floating-point literal '{}' is forbidden for param '{}'; encode exact decimals as strings",
-                            idx + 1,
-                            raw,
-                            k
-                        )))
-                    }
-                    _ => {
-                        return Err(CoreError::InvalidInput(format!(
-                            "batch line {}: invalid value for param '{}'",
-                            idx + 1,
-                            k
-                        )))
-                    }
-                }
-            }
+        let ctx = record_context("batch", idx + 1, obj);
+        let state = parse_record_state(obj, &ctx)?;
+        if let Some(first) = seen_ids.insert(id.clone(), idx + 1) {
+            return Err(duplicate_id_error("batch", &id, first, idx + 1));
         }
         records.push(BatchRecord { id, state });
     }

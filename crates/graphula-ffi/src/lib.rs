@@ -1206,7 +1206,8 @@ mod tests {
         ));
         assert!(tr_res.contains("\"ok\":true"), "got: {}", tr_res);
 
-        // records vs jsonl invariance: per-record strict_missing is ignored identically in both shapes.
+        // records vs jsonl invariance: unknown per-record keys fail identically in both shapes,
+        // and clean records agree identically in both shapes.
         let sym_graph = r#"{
             "schema": "graphula/v1",
             "id": "records-vs-jsonl",
@@ -1237,11 +1238,49 @@ mod tests {
             sym_graph, jsonl_str
         ));
         assert_eq!(cal_records, cal_jsonl);
-        assert!(cal_records.contains("\"tp\":1"), "got: {}", cal_records);
+        assert!(
+            cal_records.contains("\"ok\":false")
+                && cal_records.contains("unknown key 'strict_missing'"),
+            "got: {}",
+            cal_records
+        );
+
+        let batch_records_bad = dispatch_batch(&format!(
+            r#"{{"graph":{},"records":[{}],"outputs":["v"]}}"#,
+            sym_graph, row_with_strict
+        ));
+        let batch_jsonl_bad = dispatch_batch(&format!(
+            r#"{{"graph":{},"jsonl":{},"outputs":["v"]}}"#,
+            sym_graph, jsonl_str
+        ));
+        assert_eq!(batch_records_bad, batch_jsonl_bad);
+        assert!(
+            batch_records_bad.contains("\"ok\":false")
+                && batch_records_bad.contains("unknown key 'strict_missing'"),
+            "got: {}",
+            batch_records_bad
+        );
+
+        let row_clean = r#"{"id":"r1","params":{},"expected":{"v":"pos"}}"#;
+        let clean_jsonl_str = JsonValue::Str(row_clean.to_string()).to_compact_string();
+        let cal_clean_records = dispatch_calibrate(&format!(
+            r#"{{"graph":{},"output":"v","positive":"pos","records":[{}]}}"#,
+            sym_graph, row_clean
+        ));
+        let cal_clean_jsonl = dispatch_calibrate(&format!(
+            r#"{{"graph":{},"output":"v","positive":"pos","jsonl":{}}}"#,
+            sym_graph, clean_jsonl_str
+        ));
+        assert_eq!(cal_clean_records, cal_clean_jsonl);
+        assert!(
+            cal_clean_records.contains("\"tp\":1"),
+            "got: {}",
+            cal_clean_records
+        );
 
         let cal_top_strict = dispatch_calibrate(&format!(
             r#"{{"graph":{},"output":"v","positive":"pos","strict_missing":true,"records":[{}]}}"#,
-            sym_graph, row_with_strict
+            sym_graph, row_clean
         ));
         assert!(
             cal_top_strict.contains("\"unresolved_records\":1"),
@@ -1251,13 +1290,18 @@ mod tests {
 
         let batch_records = dispatch_batch(&format!(
             r#"{{"graph":{},"records":[{}],"outputs":["v"]}}"#,
-            sym_graph, row_with_strict
+            sym_graph, row_clean
         ));
         let batch_jsonl = dispatch_batch(&format!(
             r#"{{"graph":{},"jsonl":{},"outputs":["v"]}}"#,
-            sym_graph, jsonl_str
+            sym_graph, clean_jsonl_str
         ));
         assert_eq!(batch_records, batch_jsonl);
+        assert!(
+            batch_records.contains("\"ok\":true"),
+            "got: {}",
+            batch_records
+        );
     }
 
     mod layout_check {
