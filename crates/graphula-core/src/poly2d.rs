@@ -10,6 +10,10 @@ use crate::engine::{select_outputs, BoundaryKind, StateInput};
 use crate::pwa::{first_refusal, is_refusal, prunes, settle_step, CellVal, CoreError, ScalarValue};
 
 pub const DEFAULT_MAX_CELLS_2D: usize = 2048;
+/// Hard upper bound on caller-supplied cell limits for the 2D commands that hold every cell
+/// (`atlas2d` and those built on it) at untrusted boundaries (FFI/WASM, CLI). `tune2d` has its
+/// own, `MAX_TUNE_CELLS_CEILING`.
+pub const MAX_CELLS_CEILING: usize = 1_000_000;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub struct Point2D {
