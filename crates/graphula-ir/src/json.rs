@@ -172,8 +172,11 @@ impl<'a> Parser<'a> {
         if self.pos + 4 > self.bytes.len() {
             return Err(self.err("truncated \\uXXXX escape"));
         }
-        let hex = std::str::from_utf8(&self.bytes[self.pos..self.pos + 4])
-            .map_err(|_| self.err("invalid \\uXXXX escape"))?;
+        let digits = &self.bytes[self.pos..self.pos + 4];
+        if !digits.iter().all(u8::is_ascii_hexdigit) {
+            return Err(self.err("invalid hex digits in \\uXXXX"));
+        }
+        let hex = std::str::from_utf8(digits).map_err(|_| self.err("invalid \\uXXXX escape"))?;
         let val =
             u16::from_str_radix(hex, 16).map_err(|_| self.err("invalid hex digits in \\uXXXX"))?;
         self.pos += 4;
@@ -422,6 +425,22 @@ impl JsonValue {
                 }
                 out.push('}');
             }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn unicode_escape_requires_four_hex_digits() {
+        assert_eq!(
+            parse_json("\"\\u0041\"").unwrap(),
+            JsonValue::Str("A".to_string())
+        );
+        for bad in ["\"\\u+041\"", "\"\\u-041\"", "\"\\u 041\"", "\"\\u00G1\""] {
+            assert!(parse_json(bad).is_err(), "accepted {}", bad);
         }
     }
 }
