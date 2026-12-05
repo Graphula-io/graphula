@@ -1,6 +1,6 @@
 # Case Study: Breaking a Threshold Pareto Wall with Exact Continuous Weight Tuning
 
-> **Interactive charts:** Open the live zero-CDN step curves from this walkthrough at **[veronaimars.github.io/graphula](https://veronaimars.github.io/graphula/)** (Tabs 01 & 02), or reproduce every number offline with `cargo run --release -p graphula-cli`.
+> **Interactive charts:** Open the live zero-CDN step curves from this walkthrough at **[graphula-io.github.io/graphula](https://graphula-io.github.io/graphula/)** (Tabs 01 & 02), or reproduce every number offline with `cargo run --release -p graphula-cli`.
 
 ## The problem every policy & classifier team hits
 

@@ -178,7 +178,7 @@ It runs:
 - **Core language:** Rust (zero external dependencies in M0) with a language-neutral `graphula/v1` JSON IR.
 - **Repository boundary:** Standalone repository (`graphula`), decoupled from `craneq-io`.
 - **Workflow policy:** Local commit gate (`hack/ci.sh`) is the proof of record. Hosted CI (`.github/workflows/ci.yml`, added 2026-11-30) checks out the repository, installs the toolchain and runs `sh hack/ci.sh`. `hack/ci.sh` step 1 fails if a `.github/workflows` directory exists without a `ci.yml` that contains the text `sh hack/ci.sh`.
-- **Repository:** public at `VeronAImars/graphula`; `v0.1.0` tagged 2026-11-30.
+- **Repository:** public at `Graphula-io/graphula`; `v0.1.0` tagged 2026-11-30.
 
 **Open decisions:**
 - Package registry names (`crates.io` / PyPI) before the first registry publish (noting `freckle/graphula` on Hackage, `graphul` on crates.io, and `Graphulo` on arXiv; workspace crate names `graphula-ir` / `graphula-core` / `graphula-cli` avoid collision).
