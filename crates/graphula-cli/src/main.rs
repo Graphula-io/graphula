@@ -453,6 +453,21 @@ fn cmd_atlas(args: &[String]) -> Result<(), String> {
     Ok(())
 }
 
+/// Parses a `--max-cells` value, rejecting anything above `ceiling`: `MAX_CELLS_CEILING` for the
+/// 2D commands that hold every cell, `MAX_TUNE_CELLS_CEILING` for `tune2d`.
+pub(crate) fn parse_max_cells(v: &str, ceiling: usize) -> Result<usize, String> {
+    let n = v
+        .parse::<usize>()
+        .map_err(|_| "--max-cells expects a non-negative integer".to_string())?;
+    if n > ceiling {
+        return Err(format!(
+            "--max-cells {} exceeds the maximum of {}",
+            n, ceiling
+        ));
+    }
+    Ok(n)
+}
+
 fn cmd_atlas2d(args: &[String]) -> Result<(), String> {
     let mut path: Option<String> = None;
     let mut state = StateInput::default();
@@ -506,9 +521,10 @@ fn cmd_atlas2d(args: &[String]) -> Result<(), String> {
                 )
             }
             "--max-cells" => {
-                max_cells = next_arg(args, &mut i, "--max-cells")?
-                    .parse::<usize>()
-                    .map_err(|_| "--max-cells expects a positive integer".to_string())?;
+                max_cells = parse_max_cells(
+                    next_arg(args, &mut i, "--max-cells")?,
+                    graphula_core::MAX_CELLS_CEILING,
+                )?;
             }
             "--output" | "-o" => outputs.push(next_arg(args, &mut i, "--output")?.to_string()),
             "--json" => json = true,
