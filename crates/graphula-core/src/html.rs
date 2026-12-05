@@ -41,6 +41,12 @@ fn json_escape(s: &str) -> String {
     out
 }
 
+/// Client-side HTML escaper injected into every exported page's `<script>`. Inspector panels
+/// build markup from the embedded detail JSON, whose strings (output ids, branch ids, citations,
+/// record ids) come from user-supplied graphs and records; they must be escaped at the
+/// `innerHTML` sink because `json_escape` only protects the enclosing `<script>` element.
+const JS_HTML_ESCAPE: &str = r#"function esc(v) { return String(v).replace(/[&<>"']/g, ch => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[ch]); }"#;
+
 /// Formats exact rationals cleanly for human eyes: exact integers/decimals stay concise,
 /// while non-terminating fractions show a 2-decimal summary alongside the exact fraction.
 pub fn format_human_rational(r: Rational) -> String {
@@ -475,16 +481,17 @@ pub fn render_atlas_1d_html(atlas: &Atlas, opt: Option<&OptimizeReport1D>) -> St
     </table>
   </div>
 <script>
+{js_esc}
 const REGIMES = {detail_data};
 function selectRegime(idx) {{
   document.querySelectorAll('.regime-cell, .curve-seg, .regime-row').forEach(el => el.classList.toggle('active', Number(el.dataset.idx) === idx));
   const r = REGIMES[idx];
   if (!r) return;
   document.getElementById('inspector').innerHTML =
-    '<strong>Regime #' + r.index + '</strong> &middot; <code>' + r.interval + '</code><br/>' +
-    '<strong>Formulas:</strong> ' + r.outputs + '<br/>' +
-    '<strong>Active branches:</strong> ' + (r.branches || 'none') + '<br/>' +
-    '<strong>Citations:</strong> ' + (r.citations || 'none');
+    '<strong>Regime #' + esc(r.index) + '</strong> &middot; <code>' + esc(r.interval) + '</code><br/>' +
+    '<strong>Formulas:</strong> ' + esc(r.outputs) + '<br/>' +
+    '<strong>Active branches:</strong> ' + esc(r.branches || 'none') + '<br/>' +
+    '<strong>Citations:</strong> ' + esc(r.citations || 'none');
 }}
 document.querySelectorAll('.regime-cell, .curve-seg, .regime-row').forEach(el => {{
   el.addEventListener('click', () => selectRegime(Number(el.dataset.idx)));
@@ -508,6 +515,7 @@ if (REGIMES.length > 0) selectRegime(0);
         opt_overlay = opt_overlay,
         rows_html = rows_html,
         detail_data = detail_data,
+        js_esc = JS_HTML_ESCAPE,
     )
 }
 
@@ -752,16 +760,17 @@ pub fn render_atlas_2d_html(
     </table>
   </div>
 <script>
+{js_esc}
 const REGIMES = {detail_data};
 function selectRegime(idx) {{
   document.querySelectorAll('.regime-cell, .regime-row').forEach(el => el.classList.toggle('active', Number(el.dataset.idx) === idx));
   const r = REGIMES[idx];
   if (!r) return;
   document.getElementById('inspector').innerHTML =
-    '<strong>Regime #' + r.index + '</strong> (' + r.area_pct + ' of domain) &middot; witness <code>' + r.witness + '</code><br/>' +
-    '<strong>Formulas:</strong> ' + r.outputs + '<br/>' +
-    '<strong>Active branches:</strong> ' + (r.branches || 'none') + '<br/>' +
-    '<strong>Citations:</strong> ' + (r.citations || 'none');
+    '<strong>Regime #' + esc(r.index) + '</strong> (' + esc(r.area_pct) + ' of domain) &middot; witness <code>' + esc(r.witness) + '</code><br/>' +
+    '<strong>Formulas:</strong> ' + esc(r.outputs) + '<br/>' +
+    '<strong>Active branches:</strong> ' + esc(r.branches || 'none') + '<br/>' +
+    '<strong>Citations:</strong> ' + esc(r.citations || 'none');
 }}
 document.querySelectorAll('.regime-cell, .regime-row').forEach(el => {{
   el.addEventListener('click', () => selectRegime(Number(el.dataset.idx)));
@@ -786,6 +795,7 @@ if (REGIMES.length > 0) selectRegime(0);
         overlay_svg = overlay_svg,
         rows_html = rows_html,
         detail_data = detail_data,
+        js_esc = JS_HTML_ESCAPE,
     )
 }
 
@@ -1075,15 +1085,16 @@ pub fn render_tune_html(report: &TuneReport) -> String {
     </table>
   </div>
 <script>
+{js_esc}
 const INTERVALS = {detail_data};
 function selectInterval(idx) {{
   document.querySelectorAll('.regime-cell, .regime-row').forEach(el => el.classList.toggle('active', Number(el.dataset.idx) === idx));
   const r = INTERVALS[idx];
   if (!r) return;
   document.getElementById('inspector').innerHTML =
-    '<strong>Interval #' + r.index + '</strong> <code>' + r.interval + '</code> (width <code>' + r.width + '</code>, witness <code>' + r.witness + '</code>)<br/>' +
-    '<strong>Counts:</strong> ' + r.counts + ' &middot; ' + r.metrics + '<br/>' +
-    '<strong>Flips on left boundary:</strong> ' + (r.left_flips || 'none') + ' &middot; <strong>Flips on right boundary:</strong> ' + (r.right_flips || 'none');
+    '<strong>Interval #' + esc(r.index) + '</strong> <code>' + esc(r.interval) + '</code> (width <code>' + esc(r.width) + '</code>, witness <code>' + esc(r.witness) + '</code>)<br/>' +
+    '<strong>Counts:</strong> ' + esc(r.counts) + ' &middot; ' + esc(r.metrics) + '<br/>' +
+    '<strong>Flips on left boundary:</strong> ' + esc(r.left_flips || 'none') + ' &middot; <strong>Flips on right boundary:</strong> ' + esc(r.right_flips || 'none');
 }}
 document.querySelectorAll('.regime-cell, .regime-row').forEach(el => {{
   el.addEventListener('click', () => selectInterval(Number(el.dataset.idx)));
@@ -1110,6 +1121,7 @@ if (INTERVALS.length > 0) selectInterval(0);
         hit_rects_svg = hit_rects_svg,
         rows_html = rows_html,
         detail_data = detail_data,
+        js_esc = JS_HTML_ESCAPE,
     )
 }
 
@@ -1493,16 +1505,17 @@ pub fn render_tune_2d_html(report: &TuneReport2D) -> String {
     </table>
   </div>
 <script>
+{js_esc}
 const CELLS = {detail_data};
 function selectCell(idx) {{
   document.querySelectorAll('.poly-cell, .poly-row').forEach(el => el.classList.toggle('active', Number(el.dataset.idx) === idx));
   const c = CELLS[idx];
   if (!c) return;
   document.getElementById('inspector').innerHTML =
-    '<strong>Polygon #C' + c.index + '</strong> [' + c.status + '] &middot; Area <code>' + c.area + '</code> (' + c.area_pct + ' of 2D plane) &middot; Centroid witness <code>' + c.witness + '</code><br/>' +
-    '<strong>Counts:</strong> ' + c.counts + ' (' + c.extra_counts + ')<br/>' +
-    '<strong>Metrics:</strong> ' + c.metrics + '<br/>' +
-    '<strong>Exact vertices:</strong> <code>' + c.vertices + '</code>';
+    '<strong>Polygon #C' + esc(c.index) + '</strong> [' + esc(c.status) + '] &middot; Area <code>' + esc(c.area) + '</code> (' + esc(c.area_pct) + ' of 2D plane) &middot; Centroid witness <code>' + esc(c.witness) + '</code><br/>' +
+    '<strong>Counts:</strong> ' + esc(c.counts) + ' (' + esc(c.extra_counts) + ')<br/>' +
+    '<strong>Metrics:</strong> ' + esc(c.metrics) + '<br/>' +
+    '<strong>Exact vertices:</strong> <code>' + esc(c.vertices) + '</code>';
 }}
 document.querySelectorAll('.poly-cell, .poly-row').forEach(el => {{
   el.addEventListener('click', () => selectCell(Number(el.dataset.idx)));
@@ -1542,6 +1555,7 @@ if (CELLS.length > 0) selectCell({default_idx});
         ticks_svg = ticks_svg,
         rows_html = rows_html,
         detail_data = detail_data,
+        js_esc = JS_HTML_ESCAPE,
         default_idx = default_idx,
     )
 }
