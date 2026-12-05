@@ -7,15 +7,15 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/VeronAImars/graphula/actions/workflows/ci.yml"><img alt="CI" src="https://github.com/VeronAImars/graphula/actions/workflows/ci.yml/badge.svg"></a>
+  <a href="https://github.com/Graphula-io/graphula/actions/workflows/ci.yml"><img alt="CI" src="https://github.com/Graphula-io/graphula/actions/workflows/ci.yml/badge.svg"></a>
   <a href="LICENSE"><img alt="License: Apache-2.0" src="assets/badge-license.svg"></a>
   <a href="Cargo.toml"><img alt="Rust 2021 · Zero Dependencies" src="assets/badge-deps.svg"></a>
   <a href="spec/graphula-v1.md"><img alt="IR: graphula/v1" src="assets/badge-ir.svg"></a>
-  <a href="https://github.com/VeronAImars/graphula/releases/tag/v0.1.0"><img alt="Release: v0.1.0" src="assets/badge-status.svg"></a>
+  <a href="https://github.com/Graphula-io/graphula/releases/tag/v0.1.0"><img alt="Release: v0.1.0" src="assets/badge-status.svg"></a>
 </p>
 
 <p align="center">
-  <strong><a href="https://veronaimars.github.io/graphula/">Live Interactive Demos ↗</a></strong> ·
+  <strong><a href="https://graphula-io.github.io/graphula/">Live Interactive Demos ↗</a></strong> ·
   <strong><a href="docs/case-study-pareto-wall.md">Case Study: Breaking a Pareto Wall</a></strong> ·
   <a href="#60-second-tour">60-Second Tour</a> ·
   <a href="#how-it-works">Architecture</a> ·
@@ -30,7 +30,7 @@
 
 Most calculators and rule engines are black boxes that only score one row at a time. Graphula parses your piecewise formula graph directly and carves continuous and categorical input spaces into **exact 1D intervals and 2D convex polygons** using checked `i128` rational math — written in **zero-dependency Rust** with a first-class stdlib **Go SDK (`CGO_ENABLED=0`)**, a C/WebAssembly ABI, and optional Python bindings.
 
-> **Try it in your browser (zero install):** Click through 4 live zero-CDN interactive outputs — joint 2D threshold × weight tuning heatmaps, 1D cliff jumps, 2D polytope flips, and continuous Pareto step curves — at **[veronaimars.github.io/graphula](https://veronaimars.github.io/graphula/)**, or read the 2-minute **[Pareto-Wall Case Study](docs/case-study-pareto-wall.md)**.
+> **Try it in your browser (zero install):** Click through 4 live zero-CDN interactive outputs — joint 2D threshold × weight tuning heatmaps, 1D cliff jumps, 2D polytope flips, and continuous Pareto step curves — at **[graphula-io.github.io/graphula](https://graphula-io.github.io/graphula/)**, or read the 2-minute **[Pareto-Wall Case Study](docs/case-study-pareto-wall.md)**.
 
 ## See what Graphula sees
 
@@ -245,7 +245,7 @@ Three clean-room synthetic domain packs ship in [`fixtures/`](fixtures/) to demo
 
 ## Maturity & boundaries
 
-Graphula **[v0.1.0](https://github.com/VeronAImars/graphula/releases/tag/v0.1.0)** ships milestones `M0`–`M5` (verified locally via `sh hack/ci.sh` and in GitHub Actions across Linux, macOS, and `wasm32`). No prebuilt binary installer, PyPI wheel, or crates.io package is published yet — build directly offline from source or explore the [live demos](https://veronaimars.github.io/graphula/). See [ROADMAP.md](ROADMAP.md) for milestone history, [docs/PHASES.md](docs/PHASES.md) for verified acceptance evidence, and [docs/user/limitations.md](docs/user/limitations.md) for current fail-closed boundaries.
+Graphula **[v0.1.0](https://github.com/Graphula-io/graphula/releases/tag/v0.1.0)** ships milestones `M0`–`M5` (verified locally via `sh hack/ci.sh` and in GitHub Actions across Linux, macOS, and `wasm32`). No prebuilt binary installer, PyPI wheel, or crates.io package is published yet — build directly offline from source or explore the [live demos](https://graphula-io.github.io/graphula/). See [ROADMAP.md](ROADMAP.md) for milestone history, [docs/PHASES.md](docs/PHASES.md) for verified acceptance evidence, and [docs/user/limitations.md](docs/user/limitations.md) for current fail-closed boundaries.
 
 ## Contributing & license
 

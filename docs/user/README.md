@@ -6,7 +6,7 @@ Start here to learn how Graphula turns piecewise formula graphs into exact 1D in
 
 | Guide | What you'll learn |
 |---|---|
-| 0. **[Live Interactive Demos ↗](https://veronaimars.github.io/graphula/)** | Click through 4 zero-CDN interactive SVG explorers generated directly by the CLI |
+| 0. **[Live Interactive Demos ↗](https://graphula-io.github.io/graphula/)** | Click through 4 zero-CDN interactive SVG explorers generated directly by the CLI |
 | 1. **[Case Study: Breaking a Pareto Wall](../case-study-pareto-wall.md)** | Real 2-minute walkthrough: why sliding a threshold stalls at 87.5% recall and how continuous weight tuning hits 100% F1 / 0% FPR |
 | 2. **[Core Concepts](concepts.md)** | Plain-English overview, formula graphs, 3-valued epistemic outcomes, exact discretization, calibration, and continuous tuning |
 | 3. **[Quickstart](quickstart.md)** | Build offline from source, extract exact tax & CraneQ-parity regimes, jump non-convex cliffs, and export interactive SVG explorers |
