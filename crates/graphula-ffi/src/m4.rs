@@ -324,10 +324,8 @@ pub fn dispatch_atlas2d(req_json: &str) -> String {
             get_opt_rat(obj, "min_y")?,
             get_opt_rat(obj, "max_y")?,
         )?;
-        let max_cells = match obj.get("max_cells") {
-            Some(JsonValue::Int(n)) if *n > 0 => *n as usize,
-            _ => DEFAULT_MAX_CELLS_2D,
-        };
+        let max_cells =
+            parse_opt_max_cells(obj, DEFAULT_MAX_CELLS_2D, graphula_core::MAX_CELLS_CEILING)?;
         let state = parse_state(obj)?;
         let outputs = parse_string_list(obj, "outputs")?;
         let atlas = discretize_2d(
@@ -830,10 +828,26 @@ fn tune_cell_2d_json(c: &TuneCell2D) -> JsonValue {
     JsonValue::Object(m)
 }
 
-fn parse_opt_max_cells(obj: &BTreeMap<String, JsonValue>) -> Result<usize, String> {
+/// Converts a caller-supplied `max_cells` to `usize`, rejecting negative,
+/// non-representable, or above-ceiling values.
+fn checked_max_cells(n: i128, ceiling: usize) -> Result<usize, String> {
+    let v = usize::try_from(n)
+        .map_err(|_| "'max_cells' must be a non-negative integer within range".to_string())?;
+    if v > ceiling {
+        return Err(format!("'max_cells' exceeds ceiling of {}", ceiling));
+    }
+    Ok(v)
+}
+
+/// Reads an optional `max_cells`: `default` when absent, otherwise at most `ceiling`.
+pub(crate) fn parse_opt_max_cells(
+    obj: &BTreeMap<String, JsonValue>,
+    default: usize,
+    ceiling: usize,
+) -> Result<usize, String> {
     match obj.get("max_cells") {
-        None | Some(JsonValue::Null) => Ok(DEFAULT_MAX_TUNE_CELLS_2D),
-        Some(JsonValue::Int(n)) if *n >= 0 => Ok(*n as usize),
+        None | Some(JsonValue::Null) => Ok(default),
+        Some(JsonValue::Int(n)) => checked_max_cells(*n, ceiling),
         _ => Err("'max_cells' must be a non-negative integer".to_string()),
     }
 }
@@ -860,7 +874,11 @@ pub fn dispatch_tune2d(req_json: &str) -> String {
             get_opt_rat(obj, "min_y")?,
             get_opt_rat(obj, "max_y")?,
         )?;
-        let max_cells = parse_opt_max_cells(obj)?;
+        let max_cells = parse_opt_max_cells(
+            obj,
+            DEFAULT_MAX_TUNE_CELLS_2D,
+            graphula_core::MAX_TUNE_CELLS_CEILING,
+        )?;
         let records = parse_records_labeled(obj)?;
         let output = get_req_str(obj, "output")?;
         let positive = get_req_str(obj, "positive")?;
@@ -1036,19 +1054,15 @@ pub fn dispatch_export_html(req_json: &str) -> String {
                     get_opt_rat(obj, "min_y")?,
                     get_opt_rat(obj, "max_y")?,
                 )?;
+                let max_cells = parse_opt_max_cells(
+                    obj,
+                    DEFAULT_MAX_CELLS_2D,
+                    graphula_core::MAX_CELLS_CEILING,
+                )?;
                 let state = parse_state(obj)?;
                 let outputs = parse_string_list(obj, "outputs")?;
                 let atlas = discretize_2d(
-                    &graph,
-                    axis_x,
-                    x_lo,
-                    x_hi,
-                    axis_y,
-                    y_lo,
-                    y_hi,
-                    &state,
-                    &outputs,
-                    DEFAULT_MAX_CELLS_2D,
+                    &graph, axis_x, x_lo, x_hi, axis_y, y_lo, y_hi, &state, &outputs, max_cells,
                 )
                 .map_err(|e| e.to_string())?;
                 let opt = if let (Some(JsonValue::Str(obj_node)), Some(JsonValue::Str(dir_s))) =
@@ -1067,19 +1081,8 @@ pub fn dispatch_export_html(req_json: &str) -> String {
                     }
                     Some(
                         optimize_2d(
-                            &graph,
-                            axis_x,
-                            x_lo,
-                            x_hi,
-                            axis_y,
-                            y_lo,
-                            y_hi,
-                            &state,
-                            obj_node,
-                            dir,
-                            &cvec,
-                            &outputs,
-                            DEFAULT_MAX_CELLS_2D,
+                            &graph, axis_x, x_lo, x_hi, axis_y, y_lo, y_hi, &state, obj_node, dir,
+                            &cvec, &outputs, max_cells,
                         )
                         .map_err(|e| e.to_string())?,
                     )
@@ -1114,7 +1117,7 @@ pub fn dispatch_export_html(req_json: &str) -> String {
                             &state,
                             &tvec,
                             &outputs,
-                            DEFAULT_MAX_CELLS_2D,
+                            max_cells,
                             step,
                         )
                         .map_err(|e| e.to_string())?,
@@ -1180,7 +1183,11 @@ pub fn dispatch_export_html(req_json: &str) -> String {
                     get_opt_rat(obj, "min_y")?,
                     get_opt_rat(obj, "max_y")?,
                 )?;
-                let max_cells = parse_opt_max_cells(obj)?;
+                let max_cells = parse_opt_max_cells(
+                    obj,
+                    DEFAULT_MAX_TUNE_CELLS_2D,
+                    graphula_core::MAX_TUNE_CELLS_CEILING,
+                )?;
                 let records = parse_records_labeled(obj)?;
                 let output = get_req_str(obj, "output")?;
                 let positive = get_req_str(obj, "positive")?;

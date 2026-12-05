@@ -451,6 +451,8 @@ pub fn dispatch_flip2d(req_json: &str) -> String {
         for rt in &raw_targets {
             targets.push(Constraint::parse_for_graph(rt, &graph).map_err(|e| e.to_string())?);
         }
+        let max_cells =
+            m4::parse_opt_max_cells(obj, DEFAULT_MAX_CELLS_2D, graphula_core::MAX_CELLS_CEILING)?;
         let state = parse_state(obj)?;
         let outputs = parse_string_list(obj, "outputs")?;
         let rep = flip_2d(
@@ -467,7 +469,7 @@ pub fn dispatch_flip2d(req_json: &str) -> String {
             &state,
             &targets,
             &outputs,
-            DEFAULT_MAX_CELLS_2D,
+            max_cells,
             step,
         )
         .map_err(|e| e.to_string())?;
@@ -1635,6 +1637,17 @@ mod tests {
         );
     }
 
+    fn call_json(f: unsafe extern "C" fn(*const c_char) -> *mut c_char, req: &str) -> String {
+        let c = CString::new(req).unwrap();
+        unsafe {
+            let p = f(c.as_ptr());
+            assert!(!p.is_null());
+            let out = CStr::from_ptr(p).to_str().unwrap().to_string();
+            graphula_free_string(p);
+            out
+        }
+    }
+
     #[test]
     fn guard_json_converts_panic_to_error_envelope() {
         let out = guard_json(|| -> String { panic!("boom") });
@@ -1654,4 +1667,102 @@ mod tests {
         unsafe { graphula_free_string(std::ptr::null_mut()) };
     }
 
+    fn max_cells_req(max_cells: &str) -> (String, String) {
+        let brand = include_str!("../../../fixtures/brand-impersonation.json");
+        let jsonl = include_str!("../../../fixtures/brand-impersonation-labeled.jsonl");
+        let jsonl_str = JsonValue::Str(jsonl.to_string()).to_compact_string();
+        let atlas = format!(
+            r#"{{"graph":{},"axis_x":"impersonation_threshold","axis_y":"visual_weight","outputs":["verdict"],"max_cells":{}}}"#,
+            brand, max_cells
+        );
+        let tune = format!(
+            r#"{{"graph":{},"axis_x":"impersonation_threshold","axis_y":"visual_weight","output":"verdict","positive":"impersonation","jsonl":{},"max_cells":{}}}"#,
+            brand, jsonl_str, max_cells
+        );
+        (atlas, tune)
+    }
+
+    #[test]
+    fn max_cells_rejects_out_of_range_values() {
+        let huge = "170141183460469231731687303715884105727";
+        let atlas_over = (graphula_core::MAX_CELLS_CEILING + 1).to_string();
+        let tune_over = (graphula_core::MAX_TUNE_CELLS_CEILING + 1).to_string();
+        let neg_huge = "-170141183460469231731687303715884105727";
+        let mut outs = Vec::new();
+        for v in ["-1", huge, neg_huge, atlas_over.as_str()] {
+            outs.push((v, call_json(graphula_atlas2d_json, &max_cells_req(v).0)));
+        }
+        for v in ["-1", huge, neg_huge, tune_over.as_str()] {
+            outs.push((v, call_json(graphula_tune2d_json, &max_cells_req(v).1)));
+        }
+        for (v, out) in outs {
+            assert!(
+                out.contains("\"ok\":false") && out.contains("max_cells"),
+                "max_cells={} got: {}",
+                v,
+                out
+            );
+        }
+    }
+
+    #[test]
+    fn max_cells_at_ceiling_is_accepted() {
+        let atlas = max_cells_req(&graphula_core::MAX_CELLS_CEILING.to_string()).0;
+        let tune = max_cells_req(&graphula_core::MAX_TUNE_CELLS_CEILING.to_string()).1;
+        assert!(call_json(graphula_atlas2d_json, &atlas).contains("\"ok\":true"));
+        assert!(call_json(graphula_tune2d_json, &tune).contains("\"ok\":true"));
+    }
+
+    #[test]
+    fn max_cells_null_uses_endpoint_default() {
+        // null means "use the endpoint default": 2048 for atlas2d, 1 << 20 for tune2d.
+        let atlas = max_cells_req("null").0;
+        let tune = max_cells_req("null").1;
+        assert!(call_json(graphula_atlas2d_json, &atlas).contains("\"ok\":true"));
+        assert!(call_json(graphula_tune2d_json, &tune).contains("\"ok\":true"));
+    }
+
+    fn flip2d_and_export_req(max_cells: &str) -> (String, String) {
+        let cat = include_str!("../../../fixtures/derived-categorization.json");
+        let flip = format!(
+            r#"{{"graph":{},"axis_x":"anomaly_score","axis_y":"trust_score","at_x":"75","at_y":"20","targets":["verdict==allow"],"step":"1","max_cells":{}}}"#,
+            cat, max_cells
+        );
+        let export = format!(
+            r#"{{"mode":"atlas2d","graph":{},"axis_x":"anomaly_score","axis_y":"trust_score","flip_at_x":"75","flip_at_y":"20","targets":["verdict==allow"],"step":"1","max_cells":{}}}"#,
+            cat, max_cells
+        );
+        (flip, export)
+    }
+
+    #[test]
+    fn flip2d_and_atlas2d_export_honor_caller_max_cells() {
+        // Default budget: both succeed.
+        let (flip, export) = flip2d_and_export_req("null");
+        let ok_flip = call_json(graphula_flip2d_json, &flip);
+        let ok_export = call_json(graphula_export_html_json, &export);
+        assert!(ok_flip.contains("\"ok\":true"), "got: {}", ok_flip);
+        assert!(ok_export.contains("\"ok\":true"), "got: {}", ok_export);
+        // A budget of one cell must be applied, not replaced by the default.
+        let (flip, export) = flip2d_and_export_req("1");
+        for out in [
+            call_json(graphula_flip2d_json, &flip),
+            call_json(graphula_export_html_json, &export),
+        ] {
+            assert!(out.contains("\"ok\":false"), "got: {}", out);
+        }
+        // Values above the ceiling are rejected before any work.
+        let over = (graphula_core::MAX_CELLS_CEILING + 1).to_string();
+        let (flip, export) = flip2d_and_export_req(&over);
+        for out in [
+            call_json(graphula_flip2d_json, &flip),
+            call_json(graphula_export_html_json, &export),
+        ] {
+            assert!(
+                out.contains("\"ok\":false") && out.contains("max_cells"),
+                "got: {}",
+                out
+            );
+        }
+    }
 }
