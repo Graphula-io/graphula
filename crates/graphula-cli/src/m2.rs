@@ -3,10 +3,10 @@ use std::fs;
 
 use graphula_core::{
     discretize_1d, discretize_2d, flip_1d, flip_2d, format_human_rational, optimize_1d,
-    optimize_2d, render_atlas_1d_html, render_atlas_2d_html, transition_1d, Constraint,
-    FlipCandidate1D, FlipCandidate2D, FlipReport1D, FlipReport2D, OptDirection, OptimizeReport1D,
-    OptimizeReport2D, OutputTransition, Point2D, RegimeOpt1D, RegimeOpt2D, ScalarValue, StateInput,
-    TransitionReport1D, DEFAULT_MAX_CELLS_2D,
+    optimize_2d, render_atlas_1d_html, render_atlas_2d_3d_html, render_atlas_2d_html,
+    transition_1d, Constraint, FlipCandidate1D, FlipCandidate2D, FlipReport1D, FlipReport2D,
+    OptDirection, OptimizeReport1D, OptimizeReport2D, OutputTransition, Point2D, RegimeOpt1D,
+    RegimeOpt2D, ScalarValue, StateInput, TransitionReport1D, DEFAULT_MAX_CELLS_2D,
 };
 use graphula_ir::{JsonValue, Outcome, Rational, SCHEMA_V1};
 
@@ -588,6 +588,8 @@ pub fn cmd_export_html(args: &[String]) -> Result<(), String> {
     let mut state = StateInput::default();
     let mut raw_circs: Vec<(String, String)> = Vec::new();
     let mut out_file: Option<String> = None;
+    let mut mode_3d = false;
+    let mut z_output: Option<String> = None;
 
     let mut i = 0;
     while i < args.len() {
@@ -685,6 +687,8 @@ pub fn cmd_export_html(args: &[String]) -> Result<(), String> {
             "--strict-missing" => state.strict_missing = true,
             "--output" | "-o" => outputs.push(next_arg(args, &mut i, "--output")?.to_string()),
             "--out" => out_file = Some(next_arg(args, &mut i, "--out")?.to_string()),
+            "--3d" => mode_3d = true,
+            "--z-output" => z_output = Some(next_arg(args, &mut i, "--z-output")?.to_string()),
             a if a.starts_with('-') => return Err(format!("unknown flag '{}'", a)),
             a => {
                 if path.is_none() {
@@ -760,8 +764,15 @@ pub fn cmd_export_html(args: &[String]) -> Result<(), String> {
             ),
             _ => None,
         };
-        render_atlas_2d_html(&atlas, opt.as_ref(), flip.as_ref())
+        if mode_3d {
+            render_atlas_2d_3d_html(&atlas, z_output.as_deref(), opt.as_ref(), flip.as_ref())
+        } else {
+            render_atlas_2d_html(&atlas, opt.as_ref(), flip.as_ref())
+        }
     } else if let Some(ax) = axis {
+        if mode_3d {
+            return Err("--3d requires a 2D sweep (--axis-x and --axis-y)".to_string());
+        }
         let (lo, hi) = resolve_axis_bounds(&graph, &ax, min_val, max_val)?;
         let atlas =
             discretize_1d(&graph, &ax, lo, hi, &state, &outputs).map_err(|e| e.to_string())?;

@@ -3,10 +3,11 @@ use std::collections::{BTreeMap, BTreeSet};
 use graphula_core::{
     batch_eval, calibrate_corpus, discretize_1d, discretize_2d, explain_point, flip_2d,
     optimize_1d, optimize_2d, parse_batch_jsonl, parse_labeled_jsonl, render_atlas_1d_html,
-    render_atlas_2d_html, render_tune_2d_html, render_tune_html, transition_1d, tune_1d, tune_2d,
-    BatchRecord, BinaryMetrics, CellFormula2D, Constraint, ExpectedValue, LabeledRecord,
-    OptDirection, Point2D, SingleCalibration, StateInput, TuneCell2D, TuneConstraints,
-    TuneInterval, TuneObjective, DEFAULT_MAX_CELLS_2D, DEFAULT_MAX_TUNE_CELLS_2D,
+    render_atlas_2d_3d_html, render_atlas_2d_html, render_tune_2d_3d_html, render_tune_2d_html,
+    render_tune_html, transition_1d, tune_1d, tune_2d, BatchRecord, BinaryMetrics, CellFormula2D,
+    Constraint, ExpectedValue, LabeledRecord, OptDirection, Point2D, SingleCalibration, StateInput,
+    TuneCell2D, TuneConstraints, TuneInterval, TuneObjective, DEFAULT_MAX_CELLS_2D,
+    DEFAULT_MAX_TUNE_CELLS_2D,
 };
 use graphula_ir::{parse_json, FormulaGraph, JsonValue, Outcome, Rational};
 
@@ -391,6 +392,7 @@ pub fn dispatch_atlas2d(req_json: &str) -> String {
                     ]),
                 );
                 let mut fms = BTreeMap::new();
+                let mut outs = BTreeMap::new();
                 for (oid, ro) in &r.outputs {
                     let s = match &ro.formula {
                         Outcome::Determined(CellFormula2D::Num(a)) => {
@@ -400,16 +402,154 @@ pub fn dispatch_atlas2d(req_json: &str) -> String {
                         Outcome::Unresolved(m) => format!("unresolved({})", m),
                         Outcome::OutsideScope(b) => format!("outsideScope({})", b),
                     };
-                    fms.insert(oid.clone(), JsonValue::Str(s));
+                    fms.insert(oid.clone(), JsonValue::Str(s.clone()));
+
+                    let mut om = BTreeMap::new();
+                    match &ro.formula {
+                        Outcome::Determined(CellFormula2D::Num(a)) => {
+                            om.insert(
+                                "status".to_string(),
+                                JsonValue::Str("determined".to_string()),
+                            );
+                            om.insert("type".to_string(), JsonValue::Str("num".to_string()));
+                            om.insert("ax".to_string(), JsonValue::Str(a.ax.to_exact_string()));
+                            om.insert("ay".to_string(), JsonValue::Str(a.ay.to_exact_string()));
+                            om.insert("c".to_string(), JsonValue::Str(a.c.to_exact_string()));
+                            om.insert("formula".to_string(), JsonValue::Str(s));
+                        }
+                        Outcome::Determined(CellFormula2D::Sym(sym)) => {
+                            om.insert(
+                                "status".to_string(),
+                                JsonValue::Str("determined".to_string()),
+                            );
+                            om.insert("type".to_string(), JsonValue::Str("sym".to_string()));
+                            om.insert("sym".to_string(), JsonValue::Str(sym.clone()));
+                            om.insert("formula".to_string(), JsonValue::Str(s));
+                        }
+                        Outcome::Determined(CellFormula2D::Set(tags)) => {
+                            om.insert(
+                                "status".to_string(),
+                                JsonValue::Str("determined".to_string()),
+                            );
+                            om.insert("type".to_string(), JsonValue::Str("set".to_string()));
+                            om.insert("tags".to_string(), set_json(tags));
+                            om.insert("formula".to_string(), JsonValue::Str(s));
+                        }
+                        Outcome::Unresolved(m) => {
+                            om.insert(
+                                "status".to_string(),
+                                JsonValue::Str("unresolved".to_string()),
+                            );
+                            om.insert("missing".to_string(), JsonValue::Str(m.clone()));
+                        }
+                        Outcome::OutsideScope(b) => {
+                            om.insert(
+                                "status".to_string(),
+                                JsonValue::Str("outsideScope".to_string()),
+                            );
+                            om.insert("boundary".to_string(), JsonValue::Str(b.clone()));
+                        }
+                    }
+                    om.insert(
+                        "at_witness".to_string(),
+                        outcome_scalar_json(&ro.at_witness),
+                    );
+                    om.insert("slope_x".to_string(), opt_rat_json(ro.slope_x));
+                    om.insert("slope_y".to_string(), opt_rat_json(ro.slope_y));
+                    outs.insert(oid.clone(), JsonValue::Object(om));
                 }
                 rm.insert("formulas".to_string(), JsonValue::Object(fms));
+                rm.insert("outputs".to_string(), JsonValue::Object(outs));
+                rm.insert(
+                    "vertices".to_string(),
+                    JsonValue::Array(
+                        r.polygon
+                            .vertices
+                            .iter()
+                            .copied()
+                            .map(point2d_json)
+                            .collect(),
+                    ),
+                );
+                rm.insert(
+                    "area_fraction".to_string(),
+                    JsonValue::Str(r.area_fraction.to_exact_string()),
+                );
+                rm.insert("active_branches".to_string(), set_json(&r.active_branches));
+                rm.insert("citations".to_string(), set_json(&r.citations));
                 JsonValue::Object(rm)
+            })
+            .collect();
+
+        let adjacencies: Vec<JsonValue> = atlas
+            .adjacencies
+            .iter()
+            .map(|adj| {
+                let mut am = BTreeMap::new();
+                am.insert(
+                    "left_regime".to_string(),
+                    JsonValue::Int(adj.left_regime as i128),
+                );
+                am.insert(
+                    "right_regime".to_string(),
+                    JsonValue::Int(adj.right_regime as i128),
+                );
+                am.insert(
+                    "edge".to_string(),
+                    JsonValue::Array(vec![point2d_json(adj.edge.0), point2d_json(adj.edge.1)]),
+                );
+                am.insert(
+                    "kind".to_string(),
+                    JsonValue::Str(adj.kind.as_str().to_string()),
+                );
+                am.insert(
+                    "value_jumps".to_string(),
+                    JsonValue::Object(
+                        adj.value_jumps
+                            .iter()
+                            .map(|(k, v)| (k.clone(), JsonValue::Str(v.to_exact_string())))
+                            .collect(),
+                    ),
+                );
+                am.insert(
+                    "label_flips".to_string(),
+                    JsonValue::Object(
+                        adj.label_flips
+                            .iter()
+                            .map(|(k, (a, b))| {
+                                let mut fm = BTreeMap::new();
+                                fm.insert("from".to_string(), JsonValue::Str(a.clone()));
+                                fm.insert("to".to_string(), JsonValue::Str(b.clone()));
+                                (k.clone(), JsonValue::Object(fm))
+                            })
+                            .collect(),
+                    ),
+                );
+                JsonValue::Object(am)
             })
             .collect();
 
         let mut out = BTreeMap::new();
         out.insert("ok".to_string(), JsonValue::Bool(true));
         out.insert("graph_id".to_string(), JsonValue::Str(atlas.graph_id));
+        out.insert("axis_x".to_string(), JsonValue::Str(atlas.axis_x));
+        out.insert(
+            "x_lo".to_string(),
+            JsonValue::Str(atlas.x_lo.to_exact_string()),
+        );
+        out.insert(
+            "x_hi".to_string(),
+            JsonValue::Str(atlas.x_hi.to_exact_string()),
+        );
+        out.insert("axis_y".to_string(), JsonValue::Str(atlas.axis_y));
+        out.insert(
+            "y_lo".to_string(),
+            JsonValue::Str(atlas.y_lo.to_exact_string()),
+        );
+        out.insert(
+            "y_hi".to_string(),
+            JsonValue::Str(atlas.y_hi.to_exact_string()),
+        );
         out.insert("defaulted".to_string(), set_json(&atlas.defaulted));
         out.insert(
             "total_area".to_string(),
@@ -419,7 +559,128 @@ pub fn dispatch_atlas2d(req_json: &str) -> String {
             "adjacencies_count".to_string(),
             JsonValue::Int(atlas.adjacencies.len() as i128),
         );
+        out.insert("adjacencies".to_string(), JsonValue::Array(adjacencies));
         out.insert("regimes".to_string(), JsonValue::Array(regimes));
+        Ok(JsonValue::Object(out))
+    };
+    match run() {
+        Ok(v) => v.to_compact_string(),
+        Err(e) => err_json(&e),
+    }
+}
+
+pub fn dispatch_optimize2d(req_json: &str) -> String {
+    let run = || -> Result<JsonValue, String> {
+        let root = parse_json(req_json).map_err(|e| e.to_string())?;
+        let obj = match &root {
+            JsonValue::Object(m) => m,
+            _ => return Err("request must be a JSON object".to_string()),
+        };
+        let graph = parse_graph_field(obj)?;
+        let axis_x = get_req_str(obj, "axis_x")?;
+        let axis_y = get_req_str(obj, "axis_y")?;
+        let (x_lo, x_hi) = resolve_bounds(
+            &graph,
+            axis_x,
+            get_opt_rat(obj, "min_x")?,
+            get_opt_rat(obj, "max_x")?,
+        )?;
+        let (y_lo, y_hi) = resolve_bounds(
+            &graph,
+            axis_y,
+            get_opt_rat(obj, "min_y")?,
+            get_opt_rat(obj, "max_y")?,
+        )?;
+        let max_cells = match obj.get("max_cells") {
+            Some(JsonValue::Int(n)) if *n > 0 => *n as usize,
+            _ => DEFAULT_MAX_CELLS_2D,
+        };
+        let objective = get_req_str(obj, "objective")?;
+        let dir_str = get_req_str(obj, "direction")?;
+        let direction = match dir_str {
+            "maximize" => OptDirection::Maximize,
+            "minimize" => OptDirection::Minimize,
+            other => {
+                return Err(format!(
+                    "invalid direction '{}' (expected maximize|minimize)",
+                    other
+                ))
+            }
+        };
+        let state = parse_state(obj)?;
+        let outputs = parse_string_list(obj, "outputs")?;
+        let raw_constraints = parse_string_list(obj, "constraints")?;
+        let mut constraints = Vec::with_capacity(raw_constraints.len());
+        for cs in &raw_constraints {
+            constraints.push(Constraint::parse_for_graph(cs, &graph).map_err(|e| e.to_string())?);
+        }
+        let rep = optimize_2d(
+            &graph,
+            axis_x,
+            x_lo,
+            x_hi,
+            axis_y,
+            y_lo,
+            y_hi,
+            &state,
+            objective,
+            direction,
+            &constraints,
+            &outputs,
+            max_cells,
+        )
+        .map_err(|e| e.to_string())?;
+
+        let mut out = BTreeMap::new();
+        out.insert("ok".to_string(), JsonValue::Bool(true));
+        out.insert("graph_id".to_string(), JsonValue::Str(rep.graph_id));
+        out.insert("axis_x".to_string(), JsonValue::Str(rep.axis_x.clone()));
+        out.insert("axis_y".to_string(), JsonValue::Str(rep.axis_y.clone()));
+        out.insert("objective".to_string(), JsonValue::Str(rep.objective));
+        out.insert("direction".to_string(), JsonValue::Str(dir_str.to_string()));
+        out.insert(
+            "total_regimes".to_string(),
+            JsonValue::Int(rep.total_regimes as i128),
+        );
+        out.insert(
+            "feasible_regimes".to_string(),
+            JsonValue::Int(rep.feasible_regimes as i128),
+        );
+        out.insert(
+            "best".to_string(),
+            match &rep.best {
+                None => JsonValue::Null,
+                Some(b) => {
+                    let mut bm = BTreeMap::new();
+                    bm.insert(
+                        "regime_index".to_string(),
+                        JsonValue::Int(b.regime_index as i128),
+                    );
+                    bm.insert("optimal_at".to_string(), point2d_json(b.optimal_at));
+                    bm.insert(
+                        "objective_value".to_string(),
+                        JsonValue::Str(b.objective_value.to_exact_string()),
+                    );
+                    bm.insert("attained".to_string(), JsonValue::Bool(b.attained));
+                    bm.insert(
+                        "formula".to_string(),
+                        JsonValue::Str(b.formula.to_formula_string(&rep.axis_x, &rep.axis_y)),
+                    );
+                    bm.insert(
+                        "outputs_at_optimum".to_string(),
+                        JsonValue::Object(
+                            b.outputs_at_optimum
+                                .iter()
+                                .map(|(k, v)| (k.clone(), outcome_scalar_json(v)))
+                                .collect(),
+                        ),
+                    );
+                    bm.insert("active_branches".to_string(), set_json(&b.active_branches));
+                    bm.insert("citations".to_string(), set_json(&b.citations));
+                    JsonValue::Object(bm)
+                }
+            },
+        );
         Ok(JsonValue::Object(out))
     };
     match run() {
@@ -1062,7 +1323,7 @@ pub fn dispatch_export_html(req_json: &str) -> String {
                 };
                 render_atlas_1d_html(&atlas, opt.as_ref())
             }
-            "atlas2d" => {
+            "atlas2d" | "atlas2d_3d" => {
                 let axis_x = get_req_str(obj, "axis_x")?;
                 let axis_y = get_req_str(obj, "axis_y")?;
                 let (x_lo, x_hi) = resolve_bounds(
@@ -1077,19 +1338,14 @@ pub fn dispatch_export_html(req_json: &str) -> String {
                     get_opt_rat(obj, "min_y")?,
                     get_opt_rat(obj, "max_y")?,
                 )?;
+                let max_cells = match obj.get("max_cells") {
+                    Some(JsonValue::Int(n)) if *n > 0 => *n as usize,
+                    _ => DEFAULT_MAX_CELLS_2D,
+                };
                 let state = parse_state(obj)?;
                 let outputs = parse_string_list(obj, "outputs")?;
                 let atlas = discretize_2d(
-                    &graph,
-                    axis_x,
-                    x_lo,
-                    x_hi,
-                    axis_y,
-                    y_lo,
-                    y_hi,
-                    &state,
-                    &outputs,
-                    DEFAULT_MAX_CELLS_2D,
+                    &graph, axis_x, x_lo, x_hi, axis_y, y_lo, y_hi, &state, &outputs, max_cells,
                 )
                 .map_err(|e| e.to_string())?;
                 let opt = if let (Some(JsonValue::Str(obj_node)), Some(JsonValue::Str(dir_s))) =
@@ -1108,19 +1364,8 @@ pub fn dispatch_export_html(req_json: &str) -> String {
                     }
                     Some(
                         optimize_2d(
-                            &graph,
-                            axis_x,
-                            x_lo,
-                            x_hi,
-                            axis_y,
-                            y_lo,
-                            y_hi,
-                            &state,
-                            obj_node,
-                            dir,
-                            &cvec,
-                            &outputs,
-                            DEFAULT_MAX_CELLS_2D,
+                            &graph, axis_x, x_lo, x_hi, axis_y, y_lo, y_hi, &state, obj_node, dir,
+                            &cvec, &outputs, max_cells,
                         )
                         .map_err(|e| e.to_string())?,
                     )
@@ -1155,7 +1400,7 @@ pub fn dispatch_export_html(req_json: &str) -> String {
                             &state,
                             &tvec,
                             &outputs,
-                            DEFAULT_MAX_CELLS_2D,
+                            max_cells,
                             step,
                         )
                         .map_err(|e| e.to_string())?,
@@ -1163,7 +1408,16 @@ pub fn dispatch_export_html(req_json: &str) -> String {
                 } else {
                     None
                 };
-                render_atlas_2d_html(&atlas, opt.as_ref(), flip.as_ref())
+                if mode == "atlas2d_3d" {
+                    let z_out = match obj.get("z_output") {
+                        Some(JsonValue::Str(s)) => Some(s.as_str()),
+                        None | Some(JsonValue::Null) => None,
+                        _ => return Err("'z_output' must be a string".to_string()),
+                    };
+                    render_atlas_2d_3d_html(&atlas, z_out, opt.as_ref(), flip.as_ref())
+                } else {
+                    render_atlas_2d_html(&atlas, opt.as_ref(), flip.as_ref())
+                }
             }
             "tune" => {
                 let axis = get_req_str(obj, "axis")?;
@@ -1206,7 +1460,7 @@ pub fn dispatch_export_html(req_json: &str) -> String {
                 .map_err(|e| e.to_string())?;
                 render_tune_html(&rep)
             }
-            "tune2d" => {
+            "tune2d" | "tune2d_3d" => {
                 let axis_x = get_req_str(obj, "axis_x")?;
                 let axis_y = get_req_str(obj, "axis_y")?;
                 let (x_lo, x_hi) = resolve_bounds(
@@ -1257,11 +1511,15 @@ pub fn dispatch_export_html(req_json: &str) -> String {
                     max_cells,
                 )
                 .map_err(|e| e.to_string())?;
-                render_tune_2d_html(&rep)
+                if mode == "tune2d_3d" {
+                    render_tune_2d_3d_html(&rep)
+                } else {
+                    render_tune_2d_html(&rep)
+                }
             }
             other => {
                 return Err(format!(
-                    "unknown export_html mode '{}' (expected atlas1d, atlas2d, tune, or tune2d)",
+                    "unknown export_html mode '{}' (expected atlas1d, atlas2d, atlas2d_3d, tune, tune2d, or tune2d_3d)",
                     other
                 ))
             }

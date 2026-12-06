@@ -99,13 +99,13 @@ fn usage() -> &'static str {
                   --output <node> --positive <label>
                   [--objective f1|cost|recall|precision|accuracy]
                   [--fp-cost 1] [--fn-cost 1] [--max-fpr q] [--min-precision q] [--min-recall q]
-                  [--strict-missing] [--html file.html] [--json]
+                  [--strict-missing] [--html file.html] [--html-3d file.html] [--json]
   graphula export-html <graph.json> (--axis name [--min lo] [--max hi] |
                        --axis-x name [--min-x lo] [--max-x hi] --axis-y name [--min-y lo] [--max-y hi])
                        [--maximize node | --minimize node] [--where expr]...
                        [--flip-at-x val --flip-at-y val --target expr... [--step val]]
                        [--circumstance k=v|missing]... [--param k=v|missing]... [--strict-missing]
-                       [--output id]... [--out file.html]"
+                       [--output id]... [--3d] [--z-output node] [--out file.html]"
 }
 
 fn run(args: &[String]) -> Result<i32, String> {
