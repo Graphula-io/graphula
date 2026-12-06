@@ -1,0 +1,101 @@
+================================================================================
+                     GRAPHULA ARCHITECTURE & PIPELINES
+================================================================================
+
+1. LAYERED SYSTEM & BINDING HIERARCHY
+--------------------------------------------------------------------------------
+
+  +---------------------------+      +--------------------------------------+
+  | Go Primary SDK            |      | Live WASM 3D Studio (viz/)           |
+  | (bindings/go/)            |      | index.html + engine3d.js (WebGL2)    |
+  | - GraphBuilder & Scalar   |      | geometry.js + presets.js + app.js    |
+  | - CGO_ENABLED=0           |      | wasm-bridge.js -> graphula_ffi.wasm  |
+  | - Process-group timeout   |      +------------------+-------------------+
+  +-------------+-------------+                         |
+                | JSON / stdin JSONL                    | WASM linear memory
+                v                                       v
+  +-------------+-------------+      +------------------+-------------------+
+  | Rust CLI (graphula-cli)   |      | C & WASM FFI (crates/graphula-ffi)   |
+  | - 21 subcommands          |      | - 15 JSON endpoints + version/free   |
+  | - Text tables & --json    |      | - panic-guarded, max_cells checked   |
+  +-------------+-------------+      +---------+------------------+---------+
+                |                              ^                  ^
+                |                              | ctypes           | WASM ABI
+                |                    +---------+--------+         |
+                |                    | Python Binding   |---------+
+                |                    | (bindings/python)|
+                |                    +------------------+
+                v
+  +-------------------------------------------------------------------------+
+  | Exact Discretization Core (crates/graphula-core)                        |
+  | - engine.rs (PointCtx)  - pwa.rs (1D Pwa)      - poly2d.rs (2D cells)   |
+  | - optimize.rs (opt/flip)- analysis.rs (diffs)  - calibrate.rs / tune2d  |
+  | - oracle.rs (verify)    - html.rs (2D SVG)     - html3d.rs (WebGL2 3D)  |
+  +------------------------------------+------------------------------------+
+                                       |
+                                       v
+  +-------------------------------------------------------------------------+
+  | Zero-Dependency Exact IR & Arithmetic (crates/graphula-ir)              |
+  | - Rational (checked i128)        - WideSum / WideRational (arbitrary)   |
+  | - Outcome (OutsideScope > Unresolved > Determined)                      |
+  | - FormulaGraph DAG & Num/Sym/Set type validator - Linear-time JSON codec|
+  +------------------------------------+------------------------------------+
+                                       ^
+                                       |
+               +-----------------------+-----------------------+
+               |                       |                       |
+    spec/graphula-v1.md    spec/graphula-witness-v1.md   spec/bil/ (Bil ref)
+
+
+2. 1D/2D EXACT DISCRETIZATION & M7 ARRANGEMENT DUAL-GRAPH PIPELINE
+--------------------------------------------------------------------------------
+
+  graphula/v1 JSON + circumstances/params/corpus
+       |
+       v
+  [Parse & Validate (graphula-ir)] --(cycle/type/float/hex err)--> Exit 1
+       |
+       v
+  [Cone-of-Influence Pruning + Order-Independent and/or (M6.4)]
+       |
+       +--> 1D [min, max] --> Pwa Segment Partition (coalesced affine + branch)
+       |
+       +--> 2D Box --> Sutherland-Hodgman Rational Half-Space Splitting
+                         |
+                         +--> atlas2d / optimize2d / flip2d (default 2048 cells)
+                         |
+                         +--> tune2d (M7 Plane Sweep, default 1,048,576 cells):
+                                - Classify corpus once into separating lines
+                                - Carry confusion deltas across shared edges
+                                - Sum areas via WideSum / WideRational
+                                - Merge zero-delta neighbors into Regions
+                                - Pick largest cell of best region -> Best
+
+
+3. ZERO-CDN WEBGL2 3D EXPORT & WASM LINEAR-MEMORY FLOW
+--------------------------------------------------------------------------------
+
+  Browser UI (viz/)                        Standalone HTML (html3d.rs)
+  -----------------                        ---------------------------
+  Slider/preset change                     CLI: export-html --3d / tune2d --html-3d
+       |                                        |
+       v                                        v
+  wasm-bridge.js alloc+copy JSON          Embed exact JSON payload + esc() sink
+       |                                        |
+       v                                        v
+  graphula_wasm_{atlas2d,optimize2d,       Fan-triangulate 2D convex polygons,
+   flip2d,tune2d,export_html}              extrude Z prisms, cliffs, & flip arcs
+       |                                        |
+       +-----------------> WebGL2 Scene <-------+
+
+
+4. SECURITY & FAIL-CLOSED TRUST BOUNDARIES
+--------------------------------------------------------------------------------
+
+  [Untrusted JSON/JSONL] --> strict key/type/escape/length caps
+  [Nonlinear Product]    --> NonAffineSweep error (zero silent fallback)
+  [Excess Segments/Cells]--> SegmentLimitExceeded / CellLimitExceeded
+  [Untrusted Inspector]  --> html_escape() + esc() on every innerHTML sink
+  [Go Subprocess]        --> no ambient CWD target/, 120s PG kill, 64 MiB cap
+  [External --oracle]    --> sh -c (trusted operator only), 60s / 64 MiB caps
+================================================================================

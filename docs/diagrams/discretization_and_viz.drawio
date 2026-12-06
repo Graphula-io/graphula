@@ -1,0 +1,63 @@
+<mxfile host="Electron" version="21.6.8" type="device">
+  <diagram id="graphula-viz-sec" name="3D Visualization &amp; Trust Boundaries">
+    <mxGraphModel dx="1280" dy="780" grid="1" gridSize="10" guides="1" tooltips="1" connect="1" arrows="1" fold="1" page="1" pageScale="1" pageWidth="1200" pageHeight="720">
+      <root>
+        <mxCell id="0" />
+        <mxCell id="1" parent="0" />
+
+        <!-- Swimlane A: 3D Visualization Pipeline -->
+        <mxCell id="lane-3d" value="Zero-CDN 3D WebGL2 &amp; WASM Studio Pipeline" style="swimlane;horizontal=1;startSize=30;fillColor=#dae8fc;strokeColor=#6c8ebf;fontStyle=1;" vertex="1" parent="1">
+          <mxGeometry x="40" y="30" width="1120" height="310" as="geometry" />
+        </mxCell>
+        <mxCell id="v-src" value="Exact 2D Output / Regions&#xa;(Atlas2D, OptimizeReport2D, FlipReport2D, TuneReport2D)" style="rounded=1;whiteSpace=wrap;html=0;fillColor=#d5e8d4;strokeColor=#82b366;" vertex="1" parent="lane-3d">
+          <mxGeometry x="40" y="60" width="300" height="80" as="geometry" />
+        </mxCell>
+        <mxCell id="v-html3d" value="Standalone HTML Exporter (html3d.rs)&#xa;export-html --3d / tune2d --html-3d / FFI atlas2d_3d &amp; tune2d_3d" style="rounded=1;whiteSpace=wrap;html=0;fillColor=#ffe6cc;strokeColor=#d79b00;" vertex="1" parent="lane-3d">
+          <mxGeometry x="410" y="45" width="330" height="75" as="geometry" />
+        </mxCell>
+        <mxCell id="v-wasm" value="Live WASM 3D Studio (viz/)&#xa;wasm-bridge.js + geometry.js + engine3d.js + presets.js" style="rounded=1;whiteSpace=wrap;html=0;fillColor=#ffe6cc;strokeColor=#d79b00;" vertex="1" parent="lane-3d">
+          <mxGeometry x="410" y="160" width="330" height="75" as="geometry" />
+        </mxCell>
+        <mxCell id="v-webgl" value="WebGL2 3D Viewport&#xa;Fan-triangulated prisms, cliff risers, beacons, flip flight arcs" style="rounded=1;whiteSpace=wrap;html=0;fillColor=#dae8fc;strokeColor=#6c8ebf;fontStyle=1;" vertex="1" parent="lane-3d">
+          <mxGeometry x="810" y="100" width="280" height="90" as="geometry" />
+        </mxCell>
+
+        <!-- Swimlane B: Security & Trust Boundaries -->
+        <mxCell id="lane-sec" value="Fail-Closed Security &amp; Resource Boundaries" style="swimlane;horizontal=1;startSize=30;fillColor=#e1d5e7;strokeColor=#9673a6;fontStyle=1;" vertex="1" parent="1">
+          <mxGeometry x="40" y="370" width="1120" height="290" as="geometry" />
+        </mxCell>
+        <mxCell id="s-parser" value="Parser &amp; Arithmetic Bounds&#xa;JSON hex check, strict batch keys, unique IDs, checked i128 + WideSum cap" style="rounded=1;whiteSpace=wrap;html=0;fillColor=#f8cecc;strokeColor=#b85450;" vertex="1" parent="lane-sec">
+          <mxGeometry x="40" y="50" width="320" height="90" as="geometry" />
+        </mxCell>
+        <mxCell id="s-abi" value="FFI / WASM &amp; HTML Sinks&#xa;guard_json panic catch, max_cells ceiling, esc() on every innerHTML sink" style="rounded=1;whiteSpace=wrap;html=0;fillColor=#f8cecc;strokeColor=#b85450;" vertex="1" parent="lane-sec">
+          <mxGeometry x="400" y="50" width="320" height="90" as="geometry" />
+        </mxCell>
+        <mxCell id="s-proc" value="Process &amp; Oracle Isolation&#xa;Go SDK: no CWD target/, 120s PG kill, 64 MiB cap; Oracle: 60s, max-depth 16" style="rounded=1;whiteSpace=wrap;html=0;fillColor=#f8cecc;strokeColor=#b85450;" vertex="1" parent="lane-sec">
+          <mxGeometry x="760" y="50" width="320" height="90" as="geometry" />
+        </mxCell>
+        <mxCell id="s-ci" value="Single Verification Gate (hack/ci.sh)&#xa;SHA-pinned GitHub Actions, 30-min timeout, python3 -I -B, DCO trailers" style="rounded=1;whiteSpace=wrap;html=0;fillColor=#d5e8d4;strokeColor=#82b366;fontStyle=1;" vertex="1" parent="lane-sec">
+          <mxGeometry x="220" y="175" width="680" height="75" as="geometry" />
+        </mxCell>
+
+        <mxCell id="ev1" style="edgeStyle=orthogonalEdgeStyle;" edge="1" parent="1" source="v-src" target="v-html3d">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="ev2" style="edgeStyle=orthogonalEdgeStyle;" edge="1" parent="1" source="v-src" target="v-wasm">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="ev3" style="edgeStyle=orthogonalEdgeStyle;" edge="1" parent="1" source="v-html3d" target="v-webgl">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="ev4" style="edgeStyle=orthogonalEdgeStyle;" edge="1" parent="1" source="v-wasm" target="v-webgl">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="ev5" style="edgeStyle=orthogonalEdgeStyle;dashed=1;" edge="1" parent="1" source="s-abi" target="v-html3d">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="ev6" style="edgeStyle=orthogonalEdgeStyle;dashed=1;" edge="1" parent="1" source="s-abi" target="v-wasm">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+      </root>
+    </mxGraphModel>
+  </diagram>
+</mxfile>

@@ -17,6 +17,7 @@ Start here to learn how Graphula turns piecewise formula graphs into exact 1D in
 
 ## Specifications & engineering references
 
+- **Central Documentation Hub:** [docs/README.md](../README.md) ([Purpose & Threat Model](../purpose.md) · [Architecture](../architecture.md) · [Running & CLI](../running.md) · [How-To & Troubleshooting](../how-to.md) · [Diagrams](../diagrams/README.md))
 - **Formula Graph IR contract:** [spec/graphula-v1.md](../../spec/graphula-v1.md)
 - **External oracle witness protocol:** [spec/graphula-witness-v1.md](../../spec/graphula-witness-v1.md)
 - **Engineering design:** [docs/DESIGN.md](../DESIGN.md) and subsystem specs in [docs/design/](../design/README.md)

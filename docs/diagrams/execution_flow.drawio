@@ -1,0 +1,69 @@
+<mxfile host="Electron" version="21.6.8" type="device">
+  <diagram id="graphula-exec" name="Execution Flow">
+    <mxGraphModel dx="1280" dy="760" grid="1" gridSize="10" guides="1" tooltips="1" connect="1" arrows="1" fold="1" page="1" pageScale="1" pageWidth="1200" pageHeight="700">
+      <root>
+        <mxCell id="0" />
+        <mxCell id="1" parent="0" />
+
+        <mxCell id="f-in" value="graphula/v1 JSON + Context&#xa;(CLI flags, Go GraphBuilder, JSONL, or WASM request)" style="rounded=1;whiteSpace=wrap;html=0;fillColor=#dae8fc;strokeColor=#6c8ebf;fontStyle=1;" vertex="1" parent="1">
+          <mxGeometry x="60" y="60" width="320" height="70" as="geometry" />
+        </mxCell>
+        <mxCell id="f-val" value="Parse &amp; Validate (graphula-ir)&#xa;No floats, valid hex escapes, acyclic Num/Sym/Set DAG" style="rounded=1;whiteSpace=wrap;html=0;fillColor=#d5e8d4;strokeColor=#82b366;fontStyle=1;" vertex="1" parent="1">
+          <mxGeometry x="440" y="60" width="320" height="70" as="geometry" />
+        </mxCell>
+        <mxCell id="f-err1" value="Fail Closed (Exit 1 / error JSON)&#xa;Schema, cycle, type, or decimal cap violation" style="rounded=1;whiteSpace=wrap;html=0;fillColor=#f8cecc;strokeColor=#b85450;" vertex="1" parent="1">
+          <mxGeometry x="830" y="60" width="310" height="70" as="geometry" />
+        </mxCell>
+
+        <mxCell id="f-prune" value="Cone-of-Influence &amp; Condition Eval&#xa;Order-independent and/or, outsideScope &gt; unresolved &gt; determined" style="rounded=1;whiteSpace=wrap;html=0;fillColor=#d5e8d4;strokeColor=#82b366;" vertex="1" parent="1">
+          <mxGeometry x="420" y="180" width="360" height="70" as="geometry" />
+        </mxCell>
+
+        <mxCell id="f-1d" value="1D Exact Partition (Pwa)&#xa;Interval split + affine coalesce (max 1M)" style="rounded=1;whiteSpace=wrap;html=0;fillColor=#ffe6cc;strokeColor=#d79b00;" vertex="1" parent="1">
+          <mxGeometry x="100" y="300" width="300" height="75" as="geometry" />
+        </mxCell>
+        <mxCell id="f-2d" value="2D Exact Polytopes (poly2d / M7 tune2d)&#xa;Plane-sweep arrangement, dual count carry, Region merge" style="rounded=1;whiteSpace=wrap;html=0;fillColor=#ffe6cc;strokeColor=#d79b00;" vertex="1" parent="1">
+          <mxGeometry x="460" y="300" width="340" height="75" as="geometry" />
+        </mxCell>
+        <mxCell id="f-err2" value="Fail Closed (NonAffineSweep / Budget)&#xa;Checked overflow or --max-cells ceiling" style="rounded=1;whiteSpace=wrap;html=0;fillColor=#f8cecc;strokeColor=#b85450;" vertex="1" parent="1">
+          <mxGeometry x="850" y="300" width="290" height="75" as="geometry" />
+        </mxCell>
+
+        <mxCell id="f-solve" value="Solvers &amp; Exporters&#xa;optimize / flip / transition / rank-axes / calibrate / tune / export-html (--3d)" style="rounded=1;whiteSpace=wrap;html=0;fillColor=#e1d5e7;strokeColor=#9673a6;fontStyle=1;" vertex="1" parent="1">
+          <mxGeometry x="200" y="430" width="520" height="70" as="geometry" />
+        </mxCell>
+        <mxCell id="f-out" value="Verified Artifacts (Exit 0 / Exit 2 if infeasible)&#xa;Canonical JSON, Text Decision Cards, SVG 2D &amp; WebGL2 3D HTML" style="rounded=1;whiteSpace=wrap;html=0;fillColor=#dae8fc;strokeColor=#6c8ebf;fontStyle=1;" vertex="1" parent="1">
+          <mxGeometry x="220" y="550" width="480" height="70" as="geometry" />
+        </mxCell>
+
+        <mxCell id="ef1" style="edgeStyle=orthogonalEdgeStyle;" edge="1" parent="1" source="f-in" target="f-val">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="ef2" style="edgeStyle=orthogonalEdgeStyle;" edge="1" parent="1" source="f-val" target="f-err1">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="ef3" style="edgeStyle=orthogonalEdgeStyle;" edge="1" parent="1" source="f-val" target="f-prune">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="ef4" style="edgeStyle=orthogonalEdgeStyle;" edge="1" parent="1" source="f-prune" target="f-1d">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="ef5" style="edgeStyle=orthogonalEdgeStyle;" edge="1" parent="1" source="f-prune" target="f-2d">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="ef6" style="edgeStyle=orthogonalEdgeStyle;" edge="1" parent="1" source="f-2d" target="f-err2">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="ef7" style="edgeStyle=orthogonalEdgeStyle;" edge="1" parent="1" source="f-1d" target="f-solve">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="ef8" style="edgeStyle=orthogonalEdgeStyle;" edge="1" parent="1" source="f-2d" target="f-solve">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="ef9" style="edgeStyle=orthogonalEdgeStyle;" edge="1" parent="1" source="f-solve" target="f-out">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+      </root>
+    </mxGraphModel>
+  </diagram>
+</mxfile>

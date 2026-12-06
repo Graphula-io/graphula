@@ -1,0 +1,84 @@
+<mxfile host="Electron" version="21.6.8" type="device">
+  <diagram id="graphula-arch" name="System Architecture">
+    <mxGraphModel dx="1280" dy="820" grid="1" gridSize="10" guides="1" tooltips="1" connect="1" arrows="1" fold="1" page="1" pageScale="1" pageWidth="1200" pageHeight="800">
+      <root>
+        <mxCell id="0" />
+        <mxCell id="1" parent="0" />
+
+        <!-- Swimlane 1: Specifications -->
+        <mxCell id="lane-spec" value="Specifications &amp; Formal Verification" style="swimlane;horizontal=1;startSize=30;fillColor=#ffe6cc;strokeColor=#d79b00;fontStyle=1;" vertex="1" parent="1">
+          <mxGeometry x="40" y="30" width="1120" height="120" as="geometry" />
+        </mxCell>
+        <mxCell id="spec-ir" value="spec/graphula-v1.md&#xa;Formula Graph IR &amp; Outcomes" style="rounded=1;whiteSpace=wrap;html=0;fillColor=#ffe6cc;strokeColor=#d79b00;" vertex="1" parent="lane-spec">
+          <mxGeometry x="30" y="45" width="320" height="55" as="geometry" />
+        </mxCell>
+        <mxCell id="spec-witness" value="spec/graphula-witness-v1.md&#xa;Differential Oracle Protocol" style="rounded=1;whiteSpace=wrap;html=0;fillColor=#ffe6cc;strokeColor=#d79b00;" vertex="1" parent="lane-spec">
+          <mxGeometry x="400" y="45" width="320" height="55" as="geometry" />
+        </mxCell>
+        <mxCell id="spec-bil" value="spec/bil/ (kernel.bil + vectors.bil)&#xa;Proved Reference Model" style="rounded=1;whiteSpace=wrap;html=0;fillColor=#ffe6cc;strokeColor=#d79b00;" vertex="1" parent="lane-spec">
+          <mxGeometry x="770" y="45" width="320" height="55" as="geometry" />
+        </mxCell>
+
+        <!-- Swimlane 2: Zero-Dependency Rust Core -->
+        <mxCell id="lane-rust" value="Zero-Dependency Rust Engine &amp; ABI" style="swimlane;horizontal=1;startSize=30;fillColor=#d5e8d4;strokeColor=#82b366;fontStyle=1;" vertex="1" parent="1">
+          <mxGeometry x="40" y="180" width="1120" height="270" as="geometry" />
+        </mxCell>
+        <mxCell id="rust-ir" value="crates/graphula-ir&#xa;Checked i128 Rational, WideSum, Outcome, DAG Validator, JSON" style="rounded=1;whiteSpace=wrap;html=0;fillColor=#d5e8d4;strokeColor=#82b366;" vertex="1" parent="lane-rust">
+          <mxGeometry x="180" y="45" width="760" height="60" as="geometry" />
+        </mxCell>
+        <mxCell id="rust-core" value="crates/graphula-core&#xa;1D Pwa, 2D Sutherland-Hodgman Polytopes, M7 Dual-Graph Tune2D, Optimize/Flip, HTML2D &amp; HTML3D" style="rounded=1;whiteSpace=wrap;html=0;fillColor=#d5e8d4;strokeColor=#82b366;" vertex="1" parent="lane-rust">
+          <mxGeometry x="120" y="130" width="880" height="55" as="geometry" />
+        </mxCell>
+        <mxCell id="rust-cli" value="crates/graphula-cli&#xa;21 Commands (Text &amp; Canonical JSON)" style="rounded=1;whiteSpace=wrap;html=0;fillColor=#d5e8d4;strokeColor=#82b366;" vertex="1" parent="lane-rust">
+          <mxGeometry x="120" y="205" width="390" height="50" as="geometry" />
+        </mxCell>
+        <mxCell id="rust-ffi" value="crates/graphula-ffi&#xa;C ABI + wasm32 (15 JSON Endpoints, Panic-Guarded)" style="rounded=1;whiteSpace=wrap;html=0;fillColor=#d5e8d4;strokeColor=#82b366;" vertex="1" parent="lane-rust">
+          <mxGeometry x="610" y="205" width="390" height="50" as="geometry" />
+        </mxCell>
+
+        <!-- Swimlane 3: SDKs & Interactive Clients -->
+        <mxCell id="lane-clients" value="Language SDKs &amp; Zero-CDN 3D Studio" style="swimlane;horizontal=1;startSize=30;fillColor=#dae8fc;strokeColor=#6c8ebf;fontStyle=1;" vertex="1" parent="1">
+          <mxGeometry x="40" y="480" width="1120" height="140" as="geometry" />
+        </mxCell>
+        <mxCell id="client-go" value="bindings/go (Primary SDK)&#xa;CGO_ENABLED=0, GraphBuilder DSL, Scalar" style="rounded=1;whiteSpace=wrap;html=0;fillColor=#dae8fc;strokeColor=#6c8ebf;" vertex="1" parent="lane-clients">
+          <mxGeometry x="60" y="50" width="320" height="65" as="geometry" />
+        </mxCell>
+        <mxCell id="client-py" value="bindings/python/graphula.py&#xa;Secondary stdlib ctypes Binding" style="rounded=1;whiteSpace=wrap;html=0;fillColor=#e1d5e7;strokeColor=#9673a6;" vertex="1" parent="lane-clients">
+          <mxGeometry x="420" y="50" width="300" height="65" as="geometry" />
+        </mxCell>
+        <mxCell id="client-viz" value="viz/ Live WASM 3D Studio&#xa;WebGL2 Renderer + wasm-bridge.js" style="rounded=1;whiteSpace=wrap;html=0;fillColor=#dae8fc;strokeColor=#6c8ebf;" vertex="1" parent="lane-clients">
+          <mxGeometry x="760" y="50" width="310" height="65" as="geometry" />
+        </mxCell>
+
+        <!-- Edges -->
+        <mxCell id="e1" style="edgeStyle=orthogonalEdgeStyle;rounded=0;" edge="1" parent="1" source="spec-ir" target="rust-ir">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="e2" style="edgeStyle=orthogonalEdgeStyle;rounded=0;" edge="1" parent="1" source="spec-witness" target="rust-core">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="e3" style="edgeStyle=orthogonalEdgeStyle;rounded=0;dashed=1;" edge="1" parent="1" source="spec-bil" target="rust-core">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="e4" style="edgeStyle=orthogonalEdgeStyle;rounded=0;" edge="1" parent="1" source="rust-ir" target="rust-core">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="e5" style="edgeStyle=orthogonalEdgeStyle;rounded=0;" edge="1" parent="1" source="rust-core" target="rust-cli">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="e6" style="edgeStyle=orthogonalEdgeStyle;rounded=0;" edge="1" parent="1" source="rust-core" target="rust-ffi">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="e7" style="edgeStyle=orthogonalEdgeStyle;rounded=0;" edge="1" parent="1" source="rust-cli" target="client-go">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="e8" style="edgeStyle=orthogonalEdgeStyle;rounded=0;" edge="1" parent="1" source="rust-ffi" target="client-py">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="e9" style="edgeStyle=orthogonalEdgeStyle;rounded=0;" edge="1" parent="1" source="rust-ffi" target="client-viz">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+      </root>
+    </mxGraphModel>
+  </diagram>
+</mxfile>
