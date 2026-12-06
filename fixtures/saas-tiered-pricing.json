@@ -1,0 +1,385 @@
+{
+  "schema": "graphula/v1",
+  "id": "saas-tiered-pricing-synthetic",
+  "title": "Synthetic B2B SaaS API & Cloud Storage Tiered Pricing Graph",
+  "description": "Generic textbook B2B SaaS billing model with progressive API call and cloud storage brackets, linear seat licensing, discrete regional hosting factors, three competing plans including a hard volume-seat credit cliff, annual prepayment discount, plan recommendation with starter-tier capacity gating, and derived billing flags.",
+  "domain": "saas-billing-synthetic",
+  "params": [
+    { "name": "api_calls_k", "unit": "k_calls", "min": "0", "max": "5000", "default": "250" },
+    { "name": "storage_gb", "unit": "gb", "min": "0", "max": "10000", "default": "500" },
+    { "name": "seats", "unit": "seats", "min": "1", "max": "500", "default": "25" }
+  ],
+  "circumstances": [
+    {
+      "name": "region",
+      "values": ["us", "eu", "apac"],
+      "default": "us"
+    },
+    {
+      "name": "billing_cycle",
+      "values": ["monthly", "annual"],
+      "default": "monthly"
+    },
+    {
+      "name": "contract_tier",
+      "values": ["auto", "starter", "growth", "scale"],
+      "default": "auto"
+    }
+  ],
+  "nodes": [
+    {
+      "id": "api_usage_cost",
+      "description": "Progressive monthly API call usage charge across four volume tiers",
+      "citations": ["saas.pricing/v1#api-brackets"],
+      "expr": {
+        "op": "brackets",
+        "label": "api_tiers",
+        "input": { "op": "param", "name": "api_calls_k" },
+        "tiers": [
+          { "up_to": "100", "rate": "0.50", "label": "tier_1_0_to_100k" },
+          { "up_to": "1000", "rate": "0.30", "label": "tier_2_100k_to_1000k" },
+          { "up_to": "3000", "rate": "0.20", "label": "tier_3_1000k_to_3000k" },
+          { "up_to": null, "rate": "0.10", "label": "tier_4_over_3000k" }
+        ]
+      }
+    },
+    {
+      "id": "storage_cost",
+      "description": "Progressive monthly cloud storage charge across three capacity tiers",
+      "citations": ["saas.pricing/v1#storage-brackets"],
+      "expr": {
+        "op": "brackets",
+        "label": "storage_tiers",
+        "input": { "op": "param", "name": "storage_gb" },
+        "tiers": [
+          { "up_to": "500", "rate": "0.20", "label": "tier_1_0_to_500gb" },
+          { "up_to": "2500", "rate": "0.12", "label": "tier_2_500_to_2500gb" },
+          { "up_to": null, "rate": "0.08", "label": "tier_3_over_2500gb" }
+        ]
+      }
+    },
+    {
+      "id": "seat_cost",
+      "description": "Linear monthly seat licensing fee ($12 per seat)",
+      "citations": ["saas.pricing/v1#seat-licensing"],
+      "expr": {
+        "op": "scale",
+        "factor": "12",
+        "expr": { "op": "param", "name": "seats" }
+      }
+    },
+    {
+      "id": "region_adjusted_usage",
+      "description": "Combined API and storage usage scaled by discrete regional hosting factor (1.00 US, 1.10 EU, 1.15 APAC)",
+      "citations": ["saas.pricing/v1#regional-factor"],
+      "expr": {
+        "op": "when",
+        "label": "region_factor",
+        "cond": { "op": "circumstance_eq", "name": "region", "value": "eu" },
+        "then": {
+          "op": "scale",
+          "factor": "1.10",
+          "expr": {
+            "op": "add",
+            "lhs": { "op": "ref", "node": "api_usage_cost" },
+            "rhs": { "op": "ref", "node": "storage_cost" }
+          }
+        },
+        "else": {
+          "op": "when",
+          "label": "region_factor_apac",
+          "cond": { "op": "circumstance_eq", "name": "region", "value": "apac" },
+          "then": {
+            "op": "scale",
+            "factor": "1.15",
+            "expr": {
+              "op": "add",
+              "lhs": { "op": "ref", "node": "api_usage_cost" },
+              "rhs": { "op": "ref", "node": "storage_cost" }
+            }
+          },
+          "else": {
+            "op": "add",
+            "lhs": { "op": "ref", "node": "api_usage_cost" },
+            "rhs": { "op": "ref", "node": "storage_cost" }
+          }
+        }
+      }
+    },
+    {
+      "id": "growth_seat_credit",
+      "description": "Hard $180 monthly volume-seat credit on the Growth plan once seats reach 50 or more",
+      "citations": ["saas.pricing/v1#growth-seat-cliff"],
+      "expr": {
+        "op": "when",
+        "label": "growth_volume_seat_credit",
+        "cond": {
+          "op": "cmp",
+          "cmp": ">=",
+          "lhs": { "op": "param", "name": "seats" },
+          "rhs": { "op": "const", "value": "50" }
+        },
+        "then": { "op": "const", "value": "180" },
+        "else": { "op": "const", "value": "0" }
+      }
+    },
+    {
+      "id": "starter_cost",
+      "description": "Starter plan monthly cost ($49 platform fee + 100% usage + 100% seats)",
+      "citations": ["saas.pricing/v1#plan-starter"],
+      "expr": {
+        "op": "add",
+        "lhs": { "op": "const", "value": "49" },
+        "rhs": {
+          "op": "add",
+          "lhs": { "op": "ref", "node": "region_adjusted_usage" },
+          "rhs": { "op": "ref", "node": "seat_cost" }
+        }
+      }
+    },
+    {
+      "id": "growth_cost",
+      "description": "Growth plan monthly cost ($249 platform fee + 75% usage + 90% seats - volume seat credit)",
+      "citations": ["saas.pricing/v1#plan-growth"],
+      "expr": {
+        "op": "sub",
+        "lhs": {
+          "op": "add",
+          "lhs": { "op": "const", "value": "249" },
+          "rhs": {
+            "op": "add",
+            "lhs": { "op": "scale", "factor": "0.75", "expr": { "op": "ref", "node": "region_adjusted_usage" } },
+            "rhs": { "op": "scale", "factor": "0.90", "expr": { "op": "ref", "node": "seat_cost" } }
+          }
+        },
+        "rhs": { "op": "ref", "node": "growth_seat_credit" }
+      }
+    },
+    {
+      "id": "scale_cost",
+      "description": "Scale plan monthly cost ($699 platform fee + 45% usage + 70% seats)",
+      "citations": ["saas.pricing/v1#plan-scale"],
+      "expr": {
+        "op": "add",
+        "lhs": { "op": "const", "value": "699" },
+        "rhs": {
+          "op": "add",
+          "lhs": { "op": "scale", "factor": "0.45", "expr": { "op": "ref", "node": "region_adjusted_usage" } },
+          "rhs": { "op": "scale", "factor": "0.70", "expr": { "op": "ref", "node": "seat_cost" } }
+        }
+      }
+    },
+    {
+      "id": "auto_best_cost",
+      "description": "Minimum pre-discount monthly cost across Starter, Growth, and Scale plans",
+      "citations": ["saas.pricing/v1#auto-best"],
+      "expr": {
+        "op": "min",
+        "args": [
+          { "op": "ref", "node": "starter_cost" },
+          { "op": "ref", "node": "growth_cost" },
+          { "op": "ref", "node": "scale_cost" }
+        ]
+      }
+    },
+    {
+      "id": "selected_plan_cost",
+      "description": "Pre-discount monthly cost for the selected contract tier, gated outside_scope above 4500k calls on Starter",
+      "citations": ["saas.pricing/v1#contract-selection"],
+      "expr": {
+        "op": "when",
+        "label": "starter_cap_gate",
+        "cond": {
+          "op": "and",
+          "args": [
+            { "op": "circumstance_eq", "name": "contract_tier", "value": "starter" },
+            {
+              "op": "cmp",
+              "cmp": ">",
+              "lhs": { "op": "param", "name": "api_calls_k" },
+              "rhs": { "op": "const", "value": "4500" }
+            }
+          ]
+        },
+        "then": { "op": "outside_scope", "boundary": "starter plan capped at 4500k monthly API calls" },
+        "else": {
+          "op": "when",
+          "label": "tier_starter",
+          "cond": { "op": "circumstance_eq", "name": "contract_tier", "value": "starter" },
+          "then": { "op": "ref", "node": "starter_cost" },
+          "else": {
+            "op": "when",
+            "label": "tier_growth",
+            "cond": { "op": "circumstance_eq", "name": "contract_tier", "value": "growth" },
+            "then": { "op": "ref", "node": "growth_cost" },
+            "else": {
+              "op": "when",
+              "label": "tier_scale",
+              "cond": { "op": "circumstance_eq", "name": "contract_tier", "value": "scale" },
+              "then": { "op": "ref", "node": "scale_cost" },
+              "else": { "op": "ref", "node": "auto_best_cost" }
+            }
+          }
+        }
+      }
+    },
+    {
+      "id": "effective_monthly_cost",
+      "description": "Final monthly cost after discrete 15% annual prepayment discount",
+      "citations": ["saas.pricing/v1#annual-discount"],
+      "expr": {
+        "op": "when",
+        "label": "billing_cycle_discount",
+        "cond": { "op": "circumstance_eq", "name": "billing_cycle", "value": "annual" },
+        "then": { "op": "scale", "factor": "0.85", "expr": { "op": "ref", "node": "selected_plan_cost" } },
+        "else": { "op": "ref", "node": "selected_plan_cost" }
+      }
+    },
+    {
+      "id": "recommended_plan",
+      "description": "Priority plan assignment respecting forced contract tiers, Starter 4500k call capacity gate, and lowest-cost auto selection",
+      "citations": ["saas.pricing/v1#plan-recommendation"],
+      "expr": {
+        "op": "first_match",
+        "label": "plan_policy",
+        "cases": [
+          {
+            "name": "starter_capacity_exceeded",
+            "cond": {
+              "op": "and",
+              "args": [
+                { "op": "circumstance_eq", "name": "contract_tier", "value": "starter" },
+                {
+                  "op": "cmp",
+                  "cmp": ">",
+                  "lhs": { "op": "param", "name": "api_calls_k" },
+                  "rhs": { "op": "const", "value": "4500" }
+                }
+              ]
+            },
+            "then": { "op": "outside_scope", "boundary": "starter plan capped at 4500k monthly API calls" }
+          },
+          {
+            "name": "contract_starter",
+            "cond": { "op": "circumstance_eq", "name": "contract_tier", "value": "starter" },
+            "then": { "op": "sym", "value": "starter" }
+          },
+          {
+            "name": "contract_growth",
+            "cond": { "op": "circumstance_eq", "name": "contract_tier", "value": "growth" },
+            "then": { "op": "sym", "value": "growth" }
+          },
+          {
+            "name": "contract_scale",
+            "cond": { "op": "circumstance_eq", "name": "contract_tier", "value": "scale" },
+            "then": { "op": "sym", "value": "scale" }
+          },
+          {
+            "name": "auto_scale",
+            "cond": {
+              "op": "and",
+              "args": [
+                {
+                  "op": "cmp",
+                  "cmp": "<=",
+                  "lhs": { "op": "ref", "node": "scale_cost" },
+                  "rhs": { "op": "ref", "node": "growth_cost" }
+                },
+                {
+                  "op": "cmp",
+                  "cmp": "<=",
+                  "lhs": { "op": "ref", "node": "scale_cost" },
+                  "rhs": { "op": "ref", "node": "starter_cost" }
+                }
+              ]
+            },
+            "then": { "op": "sym", "value": "scale" }
+          },
+          {
+            "name": "auto_growth",
+            "cond": {
+              "op": "cmp",
+              "cmp": "<=",
+              "lhs": { "op": "ref", "node": "growth_cost" },
+              "rhs": { "op": "ref", "node": "starter_cost" }
+            },
+            "then": { "op": "sym", "value": "growth" }
+          }
+        ],
+        "default": { "op": "sym", "value": "starter" }
+      }
+    },
+    {
+      "id": "billing_flags",
+      "description": "Derived billing flags summarizing active credits, discounts, regional uplifts, and capacity thresholds",
+      "citations": ["saas.pricing/v1#billing-flags"],
+      "expr": {
+        "op": "set_union",
+        "args": [
+          {
+            "op": "tag_if",
+            "label": "flag_volume_seat_credit",
+            "cond": {
+              "op": "cmp",
+              "cmp": ">=",
+              "lhs": { "op": "param", "name": "seats" },
+              "rhs": { "op": "const", "value": "50" }
+            },
+            "tag": "volume_seat_credit"
+          },
+          {
+            "op": "tag_if",
+            "label": "flag_annual_discount",
+            "cond": { "op": "circumstance_eq", "name": "billing_cycle", "value": "annual" },
+            "tag": "annual_discount"
+          },
+          {
+            "op": "tag_if",
+            "label": "flag_regional_uplift",
+            "cond": {
+              "op": "or",
+              "args": [
+                { "op": "circumstance_eq", "name": "region", "value": "eu" },
+                { "op": "circumstance_eq", "name": "region", "value": "apac" }
+              ]
+            },
+            "tag": "regional_uplift"
+          },
+          {
+            "op": "tag_if",
+            "label": "flag_high_api_volume",
+            "cond": {
+              "op": "cmp",
+              "cmp": ">=",
+              "lhs": { "op": "param", "name": "api_calls_k" },
+              "rhs": { "op": "const", "value": "3000" }
+            },
+            "tag": "high_api_volume"
+          },
+          {
+            "op": "tag_if",
+            "label": "flag_high_storage_volume",
+            "cond": {
+              "op": "cmp",
+              "cmp": ">=",
+              "lhs": { "op": "param", "name": "storage_gb" },
+              "rhs": { "op": "const", "value": "2500" }
+            },
+            "tag": "high_storage_volume"
+          },
+          {
+            "op": "tag_if",
+            "label": "flag_exceeds_starter_cap",
+            "cond": {
+              "op": "cmp",
+              "cmp": ">",
+              "lhs": { "op": "param", "name": "api_calls_k" },
+              "rhs": { "op": "const", "value": "4500" }
+            },
+            "tag": "exceeds_starter_cap"
+          }
+        ]
+      }
+    }
+  ]
+}
