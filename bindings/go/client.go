@@ -14,7 +14,17 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"time"
 )
+
+// DefaultTimeout bounds CLI subprocess runs when ctx has no deadline.
+const DefaultTimeout = 120 * time.Second
+
+// DefaultMaxOutputBytes bounds CLI stdout and stderr buffers (64 MiB each).
+const DefaultMaxOutputBytes int64 = 64 << 20
+
+// ErrOutputLimitExceeded is returned when subprocess stdout or stderr exceeds MaxOutputBytes.
+var ErrOutputLimitExceeded = errors.New("graphula: subprocess output limit exceeded")
 
 // GraphSource supplies a graphula/v1 JSON document to a Client call.
 // Built-in implementations: *Graph, *GraphBuilder, GraphFile, and GraphJSON.
@@ -133,16 +143,23 @@ func JSONLReader(r io.Reader) RecordSource {
 // Client invokes the standalone Rust graphula CLI over canonical JSON/JSONL
 // with zero external dependencies and CGO_ENABLED=0.
 type Client struct {
-	binary string
-	env    []string
+	binary         string
+	env            []string
+	cleanEnv       bool
+	timeout        time.Duration
+	maxOutputBytes int64
 }
 
 // ClientOption configures a Client created by NewClient.
 type ClientOption func(*clientConfig)
 
 type clientConfig struct {
-	binary string
-	env    []string
+	binary             string
+	env                []string
+	cleanEnv           bool
+	workspaceDiscovery bool
+	timeout            time.Duration
+	maxOutputBytes     int64
 }
 
 // WithBinary overrides binary discovery with an explicit path to graphula.
@@ -155,25 +172,66 @@ func WithEnv(env []string) ClientOption {
 	return func(c *clientConfig) { c.env = append(c.env, env...) }
 }
 
+// WithCleanEnv replaces the inherited parent environment with env (or an empty
+// environment when env is nil) for subprocess calls.
+func WithCleanEnv(env []string) ClientOption {
+	return func(c *clientConfig) {
+		c.cleanEnv = true
+		c.env = append([]string(nil), env...)
+	}
+}
+
+// WithWorkspaceDiscovery opts in to scanning up to 6 ancestor target/{release,debug}
+// directories when WithBinary and GRAPHULA_BIN are unset. Disabled by default so
+// untrusted working directories cannot hijack binary resolution.
+func WithWorkspaceDiscovery() ClientOption {
+	return func(c *clientConfig) { c.workspaceDiscovery = true }
+}
+
+// WithTimeout sets the default subprocess timeout applied when ctx has no deadline.
+func WithTimeout(d time.Duration) ClientOption {
+	return func(c *clientConfig) { c.timeout = d }
+}
+
+// WithMaxOutputBytes caps buffered stdout/stderr per subprocess invocation.
+func WithMaxOutputBytes(n int64) ClientOption {
+	return func(c *clientConfig) { c.maxOutputBytes = n }
+}
+
 // NewClient locates the graphula CLI binary and returns a ready Client.
 //
 // Resolution order:
 //  1. WithBinary(path)
 //  2. GRAPHULA_BIN environment variable
-//  3. Local checkout target/{release,debug}/graphula (newest build wins; release on tie)
+//  3. Local checkout target/{release,debug}/graphula (only when WithWorkspaceDiscovery is passed)
 //  4. PATH lookup ("graphula")
 func NewClient(opts ...ClientOption) (*Client, error) {
-	var cfg clientConfig
+	cfg := clientConfig{
+		timeout:        DefaultTimeout,
+		maxOutputBytes: DefaultMaxOutputBytes,
+	}
 	for _, opt := range opts {
 		if opt != nil {
 			opt(&cfg)
 		}
 	}
-	bin, err := resolveBinary(cfg.binary)
+	if cfg.timeout < 0 {
+		return nil, fmt.Errorf("graphula: timeout cannot be negative (%v)", cfg.timeout)
+	}
+	if cfg.maxOutputBytes < 0 {
+		return nil, fmt.Errorf("graphula: maxOutputBytes cannot be negative (%d)", cfg.maxOutputBytes)
+	}
+	bin, err := resolveBinary(cfg.binary, cfg.workspaceDiscovery)
 	if err != nil {
 		return nil, err
 	}
-	return &Client{binary: bin, env: cfg.env}, nil
+	return &Client{
+		binary:         bin,
+		env:            cfg.env,
+		cleanEnv:       cfg.cleanEnv,
+		timeout:        cfg.timeout,
+		maxOutputBytes: cfg.maxOutputBytes,
+	}, nil
 }
 
 // Binary returns the resolved path to the graphula CLI executable.
@@ -187,6 +245,9 @@ func resolveExplicitBinary(raw, source string) (string, error) {
 		if err != nil {
 			return "", fmt.Errorf("graphula: %s %q: %w", source, raw, err)
 		}
+		if !isExecutableFile(found) {
+			return "", fmt.Errorf("graphula: %s %q (%s) is not safely executable", source, raw, found)
+		}
 		return found, nil
 	}
 	abs, err := filepath.Abs(raw)
@@ -199,7 +260,7 @@ func resolveExplicitBinary(raw, source string) (string, error) {
 	return abs, nil
 }
 
-func resolveBinary(explicit string) (string, error) {
+func resolveBinary(explicit string, workspaceDiscovery bool) (string, error) {
 	if explicit != "" {
 		return resolveExplicitBinary(explicit, "binary")
 	}
@@ -212,22 +273,24 @@ func resolveBinary(explicit string) (string, error) {
 		exeName = "graphula.exe"
 	}
 
-	var searchRoots []string
-	if wd, err := os.Getwd(); err == nil {
-		searchRoots = append(searchRoots, wd)
-	}
-	if _, file, _, ok := runtime.Caller(0); ok {
-		searchRoots = append(searchRoots, filepath.Dir(file))
-	}
-	for _, start := range searchRoots {
-		if found := findWorkspaceBinary(start, exeName); found != "" {
-			return found, nil
+	if workspaceDiscovery {
+		var searchRoots []string
+		if wd, err := os.Getwd(); err == nil {
+			searchRoots = append(searchRoots, wd)
+		}
+		if _, file, _, ok := runtime.Caller(0); ok {
+			searchRoots = append(searchRoots, filepath.Dir(file))
+		}
+		for _, start := range searchRoots {
+			if found := findWorkspaceBinary(start, exeName); found != "" {
+				return found, nil
+			}
 		}
 	}
-	if pathBin, err := exec.LookPath(exeName); err == nil {
+	if pathBin, err := exec.LookPath(exeName); err == nil && isExecutableFile(pathBin) {
 		return pathBin, nil
 	}
-	return "", fmt.Errorf("graphula: could not locate %q (set GRAPHULA_BIN, pass WithBinary, or build with cargo build -p graphula-cli)", exeName)
+	return "", fmt.Errorf("graphula: could not locate %q (set GRAPHULA_BIN, pass WithBinary, or pass WithWorkspaceDiscovery)", exeName)
 }
 
 func findWorkspaceBinary(startDir, exeName string) string {
@@ -262,13 +325,19 @@ func findWorkspaceBinary(startDir, exeName string) string {
 
 func isExecutableFile(path string) bool {
 	info, err := os.Stat(path)
-	if err != nil || info.IsDir() {
+	if err != nil || !info.Mode().IsRegular() {
 		return false
 	}
 	if runtime.GOOS == "windows" {
-		return true
+		ext := strings.ToLower(filepath.Ext(path))
+		return ext == ".exe" || ext == ".bat" || ext == ".cmd"
 	}
-	return info.Mode()&0o111 != 0
+	mode := info.Mode().Perm()
+	// Reject world-writable executables to prevent unprivileged binary tampering.
+	if mode&0o002 != 0 {
+		return false
+	}
+	return mode&0o111 != 0
 }
 
 // --- Command Option Structs ---
@@ -333,38 +402,42 @@ type DiffOptions struct {
 // VerifyOptions configures Client.Verify.
 //
 // Security note: Oracle is passed to the graphula CLI's --oracle flag, which
-// executes the command via `sh -c`. Never populate Oracle from untrusted input.
+// executes the command via `sh -c`. AllowShellOracle must be set explicitly to
+// acknowledge shell execution; never populate Oracle from untrusted input.
 type VerifyOptions struct {
-	Oracle        string
-	Rule          string
-	Axis          string
-	Min           *Scalar
-	Max           *Scalar
-	Output        string
-	Unit          string
-	Grid          *Scalar
-	Context       map[string]string
-	Circumstances map[string]string
-	Params        map[string]Scalar
+	Oracle           string
+	AllowShellOracle bool
+	Rule             string
+	Axis             string
+	Min              *Scalar
+	Max              *Scalar
+	Output           string
+	Unit             string
+	Grid             *Scalar
+	Context          map[string]string
+	Circumstances    map[string]string
+	Params           map[string]Scalar
 }
 
 // ProbeOptions configures Client.Probe.
 //
 // Security note: Oracle is passed to the graphula CLI's --oracle flag, which
-// executes the command via `sh -c`. Never populate Oracle from untrusted input.
+// executes the command via `sh -c`. AllowShellOracle must be set explicitly to
+// acknowledge shell execution; never populate Oracle from untrusted input.
 type ProbeOptions struct {
-	Oracle        string
-	Rule          string
-	Axis          string
-	Min           Scalar
-	Max           Scalar
-	MaxDepth      int
-	MinSpan       *Scalar
-	Grid          *Scalar
-	Unit          string
-	Context       map[string]string
-	Circumstances map[string]string
-	Params        map[string]Scalar
+	Oracle           string
+	AllowShellOracle bool
+	Rule             string
+	Axis             string
+	Min              Scalar
+	Max              Scalar
+	MaxDepth         int
+	MinSpan          *Scalar
+	Grid             *Scalar
+	Unit             string
+	Context          map[string]string
+	Circumstances    map[string]string
+	Params           map[string]Scalar
 }
 
 // OptimizeOptions configures Client.Optimize.
@@ -582,7 +655,9 @@ func (c *Client) Eval(ctx context.Context, graph GraphSource, opts EvalOptions) 
 	if err := appendOptScalar(&args, "--max", opts.Max); err != nil {
 		return nil, err
 	}
-	appendOutputs(&args, opts.Outputs)
+	if err := appendOutputs(&args, opts.Outputs); err != nil {
+		return nil, err
+	}
 	args = append(args, "--json")
 
 	var out PointEval
@@ -612,7 +687,9 @@ func (c *Client) Atlas(ctx context.Context, graph GraphSource, opts AtlasOptions
 	if err := appendStateFlags(&args, "--circumstance", opts.Circumstances, "--param", opts.Params); err != nil {
 		return nil, err
 	}
-	appendOutputs(&args, opts.Outputs)
+	if err := appendOutputs(&args, opts.Outputs); err != nil {
+		return nil, err
+	}
 	args = append(args, "--json")
 
 	var out Atlas
@@ -651,7 +728,9 @@ func (c *Client) Atlas2D(ctx context.Context, graph GraphSource, opts Atlas2DOpt
 	if err := appendStateFlags(&args, "--circumstance", opts.Circumstances, "--param", opts.Params); err != nil {
 		return nil, err
 	}
-	appendOutputs(&args, opts.Outputs)
+	if err := appendOutputs(&args, opts.Outputs); err != nil {
+		return nil, err
+	}
 	args = append(args, "--json")
 
 	var out Atlas2D
@@ -684,7 +763,9 @@ func (c *Client) Cliffs(ctx context.Context, graph GraphSource, opts CliffsOptio
 	if err := appendStateFlags(&args, "--circumstance", opts.Circumstances, "--param", opts.Params); err != nil {
 		return nil, err
 	}
-	appendOutputs(&args, opts.Outputs)
+	if err := appendOutputs(&args, opts.Outputs); err != nil {
+		return nil, err
+	}
 	args = append(args, "--json")
 
 	var out CliffReport
@@ -717,7 +798,9 @@ func (c *Client) Diff(ctx context.Context, graph GraphSource, opts DiffOptions) 
 	if err := appendStateFlags(&args, "--b-circumstance", opts.BCircumstances, "--b-param", opts.BParams); err != nil {
 		return nil, err
 	}
-	appendOutputs(&args, opts.Outputs)
+	if err := appendOutputs(&args, opts.Outputs); err != nil {
+		return nil, err
+	}
 	args = append(args, "--json")
 
 	var out ScenarioDiff
@@ -733,6 +816,9 @@ func (c *Client) Diff(ctx context.Context, graph GraphSource, opts DiffOptions) 
 func (c *Client) Verify(ctx context.Context, graph GraphSource, opts VerifyOptions) (*VerifyReport, error) {
 	if opts.Oracle == "" || opts.Rule == "" || opts.Axis == "" || opts.Output == "" {
 		return nil, fmt.Errorf("graphula: Verify requires Oracle, Rule, Axis, and Output")
+	}
+	if !opts.AllowShellOracle {
+		return nil, fmt.Errorf("graphula: Verify executes Oracle via sh -c; set AllowShellOracle: true to confirm trusted command")
 	}
 	path, cleanup, err := materializeRequiredGraph(graph)
 	if err != nil {
@@ -777,6 +863,9 @@ func (c *Client) Verify(ctx context.Context, graph GraphSource, opts VerifyOptio
 func (c *Client) Probe(ctx context.Context, opts ProbeOptions) (*ProbeReport, error) {
 	if opts.Oracle == "" || opts.Rule == "" || opts.Axis == "" {
 		return nil, fmt.Errorf("graphula: Probe requires Oracle, Rule, and Axis")
+	}
+	if !opts.AllowShellOracle {
+		return nil, fmt.Errorf("graphula: Probe executes Oracle via sh -c; set AllowShellOracle: true to confirm trusted command")
 	}
 	if err := opts.Min.Validate(); err != nil {
 		return nil, fmt.Errorf("graphula: Probe Min: %w", err)
@@ -846,7 +935,9 @@ func (c *Client) Optimize(ctx context.Context, graph GraphSource, opts OptimizeO
 	if err := appendStateFlags(&args, "--circumstance", opts.Circumstances, "--param", opts.Params); err != nil {
 		return nil, err
 	}
-	appendOutputs(&args, opts.Outputs)
+	if err := appendOutputs(&args, opts.Outputs); err != nil {
+		return nil, err
+	}
 	args = append(args, "--json")
 
 	var out OptimizeReport1D
@@ -892,7 +983,9 @@ func (c *Client) Optimize2D(ctx context.Context, graph GraphSource, opts Optimiz
 	if err := appendStateFlags(&args, "--circumstance", opts.Circumstances, "--param", opts.Params); err != nil {
 		return nil, err
 	}
-	appendOutputs(&args, opts.Outputs)
+	if err := appendOutputs(&args, opts.Outputs); err != nil {
+		return nil, err
+	}
 	args = append(args, "--json")
 
 	var out OptimizeReport2D
@@ -931,7 +1024,9 @@ func (c *Client) Flip(ctx context.Context, graph GraphSource, opts FlipOptions) 
 	if err := appendStateFlags(&args, "--circumstance", opts.Circumstances, "--param", opts.Params); err != nil {
 		return nil, err
 	}
-	appendOutputs(&args, opts.Outputs)
+	if err := appendOutputs(&args, opts.Outputs); err != nil {
+		return nil, err
+	}
 	args = append(args, "--json")
 
 	var out FlipReport1D
@@ -994,7 +1089,9 @@ func (c *Client) Flip2D(ctx context.Context, graph GraphSource, opts Flip2DOptio
 	if err := appendStateFlags(&args, "--circumstance", opts.Circumstances, "--param", opts.Params); err != nil {
 		return nil, err
 	}
-	appendOutputs(&args, opts.Outputs)
+	if err := appendOutputs(&args, opts.Outputs); err != nil {
+		return nil, err
+	}
 	args = append(args, "--json")
 
 	var out FlipReport2D
@@ -1035,7 +1132,9 @@ func (c *Client) Transition(ctx context.Context, graphA, graphB GraphSource, opt
 	if err := appendStateFlags(&args, "--b-circumstance", opts.BCircumstances, "--b-param", opts.BParams); err != nil {
 		return nil, err
 	}
-	appendOutputs(&args, opts.Outputs)
+	if err := appendOutputs(&args, opts.Outputs); err != nil {
+		return nil, err
+	}
 	args = append(args, "--json")
 
 	var out TransitionReport1D
@@ -1056,7 +1155,9 @@ func (c *Client) RankAxes(ctx context.Context, graph GraphSource, opts RankAxesO
 	if err := appendStateFlags(&args, "--circumstance", opts.Circumstances, "--param", opts.Params); err != nil {
 		return nil, err
 	}
-	appendOutputs(&args, opts.Outputs)
+	if err := appendOutputs(&args, opts.Outputs); err != nil {
+		return nil, err
+	}
 	args = append(args, "--json")
 
 	var out RankAxesReport
@@ -1089,7 +1190,9 @@ func (c *Client) Batch(ctx context.Context, graph GraphSource, records RecordSou
 		defer cmpCleanup()
 		args = append(args, "--compare", cmpPath)
 	}
-	appendOutputs(&args, opts.Outputs)
+	if err := appendOutputs(&args, opts.Outputs); err != nil {
+		return nil, err
+	}
 	if opts.DriftedOnly {
 		args = append(args, "--drifted-only")
 	}
@@ -1114,7 +1217,9 @@ func (c *Client) Explain(ctx context.Context, graph GraphSource, opts ExplainOpt
 	if err := appendStateFlags(&args, "--circumstance", opts.Circumstances, "--param", opts.Params); err != nil {
 		return nil, err
 	}
-	appendOutputs(&args, opts.Outputs)
+	if err := appendOutputs(&args, opts.Outputs); err != nil {
+		return nil, err
+	}
 	for _, t := range opts.Targets {
 		args = append(args, "--target", t)
 	}
@@ -1369,7 +1474,9 @@ func (c *Client) ExportHTML(ctx context.Context, graph GraphSource, opts ExportH
 	if err := appendStateFlags(&args, "--circumstance", opts.Circumstances, "--param", opts.Params); err != nil {
 		return "", err
 	}
-	appendOutputs(&args, opts.Outputs)
+	if err := appendOutputs(&args, opts.Outputs); err != nil {
+		return "", err
+	}
 
 	stdout, stderr, exitCode, runErr := c.execCLI(ctx, args, nil)
 	if runErr != nil {
@@ -1407,23 +1514,72 @@ func (c *Client) runJSON(
 	return nil
 }
 
+type limitedBuffer struct {
+	buf      bytes.Buffer
+	limit    int64
+	exceeded bool
+}
+
+func (w *limitedBuffer) Write(p []byte) (int, error) {
+	if w.limit <= 0 {
+		return w.buf.Write(p)
+	}
+	remaining := w.limit - int64(w.buf.Len())
+	if remaining <= 0 {
+		w.exceeded = true
+		return 0, ErrOutputLimitExceeded
+	}
+	if int64(len(p)) > remaining {
+		_, _ = w.buf.Write(p[:remaining])
+		w.exceeded = true
+		return int(remaining), ErrOutputLimitExceeded
+	}
+	return w.buf.Write(p)
+}
+
 func (c *Client) execCLI(ctx context.Context, args []string, stdin io.Reader) (stdout []byte, stderr string, exitCode int, err error) {
 	if ctx == nil {
 		ctx = context.Background()
 	}
+	if c.timeout > 0 {
+		if _, hasDeadline := ctx.Deadline(); !hasDeadline {
+			var cancel context.CancelFunc
+			ctx, cancel = context.WithTimeout(ctx, c.timeout)
+			defer cancel()
+		}
+	}
 	cmd := exec.CommandContext(ctx, c.binary, args...)
-	if len(c.env) > 0 {
+	configureProcGroup(cmd)
+	if c.cleanEnv {
+		if len(c.env) == 0 {
+			cmd.Env = []string{}
+		} else {
+			cmd.Env = append([]string(nil), c.env...)
+		}
+	} else if len(c.env) > 0 {
 		cmd.Env = append(os.Environ(), c.env...)
 	}
 	if stdin != nil {
 		cmd.Stdin = stdin
 	}
-	var outBuf, errBuf bytes.Buffer
+	outBuf := limitedBuffer{limit: c.maxOutputBytes}
+	errBuf := limitedBuffer{limit: c.maxOutputBytes}
 	cmd.Stdout = &outBuf
 	cmd.Stderr = &errBuf
 
 	err = cmd.Run()
-	stderr = strings.TrimSpace(errBuf.String())
+	if err != nil {
+		if ctxErr := ctx.Err(); ctxErr != nil {
+			// Keep both: callers can test errors.Is(err, context.DeadlineExceeded)
+			// and still see how the process ended.
+			err = fmt.Errorf("%w: %w", ctxErr, err)
+		}
+	}
+	stderr = strings.TrimSpace(errBuf.buf.String())
+	if outBuf.exceeded || errBuf.exceeded {
+		exitCode = -1
+		return outBuf.buf.Bytes(), stderr, exitCode, ErrOutputLimitExceeded
+	}
 	if err != nil {
 		var exitErr *exec.ExitError
 		if errors.As(err, &exitErr) {
@@ -1432,7 +1588,7 @@ func (c *Client) execCLI(ctx context.Context, args []string, stdin io.Reader) (s
 			exitCode = -1
 		}
 	}
-	return outBuf.Bytes(), stderr, exitCode, err
+	return outBuf.buf.Bytes(), stderr, exitCode, err
 }
 
 func materializeRequiredGraph(src GraphSource) (string, func(), error) {
@@ -1521,10 +1677,12 @@ func appendStateFlags(args *[]string, circFlag string, circ map[string]string, p
 	return nil
 }
 
-func appendOutputs(args *[]string, outputs []string) {
-	for _, o := range outputs {
-		if o != "" {
-			*args = append(*args, "--output", o)
+func appendOutputs(args *[]string, outputs []string) error {
+	for i, o := range outputs {
+		if strings.TrimSpace(o) == "" {
+			return fmt.Errorf("graphula: outputs[%d] cannot be empty or whitespace", i)
 		}
+		*args = append(*args, "--output", o)
 	}
+	return nil
 }
