@@ -22,6 +22,10 @@ bil run    spec/bil/vectors.bil          # kernel + differential vectors
 
 Needs a bil with the `Rat` type (branch `feat/rational` of the bil repository).
 
+`hack/bil.sh` fails closed: `bil verify` must exit 0, report at least one PROVED obligation, and
+mark every obligation it counts as PROVED or BOUNDED. Any other status (UNKNOWN, REFUTED, an error,
+a timeout) or a count that does not match the reported total fails the check.
+
 ## Regenerate the vectors
 
 ```sh
