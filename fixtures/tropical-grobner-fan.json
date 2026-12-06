@@ -1,0 +1,177 @@
+{
+  "schema": "graphula/v1",
+  "id": "tropical-grobner-fan-synthetic",
+  "title": "2D Tropical Polynomial & Grobner-Fan Chamber Decomposition",
+  "description": "Synthetic exact 2D tropical polynomial min(0, wx+2, wy+2, wx+wy+1+c_shift, 2*wx+5, 2*wy+5) decomposing the parameter plane into six maximal Grobner-fan initial-monomial chambers.",
+  "domain": "tropical-algebraic-geometry-synthetic",
+  "params": [
+    { "name": "wx", "unit": "weight", "min": "-6", "max": "6", "default": "0" },
+    { "name": "wy", "unit": "weight", "min": "-6", "max": "6", "default": "0" },
+    { "name": "c_shift", "unit": "offset", "min": "-4", "max": "4", "default": "0" }
+  ],
+  "circumstances": [],
+  "nodes": [
+    {
+      "id": "w_1",
+      "description": "Weight of constant monomial 1: 0",
+      "citations": ["tropical.monomial/1"],
+      "expr": { "op": "const", "value": "0" }
+    },
+    {
+      "id": "w_x",
+      "description": "Weight of monomial x: wx + 2",
+      "citations": ["tropical.monomial/x"],
+      "expr": {
+        "op": "add",
+        "lhs": { "op": "param", "name": "wx" },
+        "rhs": { "op": "const", "value": "2" }
+      }
+    },
+    {
+      "id": "w_y",
+      "description": "Weight of monomial y: wy + 2",
+      "citations": ["tropical.monomial/y"],
+      "expr": {
+        "op": "add",
+        "lhs": { "op": "param", "name": "wy" },
+        "rhs": { "op": "const", "value": "2" }
+      }
+    },
+    {
+      "id": "w_xy",
+      "description": "Weight of monomial xy: wx + wy + 1 + c_shift",
+      "citations": ["tropical.monomial/xy"],
+      "expr": {
+        "op": "add",
+        "lhs": {
+          "op": "add",
+          "lhs": { "op": "param", "name": "wx" },
+          "rhs": { "op": "param", "name": "wy" }
+        },
+        "rhs": {
+          "op": "add",
+          "lhs": { "op": "const", "value": "1" },
+          "rhs": { "op": "param", "name": "c_shift" }
+        }
+      }
+    },
+    {
+      "id": "w_x2",
+      "description": "Weight of monomial x^2: 2*wx + 5",
+      "citations": ["tropical.monomial/x2"],
+      "expr": {
+        "op": "add",
+        "lhs": { "op": "scale", "factor": "2", "expr": { "op": "param", "name": "wx" } },
+        "rhs": { "op": "const", "value": "5" }
+      }
+    },
+    {
+      "id": "w_y2",
+      "description": "Weight of monomial y^2: 2*wy + 5",
+      "citations": ["tropical.monomial/y2"],
+      "expr": {
+        "op": "add",
+        "lhs": { "op": "scale", "factor": "2", "expr": { "op": "param", "name": "wy" } },
+        "rhs": { "op": "const", "value": "5" }
+      }
+    },
+    {
+      "id": "trop_val",
+      "description": "Tropical polynomial evaluation: min(w_1, w_x, w_y, w_xy, w_x2, w_y2)",
+      "citations": ["tropical.poly/value"],
+      "expr": {
+        "op": "min",
+        "args": [
+          { "op": "ref", "node": "w_1" },
+          { "op": "ref", "node": "w_x" },
+          { "op": "ref", "node": "w_y" },
+          { "op": "ref", "node": "w_xy" },
+          { "op": "ref", "node": "w_x2" },
+          { "op": "ref", "node": "w_y2" }
+        ]
+      }
+    },
+    {
+      "id": "initial_monomial",
+      "description": "Winning initial monomial chamber identified via pairwise <= comparisons so every 2D Grobner cone interior matches without equality-locus drop",
+      "citations": ["tropical.grobner/initial-monomial"],
+      "expr": {
+        "op": "first_match",
+        "label": "grobner_cone",
+        "cases": [
+          {
+            "name": "cone_1",
+            "cond": {
+              "op": "and",
+              "args": [
+                { "op": "cmp", "cmp": "<=", "lhs": { "op": "ref", "node": "w_1" }, "rhs": { "op": "ref", "node": "w_x" } },
+                { "op": "cmp", "cmp": "<=", "lhs": { "op": "ref", "node": "w_1" }, "rhs": { "op": "ref", "node": "w_y" } },
+                { "op": "cmp", "cmp": "<=", "lhs": { "op": "ref", "node": "w_1" }, "rhs": { "op": "ref", "node": "w_xy" } },
+                { "op": "cmp", "cmp": "<=", "lhs": { "op": "ref", "node": "w_1" }, "rhs": { "op": "ref", "node": "w_x2" } },
+                { "op": "cmp", "cmp": "<=", "lhs": { "op": "ref", "node": "w_1" }, "rhs": { "op": "ref", "node": "w_y2" } }
+              ]
+            },
+            "then": { "op": "sym", "value": "m_1" }
+          },
+          {
+            "name": "cone_x",
+            "cond": {
+              "op": "and",
+              "args": [
+                { "op": "cmp", "cmp": "<=", "lhs": { "op": "ref", "node": "w_x" }, "rhs": { "op": "ref", "node": "w_1" } },
+                { "op": "cmp", "cmp": "<=", "lhs": { "op": "ref", "node": "w_x" }, "rhs": { "op": "ref", "node": "w_y" } },
+                { "op": "cmp", "cmp": "<=", "lhs": { "op": "ref", "node": "w_x" }, "rhs": { "op": "ref", "node": "w_xy" } },
+                { "op": "cmp", "cmp": "<=", "lhs": { "op": "ref", "node": "w_x" }, "rhs": { "op": "ref", "node": "w_x2" } },
+                { "op": "cmp", "cmp": "<=", "lhs": { "op": "ref", "node": "w_x" }, "rhs": { "op": "ref", "node": "w_y2" } }
+              ]
+            },
+            "then": { "op": "sym", "value": "m_x" }
+          },
+          {
+            "name": "cone_y",
+            "cond": {
+              "op": "and",
+              "args": [
+                { "op": "cmp", "cmp": "<=", "lhs": { "op": "ref", "node": "w_y" }, "rhs": { "op": "ref", "node": "w_1" } },
+                { "op": "cmp", "cmp": "<=", "lhs": { "op": "ref", "node": "w_y" }, "rhs": { "op": "ref", "node": "w_x" } },
+                { "op": "cmp", "cmp": "<=", "lhs": { "op": "ref", "node": "w_y" }, "rhs": { "op": "ref", "node": "w_xy" } },
+                { "op": "cmp", "cmp": "<=", "lhs": { "op": "ref", "node": "w_y" }, "rhs": { "op": "ref", "node": "w_x2" } },
+                { "op": "cmp", "cmp": "<=", "lhs": { "op": "ref", "node": "w_y" }, "rhs": { "op": "ref", "node": "w_y2" } }
+              ]
+            },
+            "then": { "op": "sym", "value": "m_y" }
+          },
+          {
+            "name": "cone_xy",
+            "cond": {
+              "op": "and",
+              "args": [
+                { "op": "cmp", "cmp": "<=", "lhs": { "op": "ref", "node": "w_xy" }, "rhs": { "op": "ref", "node": "w_1" } },
+                { "op": "cmp", "cmp": "<=", "lhs": { "op": "ref", "node": "w_xy" }, "rhs": { "op": "ref", "node": "w_x" } },
+                { "op": "cmp", "cmp": "<=", "lhs": { "op": "ref", "node": "w_xy" }, "rhs": { "op": "ref", "node": "w_y" } },
+                { "op": "cmp", "cmp": "<=", "lhs": { "op": "ref", "node": "w_xy" }, "rhs": { "op": "ref", "node": "w_x2" } },
+                { "op": "cmp", "cmp": "<=", "lhs": { "op": "ref", "node": "w_xy" }, "rhs": { "op": "ref", "node": "w_y2" } }
+              ]
+            },
+            "then": { "op": "sym", "value": "m_xy" }
+          },
+          {
+            "name": "cone_x2",
+            "cond": {
+              "op": "and",
+              "args": [
+                { "op": "cmp", "cmp": "<=", "lhs": { "op": "ref", "node": "w_x2" }, "rhs": { "op": "ref", "node": "w_1" } },
+                { "op": "cmp", "cmp": "<=", "lhs": { "op": "ref", "node": "w_x2" }, "rhs": { "op": "ref", "node": "w_x" } },
+                { "op": "cmp", "cmp": "<=", "lhs": { "op": "ref", "node": "w_x2" }, "rhs": { "op": "ref", "node": "w_y" } },
+                { "op": "cmp", "cmp": "<=", "lhs": { "op": "ref", "node": "w_x2" }, "rhs": { "op": "ref", "node": "w_xy" } },
+                { "op": "cmp", "cmp": "<=", "lhs": { "op": "ref", "node": "w_x2" }, "rhs": { "op": "ref", "node": "w_y2" } }
+              ]
+            },
+            "then": { "op": "sym", "value": "m_x2" }
+          }
+        ],
+        "default": { "op": "sym", "value": "m_y2" }
+      }
+    }
+  ]
+}

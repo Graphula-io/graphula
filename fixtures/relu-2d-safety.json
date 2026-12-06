@@ -1,0 +1,169 @@
+{
+  "schema": "graphula/v1",
+  "id": "relu-2d-safety-synthetic",
+  "title": "2D Feedforward ReLU Safety-Envelope Classifier",
+  "description": "Synthetic exact piecewise-affine 2D ReLU network with three hidden units, a safety-margin logit comparison, a discrete shield-bypass circumstance, and multi-label neuron activation tags.",
+  "domain": "neural-safety-verification-synthetic",
+  "params": [
+    { "name": "x1", "unit": "state", "min": "-10", "max": "10", "default": "0" },
+    { "name": "x2", "unit": "state", "min": "-10", "max": "10", "default": "0" },
+    { "name": "safety_margin", "unit": "logit", "min": "0", "max": "5", "default": "0" }
+  ],
+  "circumstances": [
+    {
+      "name": "shield_mode",
+      "values": ["active", "bypass"],
+      "default": "active"
+    }
+  ],
+  "nodes": [
+    {
+      "id": "h1",
+      "description": "Hidden ReLU unit 1: max(0, 2*x1 - x2 - 2)",
+      "citations": ["relu.layer1/unit-1"],
+      "expr": {
+        "op": "max",
+        "args": [
+          { "op": "const", "value": "0" },
+          {
+            "op": "sub",
+            "lhs": {
+              "op": "sub",
+              "lhs": { "op": "scale", "factor": "2", "expr": { "op": "param", "name": "x1" } },
+              "rhs": { "op": "param", "name": "x2" }
+            },
+            "rhs": { "op": "const", "value": "2" }
+          }
+        ]
+      }
+    },
+    {
+      "id": "h2",
+      "description": "Hidden ReLU unit 2: max(0, -x1 + 2*x2 - 2)",
+      "citations": ["relu.layer1/unit-2"],
+      "expr": {
+        "op": "max",
+        "args": [
+          { "op": "const", "value": "0" },
+          {
+            "op": "sub",
+            "lhs": {
+              "op": "sub",
+              "lhs": { "op": "scale", "factor": "2", "expr": { "op": "param", "name": "x2" } },
+              "rhs": { "op": "param", "name": "x1" }
+            },
+            "rhs": { "op": "const", "value": "2" }
+          }
+        ]
+      }
+    },
+    {
+      "id": "h3",
+      "description": "Hidden ReLU unit 3: max(0, x1 + x2 - 4)",
+      "citations": ["relu.layer1/unit-3"],
+      "expr": {
+        "op": "max",
+        "args": [
+          { "op": "const", "value": "0" },
+          {
+            "op": "sub",
+            "lhs": {
+              "op": "add",
+              "lhs": { "op": "param", "name": "x1" },
+              "rhs": { "op": "param", "name": "x2" }
+            },
+            "rhs": { "op": "const", "value": "4" }
+          }
+        ]
+      }
+    },
+    {
+      "id": "unsafe_logit",
+      "description": "Output linear head: 3/2*h1 + 3/2*h2 - 2*h3 - 1",
+      "citations": ["relu.layer2/unsafe-logit"],
+      "expr": {
+        "op": "sub",
+        "lhs": {
+          "op": "sub",
+          "lhs": {
+            "op": "add",
+            "lhs": { "op": "scale", "factor": "3/2", "expr": { "op": "ref", "node": "h1" } },
+            "rhs": { "op": "scale", "factor": "3/2", "expr": { "op": "ref", "node": "h2" } }
+          },
+          "rhs": { "op": "scale", "factor": "2", "expr": { "op": "ref", "node": "h3" } }
+        },
+        "rhs": { "op": "const", "value": "1" }
+      }
+    },
+    {
+      "id": "active_neurons",
+      "description": "Set of strictly active hidden ReLU units (h_i > 0)",
+      "citations": ["relu.layer1/activation-pattern"],
+      "expr": {
+        "op": "set_union",
+        "args": [
+          {
+            "op": "tag_if",
+            "label": "neuron_h1",
+            "cond": {
+              "op": "cmp",
+              "cmp": ">",
+              "lhs": { "op": "ref", "node": "h1" },
+              "rhs": { "op": "const", "value": "0" }
+            },
+            "tag": "h1_on"
+          },
+          {
+            "op": "tag_if",
+            "label": "neuron_h2",
+            "cond": {
+              "op": "cmp",
+              "cmp": ">",
+              "lhs": { "op": "ref", "node": "h2" },
+              "rhs": { "op": "const", "value": "0" }
+            },
+            "tag": "h2_on"
+          },
+          {
+            "op": "tag_if",
+            "label": "neuron_h3",
+            "cond": {
+              "op": "cmp",
+              "cmp": ">",
+              "lhs": { "op": "ref", "node": "h3" },
+              "rhs": { "op": "const", "value": "0" }
+            },
+            "tag": "h3_on"
+          }
+        ]
+      }
+    },
+    {
+      "id": "verdict",
+      "description": "Safety envelope verdict gated by shield_mode and safety_margin",
+      "citations": ["relu.safety/verdict"],
+      "expr": {
+        "op": "first_match",
+        "label": "safety_verdict",
+        "cases": [
+          {
+            "name": "shield_bypassed",
+            "cond": { "op": "circumstance_eq", "name": "shield_mode", "value": "bypass" },
+            "then": { "op": "sym", "value": "bypassed" }
+          },
+          {
+            "name": "unsafe_region",
+            "cond": {
+              "op": "cmp",
+              "cmp": ">",
+              "lhs": { "op": "ref", "node": "unsafe_logit" },
+              "rhs": { "op": "param", "name": "safety_margin" }
+            },
+            "then": { "op": "sym", "value": "unsafe" }
+          }
+        ],
+        "default": { "op": "sym", "value": "safe" }
+      }
+    }
+  ]
+}
