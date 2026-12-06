@@ -346,6 +346,7 @@ func isExecutableFile(path string) bool {
 type EvalOptions struct {
 	Circumstances map[string]string
 	Params        map[string]Scalar
+	StrictMissing bool
 	Axis          string
 	Min           *Scalar
 	Max           *Scalar
@@ -359,6 +360,7 @@ type AtlasOptions struct {
 	Max           *Scalar
 	Circumstances map[string]string
 	Params        map[string]Scalar
+	StrictMissing bool
 	Outputs       []string
 }
 
@@ -373,6 +375,7 @@ type Atlas2DOptions struct {
 	MaxCells      int
 	Circumstances map[string]string
 	Params        map[string]Scalar
+	StrictMissing bool
 	Outputs       []string
 }
 
@@ -384,6 +387,7 @@ type CliffsOptions struct {
 	At            *Scalar
 	Circumstances map[string]string
 	Params        map[string]Scalar
+	StrictMissing bool
 	Outputs       []string
 }
 
@@ -396,6 +400,7 @@ type DiffOptions struct {
 	AParams        map[string]Scalar
 	BCircumstances map[string]string
 	BParams        map[string]Scalar
+	StrictMissing  bool
 	Outputs        []string
 }
 
@@ -417,6 +422,7 @@ type VerifyOptions struct {
 	Context          map[string]string
 	Circumstances    map[string]string
 	Params           map[string]Scalar
+	StrictMissing    bool
 }
 
 // ProbeOptions configures Client.Probe.
@@ -450,6 +456,7 @@ type OptimizeOptions struct {
 	Constraints   []string
 	Circumstances map[string]string
 	Params        map[string]Scalar
+	StrictMissing bool
 	Outputs       []string
 }
 
@@ -467,6 +474,7 @@ type Optimize2DOptions struct {
 	Constraints   []string
 	Circumstances map[string]string
 	Params        map[string]Scalar
+	StrictMissing bool
 	Outputs       []string
 }
 
@@ -480,6 +488,7 @@ type FlipOptions struct {
 	Step          *Scalar
 	Circumstances map[string]string
 	Params        map[string]Scalar
+	StrictMissing bool
 	Outputs       []string
 }
 
@@ -500,6 +509,7 @@ type Flip2DOptions struct {
 	Targets       []string
 	Circumstances map[string]string
 	Params        map[string]Scalar
+	StrictMissing bool
 	Outputs       []string
 }
 
@@ -514,6 +524,7 @@ type TransitionOptions struct {
 	AParams        map[string]Scalar
 	BCircumstances map[string]string
 	BParams        map[string]Scalar
+	StrictMissing  bool
 	Outputs        []string
 }
 
@@ -521,20 +532,23 @@ type TransitionOptions struct {
 type RankAxesOptions struct {
 	Circumstances map[string]string
 	Params        map[string]Scalar
+	StrictMissing bool
 	Outputs       []string
 }
 
 // BatchOptions configures Client.Batch.
 type BatchOptions struct {
-	Compare     GraphSource
-	Outputs     []string
-	DriftedOnly bool
+	Compare       GraphSource
+	Outputs       []string
+	DriftedOnly   bool
+	StrictMissing bool
 }
 
 // ExplainOptions configures Client.Explain.
 type ExplainOptions struct {
 	Circumstances map[string]string
 	Params        map[string]Scalar
+	StrictMissing bool
 	Outputs       []string
 	Targets       []string
 	Step          *Scalar
@@ -542,45 +556,48 @@ type ExplainOptions struct {
 
 // CalibrateOptions configures Client.Calibrate.
 type CalibrateOptions struct {
-	Output   string
-	Positive string
-	Compare  GraphSource
+	Output        string
+	Positive      string
+	Compare       GraphSource
+	StrictMissing bool
 }
 
 // TuneOptions configures Client.Tune.
 type TuneOptions struct {
-	Param        string
-	Min          *Scalar
-	Max          *Scalar
-	Output       string
-	Positive     string
-	Objective    TuneObjective
-	FPCost       *Scalar
-	FNCost       *Scalar
-	MaxFPR       *Scalar
-	MinPrecision *Scalar
-	MinRecall    *Scalar
-	HTMLOut      string
+	Param         string
+	Min           *Scalar
+	Max           *Scalar
+	Output        string
+	Positive      string
+	Objective     TuneObjective
+	FPCost        *Scalar
+	FNCost        *Scalar
+	MaxFPR        *Scalar
+	MinPrecision  *Scalar
+	MinRecall     *Scalar
+	StrictMissing bool
+	HTMLOut       string
 }
 
 // Tune2DOptions configures Client.Tune2D.
 type Tune2DOptions struct {
-	ParamX       string
-	MinX         *Scalar
-	MaxX         *Scalar
-	ParamY       string
-	MinY         *Scalar
-	MaxY         *Scalar
-	MaxCells     int
-	Output       string
-	Positive     string
-	Objective    TuneObjective
-	FPCost       *Scalar
-	FNCost       *Scalar
-	MaxFPR       *Scalar
-	MinPrecision *Scalar
-	MinRecall    *Scalar
-	HTMLOut      string
+	ParamX        string
+	MinX          *Scalar
+	MaxX          *Scalar
+	ParamY        string
+	MinY          *Scalar
+	MaxY          *Scalar
+	MaxCells      int
+	Output        string
+	Positive      string
+	Objective     TuneObjective
+	FPCost        *Scalar
+	FNCost        *Scalar
+	MaxFPR        *Scalar
+	MinPrecision  *Scalar
+	MinRecall     *Scalar
+	StrictMissing bool
+	HTMLOut       string
 }
 
 // ExportHTMLOptions configures Client.ExportHTML.
@@ -607,6 +624,7 @@ type ExportHTMLOptions struct {
 	Targets       []string
 	Circumstances map[string]string
 	Params        map[string]Scalar
+	StrictMissing bool
 	Outputs       []string
 }
 
@@ -658,6 +676,9 @@ func (c *Client) Eval(ctx context.Context, graph GraphSource, opts EvalOptions) 
 	if err := appendOutputs(&args, opts.Outputs); err != nil {
 		return nil, err
 	}
+	if opts.StrictMissing {
+		args = append(args, "--strict-missing")
+	}
 	args = append(args, "--json")
 
 	var out PointEval
@@ -689,6 +710,9 @@ func (c *Client) Atlas(ctx context.Context, graph GraphSource, opts AtlasOptions
 	}
 	if err := appendOutputs(&args, opts.Outputs); err != nil {
 		return nil, err
+	}
+	if opts.StrictMissing {
+		args = append(args, "--strict-missing")
 	}
 	args = append(args, "--json")
 
@@ -731,6 +755,9 @@ func (c *Client) Atlas2D(ctx context.Context, graph GraphSource, opts Atlas2DOpt
 	if err := appendOutputs(&args, opts.Outputs); err != nil {
 		return nil, err
 	}
+	if opts.StrictMissing {
+		args = append(args, "--strict-missing")
+	}
 	args = append(args, "--json")
 
 	var out Atlas2D
@@ -766,6 +793,9 @@ func (c *Client) Cliffs(ctx context.Context, graph GraphSource, opts CliffsOptio
 	if err := appendOutputs(&args, opts.Outputs); err != nil {
 		return nil, err
 	}
+	if opts.StrictMissing {
+		args = append(args, "--strict-missing")
+	}
 	args = append(args, "--json")
 
 	var out CliffReport
@@ -800,6 +830,9 @@ func (c *Client) Diff(ctx context.Context, graph GraphSource, opts DiffOptions) 
 	}
 	if err := appendOutputs(&args, opts.Outputs); err != nil {
 		return nil, err
+	}
+	if opts.StrictMissing {
+		args = append(args, "--strict-missing")
 	}
 	args = append(args, "--json")
 
@@ -849,6 +882,9 @@ func (c *Client) Verify(ctx context.Context, graph GraphSource, opts VerifyOptio
 	}
 	if err := appendStateFlags(&args, "--circumstance", opts.Circumstances, "--param", opts.Params); err != nil {
 		return nil, err
+	}
+	if opts.StrictMissing {
+		args = append(args, "--strict-missing")
 	}
 	args = append(args, "--json")
 
@@ -938,6 +974,9 @@ func (c *Client) Optimize(ctx context.Context, graph GraphSource, opts OptimizeO
 	if err := appendOutputs(&args, opts.Outputs); err != nil {
 		return nil, err
 	}
+	if opts.StrictMissing {
+		args = append(args, "--strict-missing")
+	}
 	args = append(args, "--json")
 
 	var out OptimizeReport1D
@@ -986,6 +1025,9 @@ func (c *Client) Optimize2D(ctx context.Context, graph GraphSource, opts Optimiz
 	if err := appendOutputs(&args, opts.Outputs); err != nil {
 		return nil, err
 	}
+	if opts.StrictMissing {
+		args = append(args, "--strict-missing")
+	}
 	args = append(args, "--json")
 
 	var out OptimizeReport2D
@@ -1026,6 +1068,9 @@ func (c *Client) Flip(ctx context.Context, graph GraphSource, opts FlipOptions) 
 	}
 	if err := appendOutputs(&args, opts.Outputs); err != nil {
 		return nil, err
+	}
+	if opts.StrictMissing {
+		args = append(args, "--strict-missing")
 	}
 	args = append(args, "--json")
 
@@ -1092,6 +1137,9 @@ func (c *Client) Flip2D(ctx context.Context, graph GraphSource, opts Flip2DOptio
 	if err := appendOutputs(&args, opts.Outputs); err != nil {
 		return nil, err
 	}
+	if opts.StrictMissing {
+		args = append(args, "--strict-missing")
+	}
 	args = append(args, "--json")
 
 	var out FlipReport2D
@@ -1135,6 +1183,9 @@ func (c *Client) Transition(ctx context.Context, graphA, graphB GraphSource, opt
 	if err := appendOutputs(&args, opts.Outputs); err != nil {
 		return nil, err
 	}
+	if opts.StrictMissing {
+		args = append(args, "--strict-missing")
+	}
 	args = append(args, "--json")
 
 	var out TransitionReport1D
@@ -1157,6 +1208,9 @@ func (c *Client) RankAxes(ctx context.Context, graph GraphSource, opts RankAxesO
 	}
 	if err := appendOutputs(&args, opts.Outputs); err != nil {
 		return nil, err
+	}
+	if opts.StrictMissing {
+		args = append(args, "--strict-missing")
 	}
 	args = append(args, "--json")
 
@@ -1196,6 +1250,9 @@ func (c *Client) Batch(ctx context.Context, graph GraphSource, records RecordSou
 	if opts.DriftedOnly {
 		args = append(args, "--drifted-only")
 	}
+	if opts.StrictMissing {
+		args = append(args, "--strict-missing")
+	}
 	args = append(args, "--json")
 
 	var out BatchReport
@@ -1219,6 +1276,9 @@ func (c *Client) Explain(ctx context.Context, graph GraphSource, opts ExplainOpt
 	}
 	if err := appendOutputs(&args, opts.Outputs); err != nil {
 		return nil, err
+	}
+	if opts.StrictMissing {
+		args = append(args, "--strict-missing")
 	}
 	for _, t := range opts.Targets {
 		args = append(args, "--target", t)
@@ -1260,6 +1320,9 @@ func (c *Client) Calibrate(ctx context.Context, graph GraphSource, records Recor
 		}
 		defer cmpCleanup()
 		args = append(args, "--compare", cmpPath)
+	}
+	if opts.StrictMissing {
+		args = append(args, "--strict-missing")
 	}
 	args = append(args, "--json")
 
@@ -1314,6 +1377,9 @@ func (c *Client) Tune(ctx context.Context, graph GraphSource, records RecordSour
 	}
 	if err := appendOptScalar(&args, "--min-recall", opts.MinRecall); err != nil {
 		return nil, err
+	}
+	if opts.StrictMissing {
+		args = append(args, "--strict-missing")
 	}
 	if opts.HTMLOut != "" {
 		args = append(args, "--html", opts.HTMLOut)
@@ -1381,6 +1447,9 @@ func (c *Client) Tune2D(ctx context.Context, graph GraphSource, records RecordSo
 	}
 	if err := appendOptScalar(&args, "--min-recall", opts.MinRecall); err != nil {
 		return nil, err
+	}
+	if opts.StrictMissing {
+		args = append(args, "--strict-missing")
 	}
 	if opts.HTMLOut != "" {
 		args = append(args, "--html", opts.HTMLOut)
@@ -1476,6 +1545,9 @@ func (c *Client) ExportHTML(ctx context.Context, graph GraphSource, opts ExportH
 	}
 	if err := appendOutputs(&args, opts.Outputs); err != nil {
 		return "", err
+	}
+	if opts.StrictMissing {
+		args = append(args, "--strict-missing")
 	}
 
 	stdout, stderr, exitCode, runErr := c.execCLI(ctx, args, nil)

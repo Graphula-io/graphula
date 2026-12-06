@@ -88,7 +88,7 @@ Default client safety bounds (overrideable via `ClientOption`):
 
 A timeout or cancellation returns an error that matches `errors.Is(err, context.DeadlineExceeded)` (or `context.Canceled`). On Unix the CLI runs in its own process group, so any child processes it starts are killed too.
 
-## Oracle commands
+## Oracle commands and missing inputs
 
 **Breaking change:** `Verify` and `Probe` pass `Oracle` to the CLI, which runs it through `sh -c`. Both now fail closed unless the caller sets `AllowShellOracle: true` in `VerifyOptions` or `ProbeOptions`. Set it only for an oracle command you control; never build `Oracle` from untrusted input.
 
@@ -98,6 +98,8 @@ rep, err := client.Verify(ctx, graph, graphula.VerifyOptions{
 	AllowShellOracle: true,
 })
 ```
+
+`StrictMissing: true`, on every option struct that takes circumstances or parameters, passes `--strict-missing`: an input the caller leaves unset is treated as missing, so outputs that depend on it are `unresolved` instead of being computed from the graph's declared default. Without it the CLI fills declared defaults as before, and the report lists the inputs it filled in `Defaulted` (`DefaultedRecords` counts them in a `BatchReport`).
 
 ## Exact scalars
 
