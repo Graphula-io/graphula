@@ -3,6 +3,7 @@ package graphula
 import (
 	"encoding/json"
 	"fmt"
+	"strings"
 )
 
 // Graph is an immutable, validated graphula/v1 formula graph document ready to
@@ -687,9 +688,9 @@ func NewGraph(id, title string) *GraphBuilder {
 		circumstances: []CircumstanceDef{},
 		nodes:         []NodeDef{},
 	}
-	if id == "" {
+	if strings.TrimSpace(id) == "" {
 		b.err = fmt.Errorf("graphula: graph ID cannot be empty")
-	} else if title == "" {
+	} else if strings.TrimSpace(title) == "" {
 		b.err = fmt.Errorf("graphula: graph title cannot be empty")
 	}
 	return b

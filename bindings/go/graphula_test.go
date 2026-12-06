@@ -10,6 +10,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	graphula "github.com/graphula-io/graphula/bindings/go"
 )
@@ -29,7 +30,7 @@ func repoRoot(t *testing.T) string {
 
 func testClient(t *testing.T) *graphula.Client {
 	t.Helper()
-	c, err := graphula.NewClient()
+	c, err := graphula.NewClient(graphula.WithWorkspaceDiscovery())
 	if err != nil {
 		t.Fatalf("NewClient() failed (build graphula-cli first with cargo build -p graphula-cli): %v", err)
 	}
@@ -92,6 +93,7 @@ func TestScalarValidation(t *testing.T) {
 		graphula.Dec("1.2.3"),
 		graphula.Dec("abc"),
 		graphula.Missing,
+		graphula.Dec("0." + strings.Repeat("1", 1100)),
 	}
 	for _, sc := range invalid {
 		if err := sc.Validate(); !errors.Is(err, graphula.ErrInvalidScalar) {
@@ -849,16 +851,17 @@ func TestClientEndToEndAllCommands(t *testing.T) {
 		craneqGraph := graphula.GraphFile(filepath.Join(root, "fixtures", "craneq-parity.json"))
 
 		verOK, err := client.Verify(ctx, craneqGraph, graphula.VerifyOptions{
-			Oracle:        oracleCmd,
-			Rule:          "us.irc.property_basis.realized2024",
-			Axis:          "proceeds",
-			Min:           graphula.Opt(graphula.Int(0)),
-			Max:           graphula.Opt(graphula.Int(20000)),
-			Output:        "realized_gain_loss",
-			Unit:          "usd_cents",
-			Grid:          graphula.Opt(graphula.Int(1)),
-			Context:       map[string]string{"jurisdiction": "usFederal", "period": "calendarYear:2024"},
-			Circumstances: map[string]string{"basis_mode": "outright_gift"},
+			Oracle:           oracleCmd,
+			AllowShellOracle: true,
+			Rule:             "us.irc.property_basis.realized2024",
+			Axis:             "proceeds",
+			Min:              graphula.Opt(graphula.Int(0)),
+			Max:              graphula.Opt(graphula.Int(20000)),
+			Output:           "realized_gain_loss",
+			Unit:             "usd_cents",
+			Grid:             graphula.Opt(graphula.Int(1)),
+			Context:          map[string]string{"jurisdiction": "usFederal", "period": "calendarYear:2024"},
+			Circumstances:    map[string]string{"basis_mode": "outright_gift"},
 			Params: map[string]graphula.Scalar{
 				"carryover_basis": graphula.Int(10000),
 				"gift_fmv":        graphula.Int(8000),
@@ -873,16 +876,17 @@ func TestClientEndToEndAllCommands(t *testing.T) {
 
 		// Injected 1-cent oracle bug triggers a witness mismatch (CLI exits 1 with valid JSON report)
 		verBad, err := client.Verify(ctx, craneqGraph, graphula.VerifyOptions{
-			Oracle:        shellQuote(pyPath) + " " + shellQuote(stub) + " --inject-bug --strict-nat",
-			Rule:          "us.irc.property_basis.realized2024",
-			Axis:          "proceeds",
-			Min:           graphula.Opt(graphula.Int(0)),
-			Max:           graphula.Opt(graphula.Int(20000)),
-			Output:        "realized_gain_loss",
-			Unit:          "usd_cents",
-			Grid:          graphula.Opt(graphula.Int(1)),
-			Context:       map[string]string{"jurisdiction": "usFederal", "period": "calendarYear:2024"},
-			Circumstances: map[string]string{"basis_mode": "outright_gift"},
+			Oracle:           shellQuote(pyPath) + " " + shellQuote(stub) + " --inject-bug --strict-nat",
+			AllowShellOracle: true,
+			Rule:             "us.irc.property_basis.realized2024",
+			Axis:             "proceeds",
+			Min:              graphula.Opt(graphula.Int(0)),
+			Max:              graphula.Opt(graphula.Int(20000)),
+			Output:           "realized_gain_loss",
+			Unit:             "usd_cents",
+			Grid:             graphula.Opt(graphula.Int(1)),
+			Context:          map[string]string{"jurisdiction": "usFederal", "period": "calendarYear:2024"},
+			Circumstances:    map[string]string{"basis_mode": "outright_gift"},
 			Params: map[string]graphula.Scalar{
 				"carryover_basis": graphula.Int(10000),
 				"gift_fmv":        graphula.Int(8000),
@@ -897,16 +901,17 @@ func TestClientEndToEndAllCommands(t *testing.T) {
 
 		// Unit mismatch fails closed at the oracle protocol layer as *CLIError
 		_, unitErr := client.Verify(ctx, craneqGraph, graphula.VerifyOptions{
-			Oracle:        oracleCmd,
-			Rule:          "us.irc.property_basis.realized2024",
-			Axis:          "proceeds",
-			Min:           graphula.Opt(graphula.Int(0)),
-			Max:           graphula.Opt(graphula.Int(20000)),
-			Output:        "realized_gain_loss",
-			Unit:          "usd",
-			Grid:          graphula.Opt(graphula.Int(1)),
-			Context:       map[string]string{"jurisdiction": "usFederal", "period": "calendarYear:2024"},
-			Circumstances: map[string]string{"basis_mode": "outright_gift"},
+			Oracle:           oracleCmd,
+			AllowShellOracle: true,
+			Rule:             "us.irc.property_basis.realized2024",
+			Axis:             "proceeds",
+			Min:              graphula.Opt(graphula.Int(0)),
+			Max:              graphula.Opt(graphula.Int(20000)),
+			Output:           "realized_gain_loss",
+			Unit:             "usd",
+			Grid:             graphula.Opt(graphula.Int(1)),
+			Context:          map[string]string{"jurisdiction": "usFederal", "period": "calendarYear:2024"},
+			Circumstances:    map[string]string{"basis_mode": "outright_gift"},
 			Params: map[string]graphula.Scalar{
 				"carryover_basis": graphula.Int(10000),
 				"gift_fmv":        graphula.Int(8000),
@@ -918,17 +923,18 @@ func TestClientEndToEndAllCommands(t *testing.T) {
 		}
 
 		probed, err := client.Probe(ctx, graphula.ProbeOptions{
-			Oracle:        oracleCmd,
-			Rule:          "us.irc.property_basis.realized2024",
-			Axis:          "proceeds",
-			Min:           graphula.Int(0),
-			Max:           graphula.Int(20000),
-			MaxDepth:      12,
-			MinSpan:       graphula.Opt(graphula.Int(10)),
-			Unit:          "usd_cents",
-			Grid:          graphula.Opt(graphula.Int(1)),
-			Context:       map[string]string{"jurisdiction": "usFederal", "period": "calendarYear:2024"},
-			Circumstances: map[string]string{"basis_mode": "outright_gift"},
+			Oracle:           oracleCmd,
+			AllowShellOracle: true,
+			Rule:             "us.irc.property_basis.realized2024",
+			Axis:             "proceeds",
+			Min:              graphula.Int(0),
+			Max:              graphula.Int(20000),
+			MaxDepth:         12,
+			MinSpan:          graphula.Opt(graphula.Int(10)),
+			Unit:             "usd_cents",
+			Grid:             graphula.Opt(graphula.Int(1)),
+			Context:          map[string]string{"jurisdiction": "usFederal", "period": "calendarYear:2024"},
+			Circumstances:    map[string]string{"basis_mode": "outright_gift"},
 			Params: map[string]graphula.Scalar{
 				"carryover_basis": graphula.Int(10000),
 				"gift_fmv":        graphula.Int(8000),
@@ -1002,9 +1008,29 @@ func TestClientErrorAndCancellationPaths(t *testing.T) {
 		t.Fatalf("Atlas2D(MaxCells=-1) expected error")
 	}
 	if _, err := client.Probe(context.Background(), graphula.ProbeOptions{
-		Oracle: "true", Rule: "r", Axis: "x", Min: graphula.Int(0), Max: graphula.Int(10), MaxDepth: -1,
+		Oracle: "true", AllowShellOracle: true, Rule: "r", Axis: "x", Min: graphula.Int(0), Max: graphula.Int(10), MaxDepth: -1,
 	}); err == nil {
 		t.Fatalf("Probe(MaxDepth=-1) expected error")
+	}
+	// Shell oracle execution requires explicit AllowShellOracle opt-in
+	if _, err := client.Verify(context.Background(), graphula.GraphFile("ignored.json"), graphula.VerifyOptions{
+		Oracle: "true", Rule: "r", Axis: "x", Output: "y",
+	}); err == nil {
+		t.Fatalf("Verify without AllowShellOracle expected error")
+	}
+	if _, err := client.Probe(context.Background(), graphula.ProbeOptions{
+		Oracle: "true", Rule: "r", Axis: "x", Min: graphula.Int(0), Max: graphula.Int(10),
+	}); err == nil {
+		t.Fatalf("Probe without AllowShellOracle expected error")
+	}
+	// Empty outputs and whitespace-only graph IDs fail closed
+	if _, err := client.Eval(context.Background(), graphula.GraphFile("ignored.json"), graphula.EvalOptions{
+		Outputs: []string{"  "},
+	}); err == nil {
+		t.Fatalf("Eval with blank output ID expected error")
+	}
+	if _, err := graphula.NewGraph("   ", "Whitespace ID").Build(); err == nil {
+		t.Fatalf("NewGraph with whitespace-only ID expected error")
 	}
 
 	// Conflicting ExportHTML 1D + 2D axes fail closed
@@ -1100,7 +1126,11 @@ func TestClientBinaryResolution(t *testing.T) {
 	if err := os.Chdir(wsDir); err != nil {
 		t.Fatalf("chdir wsDir: %v", err)
 	}
-	cWS, err := graphula.NewClient()
+	// Without WithWorkspaceDiscovery(), NewClient must NOT implicitly pick up cwd target/debug/graphula.
+	if _, err := graphula.NewClient(); err == nil {
+		t.Fatalf("default NewClient() unexpectedly discovered workspace binary without WithWorkspaceDiscovery")
+	}
+	cWS, err := graphula.NewClient(graphula.WithWorkspaceDiscovery())
 	if err != nil {
 		t.Fatalf("workspace discovery failed when release file was non-executable: %v", err)
 	}
@@ -1108,6 +1138,53 @@ func TestClientBinaryResolution(t *testing.T) {
 	gotDbg, _ := filepath.EvalSymlinks(cWS.Binary())
 	if gotDbg != wantDbg {
 		t.Fatalf("workspace discovery picked %q, want %q", cWS.Binary(), execDbg)
+	}
+
+	// 4. Reject world-writable binaries on Unix
+	writableDir := t.TempDir()
+	writableBin := filepath.Join(writableDir, "graphula-writable")
+	binBytes, err := os.ReadFile(realBin)
+	if err != nil {
+		t.Fatalf("read realBin: %v", err)
+	}
+	if err := os.WriteFile(writableBin, binBytes, 0o777); err != nil {
+		t.Fatalf("write writableBin: %v", err)
+	}
+	if err := os.Chmod(writableBin, 0o777); err != nil {
+		t.Fatalf("chmod writableBin: %v", err)
+	}
+	if _, err := graphula.NewClient(graphula.WithBinary(writableBin)); err == nil {
+		t.Fatalf("NewClient(WithBinary) unexpectedly accepted world-writable binary")
+	}
+}
+
+func TestClientHardeningOptions(t *testing.T) {
+	realClient := testClient(t)
+	ctx := context.Background()
+
+	// WithCleanEnv + WithTimeout work cleanly
+	cleanClient, err := graphula.NewClient(
+		graphula.WithBinary(realClient.Binary()),
+		graphula.WithCleanEnv(nil),
+		graphula.WithTimeout(30*time.Second),
+	)
+	if err != nil {
+		t.Fatalf("NewClient(WithCleanEnv) failed: %v", err)
+	}
+	if _, err := cleanClient.Version(ctx); err != nil {
+		t.Fatalf("Version() under clean env failed: %v", err)
+	}
+
+	// WithMaxOutputBytes fails closed with ErrOutputLimitExceeded on oversized CLI JSON output
+	tinyClient, err := graphula.NewClient(
+		graphula.WithBinary(realClient.Binary()),
+		graphula.WithMaxOutputBytes(16),
+	)
+	if err != nil {
+		t.Fatalf("NewClient(WithMaxOutputBytes) failed: %v", err)
+	}
+	if _, err := tinyClient.Version(ctx); !errors.Is(err, graphula.ErrOutputLimitExceeded) {
+		t.Fatalf("expected ErrOutputLimitExceeded, got %v", err)
 	}
 }
 

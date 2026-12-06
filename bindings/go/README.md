@@ -71,18 +71,41 @@ func main() {
 }
 ```
 
-## Binary discovery
+## Binary discovery & hardening
 
-`NewClient()` checks, in order:
+`NewClient(opts ...ClientOption)` checks, in order:
 
 1. `WithBinary(path)`
 2. `GRAPHULA_BIN` environment variable
-3. Local checkout `target/release/graphula` or `target/debug/graphula` (newest build wins)
+3. Local checkout `target/release/graphula` or `target/debug/graphula` — **only when `WithWorkspaceDiscovery()` is passed** (disabled by default so untrusted working directories cannot hijack binary resolution)
 4. `graphula` on `PATH`
+
+Default client safety bounds (overrideable via `ClientOption`):
+
+- `WithTimeout(d)` (default `DefaultTimeout = 120s`): terminates the CLI process group on deadline expiration or `ctx` cancellation.
+- `WithMaxOutputBytes(n)` (default `DefaultMaxOutputBytes = 64 MiB`): caps buffered subprocess stdout/stderr (`ErrOutputLimitExceeded`).
+- `WithCleanEnv(env)` / `WithEnv(env)`: replace or append child environment variables cleanly.
+
+A timeout or cancellation returns an error that matches `errors.Is(err, context.DeadlineExceeded)` (or `context.Canceled`). On Unix the CLI runs in its own process group, so any child processes it starts are killed too.
+
+## Oracle commands
+
+**Breaking change:** `Verify` and `Probe` pass `Oracle` to the CLI, which runs it through `sh -c`. Both now fail closed unless the caller sets `AllowShellOracle: true` in `VerifyOptions` or `ProbeOptions`. Set it only for an oracle command you control; never build `Oracle` from untrusted input.
+
+```go
+rep, err := client.Verify(ctx, graph, graphula.VerifyOptions{
+	Oracle:           "python3 -I my_oracle.py",
+	AllowShellOracle: true,
+})
+```
+
+## Exact scalars
+
+`ParseScalar`, `Scalar.Validate()` and `Scalar.ParseRat()` reject strings longer than 1024 characters, to bound `big.Int` work on caller input. Wide `tune2d` fractions in a report can be longer than that, so read them as strings rather than passing them back through `ParseRat()`.
 
 ## Testing
 
 ```sh
 cargo build -p graphula-cli
-cd bindings/go && CGO_ENABLED=0 go test -v ./...
+cd bindings/go && CGO_ENABLED=0 GRAPHULA_BIN=../../target/debug/graphula go test -v ./...
 ```

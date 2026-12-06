@@ -37,6 +37,9 @@ const Missing Scalar = "missing"
 // floating-point scalar literal.
 var ErrInvalidScalar = errors.New("graphula: invalid exact scalar")
 
+// maxScalarDigits caps total digit length in Validate/ParseRat to bound big.Int CPU/memory work.
+const maxScalarDigits = 1024
+
 // Int returns an exact Scalar from a signed 64-bit integer.
 func Int(v int64) Scalar {
 	return Scalar(strconv.FormatInt(v, 10))
@@ -104,6 +107,9 @@ func (s Scalar) Validate() error {
 	raw := strings.TrimSpace(string(s))
 	if raw == "" {
 		return fmt.Errorf("%w: empty scalar", ErrInvalidScalar)
+	}
+	if len(raw) > maxScalarDigits {
+		return fmt.Errorf("%w: scalar exceeds %d characters", ErrInvalidScalar, maxScalarDigits)
 	}
 	if strings.ContainsAny(raw, "eE") {
 		return fmt.Errorf("%w: scientific notation is forbidden (%q)", ErrInvalidScalar, raw)
