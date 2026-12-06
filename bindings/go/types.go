@@ -207,6 +207,7 @@ type PointEval struct {
 	GraphID        string                   `json:"graph_id"`
 	Circumstances  map[string]string        `json:"circumstances"`
 	Params         map[string]*Scalar       `json:"params"`
+	Defaulted      []string                 `json:"defaulted,omitempty"`
 	Outputs        map[string]OutcomeScalar `json:"outputs"`
 	MarginalSlopes map[string]Scalar        `json:"marginal_slopes"`
 	RegimeInterval *Interval                `json:"regime_interval"`
@@ -239,6 +240,7 @@ type Atlas struct {
 	Range         Interval           `json:"range"`
 	Circumstances map[string]string  `json:"circumstances"`
 	FixedParams   map[string]*Scalar `json:"fixed_params"`
+	Defaulted     []string           `json:"defaulted,omitempty"`
 	Regimes       []AtlasRegime      `json:"regimes"`
 	Boundaries    []Boundary         `json:"boundaries"`
 }
@@ -282,6 +284,7 @@ type Atlas2D struct {
 	AxisY         string            `json:"axis_y"`
 	TotalArea     Scalar            `json:"total_area"`
 	Circumstances map[string]string `json:"circumstances"`
+	Defaulted     []string          `json:"defaulted,omitempty"`
 	Regimes       []Atlas2DRegime   `json:"regimes"`
 	Adjacencies   []Adjacency2D     `json:"adjacencies"`
 }
@@ -662,6 +665,7 @@ type MaxRecordDelta struct {
 // BatchItem is one evaluated record in BatchReport.
 type BatchItem struct {
 	ID             string                   `json:"id"`
+	Defaulted      []string                 `json:"defaulted,omitempty"`
 	Outputs        map[string]OutcomeScalar `json:"outputs"`
 	ActiveBranches []string                 `json:"active_branches"`
 	CompareOutputs map[string]OutcomeScalar `json:"compare_outputs,omitempty"`
@@ -678,6 +682,7 @@ type BatchReport struct {
 	GraphBID         *string                   `json:"graph_b_id"`
 	TotalRecords     int                       `json:"total_records"`
 	DriftedRecords   int                       `json:"drifted_records"`
+	DefaultedRecords int                       `json:"defaulted_records,omitempty"`
 	StatusCounts     map[string]map[string]int `json:"status_counts"`
 	CategoryCounts   map[string]map[string]int `json:"category_counts"`
 	TransitionMatrix map[string]map[string]int `json:"transition_matrix"`
@@ -715,6 +720,7 @@ type ExplainReport struct {
 	DecisionLines       []string                 `json:"decision_lines"`
 	StabilitySummary    string                   `json:"stability_summary"`
 	ClosestTippingPoint *string                  `json:"closest_tipping_point"`
+	Defaulted           []string                 `json:"defaulted,omitempty"`
 	BaseOutputs         map[string]OutcomeScalar `json:"base_outputs"`
 	ActiveBranches      []string                 `json:"active_branches"`
 	ActiveRules         []ActiveRule             `json:"active_rules"`

@@ -1188,6 +1188,34 @@ func TestClientHardeningOptions(t *testing.T) {
 	}
 }
 
+func TestClientStrictMissingAndDefaulted(t *testing.T) {
+	realClient := testClient(t)
+	ctx := context.Background()
+
+	g := graphula.NewGraph("go-strict-missing", "Go Strict Missing")
+	x := g.Param("x", graphula.WithRange(graphula.Int(0), graphula.Int(10)), graphula.WithDefault(graphula.Int(5)))
+	g.Circumstance("mode", []string{"off", "on"}, "off")
+	g.Node("y", graphula.When(graphula.CircumstanceEq("mode", "on"), x, graphula.Const(graphula.Int(0))))
+
+	evDef, err := realClient.Eval(ctx, g, graphula.EvalOptions{Outputs: []string{"y"}})
+	if err != nil {
+		t.Fatalf("Eval(default) failed: %v", err)
+	}
+	if len(evDef.Defaulted) != 2 {
+		t.Fatalf("expected 2 defaulted inputs, got %+v", evDef.Defaulted)
+	}
+	evStrict, err := realClient.Eval(ctx, g, graphula.EvalOptions{
+		StrictMissing: true,
+		Outputs:       []string{"y"},
+	})
+	if err != nil {
+		t.Fatalf("Eval(strict) failed: %v", err)
+	}
+	if len(evStrict.Defaulted) != 0 || evStrict.Outputs["y"].Status != "unresolved" {
+		t.Fatalf("expected unresolved output and no defaulted under StrictMissing, got %+v", evStrict)
+	}
+}
+
 func TestReadmeExample(t *testing.T) {
 	client := testClient(t)
 
