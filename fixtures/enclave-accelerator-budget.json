@@ -1,0 +1,376 @@
+{
+  "schema": "graphula/v1",
+  "id": "enclave-accelerator-budget-v1-synthetic",
+  "title": "Non-Speculative Hardware Enclave & Matrix-Accelerator Budget (v1)",
+  "description": "Clean-room synthetic model of non-speculative hardware enclave and matrix-accelerator execution budgets, capturing tile-shape linear cycle costs, chunked FIFO burst overhead, fabric SRAM limits, capability gating, and exact 2D ratification boundaries.",
+  "domain": "hardware-enclave-budget-synthetic",
+  "params": [
+    {
+      "name": "inner_dim_k",
+      "unit": "iterations",
+      "min": "1",
+      "max": "64",
+      "default": "16"
+    },
+    {
+      "name": "cycle_budget",
+      "unit": "cycles",
+      "min": "100",
+      "max": "4000",
+      "default": "1500"
+    },
+    {
+      "name": "sram_pages",
+      "unit": "pages",
+      "min": "1",
+      "max": "16",
+      "default": "4"
+    },
+    {
+      "name": "output_bytes",
+      "unit": "bytes",
+      "min": "0",
+      "max": "1024",
+      "default": "256"
+    }
+  ],
+  "circumstances": [
+    {
+      "name": "tile_shape",
+      "values": ["4x4", "8x8", "16x16"],
+      "default": "8x8"
+    },
+    {
+      "name": "capability_level",
+      "values": ["none", "compute", "io_bounded"],
+      "default": "io_bounded"
+    },
+    {
+      "name": "target_fabric",
+      "values": ["compact_fpga", "mid_fpga"],
+      "default": "compact_fpga"
+    }
+  ],
+  "nodes": [
+    {
+      "id": "inner_dim_k",
+      "description": "Accumulation loop trip count exposed as a direct optimization target",
+      "citations": ["enclave.budget/v1#inner-dim-k"],
+      "expr": {
+        "op": "param",
+        "name": "inner_dim_k"
+      }
+    },
+    {
+      "id": "sram_page_limit",
+      "description": "Fabric-specific on-chip SRAM page limit (8 pages on compact_fpga, 16 on mid_fpga)",
+      "citations": ["enclave.budget/v1#sram-page-limit"],
+      "expr": {
+        "op": "when",
+        "label": "fabric_sram_limit",
+        "cond": {
+          "op": "circumstance_eq",
+          "name": "target_fabric",
+          "value": "compact_fpga"
+        },
+        "then": { "op": "const", "value": "8" },
+        "else": { "op": "const", "value": "16" }
+      }
+    },
+    {
+      "id": "tile_cycle_cost",
+      "description": "Exact piecewise-affine cycle cost: tile-shape linear MAC cost + progressive DMA contention brackets + stepped 16-iteration FIFO burst refills + fabric SRAM lookup cost",
+      "citations": ["enclave.budget/v1#tile-cycle-cost"],
+      "expr": {
+        "op": "add",
+        "lhs": {
+          "op": "add",
+          "lhs": {
+            "op": "when",
+            "label": "tile_shape_4x4",
+            "cond": {
+              "op": "circumstance_eq",
+              "name": "tile_shape",
+              "value": "4x4"
+            },
+            "then": {
+              "op": "add",
+              "lhs": { "op": "const", "value": "100" },
+              "rhs": {
+                "op": "scale",
+                "factor": "16",
+                "expr": { "op": "param", "name": "inner_dim_k" }
+              }
+            },
+            "else": {
+              "op": "when",
+              "label": "tile_shape_8x8",
+              "cond": {
+                "op": "circumstance_eq",
+                "name": "tile_shape",
+                "value": "8x8"
+              },
+              "then": {
+                "op": "add",
+                "lhs": { "op": "const", "value": "180" },
+                "rhs": {
+                  "op": "scale",
+                  "factor": "36",
+                  "expr": { "op": "param", "name": "inner_dim_k" }
+                }
+              },
+              "else": {
+                "op": "add",
+                "lhs": { "op": "const", "value": "320" },
+                "rhs": {
+                  "op": "scale",
+                  "factor": "56",
+                  "expr": { "op": "param", "name": "inner_dim_k" }
+                }
+              }
+            }
+          },
+          "rhs": {
+            "op": "brackets",
+            "label": "dma_contention_brackets",
+            "input": { "op": "param", "name": "inner_dim_k" },
+            "tiers": [
+              { "up_to": "16", "rate": "0", "label": "tier_1_16" },
+              { "up_to": "32", "rate": "6", "label": "tier_17_32" },
+              { "up_to": "48", "rate": "12", "label": "tier_33_48" },
+              { "up_to": null, "rate": "18", "label": "tier_49_plus" }
+            ]
+          }
+        },
+        "rhs": {
+          "op": "add",
+          "lhs": {
+            "op": "add",
+            "lhs": {
+              "op": "when",
+              "label": "fifo_burst_16",
+              "cond": {
+                "op": "cmp",
+                "cmp": ">",
+                "lhs": { "op": "param", "name": "inner_dim_k" },
+                "rhs": { "op": "const", "value": "16" }
+              },
+              "then": { "op": "const", "value": "60" },
+              "else": { "op": "const", "value": "0" }
+            },
+            "rhs": {
+              "op": "add",
+              "lhs": {
+                "op": "when",
+                "label": "fifo_burst_32",
+                "cond": {
+                  "op": "cmp",
+                  "cmp": ">",
+                  "lhs": { "op": "param", "name": "inner_dim_k" },
+                  "rhs": { "op": "const", "value": "32" }
+                },
+                "then": { "op": "const", "value": "60" },
+                "else": { "op": "const", "value": "0" }
+              },
+              "rhs": {
+                "op": "when",
+                "label": "fifo_burst_48",
+                "cond": {
+                  "op": "cmp",
+                  "cmp": ">",
+                  "lhs": { "op": "param", "name": "inner_dim_k" },
+                  "rhs": { "op": "const", "value": "48" }
+                },
+                "then": { "op": "const", "value": "60" },
+                "else": { "op": "const", "value": "0" }
+              }
+            }
+          },
+          "rhs": {
+            "op": "when",
+            "label": "fabric_sram_lookup",
+            "cond": {
+              "op": "circumstance_eq",
+              "name": "target_fabric",
+              "value": "compact_fpga"
+            },
+            "then": { "op": "const", "value": "40" },
+            "else": { "op": "const", "value": "20" }
+          }
+        }
+      }
+    },
+    {
+      "id": "cycle_headroom",
+      "description": "Remaining cycle margin (cycle_budget minus tile_cycle_cost)",
+      "citations": ["enclave.budget/v1#cycle-headroom"],
+      "expr": {
+        "op": "sub",
+        "lhs": { "op": "param", "name": "cycle_budget" },
+        "rhs": { "op": "ref", "node": "tile_cycle_cost" }
+      }
+    },
+    {
+      "id": "ratification_verdict",
+      "description": "Ordered non-speculative hardware enclave ratification verdict with capability-none cone-of-influence pruning",
+      "citations": ["enclave.budget/v1#ratification-verdict"],
+      "expr": {
+        "op": "first_match",
+        "label": "ratification_verdict",
+        "cases": [
+          {
+            "name": "capability_disabled",
+            "cond": {
+              "op": "circumstance_eq",
+              "name": "capability_level",
+              "value": "none"
+            },
+            "then": {
+              "op": "outside_scope",
+              "boundary": "enclave capability level is none; execution outside hardware ratification scope"
+            }
+          },
+          {
+            "name": "compute_io_denied",
+            "cond": {
+              "op": "and",
+              "args": [
+                {
+                  "op": "circumstance_eq",
+                  "name": "capability_level",
+                  "value": "compute"
+                },
+                {
+                  "op": "cmp",
+                  "cmp": ">",
+                  "lhs": { "op": "param", "name": "output_bytes" },
+                  "rhs": { "op": "const", "value": "0" }
+                }
+              ]
+            },
+            "then": { "op": "sym", "value": "cap_denied" }
+          },
+          {
+            "name": "resource_limit_exceeded",
+            "cond": {
+              "op": "or",
+              "args": [
+                {
+                  "op": "cmp",
+                  "cmp": ">",
+                  "lhs": { "op": "param", "name": "sram_pages" },
+                  "rhs": { "op": "ref", "node": "sram_page_limit" }
+                },
+                {
+                  "op": "cmp",
+                  "cmp": ">",
+                  "lhs": { "op": "param", "name": "output_bytes" },
+                  "rhs": { "op": "const", "value": "512" }
+                }
+              ]
+            },
+            "then": { "op": "sym", "value": "resource_exceeded" }
+          },
+          {
+            "name": "cycle_budget_exceeded",
+            "cond": {
+              "op": "cmp",
+              "cmp": "<",
+              "lhs": { "op": "ref", "node": "cycle_headroom" },
+              "rhs": { "op": "const", "value": "0" }
+            },
+            "then": { "op": "sym", "value": "budget_exceeded" }
+          }
+        ],
+        "default": { "op": "sym", "value": "ratified" }
+      }
+    },
+    {
+      "id": "enclave_tags",
+      "description": "Derived diagnostic tags for cycle budget, SRAM cliff, I/O policy, and ratified execution",
+      "citations": ["enclave.budget/v1#enclave-tags"],
+      "expr": {
+        "op": "when",
+        "label": "tags_capability_scope",
+        "cond": {
+          "op": "circumstance_eq",
+          "name": "capability_level",
+          "value": "none"
+        },
+        "then": {
+          "op": "outside_scope",
+          "boundary": "enclave capability level is none; diagnostic tags outside hardware ratification scope"
+        },
+        "else": {
+          "op": "set_union",
+          "args": [
+            {
+              "op": "tag_if",
+              "label": "tag_over_budget",
+              "cond": {
+                "op": "cmp",
+                "cmp": "<",
+                "lhs": { "op": "ref", "node": "cycle_headroom" },
+                "rhs": { "op": "const", "value": "0" }
+              },
+              "tag": "over_budget"
+            },
+            {
+              "op": "tag_if",
+              "label": "tag_sram_cliff",
+              "cond": {
+                "op": "cmp",
+                "cmp": ">",
+                "lhs": { "op": "param", "name": "sram_pages" },
+                "rhs": { "op": "ref", "node": "sram_page_limit" }
+              },
+              "tag": "sram_cliff"
+            },
+            {
+              "op": "tag_if",
+              "label": "tag_io_blocked",
+              "cond": {
+                "op": "or",
+                "args": [
+                  {
+                    "op": "and",
+                    "args": [
+                      {
+                        "op": "circumstance_eq",
+                        "name": "capability_level",
+                        "value": "compute"
+                      },
+                      {
+                        "op": "cmp",
+                        "cmp": ">",
+                        "lhs": { "op": "param", "name": "output_bytes" },
+                        "rhs": { "op": "const", "value": "0" }
+                      }
+                    ]
+                  },
+                  {
+                    "op": "cmp",
+                    "cmp": ">",
+                    "lhs": { "op": "param", "name": "output_bytes" },
+                    "rhs": { "op": "const", "value": "512" }
+                  }
+                ]
+              },
+              "tag": "io_blocked"
+            },
+            {
+              "op": "tag_if",
+              "label": "tag_ratified_safe",
+              "cond": {
+                "op": "sym_eq",
+                "expr": { "op": "ref", "node": "ratification_verdict" },
+                "value": "ratified"
+              },
+              "tag": "ratified_safe"
+            }
+          ]
+        }
+      }
+    }
+  ]
+}
