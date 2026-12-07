@@ -768,6 +768,10 @@ class GraphulaFFI:
         max_fpr: Optional[ExactScalar] = None,
         min_precision: Optional[ExactScalar] = None,
         min_recall: Optional[ExactScalar] = None,
+        min_margin: Optional[ExactScalar] = None,
+        held_out_records: Optional[Sequence[Dict[str, Any]]] = None,
+        held_out_jsonl: Optional[str] = None,
+        folds: Optional[int] = None,
         strict_missing: bool = False,
     ) -> Dict[str, Any]:
         req: Dict[str, Any] = {
@@ -790,6 +794,16 @@ class GraphulaFFI:
             req["min_precision"] = exact(min_precision)
         if min_recall is not None:
             req["min_recall"] = exact(min_recall)
+        if min_margin is not None:
+            req["min_margin"] = exact(min_margin)
+        if held_out_jsonl is not None:
+            req["held_out_jsonl"] = held_out_jsonl
+        elif held_out_records is not None:
+            req["held_out_records"] = _norm_records(held_out_records)
+        if folds is not None:
+            if isinstance(folds, bool) or not isinstance(folds, int):
+                raise TypeError(f"folds must be an int, got {type(folds).__name__}")
+            req["folds"] = folds
         if jsonl is not None:
             req["jsonl"] = jsonl
         elif records is not None:
@@ -819,6 +833,10 @@ class GraphulaFFI:
         max_fpr: Optional[ExactScalar] = None,
         min_precision: Optional[ExactScalar] = None,
         min_recall: Optional[ExactScalar] = None,
+        min_margin: Optional[ExactScalar] = None,
+        held_out_records: Optional[Sequence[Dict[str, Any]]] = None,
+        held_out_jsonl: Optional[str] = None,
+        folds: Optional[int] = None,
         strict_missing: bool = False,
     ) -> Dict[str, Any]:
         req: Dict[str, Any] = {
@@ -850,6 +868,16 @@ class GraphulaFFI:
             req["min_precision"] = exact(min_precision)
         if min_recall is not None:
             req["min_recall"] = exact(min_recall)
+        if min_margin is not None:
+            req["min_margin"] = exact(min_margin)
+        if held_out_jsonl is not None:
+            req["held_out_jsonl"] = held_out_jsonl
+        elif held_out_records is not None:
+            req["held_out_records"] = _norm_records(held_out_records)
+        if folds is not None:
+            if isinstance(folds, bool) or not isinstance(folds, int):
+                raise TypeError(f"folds must be an int, got {type(folds).__name__}")
+            req["folds"] = folds
         if jsonl is not None:
             req["jsonl"] = jsonl
         elif records is not None:
@@ -894,6 +922,7 @@ class GraphulaFFI:
                 "max_fpr",
                 "min_precision",
                 "min_recall",
+                "min_margin",
             ):
                 req[k] = exact(v)
             else:
