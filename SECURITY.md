@@ -2,7 +2,7 @@
 
 ## Scope
 
-Graphula is a deterministic, zero-dependency formula-graph discretization engine, CLI, and C/WASM/Python FFI library. Security-relevant bugs include:
+Graphula is a deterministic, zero-dependency formula-graph discretization engine, CLI, Go SDK (`bindings/go`), and C/WASM/Python FFI library. Security-relevant bugs include:
 
 - Parser panics, unbounded recursion, or memory exhaustion on untrusted `graphula/v1` JSON or JSONL inputs.
 - Arithmetic overflow, silent wrapping, or soundness errors in exact `i128` rational discretization that produce wrong cliff, regime, or tuning calculations.
@@ -14,7 +14,7 @@ Graphula is a deterministic, zero-dependency formula-graph discretization engine
 
 ## Supported versions
 
-Graphula `v0.1.0` (`main`, milestones `M0`–`M5`) is actively maintained. Security fixes land on `main` and ship in the next tagged release.
+Graphula `v0.1.0` (milestones `M0`–`M5`) and `main` (unreleased `v0.2.0` work through `M8` plus the Go SDK) are actively maintained. Security fixes land on `main` and ship in the next tagged release.
 
 ## Reporting a vulnerability
 
