@@ -1870,17 +1870,12 @@ fn print_atlas2d(a: &Atlas2D) {
         a.total_area
     );
     for r in &a.regimes {
-        let pct = r
-            .area_fraction
-            .checked_mul(Rational::from_int(100))
-            .map(|p| p.to_fixed_decimal(2))
-            .unwrap_or_else(|_| r.area_fraction.to_exact_string());
         outln!(
-            "Regime #{} ({} vertices, area={} [{}%], witness={})",
+            "Regime #{} ({} vertices, area={} [{}], witness={})",
             r.index,
             r.polygon.vertices.len(),
             r.area,
-            pct,
+            format_pct(r.area_fraction),
             r.witness
         );
         for (oid, ro) in &r.outputs {
