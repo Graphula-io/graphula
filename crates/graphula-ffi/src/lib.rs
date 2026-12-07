@@ -177,16 +177,28 @@ pub(crate) fn get_opt_rat(
     }
 }
 
-pub(crate) fn parse_graph_field(obj: &BTreeMap<String, JsonValue>) -> Result<FormulaGraph, String> {
+pub(crate) fn parse_graph_named(
+    obj: &BTreeMap<String, JsonValue>,
+    key: &str,
+) -> Result<FormulaGraph, String> {
     let gval = obj
-        .get("graph")
-        .ok_or_else(|| "missing required field 'graph'".to_string())?;
+        .get(key)
+        .ok_or_else(|| format!("missing required field '{}'", key))?;
     let gstr = match gval {
         JsonValue::Str(s) => s.clone(),
         JsonValue::Object(_) => gval.to_compact_string(),
-        _ => return Err("'graph' must be a graphula/v1 JSON object or JSON string".to_string()),
+        _ => {
+            return Err(format!(
+                "'{}' must be a graphula/v1 JSON object or JSON string",
+                key
+            ))
+        }
     };
     FormulaGraph::from_json_str(&gstr).map_err(|e| e.to_string())
+}
+
+pub(crate) fn parse_graph_field(obj: &BTreeMap<String, JsonValue>) -> Result<FormulaGraph, String> {
+    parse_graph_named(obj, "graph")
 }
 
 pub(crate) fn resolve_bounds(
@@ -609,7 +621,7 @@ fn to_c_string_ptr(s: String) -> *mut c_char {
 
 /// Runs `f`, converting any panic into the standard JSON error envelope so
 /// that unwinding never crosses the `extern "C"` boundary.
-pub(crate) fn guard_json<F: FnOnce() -> String>(f: F) -> String {
+fn guard_json<F: FnOnce() -> String>(f: F) -> String {
     match std::panic::catch_unwind(std::panic::AssertUnwindSafe(f)) {
         Ok(s) => s,
         Err(_) => err_json("internal error: panic caught at FFI boundary"),
@@ -625,138 +637,166 @@ unsafe fn from_c_str<'a>(ptr: *const c_char) -> Result<&'a str, String> {
         .map_err(|e| format!("invalid UTF-8 input: {}", e))
 }
 
+unsafe fn c_json_call(ptr: *const c_char, dispatch: fn(&str) -> String) -> *mut c_char {
+    let res = guard_json(|| match from_c_str(ptr) {
+        Ok(s) => dispatch(s),
+        Err(e) => err_json(&e),
+    });
+    to_c_string_ptr(res)
+}
+
 #[no_mangle]
 pub extern "C" fn graphula_version() -> *const c_char {
     // Static constant pointer; cannot panic.
     VERSION_CSTR.as_ptr() as *const c_char
 }
 
+/// Validates a `graphula/v1` JSON document and returns a newly allocated JSON response string.
+///
+/// # Safety
+/// `graph_json` must be either null or a valid, NUL-terminated C string that remains readable
+/// for the duration of this call. Non-null return values must be freed with
+/// [`graphula_free_string`].
 #[no_mangle]
 pub unsafe extern "C" fn graphula_validate_json(graph_json: *const c_char) -> *mut c_char {
-    let res = guard_json(|| match from_c_str(graph_json) {
-        Ok(s) => dispatch_validate(s),
-        Err(e) => err_json(&e),
-    });
-    to_c_string_ptr(res)
+    c_json_call(graph_json, dispatch_validate)
 }
 
+/// Evaluates a formula graph at a single point.
+///
+/// # Safety
+/// `request_json` must be either null or a valid, NUL-terminated C string readable for the
+/// duration of this call. Non-null return values must be freed with [`graphula_free_string`].
 #[no_mangle]
 pub unsafe extern "C" fn graphula_eval_json(request_json: *const c_char) -> *mut c_char {
-    let res = guard_json(|| match from_c_str(request_json) {
-        Ok(s) => dispatch_eval(s),
-        Err(e) => err_json(&e),
-    });
-    to_c_string_ptr(res)
+    c_json_call(request_json, dispatch_eval)
 }
 
+/// Computes an exact 1D regime atlas.
+///
+/// # Safety
+/// `request_json` must be either null or a valid, NUL-terminated C string readable for the
+/// duration of this call. Non-null return values must be freed with [`graphula_free_string`].
 #[no_mangle]
 pub unsafe extern "C" fn graphula_atlas_json(request_json: *const c_char) -> *mut c_char {
-    let res = guard_json(|| match from_c_str(request_json) {
-        Ok(s) => dispatch_atlas(s),
-        Err(e) => err_json(&e),
-    });
-    to_c_string_ptr(res)
+    c_json_call(request_json, dispatch_atlas)
 }
 
+/// Computes an exact 1D constrained per-regime optimum.
+///
+/// # Safety
+/// `request_json` must be either null or a valid, NUL-terminated C string readable for the
+/// duration of this call. Non-null return values must be freed with [`graphula_free_string`].
 #[no_mangle]
 pub unsafe extern "C" fn graphula_optimize_json(request_json: *const c_char) -> *mut c_char {
-    let res = guard_json(|| match from_c_str(request_json) {
-        Ok(s) => dispatch_optimize(s),
-        Err(e) => err_json(&e),
-    });
-    to_c_string_ptr(res)
+    c_json_call(request_json, dispatch_optimize)
 }
 
+/// Computes an exact 2D weighted-L1 minimal-perturbation counterfactual flip.
+///
+/// # Safety
+/// `request_json` must be either null or a valid, NUL-terminated C string readable for the
+/// duration of this call. Non-null return values must be freed with [`graphula_free_string`].
 #[no_mangle]
 pub unsafe extern "C" fn graphula_flip2d_json(request_json: *const c_char) -> *mut c_char {
-    let res = guard_json(|| match from_c_str(request_json) {
-        Ok(s) => dispatch_flip2d(s),
-        Err(e) => err_json(&e),
-    });
-    to_c_string_ptr(res)
+    c_json_call(request_json, dispatch_flip2d)
 }
 
+/// Ranks every bounded numeric axis by normalized proximity to label flips and boundaries.
+///
+/// # Safety
+/// `request_json` must be either null or a valid, NUL-terminated C string readable for the
+/// duration of this call. Non-null return values must be freed with [`graphula_free_string`].
 #[no_mangle]
 pub unsafe extern "C" fn graphula_rank_axes_json(request_json: *const c_char) -> *mut c_char {
-    let res = guard_json(|| match from_c_str(request_json) {
-        Ok(s) => dispatch_rank_axes(s),
-        Err(e) => err_json(&e),
-    });
-    to_c_string_ptr(res)
+    c_json_call(request_json, dispatch_rank_axes)
 }
 
+/// Computes an exact 2D convex-polygon regime atlas.
+///
+/// # Safety
+/// `request_json` must be either null or a valid, NUL-terminated C string readable for the
+/// duration of this call. Non-null return values must be freed with [`graphula_free_string`].
 #[no_mangle]
 pub unsafe extern "C" fn graphula_atlas2d_json(request_json: *const c_char) -> *mut c_char {
-    let res = guard_json(|| match from_c_str(request_json) {
-        Ok(s) => dispatch_atlas2d(s),
-        Err(e) => err_json(&e),
-    });
-    to_c_string_ptr(res)
+    c_json_call(request_json, dispatch_atlas2d)
 }
 
+/// Computes an exact 1D policy or period transition diff between two graphs.
+///
+/// # Safety
+/// `request_json` must be either null or a valid, NUL-terminated C string readable for the
+/// duration of this call. Non-null return values must be freed with [`graphula_free_string`].
 #[no_mangle]
 pub unsafe extern "C" fn graphula_transition_json(request_json: *const c_char) -> *mut c_char {
-    let res = guard_json(|| match from_c_str(request_json) {
-        Ok(s) => dispatch_transition(s),
-        Err(e) => err_json(&e),
-    });
-    to_c_string_ptr(res)
+    c_json_call(request_json, dispatch_transition)
 }
 
+/// Evaluates a batch of records (and optional comparison graph) deterministically.
+///
+/// # Safety
+/// `request_json` must be either null or a valid, NUL-terminated C string readable for the
+/// duration of this call. Non-null return values must be freed with [`graphula_free_string`].
 #[no_mangle]
 pub unsafe extern "C" fn graphula_batch_json(request_json: *const c_char) -> *mut c_char {
-    let res = guard_json(|| match from_c_str(request_json) {
-        Ok(s) => dispatch_batch(s),
-        Err(e) => err_json(&e),
-    });
-    to_c_string_ptr(res)
+    c_json_call(request_json, dispatch_batch)
 }
 
+/// Generates a plain-English decision card with stability classification and tipping points.
+///
+/// # Safety
+/// `request_json` must be either null or a valid, NUL-terminated C string readable for the
+/// duration of this call. Non-null return values must be freed with [`graphula_free_string`].
 #[no_mangle]
 pub unsafe extern "C" fn graphula_explain_json(request_json: *const c_char) -> *mut c_char {
-    let res = guard_json(|| match from_c_str(request_json) {
-        Ok(s) => dispatch_explain(s),
-        Err(e) => err_json(&e),
-    });
-    to_c_string_ptr(res)
+    c_json_call(request_json, dispatch_explain)
 }
 
+/// Calibrates a graph against labeled records with branch blame and error-margin forensics.
+///
+/// # Safety
+/// `request_json` must be either null or a valid, NUL-terminated C string readable for the
+/// duration of this call. Non-null return values must be freed with [`graphula_free_string`].
 #[no_mangle]
 pub unsafe extern "C" fn graphula_calibrate_json(request_json: *const c_char) -> *mut c_char {
-    let res = guard_json(|| match from_c_str(request_json) {
-        Ok(s) => dispatch_calibrate(s),
-        Err(e) => err_json(&e),
-    });
-    to_c_string_ptr(res)
+    c_json_call(request_json, dispatch_calibrate)
 }
 
+/// Tunes one bounded numeric parameter continuously over a labeled corpus.
+///
+/// # Safety
+/// `request_json` must be either null or a valid, NUL-terminated C string readable for the
+/// duration of this call. Non-null return values must be freed with [`graphula_free_string`].
 #[no_mangle]
 pub unsafe extern "C" fn graphula_tune_json(request_json: *const c_char) -> *mut c_char {
-    let res = guard_json(|| match from_c_str(request_json) {
-        Ok(s) => dispatch_tune(s),
-        Err(e) => err_json(&e),
-    });
-    to_c_string_ptr(res)
+    c_json_call(request_json, dispatch_tune)
 }
 
+/// Tunes two bounded numeric parameters jointly over a labeled corpus via exact 2D polygons.
+///
+/// # Safety
+/// `request_json` must be either null or a valid, NUL-terminated C string readable for the
+/// duration of this call. Non-null return values must be freed with [`graphula_free_string`].
 #[no_mangle]
 pub unsafe extern "C" fn graphula_tune2d_json(request_json: *const c_char) -> *mut c_char {
-    let res = guard_json(|| match from_c_str(request_json) {
-        Ok(s) => dispatch_tune2d(s),
-        Err(e) => err_json(&e),
-    });
-    to_c_string_ptr(res)
+    c_json_call(request_json, dispatch_tune2d)
 }
 
+/// Renders a zero-CDN interactive HTML+SVG chart.
+///
+/// # Safety
+/// `request_json` must be either null or a valid, NUL-terminated C string readable for the
+/// duration of this call. Non-null return values must be freed with [`graphula_free_string`].
 #[no_mangle]
 pub unsafe extern "C" fn graphula_export_html_json(request_json: *const c_char) -> *mut c_char {
-    let res = guard_json(|| match from_c_str(request_json) {
-        Ok(s) => dispatch_export_html(s),
-        Err(e) => err_json(&e),
-    });
-    to_c_string_ptr(res)
+    c_json_call(request_json, dispatch_export_html)
 }
 
+/// Frees a UTF-8 JSON string previously returned by a `graphula_*_json` function.
+///
+/// # Safety
+/// `ptr` must be either null or a pointer previously returned by one of the `graphula_*_json`
+/// entrypoints that has not already been freed.
 #[no_mangle]
 pub unsafe extern "C" fn graphula_free_string(ptr: *mut c_char) {
     if !ptr.is_null() {
@@ -831,8 +871,12 @@ mod wasm_abi {
         ((ptr as u64) << 32) | (len as u64)
     }
 
-    unsafe fn read_slice<'a>(ptr: *const u8, len: usize) -> Result<&'a str, String> {
-        wasm_mem::read_utf8(ptr, len)
+    unsafe fn wasm_json_call(ptr: *const u8, len: usize, dispatch: fn(&str) -> String) -> u64 {
+        let out = match wasm_mem::read_utf8(ptr, len) {
+            Ok(s) => dispatch(s),
+            Err(e) => err_json(&e),
+        };
+        pack_result(out)
     }
 
     #[no_mangle]
@@ -840,135 +884,141 @@ mod wasm_abi {
         wasm_mem::alloc_boxed(len)
     }
 
+    /// Frees a linear-memory buffer previously returned by `graphula_wasm_alloc` or a
+    /// `graphula_wasm_*` entrypoint.
+    ///
+    /// # Safety
+    /// Non-null `ptr` must match the exact `len` with which it was allocated and must not be
+    /// freed more than once.
     #[no_mangle]
     pub unsafe extern "C" fn graphula_wasm_free(ptr: *mut u8, len: usize) {
         wasm_mem::free_boxed(ptr, len);
     }
 
+    /// Validates a UTF-8 `graphula/v1` JSON document in linear memory.
+    ///
+    /// # Safety
+    /// If `ptr` is non-null, `ptr` must be valid for reads of `len` initialized UTF-8 bytes.
     #[no_mangle]
     pub unsafe extern "C" fn graphula_wasm_validate(ptr: *const u8, len: usize) -> u64 {
-        let out = match read_slice(ptr, len) {
-            Ok(s) => dispatch_validate(s),
-            Err(e) => err_json(&e),
-        };
-        pack_result(out)
+        wasm_json_call(ptr, len, dispatch_validate)
     }
 
+    /// Evaluates a formula graph from a UTF-8 JSON request in linear memory.
+    ///
+    /// # Safety
+    /// If `ptr` is non-null, `ptr` must be valid for reads of `len` initialized UTF-8 bytes.
     #[no_mangle]
     pub unsafe extern "C" fn graphula_wasm_eval(ptr: *const u8, len: usize) -> u64 {
-        let out = match read_slice(ptr, len) {
-            Ok(s) => dispatch_eval(s),
-            Err(e) => err_json(&e),
-        };
-        pack_result(out)
+        wasm_json_call(ptr, len, dispatch_eval)
     }
 
+    /// Computes a 1D regime atlas from a UTF-8 JSON request in linear memory.
+    ///
+    /// # Safety
+    /// If `ptr` is non-null, `ptr` must be valid for reads of `len` initialized UTF-8 bytes.
     #[no_mangle]
     pub unsafe extern "C" fn graphula_wasm_atlas(ptr: *const u8, len: usize) -> u64 {
-        let out = match read_slice(ptr, len) {
-            Ok(s) => dispatch_atlas(s),
-            Err(e) => err_json(&e),
-        };
-        pack_result(out)
+        wasm_json_call(ptr, len, dispatch_atlas)
     }
 
+    /// Computes a 1D constrained optimum from a UTF-8 JSON request in linear memory.
+    ///
+    /// # Safety
+    /// If `ptr` is non-null, `ptr` must be valid for reads of `len` initialized UTF-8 bytes.
     #[no_mangle]
     pub unsafe extern "C" fn graphula_wasm_optimize(ptr: *const u8, len: usize) -> u64 {
-        let out = match read_slice(ptr, len) {
-            Ok(s) => dispatch_optimize(s),
-            Err(e) => err_json(&e),
-        };
-        pack_result(out)
+        wasm_json_call(ptr, len, dispatch_optimize)
     }
 
+    /// Computes a 2D weighted-L1 flip from a UTF-8 JSON request in linear memory.
+    ///
+    /// # Safety
+    /// If `ptr` is non-null, `ptr` must be valid for reads of `len` initialized UTF-8 bytes.
     #[no_mangle]
     pub unsafe extern "C" fn graphula_wasm_flip2d(ptr: *const u8, len: usize) -> u64 {
-        let out = match read_slice(ptr, len) {
-            Ok(s) => dispatch_flip2d(s),
-            Err(e) => err_json(&e),
-        };
-        pack_result(out)
+        wasm_json_call(ptr, len, dispatch_flip2d)
     }
 
+    /// Ranks bounded numeric axes from a UTF-8 JSON request in linear memory.
+    ///
+    /// # Safety
+    /// If `ptr` is non-null, `ptr` must be valid for reads of `len` initialized UTF-8 bytes.
     #[no_mangle]
     pub unsafe extern "C" fn graphula_wasm_rank_axes(ptr: *const u8, len: usize) -> u64 {
-        let out = match read_slice(ptr, len) {
-            Ok(s) => dispatch_rank_axes(s),
-            Err(e) => err_json(&e),
-        };
-        pack_result(out)
+        wasm_json_call(ptr, len, dispatch_rank_axes)
     }
 
+    /// Computes a 2D regime atlas from a UTF-8 JSON request in linear memory.
+    ///
+    /// # Safety
+    /// If `ptr` is non-null, `ptr` must be valid for reads of `len` initialized UTF-8 bytes.
     #[no_mangle]
     pub unsafe extern "C" fn graphula_wasm_atlas2d(ptr: *const u8, len: usize) -> u64 {
-        let out = match read_slice(ptr, len) {
-            Ok(s) => dispatch_atlas2d(s),
-            Err(e) => err_json(&e),
-        };
-        pack_result(out)
+        wasm_json_call(ptr, len, dispatch_atlas2d)
     }
 
+    /// Computes a 1D transition diff from a UTF-8 JSON request in linear memory.
+    ///
+    /// # Safety
+    /// If `ptr` is non-null, `ptr` must be valid for reads of `len` initialized UTF-8 bytes.
     #[no_mangle]
     pub unsafe extern "C" fn graphula_wasm_transition(ptr: *const u8, len: usize) -> u64 {
-        let out = match read_slice(ptr, len) {
-            Ok(s) => dispatch_transition(s),
-            Err(e) => err_json(&e),
-        };
-        pack_result(out)
+        wasm_json_call(ptr, len, dispatch_transition)
     }
 
+    /// Evaluates a JSONL/array batch from a UTF-8 JSON request in linear memory.
+    ///
+    /// # Safety
+    /// If `ptr` is non-null, `ptr` must be valid for reads of `len` initialized UTF-8 bytes.
     #[no_mangle]
     pub unsafe extern "C" fn graphula_wasm_batch(ptr: *const u8, len: usize) -> u64 {
-        let out = match read_slice(ptr, len) {
-            Ok(s) => dispatch_batch(s),
-            Err(e) => err_json(&e),
-        };
-        pack_result(out)
+        wasm_json_call(ptr, len, dispatch_batch)
     }
 
+    /// Explains a single decision from a UTF-8 JSON request in linear memory.
+    ///
+    /// # Safety
+    /// If `ptr` is non-null, `ptr` must be valid for reads of `len` initialized UTF-8 bytes.
     #[no_mangle]
     pub unsafe extern "C" fn graphula_wasm_explain(ptr: *const u8, len: usize) -> u64 {
-        let out = match read_slice(ptr, len) {
-            Ok(s) => dispatch_explain(s),
-            Err(e) => err_json(&e),
-        };
-        pack_result(out)
+        wasm_json_call(ptr, len, dispatch_explain)
     }
 
+    /// Calibrates a graph from a UTF-8 JSON request in linear memory.
+    ///
+    /// # Safety
+    /// If `ptr` is non-null, `ptr` must be valid for reads of `len` initialized UTF-8 bytes.
     #[no_mangle]
     pub unsafe extern "C" fn graphula_wasm_calibrate(ptr: *const u8, len: usize) -> u64 {
-        let out = match read_slice(ptr, len) {
-            Ok(s) => dispatch_calibrate(s),
-            Err(e) => err_json(&e),
-        };
-        pack_result(out)
+        wasm_json_call(ptr, len, dispatch_calibrate)
     }
 
+    /// Runs exact 1D tuning from a UTF-8 JSON request in linear memory.
+    ///
+    /// # Safety
+    /// If `ptr` is non-null, `ptr` must be valid for reads of `len` initialized UTF-8 bytes.
     #[no_mangle]
     pub unsafe extern "C" fn graphula_wasm_tune(ptr: *const u8, len: usize) -> u64 {
-        let out = match read_slice(ptr, len) {
-            Ok(s) => dispatch_tune(s),
-            Err(e) => err_json(&e),
-        };
-        pack_result(out)
+        wasm_json_call(ptr, len, dispatch_tune)
     }
 
+    /// Runs exact 2D tuning from a UTF-8 JSON request in linear memory.
+    ///
+    /// # Safety
+    /// If `ptr` is non-null, `ptr` must be valid for reads of `len` initialized UTF-8 bytes.
     #[no_mangle]
     pub unsafe extern "C" fn graphula_wasm_tune2d(ptr: *const u8, len: usize) -> u64 {
-        let out = match read_slice(ptr, len) {
-            Ok(s) => dispatch_tune2d(s),
-            Err(e) => err_json(&e),
-        };
-        pack_result(out)
+        wasm_json_call(ptr, len, dispatch_tune2d)
     }
 
+    /// Exports an interactive HTML+SVG chart from a UTF-8 JSON request in linear memory.
+    ///
+    /// # Safety
+    /// If `ptr` is non-null, `ptr` must be valid for reads of `len` initialized UTF-8 bytes.
     #[no_mangle]
     pub unsafe extern "C" fn graphula_wasm_export_html(ptr: *const u8, len: usize) -> u64 {
-        let out = match read_slice(ptr, len) {
-            Ok(s) => dispatch_export_html(s),
-            Err(e) => err_json(&e),
-        };
-        pack_result(out)
+        wasm_json_call(ptr, len, dispatch_export_html)
     }
 }
 
