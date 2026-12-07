@@ -12,13 +12,13 @@ sh hack/ci.sh
 
 `hack/ci.sh` runs:
 1. Workflow hygiene check (`.github/workflows/ci.yml` must delegate directly to `sh hack/ci.sh`)
-2. `cargo fmt --all -- --check` (Rust formatting)
-3. `cargo test --workspace` (unit and integration tests across all Rust crates)
+2. `cargo fmt --all -- --check` (Rust formatting) and `cargo clippy --workspace --all-targets -- -D warnings` (Rust lints)
+3. `cargo test --workspace` (unit and integration tests across all Rust crates) plus a `wasm32-unknown-unknown` compile check on `graphula-ffi` when that target is installed
 4. Go SDK checks (`gofmt`, `CGO_ENABLED=0 go vet ./...`, and `CGO_ENABLED=0 go test -count=1 ./...` in `bindings/go/`)
 5. Acceptance manifest validation (`hack/acceptance/phases.json` paths, ledger cross-check against `docs/PHASES.md`, and completed milestone gates `m0.sh`–`m8.sh`)
 6. DCO sign-off verification (`Signed-off-by:` present on every commit)
 
-GitHub Actions (`.github/workflows/ci.yml`) runs this exact script on `ubuntu-latest` and `macos-latest` with Rust (`wasm32-unknown-unknown`) and Go installed.
+GitHub Actions (`.github/workflows/ci.yml`) runs this exact script on `ubuntu-latest` and `macos-latest` with Rust (`rustfmt`, `clippy`, `wasm32-unknown-unknown`) and Go installed.
 
 The M6 gate (`hack/acceptance/m6.sh`) runs the differential harness against the sources of the tag `v0.1.0`, so your clone needs that tag. A fork made from the default branch alone does not have it; fetch tags from the upstream repository.
 

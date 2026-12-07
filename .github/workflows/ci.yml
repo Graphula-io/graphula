@@ -29,10 +29,10 @@ jobs:
           fetch-tags: true
           persist-credentials: false
 
-      - name: Install Rust toolchain (rustfmt + wasm32 target)
+      - name: Install Rust toolchain (rustfmt + clippy + wasm32 target)
         uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
         with:
-          components: rustfmt
+          components: rustfmt, clippy
           targets: wasm32-unknown-unknown
 
       - name: Install Go toolchain (for bindings/go)

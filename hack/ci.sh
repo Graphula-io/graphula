@@ -29,6 +29,9 @@ fi
 echo "==> [ci] 2. cargo fmt --check"
 "$CARGO" fmt --all -- --check
 
+echo "==> [ci] 2b. cargo clippy --workspace --all-targets -- -D warnings"
+"$CARGO" clippy --workspace --all-targets -- -D warnings
+
 echo "==> [ci] 3. cargo test --workspace"
 "$CARGO" test --workspace
 if command -v rustup >/dev/null 2>&1 && rustup target list --installed 2>/dev/null | grep -qx "wasm32-unknown-unknown"; then
