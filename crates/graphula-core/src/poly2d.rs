@@ -242,11 +242,18 @@ impl Polygon {
         if !area2.is_positive() {
             return Ok(None);
         }
-        let mut min_x = clean[0].x;
-        let mut max_x = clean[0].x;
-        let mut min_y = clean[0].y;
-        let mut max_y = clean[0].y;
-        for v in &clean[1..] {
+        Ok(Some(Self::from_verified_ccw_vertices(clean)))
+    }
+
+    /// Constructs a `Polygon` from already-validated, deduplicated, collinearity-stripped CCW
+    /// vertices (at least 3) without recomputing `i128` cross products.
+    pub(crate) fn from_verified_ccw_vertices(vertices: Vec<Point2D>) -> Self {
+        debug_assert!(vertices.len() >= 3);
+        let mut min_x = vertices[0].x;
+        let mut max_x = vertices[0].x;
+        let mut min_y = vertices[0].y;
+        let mut max_y = vertices[0].y;
+        for v in &vertices[1..] {
             if v.x < min_x {
                 min_x = v.x;
             }
@@ -260,13 +267,13 @@ impl Polygon {
                 max_y = v.y;
             }
         }
-        Ok(Some(Self {
-            vertices: clean,
+        Self {
+            vertices,
             min_x,
             max_x,
             min_y,
             max_y,
-        }))
+        }
     }
 
     pub fn bounding_box(&self) -> (Rational, Rational, Rational, Rational) {

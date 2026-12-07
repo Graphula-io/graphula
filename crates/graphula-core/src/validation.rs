@@ -15,7 +15,8 @@ use crate::calibrate::{
 };
 use crate::engine::eval_point;
 use crate::margin::{
-    intersect_interval_sets, intersect_polygon_sets, interval_margin, region_max_margin,
+    coalesce_intervals, intersect_interval_sets, intersect_polygon_sets, interval_margin,
+    region_max_margin,
 };
 use crate::poly2d::{Point2D, Polygon};
 use crate::pwa::{CoreError, Interval, ScalarValue};
@@ -315,14 +316,16 @@ pub fn kfold_tune_1d(
         )?;
         match &rep.best {
             Some(best) => {
-                let opt_ivs: Vec<Interval> = rep
-                    .intervals
-                    .iter()
-                    .filter(|iv| {
-                        iv.feasible && compare_objective_1d(iv, best, objective) == Ordering::Equal
-                    })
-                    .map(|iv| iv.interval)
-                    .collect();
+                let opt_ivs: Vec<Interval> = coalesce_intervals(
+                    rep.intervals
+                        .iter()
+                        .filter(|iv| {
+                            iv.feasible
+                                && compare_objective_1d(iv, best, objective) == Ordering::Equal
+                        })
+                        .map(|iv| iv.interval)
+                        .collect(),
+                );
                 let train_sum = EvalSummary::from_counts(
                     best.tp,
                     best.fp,
@@ -384,11 +387,11 @@ pub fn kfold_tune_1d(
     } else {
         Vec::new()
     };
-    let mut total_width = Rational::ZERO;
+    let mut total_width_wide = WideSum::new();
     let mut best_iv: Option<(Rational, Interval)> = None;
     for &iv in &consensus_ivs {
         let w = iv.hi.checked_sub(iv.lo)?;
-        total_width = total_width.checked_add(w)?;
+        total_width_wide.add(w);
         let take = match best_iv {
             None => true,
             Some((bw, bi)) => w > bw || (w == bw && iv.lo < bi.lo),
@@ -397,6 +400,10 @@ pub fn kfold_tune_1d(
             best_iv = Some((w, iv));
         }
     }
+    let total_width = total_width_wide
+        .total()
+        .to_rational()
+        .ok_or(CoreError::Rational(graphula_ir::RationalError::Overflow))?;
     let span = hi.checked_sub(lo)?;
     let width_fraction = if span.is_positive() {
         total_width.checked_div(span)?
