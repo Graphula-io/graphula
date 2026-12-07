@@ -656,7 +656,10 @@ pub fn select_outputs(
     requested: &[String],
 ) -> Result<Vec<String>, CoreError> {
     if requested.is_empty() {
-        return Ok(vec![graph.nodes.last().unwrap().id.clone()]);
+        let last = graph.nodes.last().ok_or_else(|| {
+            CoreError::InvalidInput(format!("graph '{}' defines no output nodes", graph.id))
+        })?;
+        return Ok(vec![last.id.clone()]);
     }
     for id in requested {
         if graph.node_def(id).is_none() {
@@ -714,7 +717,13 @@ pub fn discretize_1d(
 
     let mut selected_pwas = BTreeMap::new();
     for oid in &output_ids {
-        selected_pwas.insert(oid.clone(), ctx.node_values.get(oid).unwrap().clone());
+        let pwa = ctx.node_values.get(oid).ok_or_else(|| {
+            CoreError::Internal(format!(
+                "output node '{}' missing after evaluating graph '{}'",
+                oid, graph.id
+            ))
+        })?;
+        selected_pwas.insert(oid.clone(), pwa.clone());
     }
 
     let refined = refine_outputs(lo, hi, &selected_pwas)?;
