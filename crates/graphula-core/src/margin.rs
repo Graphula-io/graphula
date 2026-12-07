@@ -96,46 +96,114 @@ pub fn intersect_intervals(a: &[Interval], b: &[Interval]) -> Vec<Interval> {
     out
 }
 
+/// Coalesces sorted or unsorted 1D intervals whenever two intervals overlap or touch with at least
+/// one closed endpoint (`[a, p]` + `(p, b]` -> `[a, b]`), while preserving genuine open single-point
+/// gaps (`[a, p)` + `(p, b]` stays two separate intervals).
+pub fn coalesce_intervals(mut ivs: Vec<Interval>) -> Vec<Interval> {
+    if ivs.len() <= 1 {
+        return ivs;
+    }
+    ivs.sort_by(|a, b| a.lo.cmp(&b.lo).then_with(|| b.lo_inc.cmp(&a.lo_inc)));
+    let mut out: Vec<Interval> = Vec::with_capacity(ivs.len());
+    for iv in ivs {
+        if let Some(last) = out.last_mut() {
+            let touches_or_overlaps =
+                iv.lo < last.hi || (iv.lo == last.hi && (last.hi_inc || iv.lo_inc));
+            if touches_or_overlaps {
+                if iv.hi > last.hi {
+                    last.hi = iv.hi;
+                    last.hi_inc = iv.hi_inc;
+                } else if iv.hi == last.hi {
+                    last.hi_inc = last.hi_inc || iv.hi_inc;
+                }
+                continue;
+            }
+        }
+        out.push(iv);
+    }
+    out
+}
+
 /// Exact intersection of a non-empty family of sorted disjoint 1D interval sets.
 pub fn intersect_interval_sets(sets: &[Vec<Interval>]) -> Vec<Interval> {
     let Some((first, rest)) = sets.split_first() else {
         return Vec::new();
     };
-    let mut acc = first.clone();
+    let mut acc = coalesce_intervals(first.clone());
     for s in rest {
-        acc = intersect_intervals(&acc, s);
+        let coalesced = coalesce_intervals(s.clone());
+        acc = intersect_intervals(&acc, &coalesced);
         if acc.is_empty() {
             break;
         }
     }
-    acc
+    coalesce_intervals(acc)
 }
 
 // --- 2D Convex Polygon Intersection ---
 
-/// Exact intersection of two CCW convex polygons via Sutherland-Hodgman half-space clipping.
-/// Returns `None` when the intersection has zero area (empty, point, or shared edge).
+/// Exact intersection of two CCW convex polygons via Sutherland-Hodgman half-space clipping in
+/// `WideRational` arithmetic so intermediate half-plane coefficients cannot prematurely overflow
+/// `i128` when the input and output vertices fit in `i128`. Returns `None` when the intersection
+/// has zero area (empty, point, or shared edge).
 pub fn poly_intersect(a: &Polygon, b: &Polygon) -> Result<Option<Polygon>, CoreError> {
     if !a.bbox_overlaps_strict(b) {
         return Ok(None);
     }
-    let mut cur = a.clone();
+    let mut verts: Vec<WidePt> = a
+        .vertices
+        .iter()
+        .map(|p| WidePt {
+            u: WideRational::from_rational(p.x),
+            v: WideRational::from_rational(p.y),
+        })
+        .collect();
     let n = b.vertices.len();
     for i in 0..n {
         let p = b.vertices[i];
         let q = b.vertices[(i + 1) % n];
-        let dx = q.x.checked_sub(p.x)?;
-        let dy = q.y.checked_sub(p.y)?;
+        let px = WideRational::from_rational(p.x);
+        let py = WideRational::from_rational(p.y);
+        let qx = WideRational::from_rational(q.x);
+        let qy = WideRational::from_rational(q.y);
+        let dx = qx.sub(&px);
+        let dy = qy.sub(&py);
         // Inward half-space (left of p -> q): (-dy)*x + dx*y + (dy*p.x - dx*p.y) >= 0.
-        let ca = dy.checked_neg()?;
+        let ca = dy.neg();
         let cb = dx;
-        let cc = dy.checked_mul(p.x)?.checked_sub(dx.checked_mul(p.y)?)?;
-        match cur.clip_halfspace(ca, cb, cc)? {
-            Some(next) => cur = next,
-            None => return Ok(None),
+        let cc = dy.mul(&px).sub(&cb.mul(&py));
+        verts = clip_wide_convex(verts, &ca, &cb, &cc);
+        if verts.len() < 3 {
+            return Ok(None);
         }
     }
-    Ok(Some(cur.starting_at_least_vertex()))
+    // Reject zero-area degenerate polygons using exact WideRational twice-area.
+    let m = verts.len();
+    let mut area2 = WideRational::zero();
+    for i in 0..m {
+        let p = &verts[i];
+        let q = &verts[(i + 1) % m];
+        area2 = area2.add(&p.u.mul(&q.v).sub(&q.u.mul(&p.v)));
+    }
+    if !area2.is_positive() {
+        return Ok(None);
+    }
+    let mut pts = Vec::with_capacity(m);
+    for pt in verts {
+        let x =
+            pt.u.to_rational()
+                .ok_or(CoreError::Rational(RationalError::Overflow))?;
+        let y =
+            pt.v.to_rational()
+                .ok_or(CoreError::Rational(RationalError::Overflow))?;
+        pts.push(Point2D { x, y });
+    }
+    // `clip_wide_convex` already deduplicated vertices and stripped collinear points in
+    // `WideRational`, and `area2 > 0` above guarantees a non-degenerate CCW convex polygon without
+    // re-running `i128` cross products inside `Polygon::from_ccw_vertices`.
+    Ok(Some(
+        Polygon::from_verified_ccw_vertices(pts).starting_at_least_vertex(),
+    ))
 }
 
 /// Exact intersection of a family of 2D convex-polygon unions. Returns non-degenerate convex
@@ -1043,14 +1111,14 @@ pub fn cell_bbox_margin_upper_bound(
     y_lo: Rational,
     y_hi: Rational,
 ) -> Result<WideRational, CoreError> {
-    let sx = WideRational::from_rational(x_hi.checked_sub(x_lo)?);
-    let sy = WideRational::from_rational(y_hi.checked_sub(y_lo)?);
+    let sx = WideRational::from_rational(x_hi).sub(&WideRational::from_rational(x_lo));
+    let sy = WideRational::from_rational(y_hi).sub(&WideRational::from_rational(y_lo));
     if !sx.is_positive() || !sy.is_positive() {
         return Ok(WideRational::zero());
     }
     let (min_x, max_x, min_y, max_y) = poly.bounding_box();
-    let dx = WideRational::from_rational(max_x.checked_sub(min_x)?);
-    let dy = WideRational::from_rational(max_y.checked_sub(min_y)?);
+    let dx = WideRational::from_rational(max_x).sub(&WideRational::from_rational(min_x));
+    let dy = WideRational::from_rational(max_y).sub(&WideRational::from_rational(min_y));
     let mx = dx.checked_div_wide(&sx.times(2))?;
     let my = dy.checked_div_wide(&sy.times(2))?;
     Ok(if mx <= my { mx } else { my })
@@ -1222,7 +1290,7 @@ pub fn region_max_margin(
     let mut best: Option<(WideRational, WideRational, WideRational)> = None;
 
     // Seed incumbent from every cell's own convex max-margin point (fast high lower bound).
-    let mut norm_cells: Vec<(Vec<WidePt>, Vec<NormEdge>)> = Vec::with_capacity(cells.len());
+    let mut norm_cells: Vec<Vec<NormEdge>> = Vec::with_capacity(cells.len());
     for cell in cells {
         let mut pts = Vec::with_capacity(cell.vertices.len());
         for &v in &cell.vertices {
@@ -1244,11 +1312,11 @@ pub fn region_max_margin(
                 best = Some((cu, cv, cm));
             }
         }
-        norm_cells.push((pts, cell_edges));
+        norm_cells.push(cell_edges);
     }
 
     let mut branched = vec![false; boundary.len()];
-    for (pts, cell_edges) in &norm_cells {
+    for cell_edges in &norm_cells {
         let mut constraints: Vec<Lin3> = Vec::with_capacity(cell_edges.len() + boundary.len() + 4);
         // Point (u, v) must stay inside convex cell C_i (note: e = 0, so the box itself may cross
         // phantom edges into neighboring cells of R!).
@@ -1260,11 +1328,8 @@ pub fn region_max_margin(
                 d: ce.c.clone(),
             });
         }
-        // Any boundary edge of R that lies completely on the outward side of C_i (every vertex of
-        // C_i satisfies a*u + b*v + c >= 0) AND whose bounding box covers the cell's projection
-        // can still have box corners cleared by endpoint bbox pieces — so only add the 4 box-wall
-        // constraints directly here (since box walls span [0, 1] and NEVER allow bbox bypass!).
-        // Specifically: u >= m, 1 - u >= m, v >= m, 1 - v >= m.
+        // Only the 4 outer box walls span [0, 1] without allowing endpoint bbox clearance;
+        // every other boundary edge enters on demand via disjunctive branch-and-bound.
         let one = WideRational::one();
         constraints.push(Lin3 {
             a: one.clone(),
@@ -1290,13 +1355,6 @@ pub fn region_max_margin(
             e: neg_one.clone(),
             d: one.clone(),
         });
-        // Also any boundary edge whose supporting line separates C_i cleanly AND whose segment
-        // extends past C_i's box (e.g. an actual edge of C_i that is on ∂R): if every vertex of
-        // C_i has a*u + b*v + c >= 0 AND the edge is a single-piece boundary for C_i (both
-        // endpoints lie on or outside the cell's perpendicular strip), we don't even need to add
-        // it eagerly because branch-and-bound adds it in 1 step on violation — keeping constraints
-        // sound with zero false pruning!
-        let _ = pts;
         branch_and_bound_cell(&mut constraints, &boundary, &mut branched, &mut best);
     }
 
@@ -1482,5 +1540,176 @@ mod tests {
 
         let disjoint = poly(&[(70, 0), (90, 0), (90, 20), (70, 20)]);
         assert!(poly_intersect(&a, &disjoint).unwrap().is_none());
+    }
+
+    #[test]
+    fn coalesce_intervals_merges_touching_and_preserves_open_point_gaps() {
+        let mk = |lo, lo_inc, hi, hi_inc| Interval {
+            lo,
+            lo_inc,
+            hi,
+            hi_inc,
+        };
+        let a = mk(r(20, 1), true, r(335, 10), true);
+        let b = mk(r(335, 10), false, r(445, 10), true);
+        assert_eq!(
+            coalesce_intervals(vec![b, a]),
+            vec![mk(r(20, 1), true, r(445, 10), true)]
+        );
+
+        // Open single-point gap at 50 must NOT be merged.
+        let left = mk(r(0, 1), true, r(50, 1), false);
+        let right = mk(r(50, 1), false, r(100, 1), true);
+        assert_eq!(coalesce_intervals(vec![left, right]), vec![left, right]);
+
+        // Closed point [50, 50] bridges the gap cleanly.
+        let pt50 = Interval::point(r(50, 1));
+        assert_eq!(
+            coalesce_intervals(vec![right, pt50, left]),
+            vec![mk(r(0, 1), true, r(100, 1), true)]
+        );
+    }
+
+    /// Intersects two lines a1*x + b1*y + c1 = 0 and a2*x + b2*y + c2 = 0 in exact i128 Rational.
+    fn line_hit(l1: (i128, i128, i128), l2: (i128, i128, i128)) -> Point2D {
+        let det = l1.0 * l2.1 - l2.0 * l1.1;
+        let x = Rational::new(l1.1 * l2.2 - l2.1 * l1.2, det).unwrap();
+        let y = Rational::new(l2.0 * l1.2 - l1.0 * l2.2, det).unwrap();
+        Point2D { x, y }
+    }
+
+    #[test]
+    fn poly_intersect_survives_prime_slope_coprime_polygons() {
+        // Two overlapping CCW triangles from 6-digit prime lines whose vertices have ~34-bit
+        // denominators; unnormalized Rational halfspace clipping overflows i128, whereas
+        // WideRational clipping succeeds and yields exact vertices fitting inside i128.
+        let la = [
+            (100_003i128, 100_019, -9_000_000),
+            (-100_043, 100_049, 1_000_000),
+            (100_057, -200_003, 6_000_000),
+        ];
+        let lb = [
+            (100_103i128, 100_109, -9_100_000),
+            (-100_129, 100_151, 900_000),
+            (100_153, -200_009, 5_900_000),
+        ];
+        let make_ccw_tri = |lines: [(i128, i128, i128); 3]| {
+            let mut pts = vec![
+                line_hit(lines[0], lines[1]),
+                line_hit(lines[1], lines[2]),
+                line_hit(lines[2], lines[0]),
+            ];
+            let dx1 =
+                WideRational::from_rational(pts[1].x).sub(&WideRational::from_rational(pts[0].x));
+            let dy1 =
+                WideRational::from_rational(pts[1].y).sub(&WideRational::from_rational(pts[0].y));
+            let dx2 =
+                WideRational::from_rational(pts[2].x).sub(&WideRational::from_rational(pts[0].x));
+            let dy2 =
+                WideRational::from_rational(pts[2].y).sub(&WideRational::from_rational(pts[0].y));
+            if dx1.mul(&dy2).sub(&dy1.mul(&dx2)).is_negative() {
+                pts.swap(1, 2);
+            }
+            Polygon::from_verified_ccw_vertices(pts).starting_at_least_vertex()
+        };
+        let pa = make_ccw_tri(la);
+        let pb = make_ccw_tri(lb);
+        let inter = poly_intersect(&pa, &pb)
+            .expect("WideRational clipping must not overflow i128")
+            .expect("triangles overlap with positive area");
+        assert!(inter.wide_area().unwrap().is_positive());
+        // Every vertex of the clipped intersection must satisfy every inward half-plane of pa and pb.
+        let check_in = |poly: &Polygon, pt: Point2D| {
+            let px = WideRational::from_rational(pt.x);
+            let py = WideRational::from_rational(pt.y);
+            let n = poly.vertices.len();
+            for i in 0..n {
+                let a = poly.vertices[i];
+                let b = poly.vertices[(i + 1) % n];
+                let ax = WideRational::from_rational(a.x);
+                let ay = WideRational::from_rational(a.y);
+                let bx = WideRational::from_rational(b.x);
+                let by = WideRational::from_rational(b.y);
+                let cross = bx
+                    .sub(&ax)
+                    .mul(&py.sub(&ay))
+                    .sub(&by.sub(&ay).mul(&px.sub(&ax)));
+                assert!(
+                    !cross.is_negative(),
+                    "clipped vertex outside parent polygon"
+                );
+            }
+        };
+        for &v in &inter.vertices {
+            check_in(&pa, v);
+            check_in(&pb, v);
+        }
+    }
+
+    #[test]
+    fn cell_bbox_margin_upper_bound_survives_coprime_65bit_denominators() {
+        // Two coprime 65-bit denominators whose Rational subtraction overflows i128.
+        let d1: i128 = (1i128 << 64) + 13;
+        let d2: i128 = (1i128 << 64) + 37;
+        let p0 = Point2D {
+            x: Rational::new(1, d1).unwrap(),
+            y: Rational::new(1, d1).unwrap(),
+        };
+        let p1 = Point2D {
+            x: Rational::new(10, d2).unwrap(),
+            y: Rational::new(1, d1).unwrap(),
+        };
+        let p2 = Point2D {
+            x: Rational::new(10, d2).unwrap(),
+            y: Rational::new(10, d2).unwrap(),
+        };
+        let tri = Polygon::from_verified_ccw_vertices(vec![p0, p1, p2]);
+        let ub = cell_bbox_margin_upper_bound(&tri, r(0, 1), r(1, 1), r(0, 1), r(1, 1))
+            .expect("WideRational bbox subtraction must not overflow i128");
+        assert!(ub.is_positive());
+    }
+
+    #[test]
+    fn region_max_margin_survives_prime_slope_3x3_overflow() {
+        // Triangle formed by 4-digit coprime prime lines whose vertex denominators are ~27 bits;
+        // naive i128 3x3 LP determinants exceed 128 bits, while WideRational solves exactly and
+        // returns a valid exact box margin matching point_margin_in_region.
+        let lines = [
+            (1009i128, 1013, -100_000),
+            (-1019, 1021, 10_000),
+            (1031, -2003, 60_000),
+        ];
+        let mut pts = vec![
+            line_hit(lines[0], lines[1]),
+            line_hit(lines[1], lines[2]),
+            line_hit(lines[2], lines[0]),
+        ];
+        let dx1 = WideRational::from_rational(pts[1].x).sub(&WideRational::from_rational(pts[0].x));
+        let dy1 = WideRational::from_rational(pts[1].y).sub(&WideRational::from_rational(pts[0].y));
+        let dx2 = WideRational::from_rational(pts[2].x).sub(&WideRational::from_rational(pts[0].x));
+        let dy2 = WideRational::from_rational(pts[2].y).sub(&WideRational::from_rational(pts[0].y));
+        if dx1.mul(&dy2).sub(&dy1.mul(&dx2)).is_negative() {
+            pts.swap(1, 2);
+        }
+        let tri = Polygon::from_ccw_vertices(pts).unwrap().unwrap();
+        let rm = region_max_margin(
+            std::slice::from_ref(&tri),
+            r(0, 1),
+            r(100, 1),
+            r(0, 1),
+            r(100, 1),
+        )
+        .expect("WideRational 3x3 LP must survive coprime prime slopes");
+        assert!(rm.margin.is_positive());
+        let pm = point_margin_in_region(
+            rm.witness,
+            std::slice::from_ref(&tri),
+            r(0, 1),
+            r(100, 1),
+            r(0, 1),
+            r(100, 1),
+        )
+        .unwrap();
+        assert_eq!(pm, rm.margin);
     }
 }
