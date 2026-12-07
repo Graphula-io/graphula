@@ -1,12 +1,14 @@
 #!/bin/sh
 set -eu
 
-ROOT="$(CDPATH= cd -- "$(dirname -- "$0")/../.." && pwd)"
+ROOT="$(CDPATH='' cd -- "$(dirname -- "$0")/../.." && pwd)"
 cd "$ROOT"
 
 CARGO="${CARGO:-cargo}"
 if ! command -v "$CARGO" >/dev/null 2>&1 && [ -x "$HOME/.cargo/bin/cargo" ]; then
   CARGO="$HOME/.cargo/bin/cargo"
+  PATH="$HOME/.cargo/bin:$PATH"
+  export PATH
 fi
 
 "$CARGO" build --quiet -p graphula-cli
@@ -120,6 +122,7 @@ PY
 echo "[m0] 4. discriminating failure checks (invalid float, cycle, non-affine sweep must fail)"
 TMPDIR_M0="$(mktemp -d)"
 trap 'rm -rf "$TMPDIR_M0"' EXIT
+trap 'exit 130' INT TERM
 
 cat > "$TMPDIR_M0/float.json" <<'EOF'
 {"schema":"graphula/v1","id":"f","title":"F","nodes":[{"id":"a","expr":{"op":"const","value":0.24}}]}

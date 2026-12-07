@@ -1,7 +1,7 @@
 #!/bin/sh
 set -eu
 
-ROOT="$(CDPATH= cd -- "$(dirname -- "$0")/../.." && pwd)"
+ROOT="$(CDPATH='' cd -- "$(dirname -- "$0")/../.." && pwd)"
 cd "$ROOT"
 
 CARGO="${CARGO:-cargo}"
@@ -16,6 +16,7 @@ BIN="$ROOT/target/debug/graphula"
 
 TMPDIR_M5="$(mktemp -d)"
 trap 'rm -rf "$TMPDIR_M5"' EXIT
+trap 'exit 130' INT TERM
 
 echo "[m5] 1. run exact 2D joint tuning on brand-impersonation (impersonation_threshold x visual_weight)"
 "$BIN" tune2d fixtures/brand-impersonation.json \

@@ -1,12 +1,14 @@
 #!/bin/sh
 set -eu
 
-ROOT="$(CDPATH= cd -- "$(dirname -- "$0")/../.." && pwd)"
+ROOT="$(CDPATH='' cd -- "$(dirname -- "$0")/../.." && pwd)"
 cd "$ROOT"
 
 CARGO="${CARGO:-cargo}"
 if ! command -v "$CARGO" >/dev/null 2>&1 && [ -x "$HOME/.cargo/bin/cargo" ]; then
   CARGO="$HOME/.cargo/bin/cargo"
+  PATH="$HOME/.cargo/bin:$PATH"
+  export PATH
 fi
 
 "$CARGO" build --quiet -p graphula-cli
@@ -182,6 +184,7 @@ fi
 
 TMPDIR_M1="$(mktemp -d)"
 trap 'rm -rf "$TMPDIR_M1"' EXIT
+trap 'exit 130' INT TERM
 cat > "$TMPDIR_M1/bad_type.json" <<'EOF'
 {"schema":"graphula/v1","id":"bt","title":"BT","nodes":[{"id":"v","expr":{"op":"sym","value":"allow"}},{"id":"x","expr":{"op":"add","lhs":{"op":"ref","node":"v"},"rhs":{"op":"const","value":"1"}}}]}
 EOF

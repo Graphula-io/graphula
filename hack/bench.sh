@@ -1,7 +1,7 @@
 #!/bin/sh
 set -eu
 
-ROOT="$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)"
+ROOT="$(CDPATH='' cd -- "$(dirname -- "$0")/.." && pwd)"
 cd "$ROOT"
 
 CARGO="${CARGO:-cargo}"
@@ -21,6 +21,7 @@ BIN="$ROOT/target/release/graphula"
 "$BIN" version >/dev/null
 TMPDIR_BENCH="$(mktemp -d)"
 trap 'rm -rf "$TMPDIR_BENCH"' EXIT
+trap 'exit 130' INT TERM
 
 python3 -I -B - "$ROOT" "$BIN" "$TMPDIR_BENCH" <<'PY'
 from fractions import Fraction
