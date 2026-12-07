@@ -2,6 +2,7 @@ pub mod analysis;
 pub mod calibrate;
 pub mod engine;
 pub mod html;
+pub mod margin;
 pub mod optimize;
 pub mod oracle;
 pub mod poly2d;
@@ -9,17 +10,18 @@ pub mod pwa;
 mod regions2d;
 mod sweep2d;
 pub mod tune2d;
+pub mod validation;
 
 pub use analysis::{
     batch_eval, parse_batch_jsonl, rank_axes, AxisSensitivity, BatchEvalItem, BatchRecord,
     BatchReport, BoundaryJumpInfo, RankAxesReport,
 };
 pub use calibrate::{
-    calibrate_corpus, explain_point, format_pct, format_pct_wide, parse_labeled_jsonl, tune_1d,
-    ActionableRecommendation, ActiveRuleNote, BinaryMetrics, BranchBlame, CalibrateComparison,
-    CalibrateReport, ErrorForensic, ErrorKind, ExpectedValue, ExplainReport, LabeledRecord,
-    MarginClass, SingleCalibration, StabilityLevel, TuneConstraints, TuneInterval, TuneObjective,
-    TuneReport,
+    calibrate_corpus, compare_objective_1d, explain_point, format_pct, format_pct_wide,
+    parse_labeled_jsonl, tune_1d, ActionableRecommendation, ActiveRuleNote, BinaryMetrics,
+    BranchBlame, CalibrateComparison, CalibrateReport, ErrorForensic, ErrorKind, ExpectedValue,
+    ExplainReport, LabeledRecord, MarginClass, SingleCalibration, StabilityLevel, TuneConstraints,
+    TuneInterval, TuneObjective, TuneReport,
 };
 pub use engine::{
     analyze_cliffs, diff_scenarios, discretize_1d, eval_point, select_outputs, Atlas, Boundary,
@@ -29,6 +31,11 @@ pub use engine::{
 pub use html::{
     format_human_rational, render_atlas_1d_html, render_atlas_2d_html, render_tune_2d_html,
     render_tune_html,
+};
+pub use margin::{
+    cell_bbox_margin_upper_bound, intersect_interval, intersect_interval_sets, intersect_intervals,
+    intersect_polygon_sets, interval_margin, point_margin_in_region, poly_intersect,
+    region_max_margin, RegionMargin2D,
 };
 pub use optimize::{
     flip_1d, flip_2d, optimize_1d, optimize_2d, transition_1d, ActionableFlip1D, ActionableFlip2D,
@@ -53,6 +60,11 @@ pub use tune2d::{
     tune_2d_by_walk, tune_2d_listing, tune_regions_2d_json, RegionBoundary2D, RegionChange2D,
     TuneCell2D, TuneCounters2D, TuneRegion2D, TuneReport2D, DEFAULT_MAX_TUNE_CELLS_2D,
     MAX_LISTED_TUNE_CELLS_2D, MAX_TUNE_CELLS_CEILING,
+};
+pub use validation::{
+    eval_summary_json, evaluate_held_out_1d, evaluate_held_out_2d, evaluate_witness_on_records,
+    kfold_1d_json, kfold_2d_json, kfold_tune_1d, kfold_tune_2d, Consensus1D, Consensus2D,
+    EvalSummary, FoldResult1D, FoldResult2D, KFoldReport1D, KFoldReport2D,
 };
 
 #[cfg(test)]

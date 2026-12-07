@@ -88,7 +88,8 @@ char *graphula_calibrate_json(const char *request_json);
  *                "records": [...] | "jsonl": "...", "output": "...", "positive": "...",
  *                "objective": "f1"|"cost"|"recall"|"precision"|"accuracy",
  *                "fp_cost": "1", "fn_cost": "1", "max_fpr": "...", "min_precision": "...",
- *                "min_recall": "..."}
+ *                "min_recall": "...", "min_margin": "...",
+ *                "held_out_records": [...] | "held_out_jsonl": "...", "folds": 5}
  * Caller MUST free the returned pointer with graphula_free_string(). */
 char *graphula_tune_json(const char *request_json);
 
@@ -101,14 +102,18 @@ char *graphula_tune_json(const char *request_json);
  *                "records": [...] | "jsonl": "...", "output": "...", "positive": "...",
  *                "objective": "f1"|"cost"|"recall"|"precision"|"accuracy",
  *                "fp_cost": "1", "fn_cost": "1", "max_fpr": "...", "min_precision": "...",
- *                "min_recall": "..."}
+ *                "min_recall": "...", "min_margin": "...",
+ *                "held_out_records": [...] | "held_out_jsonl": "...", "folds": 5}
  * The response groups the polygons into regions, the largest sets of polygons joined edge to
  * edge on which no record changes class: "regions_count", "optimal_regions_count",
  * "best_region" and, when the polygons are listed, "regions". A region gives its exact "area",
- * its "pieces", its "largest_cell", its "cells" and its "boundaries", each boundary naming a
- * neighboring region and the records whose class differs between the two. "cells" and
- * "boundaries" are empty when the polygons are not listed. "best" is the largest polygon of
- * "best_region".
+ * its normalized box "margin", its max-margin "witness", its "feasible" flag, its "pieces",
+ * its "largest_cell", its "cells" and its "boundaries", each boundary naming a neighboring
+ * region and the records whose class differs between the two. "cells" and "boundaries" are
+ * empty when the polygons are not listed. "best" is the largest polygon of "best_region".
+ * When "held_out_records"/"held_out_jsonl" or "folds" are supplied, the response includes
+ * "held_out" (exact evaluation at best_region.witness) and/or "kfold" (per-fold validation and
+ * exact geometric consensus intersection).
  * Caller MUST free the returned pointer with graphula_free_string(). */
 char *graphula_tune2d_json(const char *request_json);
 

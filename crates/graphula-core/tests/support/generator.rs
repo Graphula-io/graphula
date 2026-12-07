@@ -1160,11 +1160,10 @@ pub fn generate_tune_1d(seed: u64) -> TuneCase {
             None
         }
     };
-    let constraints = TuneConstraints {
-        max_fpr: fraction(&mut b),
-        min_precision: fraction(&mut b),
-        min_recall: fraction(&mut b),
-    };
+    let mut constraints = TuneConstraints::default();
+    constraints.max_fpr = fraction(&mut b);
+    constraints.min_precision = fraction(&mut b);
+    constraints.min_recall = fraction(&mut b);
 
     let mut param_json =
         vec!["{\"name\":\"x\",\"min\":\"0\",\"max\":\"100\",\"default\":\"0\"}".to_string()];
@@ -1365,11 +1364,10 @@ pub fn generate_tune_2d(seed: u64) -> TuneCase2D {
             None
         }
     };
-    let constraints = TuneConstraints {
-        max_fpr: fraction(&mut b),
-        min_precision: fraction(&mut b),
-        min_recall: fraction(&mut b),
-    };
+    let mut constraints = TuneConstraints::default();
+    constraints.max_fpr = fraction(&mut b);
+    constraints.min_precision = fraction(&mut b);
+    constraints.min_recall = fraction(&mut b);
 
     let mut param_json = vec![
         "{\"name\":\"x\",\"min\":\"0\",\"max\":\"100\",\"default\":\"0\"}".to_string(),

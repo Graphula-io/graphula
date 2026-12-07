@@ -563,10 +563,12 @@ fn class_name(class: Class) -> &'static str {
 fn compare_regions(a: &TuneRegion2D, b: &TuneRegion2D, objective: TuneObjective) -> Ordering {
     let (ca, cb) = (&a.largest_cell, &b.largest_cell);
     compare_objective_2d(ca, cb, objective)
+        .then_with(|| b.margin.cmp(&a.margin))
         .then_with(|| b.area.cmp(&a.area))
         .then_with(|| ca.fp.cmp(&cb.fp))
         .then_with(|| cb.tp.cmp(&ca.tp))
         .then_with(|| ca.witness.cmp(&cb.witness))
+        .then_with(|| a.witness.cmp(&b.witness))
 }
 
 /// The regions of a report against the classes the test recomputed: M7.3 of the design.
@@ -816,7 +818,7 @@ fn check_regions(
     let objective = case.objective;
     let best = regions
         .iter()
-        .filter(|r| r.largest_cell.feasible)
+        .filter(|r| r.feasible)
         .min_by(|a, b| compare_regions(a, b, objective));
     if best != report.best_region.as_ref() || best.map(|r| &r.largest_cell) != report.best.as_ref()
     {
@@ -830,7 +832,7 @@ fn check_regions(
         Some(b) => regions
             .iter()
             .filter(|r| {
-                r.largest_cell.feasible
+                r.feasible
                     && compare_objective_2d(&r.largest_cell, &b.largest_cell, objective)
                         == Ordering::Equal
             })

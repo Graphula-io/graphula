@@ -10,6 +10,7 @@ use crate::calibrate::{
     TuneObjective,
 };
 use crate::engine::{eval_point, StateInput};
+use crate::margin::{cell_bbox_margin_upper_bound, region_max_margin};
 use crate::poly2d::{discretize_2d, CellFormula2D, Point2D, Polygon};
 use crate::pwa::{CoreError, ScalarValue};
 use crate::regions2d::{ClosedRegion, Piece, RegionTracker};
@@ -240,6 +241,13 @@ pub struct TuneRegion2D {
     /// Its largest cell, and of several the one with the least witness. The counts and metrics
     /// of that cell are those of the whole region.
     pub largest_cell: TuneCell2D,
+    /// Exact normalized box half-width margin of the region in `[0, 1/2]`: the largest `m` such
+    /// that `[x - m*S_x, x + m*S_x] x [y - m*S_y, y + m*S_y]` fits inside the region.
+    pub margin: WideRational,
+    /// Exact max-margin witness point attaining `margin` inside the region.
+    pub witness: Point2D,
+    /// Whether this region meets all numeric constraints including `min_margin`.
+    pub feasible: bool,
     /// The indices in `cells` of the cells of the region, increasing. Empty when the cells are
     /// not listed.
     pub cells: Vec<usize>,
@@ -362,6 +370,13 @@ impl TuneCounters2D {
     }
 }
 
+fn point_2d_json(pt: Point2D) -> JsonValue {
+    let mut m = BTreeMap::new();
+    m.insert("x".to_string(), JsonValue::Str(pt.x.to_exact_string()));
+    m.insert("y".to_string(), JsonValue::Str(pt.y.to_exact_string()));
+    JsonValue::Object(m)
+}
+
 fn region_2d_json(region: &TuneRegion2D, cell: &dyn Fn(&TuneCell2D) -> JsonValue) -> JsonValue {
     let mut m = BTreeMap::new();
     m.insert("index".to_string(), JsonValue::Int(region.index as i128));
@@ -374,6 +389,12 @@ fn region_2d_json(region: &TuneRegion2D, cell: &dyn Fn(&TuneCell2D) -> JsonValue
         JsonValue::Str(region.area_fraction.to_exact_string()),
     );
     m.insert("pieces".to_string(), JsonValue::Int(region.pieces as i128));
+    m.insert(
+        "margin".to_string(),
+        JsonValue::Str(region.margin.to_exact_string()),
+    );
+    m.insert("witness".to_string(), point_2d_json(region.witness));
+    m.insert("feasible".to_string(), JsonValue::Bool(region.feasible));
     m.insert("largest_cell".to_string(), cell(&region.largest_cell));
     m.insert(
         "cells".to_string(),
@@ -1260,6 +1281,13 @@ fn tune_2d_counting(
             "fp_cost and fn_cost must be non-negative".to_string(),
         ));
     }
+    if let Some(floor) = constraints.min_margin {
+        if floor.is_negative() {
+            return Err(CoreError::InvalidInput(
+                "min_margin must be non-negative".to_string(),
+            ));
+        }
+    }
     ensure_categorical_output(graph, output)?;
 
     let domain = Polygon::rect(x_lo, x_hi, y_lo, y_hi)?;
@@ -1288,6 +1316,10 @@ fn tune_2d_counting(
         fn_cost,
         constraints,
         total_area,
+        x_lo,
+        x_hi,
+        y_lo,
+        y_hi,
     };
 
     let mut counters = TuneCounters2D::default();
@@ -1385,6 +1417,10 @@ struct Scoring<'a> {
     fn_cost: Rational,
     constraints: &'a TuneConstraints,
     total_area: Rational,
+    x_lo: Rational,
+    x_hi: Rational,
+    y_lo: Rational,
+    y_hi: Rational,
 }
 
 impl Scoring<'_> {
@@ -1499,6 +1535,12 @@ struct Candidate {
     cell: TuneCell2D,
     area: WideRational,
     pieces: usize,
+    /// Exact normalized box margin of the region (`0` if skipped on a non-winning unlisted cell).
+    margin: WideRational,
+    /// Exact max-margin witness of the region.
+    witness: Point2D,
+    /// Whether the region satisfies all constraints including `min_margin`.
+    feasible: bool,
 }
 
 impl Candidate {
@@ -1510,20 +1552,26 @@ impl Candidate {
             area: self.area.clone(),
             pieces: self.pieces,
             largest_cell: self.cell.clone(),
+            margin: self.margin.clone(),
+            witness: self.witness,
+            feasible: self.feasible,
             cells: Vec::new(),
             boundaries: Vec::new(),
         })
     }
 }
 
-/// The order in which regions are preferred: the better objective value, then the greater area,
-/// then fewer false positives, more true positives, and the lesser witness of the largest cell.
+/// The order in which regions are preferred: the better objective value, then the greater box
+/// margin (R7), then the greater area, then fewer false positives, more true positives, and the
+/// lesser witness.
 fn compare_region_candidates(a: &Candidate, b: &Candidate, objective: TuneObjective) -> Ordering {
     compare_objective_2d(&a.cell, &b.cell, objective)
+        .then_with(|| b.margin.cmp(&a.margin))
         .then_with(|| b.area.cmp(&a.area))
         .then_with(|| a.cell.fp.cmp(&b.cell.fp))
         .then_with(|| b.cell.tp.cmp(&a.cell.tp))
         .then_with(|| a.cell.witness.cmp(&b.cell.witness))
+        .then_with(|| a.witness.cmp(&b.witness))
 }
 
 /// Whether `a` is kept over `b` at one point of the frontier: the larger region, and of two of
@@ -1639,6 +1687,9 @@ fn list_regions(
             area: candidate.area,
             pieces: candidate.pieces,
             largest_cell,
+            margin: candidate.margin,
+            witness: candidate.witness,
+            feasible: candidate.feasible,
             cells: std::mem::take(&mut members[index]),
             boundaries,
         });
@@ -1664,29 +1715,6 @@ fn select_among_all(
         cells.push(scoring.cell(idx, witness, polygon, tuple)?);
     }
 
-    // The plateau: every feasible cell with the best objective value, summed as M5 summed it.
-    let best_cell = cells
-        .iter()
-        .filter(|c| c.feasible)
-        .min_by(|a, b| compare_objective_2d(a, b, objective));
-    let (optimal_area_fraction, optimal_cells_count) = match best_cell {
-        None => (Rational::ZERO, 0),
-        Some(b) => {
-            let opt_areas: Vec<Rational> = cells
-                .iter()
-                .filter(|c| c.feasible && compare_objective_2d(c, b, objective) == Ordering::Equal)
-                .map(|c| {
-                    c.area
-                        .to_rational()
-                        .ok_or_else(|| CoreError::Rational(RationalError::Overflow))
-                })
-                .collect::<Result<Vec<_>, _>>()?;
-            let count = opt_areas.len();
-            let area_sum = checked_sum_balanced(&opt_areas)?;
-            (area_sum.checked_div(scoring.total_area)?, count)
-        }
-    };
-
     // One candidate for every region, from the cells that carry its key.
     let mut by_key: BTreeMap<usize, Vec<usize>> = BTreeMap::new();
     for (cell, key) in key_of_cell.iter().enumerate() {
@@ -1694,9 +1722,11 @@ fn select_among_all(
     }
     let mut candidates: Vec<Candidate> = Vec::with_capacity(by_key.len());
     let mut wide_sums = 0usize;
+    let mut region_feasible_by_key: BTreeMap<usize, bool> = BTreeMap::new();
     for (order, (key, members)) in by_key.iter().enumerate() {
         let mut area = WideSum::new();
         let mut largest = &cells[members[0]];
+        let mut member_polys = Vec::with_capacity(members.len());
         for &m in members {
             let cell = &cells[m];
             if (
@@ -1719,6 +1749,7 @@ fn select_among_all(
                 ));
             }
             area.add_wide(&cell.area);
+            member_polys.push(cell.polygon.clone());
             if cell.area > largest.area
                 || (cell.area == largest.area && cell.witness < largest.witness)
             {
@@ -1726,27 +1757,67 @@ fn select_among_all(
             }
         }
         wide_sums += area.is_wide() as usize;
+        let rm = region_max_margin(
+            &member_polys,
+            scoring.x_lo,
+            scoring.x_hi,
+            scoring.y_lo,
+            scoring.y_hi,
+        )?;
+        let feasible = largest.feasible
+            && scoring
+                .constraints
+                .min_margin
+                .is_none_or(|floor| rm.margin >= floor);
+        region_feasible_by_key.insert(*key, feasible);
         candidates.push(Candidate {
             key: *key,
             order,
             cell: largest.clone(),
             area: area.total(),
             pieces: members.len(),
+            margin: rm.margin,
+            witness: rm.witness,
+            feasible,
         });
     }
 
     let best = candidates
         .iter()
-        .filter(|c| c.cell.feasible)
+        .filter(|c| c.feasible)
         .min_by(|a, b| compare_region_candidates(a, b, objective))
         .cloned();
+    // The plateau: every cell of a feasible region with the best objective value, summed as M5 summed it.
+    let (optimal_area_fraction, optimal_cells_count) = match &best {
+        None => (Rational::ZERO, 0),
+        Some(b) => {
+            let opt_areas: Vec<Rational> = cells
+                .iter()
+                .enumerate()
+                .filter(|(idx, c)| {
+                    region_feasible_by_key
+                        .get(&key_of_cell[*idx])
+                        .copied()
+                        .unwrap_or(false)
+                        && compare_objective_2d(c, &b.cell, objective) == Ordering::Equal
+                })
+                .map(|(_, c)| {
+                    c.area
+                        .to_rational()
+                        .ok_or_else(|| CoreError::Rational(RationalError::Overflow))
+                })
+                .collect::<Result<Vec<_>, _>>()?;
+            let count = opt_areas.len();
+            let area_sum = checked_sum_balanced(&opt_areas)?;
+            (area_sum.checked_div(scoring.total_area)?, count)
+        }
+    };
     let optimal_regions_count = match &best {
         None => 0,
         Some(b) => candidates
             .iter()
             .filter(|c| {
-                c.cell.feasible
-                    && compare_objective_2d(&c.cell, &b.cell, objective) == Ordering::Equal
+                c.feasible && compare_objective_2d(&c.cell, &b.cell, objective) == Ordering::Equal
             })
             .count(),
     };
@@ -1813,11 +1884,9 @@ struct Collector<'a> {
     count: usize,
     /// The cells, each under the number the sweep gave it, while they are few enough to list.
     listed: Option<Vec<(usize, TuneCell2D)>>,
-    /// A cell with the best objective value seen so far. It tells which cells are on the plateau.
-    plateau: Option<TuneCell2D>,
-    /// The area of the cells with that objective value, and how many they are. The sum cannot
-    /// overflow, so neither the order of the cells nor a plateau that a better cell replaces
-    /// can make it fail.
+    /// The area of the regions with the best objective value, and how many cells they hold. The
+    /// sum cannot overflow, so neither the order of the regions nor a plateau that a better region
+    /// replaces can make it fail.
     optimal_area: WideSum,
     optimal_count: usize,
     regions: usize,
@@ -1840,7 +1909,6 @@ impl<'a> Collector<'a> {
             max_listed,
             count: 0,
             listed: Some(Vec::new()),
-            plateau: None,
             optimal_area: WideSum::new(),
             optimal_count: 0,
             regions: 0,
@@ -1891,26 +1959,6 @@ impl<'a> Collector<'a> {
     /// Takes a cell the sweep line has left: `id` is the number the sweep gave it.
     fn add_cell(&mut self, id: usize, cell: &TuneCell2D) {
         self.count += 1;
-        let objective = self.scoring.objective;
-        if cell.feasible {
-            let against_plateau = match &self.plateau {
-                None => Ordering::Less,
-                Some(held) => compare_objective_2d(cell, held, objective),
-            };
-            match against_plateau {
-                Ordering::Less => {
-                    self.optimal_area = WideSum::new();
-                    self.optimal_area.add_wide(&cell.area);
-                    self.optimal_count = 1;
-                    self.plateau = Some(cell.clone());
-                }
-                Ordering::Equal => {
-                    self.optimal_area.add_wide(&cell.area);
-                    self.optimal_count += 1;
-                }
-                Ordering::Greater => {}
-            }
-        }
         if self.count > self.max_listed {
             self.listed = None;
             self.listed_regions = None;
@@ -1943,22 +1991,108 @@ impl<'a> Collector<'a> {
         self.regions += 1;
         self.wide_region_sums += region.area.is_wide() as usize;
         let objective = self.scoring.objective;
+        let min_margin = self.scoring.constraints.min_margin;
+        let cell_feasible = scored.feasible;
+
+        let single_bbox_ub = if region.pieces == 1 {
+            Some(cell_bbox_margin_upper_bound(
+                &scored.polygon,
+                self.scoring.x_lo,
+                self.scoring.x_hi,
+                self.scoring.y_lo,
+                self.scoring.y_hi,
+            )?)
+        } else {
+            None
+        };
+
+        // Always compute exact region margin when listing regions; when unlisted (>2048 cells),
+        // skip the exact LP on regions that cannot be feasible, beat the current best, or join
+        // the optimal plateau.
+        let need_margin = if self.listing() {
+            true
+        } else if !cell_feasible {
+            false
+        } else if let (Some(floor), Some(ub)) = (min_margin, &single_bbox_ub) {
+            if *ub < floor {
+                false
+            } else {
+                match &self.best {
+                    None => true,
+                    Some(best) => {
+                        compare_objective_2d(scored, &best.cell, objective) != Ordering::Greater
+                    }
+                }
+            }
+        } else {
+            match &self.best {
+                None => true,
+                Some(best) => match compare_objective_2d(scored, &best.cell, objective) {
+                    Ordering::Greater => false,
+                    Ordering::Less => true,
+                    Ordering::Equal => {
+                        min_margin.is_some()
+                            || region.pieces > 1
+                            || single_bbox_ub.as_ref().is_none_or(|ub| *ub >= best.margin)
+                    }
+                },
+            }
+        };
+
+        let (margin, witness, feasible) = if need_margin {
+            let rm = if region.pieces == 1 {
+                region_max_margin(
+                    std::slice::from_ref(&scored.polygon),
+                    self.scoring.x_lo,
+                    self.scoring.x_hi,
+                    self.scoring.y_lo,
+                    self.scoring.y_hi,
+                )?
+            } else {
+                region_max_margin(
+                    &region.polygons,
+                    self.scoring.x_lo,
+                    self.scoring.x_hi,
+                    self.scoring.y_lo,
+                    self.scoring.y_hi,
+                )?
+            };
+            let feas = cell_feasible && min_margin.is_none_or(|floor| rm.margin >= floor);
+            (rm.margin, rm.witness, feas)
+        } else {
+            // Skipped LP only when unlisted and either infeasible or cannot win on margin.
+            let feas = cell_feasible && min_margin.is_none();
+            (WideRational::zero(), scored.witness, feas)
+        };
+
         let candidate = Candidate {
             key: region.key,
             order,
             cell: region.largest.cell,
             area: region.area.total(),
             pieces: region.pieces,
+            margin,
+            witness,
+            feasible,
         };
 
-        if candidate.cell.feasible {
+        if candidate.feasible {
             let against_best = match &self.best {
                 None => Ordering::Less,
                 Some(best) => compare_objective_2d(&candidate.cell, &best.cell, objective),
             };
             match against_best {
-                Ordering::Less => self.optimal_regions = 1,
-                Ordering::Equal => self.optimal_regions += 1,
+                Ordering::Less => {
+                    self.optimal_regions = 1;
+                    self.optimal_area = WideSum::new();
+                    self.optimal_area.absorb(&region.area);
+                    self.optimal_count = region.pieces;
+                }
+                Ordering::Equal => {
+                    self.optimal_regions += 1;
+                    self.optimal_area.absorb(&region.area);
+                    self.optimal_count += region.pieces;
+                }
                 Ordering::Greater => {}
             }
             let better = match &self.best {
@@ -2820,12 +2954,33 @@ mod tests {
     /// choosing by F1.
     fn selected(cells: &[(Polygon, Tuple)], max_listed: usize) -> Result<Selection, CoreError> {
         let constraints = TuneConstraints::default();
+        let (mut x_lo, mut x_hi, mut y_lo, mut y_hi) =
+            (Rational::ZERO, Rational::ONE, Rational::ZERO, Rational::ONE);
+        for (poly, _) in cells {
+            let (a, b, c, d) = poly.bounding_box();
+            if a < x_lo {
+                x_lo = a;
+            }
+            if b > x_hi {
+                x_hi = b;
+            }
+            if c < y_lo {
+                y_lo = c;
+            }
+            if d > y_hi {
+                y_hi = d;
+            }
+        }
         let scoring = Scoring {
             objective: TuneObjective::F1,
             fp_cost: Rational::ONE,
             fn_cost: Rational::ONE,
             constraints: &constraints,
             total_area: Rational::ONE,
+            x_lo,
+            x_hi,
+            y_lo,
+            y_hi,
         };
         // No edge is handed over, so every cell is a region of its own.
         let mut sink = RegionSink::new(&scoring, max_listed);
@@ -2844,12 +2999,17 @@ mod tests {
 
     /// The scoring every selection test uses, with the area of the box given.
     fn scoring_over(constraints: &TuneConstraints, total_area: i128) -> Scoring<'_> {
+        let span = total_area.max(10);
         Scoring {
             objective: TuneObjective::F1,
             fp_cost: Rational::ONE,
             fn_cost: Rational::ONE,
             constraints,
             total_area: int(total_area),
+            x_lo: int(0),
+            x_hi: int(span),
+            y_lo: int(0),
+            y_hi: int(span),
         }
     }
 
@@ -3131,6 +3291,10 @@ mod tests {
             fn_cost: Rational::ZERO,
             constraints: &constraints,
             total_area: int(8),
+            x_lo: int(0),
+            x_hi: int(8),
+            y_lo: int(0),
+            y_hi: int(1),
         };
         // (false positives, true positives) of the cell standing at x = 0, 1, 2, ...
         let best_of = |cells: &[(usize, usize)]| -> TuneCell2D {
@@ -3234,6 +3398,7 @@ mod tests {
                 area,
                 pieces: 1,
                 largest: Piece { id: 0, cell },
+                polygons: Vec::new(),
             }
         };
         let mut collector = Collector::new(&scoring, 10);
@@ -3517,6 +3682,10 @@ mod tests {
             fn_cost: Rational::ONE,
             constraints: &constraints,
             total_area: Rational::ONE,
+            x_lo: int(0),
+            x_hi: int(4),
+            y_lo: int(0),
+            y_hi: int(1),
         };
         let placed: Vec<(Point2D, Polygon)> = cells
             .iter()

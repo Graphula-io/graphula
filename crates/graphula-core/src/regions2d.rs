@@ -20,6 +20,7 @@ use std::collections::BTreeMap;
 
 use graphula_ir::WideSum;
 
+use crate::poly2d::Polygon;
 use crate::pwa::CoreError;
 use crate::tune2d::{TuneCell2D, Tuple};
 
@@ -47,6 +48,9 @@ pub(crate) struct ClosedRegion {
     pub(crate) pieces: usize,
     /// Its largest cell, and of several the one with the least witness.
     pub(crate) largest: Piece,
+    /// All constituent convex cells when `pieces > 1`; empty for single-cell regions (whose sole
+    /// polygon is `largest.cell.polygon`, avoiding any extra allocation on single-cell sweeps).
+    pub(crate) polygons: Vec<Polygon>,
 }
 
 /// A region the sweep line is crossing.
@@ -60,6 +64,7 @@ struct Live {
     area: WideSum,
     pieces: usize,
     largest: Option<Piece>,
+    polygons: Vec<Polygon>,
 }
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
@@ -151,6 +156,7 @@ impl RegionTracker {
             area: WideSum::new(),
             pieces: 0,
             largest: None,
+            polygons: Vec::new(),
         })
     }
 
@@ -209,6 +215,7 @@ impl RegionTracker {
         kept.tuple = tuple;
         kept.area.absorb(&gone.area);
         kept.pieces += gone.pieces;
+        kept.polygons.extend(gone.polygons);
         kept.largest = match (kept.largest.take(), gone.largest) {
             (Some(p), Some(q)) => Some(if larger(&q.cell, &p.cell) { q } else { p }),
             (p, q) => p.or(q),
@@ -248,6 +255,7 @@ impl RegionTracker {
                 area,
                 pieces: 1,
                 largest: piece,
+                polygons: Vec::new(),
             }));
         };
         match live.tuple {
@@ -258,6 +266,7 @@ impl RegionTracker {
         }
         live.area.add_wide(&piece.cell.area);
         live.pieces += 1;
+        live.polygons.push(piece.cell.polygon.clone());
         live.largest = Some(match live.largest.take() {
             Some(held) if !larger(&piece.cell, &held.cell) => held,
             _ => piece,
@@ -283,6 +292,7 @@ impl RegionTracker {
             area: done.area,
             pieces: done.pieces,
             largest,
+            polygons: done.polygons,
         }))
     }
 

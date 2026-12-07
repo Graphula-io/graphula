@@ -93,12 +93,14 @@ fn usage() -> &'static str {
                 --output <node> --positive <label>
                 [--objective f1|cost|recall|precision|accuracy]
                 [--fp-cost 1] [--fn-cost 1] [--max-fpr q] [--min-precision q] [--min-recall q]
+                [--min-margin q] [--held-out <file.jsonl|->] [--folds k]
                 [--strict-missing] [--html file.html] [--json]
   graphula tune2d <graph.json> --input <file.jsonl|-> --param-x <ax> [--min-x lo] [--max-x hi]
                   --param-y <ay> [--min-y lo] [--max-y hi] [--max-cells N]
                   --output <node> --positive <label>
                   [--objective f1|cost|recall|precision|accuracy]
                   [--fp-cost 1] [--fn-cost 1] [--max-fpr q] [--min-precision q] [--min-recall q]
+                  [--min-margin q] [--held-out <file.jsonl|->] [--folds k]
                   [--strict-missing] [--html file.html] [--json]
   graphula export-html <graph.json> (--axis name [--min lo] [--max hi] |
                        --axis-x name [--min-x lo] [--max-x hi] --axis-y name [--min-y lo] [--max-y hi])

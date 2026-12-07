@@ -1008,12 +1008,13 @@ pub fn render_tune_html(report: &TuneReport) -> String {
 
     let best_banner = match &report.best {
         Some(b) => format!(
-            r##"<div class="banner"><strong>Exact Optimal Interval ({obj}):</strong> <code>{axis} ∈ {iv}</code> &rarr; witness <code>{wit}</code> (safety width <code>{w}</code>) &middot; TP={tp} FP={fp} TN={tn} FN={fn_c} &middot; Precision={prec}, Recall={rec}, FPR={fpr}, F1={f1}</div>"##,
+            r##"<div class="banner"><strong>Exact Optimal Interval ({obj}):</strong> <code>{axis} ∈ {iv}</code> &rarr; witness <code>{wit}</code> (safety width <code>{w}</code>, box margin <code>{m}</code>) &middot; TP={tp} FP={fp} TN={tn} FN={fn_c} &middot; Precision={prec}, Recall={rec}, FPR={fpr}, F1={f1}</div>"##,
             obj = html_escape(report.objective.as_str()),
             axis = html_escape(&report.axis),
             iv = html_escape(&b.interval.to_notation()),
             wit = html_escape(&format_human_rational(b.witness)),
             w = html_escape(&format_human_rational(b.width)),
+            m = html_escape(&crate::calibrate::format_pct(b.margin)),
             tp = b.tp,
             fp = b.fp,
             tn = b.tn,
@@ -1295,6 +1296,71 @@ pub fn render_tune_2d_html(report: &TuneReport2D) -> String {
                 px_lo = px_lo,
                 px_hi = px_lo + px_span,
             ));
+            if let Some(region) = &report.best_region {
+                if let Some(m_rat) = region.margin.to_rational() {
+                    if m_rat.is_positive() {
+                        if let (Ok(dx), Ok(dy)) =
+                            (m_rat.checked_mul(x_span), m_rat.checked_mul(y_span))
+                        {
+                            if let (Ok(bx0), Ok(bx1), Ok(by0), Ok(by1)) = (
+                                region.witness.x.checked_sub(dx),
+                                region.witness.x.checked_add(dx),
+                                region.witness.y.checked_sub(dy),
+                                region.witness.y.checked_add(dy),
+                            ) {
+                                let rx0 = project_x(bx0, report.x_lo, x_span, px_lo, px_span);
+                                let rx1 = project_x(bx1, report.x_lo, x_span, px_lo, px_span);
+                                let ry_top =
+                                    project_y_inv(by1, report.y_lo, y_span, py_bottom, py_height);
+                                let ry_bot =
+                                    project_y_inv(by0, report.y_lo, y_span, py_bottom, py_height);
+                                let rw = Rational::parse_exact(&rx1)
+                                    .and_then(|a| {
+                                        Rational::parse_exact(&rx0).and_then(|b| a.checked_sub(b))
+                                    })
+                                    .map(|v| v.to_fixed_decimal(2))
+                                    .unwrap_or_else(|_| "0".to_string());
+                                let rh = Rational::parse_exact(&ry_bot)
+                                    .and_then(|a| {
+                                        Rational::parse_exact(&ry_top)
+                                            .and_then(|b| a.checked_sub(b))
+                                    })
+                                    .map(|v| v.to_fixed_decimal(2))
+                                    .unwrap_or_else(|_| "0".to_string());
+                                let mwx = project_x(
+                                    region.witness.x,
+                                    report.x_lo,
+                                    x_span,
+                                    px_lo,
+                                    px_span,
+                                );
+                                let mwy = project_y_inv(
+                                    region.witness.y,
+                                    report.y_lo,
+                                    y_span,
+                                    py_bottom,
+                                    py_height,
+                                );
+                                svg_best_overlay.push_str(&format!(
+                                    "<rect x=\"{rx0}\" y=\"{ry_top}\" width=\"{rw}\" height=\"{rh}\" fill=\"#38bdf8\" fill-opacity=\"0.12\" stroke=\"#38bdf8\" stroke-width=\"1.6\" stroke-dasharray=\"4,2\" pointer-events=\"none\"/>\n\
+                                     <circle cx=\"{mwx}\" cy=\"{mwy}\" r=\"5\" fill=\"#38bdf8\" stroke=\"#0f172a\" stroke-width=\"1.8\" pointer-events=\"none\"><title>Max-margin witness ({ax}={wx}, {ay}={wy}) | box margin {mpct}</title></circle>\n",
+                                    rx0 = rx0,
+                                    ry_top = ry_top,
+                                    rw = rw,
+                                    rh = rh,
+                                    mwx = mwx,
+                                    mwy = mwy,
+                                    ax = html_escape(&report.axis_x),
+                                    wx = html_escape(&format_human_rational(region.witness.x)),
+                                    ay = html_escape(&report.axis_y),
+                                    wy = html_escape(&format_human_rational(region.witness.y)),
+                                    mpct = html_escape(&crate::calibrate::format_pct_wide(&region.margin)),
+                                ));
+                            }
+                        }
+                    }
+                }
+            }
         }
 
         let verts_text: Vec<String> = cell
@@ -1402,7 +1468,7 @@ pub fn render_tune_2d_html(report: &TuneReport2D) -> String {
 
     let best_banner = match &report.best {
         Some(b) => format!(
-            r##"<div class="banner"><strong>Exact 2D Optimal Polygon ({obj}):</strong> Cell <code>#C{idx}</code> &middot; centroid witness <code>({ax}={wx}, {ay}={wy})</code> &middot; cell area <code>{cpct}</code> &middot; {region}full optimal plateau <code>{opct}</code> ({ocnt} polygon{pl}) &middot; TP={tp} FP={fp} TN={tn} FN={fn_c} &middot; Precision={prec}, Recall={rec}, FPR={fpr}, F1={f1}</div>"##,
+            r##"<div class="banner"><strong>Exact 2D Optimal Polygon ({obj}):</strong> Cell <code>#C{idx}</code> &middot; centroid witness <code>({ax}={wx}, {ay}={wy})</code> &middot; cell area <code>{cpct}</code> &middot; {region}full optimal plateau <code>{opct}</code> ({ocnt} polygon{pl}){margin_info} &middot; TP={tp} FP={fp} TN={tn} FN={fn_c} &middot; Precision={prec}, Recall={rec}, FPR={fpr}, F1={f1}</div>"##,
             obj = html_escape(report.objective.as_str()),
             idx = b.index,
             ax = html_escape(&report.axis_x),
@@ -1417,6 +1483,18 @@ pub fn render_tune_2d_html(report: &TuneReport2D) -> String {
                     html_escape(&crate::calibrate::format_pct_wide(&r.area_fraction)),
                     r.pieces,
                     if r.pieces == 1 { "" } else { "s" }
+                ),
+                None => String::new(),
+            },
+            margin_info = match &report.best_region {
+                Some(r) => format!(
+                    " &middot; max-margin witness <code>({}={},{}{}={})</code> (box margin <code>{}</code>)",
+                    html_escape(&report.axis_x),
+                    html_escape(&format_human_rational(r.witness.x)),
+                    " ",
+                    html_escape(&report.axis_y),
+                    html_escape(&format_human_rational(r.witness.y)),
+                    html_escape(&crate::calibrate::format_pct_wide(&r.margin)),
                 ),
                 None => String::new(),
             },
