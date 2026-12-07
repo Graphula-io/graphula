@@ -1,4 +1,5 @@
 use std::cmp::Ordering;
+use std::fmt::Write;
 
 use graphula_ir::{Outcome, Rational};
 
@@ -176,12 +177,12 @@ pub fn render_atlas_1d_html(atlas: &Atlas, opt: Option<&OptimizeReport1D>) -> St
                     .checked_add(y_span.checked_mul(frac).unwrap_or(Rational::ZERO))
                     .unwrap_or(y_lo);
                 let py = project_y_inv(yv, y_lo, y_span, 240, 200);
-                grid.push_str(&format!(
+                let _ = write!(grid,
                     "<line x1=\"84\" y1=\"{py}\" x2=\"860\" y2=\"{py}\" stroke=\"#1e293b\" stroke-width=\"1\"/>\n\
                      <text x=\"76\" y=\"{py}\" dy=\"4\" fill=\"#94a3b8\" font-size=\"10.5\" font-family=\"monospace\" text-anchor=\"end\">{lbl}</text>\n",
                     py = py,
                     lbl = html_escape(&format_tick(yv))
-                ));
+                );
             }
 
             let mut segments_svg = String::new();
@@ -197,9 +198,9 @@ pub fn render_atlas_1d_html(atlas: &Atlas, opt: Option<&OptimizeReport1D>) -> St
                         let py0 = project_y_inv(*y0, y_lo, y_span, 240, 200);
                         let py1 = project_y_inv(*y1, y_lo, y_span, 240, 200);
                         let color = palette(i);
-                        segments_svg.push_str(&format!(
-                            "<line class=\"curve-seg\" data-idx=\"{i}\" x1=\"{x0}\" y1=\"{py0}\" x2=\"{x1}\" y2=\"{py1}\" stroke=\"{color}\" stroke-width=\"3.5\" stroke-linecap=\"round\"/>\n",
-                        ));
+                        let _ = writeln!(segments_svg,
+                            "<line class=\"curve-seg\" data-idx=\"{i}\" x1=\"{x0}\" y1=\"{py0}\" x2=\"{x1}\" y2=\"{py1}\" stroke=\"{color}\" stroke-width=\"3.5\" stroke-linecap=\"round\"/>",
+                        );
                         let lo_fill = if reg.interval.lo_inc {
                             color
                         } else {
@@ -210,10 +211,10 @@ pub fn render_atlas_1d_html(atlas: &Atlas, opt: Option<&OptimizeReport1D>) -> St
                         } else {
                             "#020617"
                         };
-                        segments_svg.push_str(&format!(
+                        let _ = write!(segments_svg,
                             "<circle cx=\"{x0}\" cy=\"{py0}\" r=\"3.8\" fill=\"{lo_fill}\" stroke=\"{color}\" stroke-width=\"1.8\"/>\n\
                              <circle cx=\"{x1}\" cy=\"{py1}\" r=\"3.8\" fill=\"{hi_fill}\" stroke=\"{color}\" stroke-width=\"1.8\"/>\n",
-                        ));
+                        );
                     }
                 }
             }
@@ -243,7 +244,7 @@ pub fn render_atlas_1d_html(atlas: &Atlas, opt: Option<&OptimizeReport1D>) -> St
                             let ply = project_y_inv(ly, y_lo, y_span, 240, 200);
                             let pry = project_y_inv(ry, y_lo, y_span, 240, 200);
                             let jump = ry.checked_sub(ly).unwrap_or(Rational::ZERO);
-                            cliffs_svg.push_str(&format!(
+                            let _ = write!(cliffs_svg,
                                 "<line x1=\"{bx}\" y1=\"{ply}\" x2=\"{bx}\" y2=\"{pry}\" stroke=\"#ef4444\" stroke-width=\"2.5\" stroke-dasharray=\"5,3\"><title>CLIFF @ {at}: Δ{node} = {jump}</title></line>\n\
                                  <text x=\"{bx}\" y=\"26\" fill=\"#f87171\" font-size=\"10.5\" font-family=\"monospace\" text-anchor=\"middle\">CLIFF @ {at} (Δ={jump})</text>\n",
                                 bx = bx,
@@ -252,7 +253,7 @@ pub fn render_atlas_1d_html(atlas: &Atlas, opt: Option<&OptimizeReport1D>) -> St
                                 at = html_escape(&format_tick(b.at)),
                                 node = html_escape(y_node),
                                 jump = html_escape(&format_tick(jump)),
-                            ));
+                            );
                             continue;
                         }
                     }
@@ -263,13 +264,13 @@ pub fn render_atlas_1d_html(atlas: &Atlas, opt: Option<&OptimizeReport1D>) -> St
                     BoundaryKind::StatusChange => "#a855f7",
                     _ => "#334155",
                 };
-                cliffs_svg.push_str(&format!(
-                    "<line x1=\"{bx}\" y1=\"40\" x2=\"{bx}\" y2=\"240\" stroke=\"{stroke}\" stroke-width=\"1.2\" stroke-dasharray=\"3,3\"><title>{kind} @ {at}</title></line>\n",
+                let _ = writeln!(cliffs_svg,
+                    "<line x1=\"{bx}\" y1=\"40\" x2=\"{bx}\" y2=\"240\" stroke=\"{stroke}\" stroke-width=\"1.2\" stroke-dasharray=\"3,3\"><title>{kind} @ {at}</title></line>",
                     bx = bx,
                     stroke = stroke,
                     kind = b.kind.as_str(),
                     at = html_escape(&format_tick(b.at)),
-                ));
+                );
             }
 
             let mut opt_pt_svg = String::new();
@@ -278,7 +279,7 @@ pub fn render_atlas_1d_html(atlas: &Atlas, opt: Option<&OptimizeReport1D>) -> St
                     if o.objective == *y_node {
                         let ox = project_x(best.optimal_at, atlas.lo, span, 84, 776);
                         let oy = project_y_inv(best.objective_value, y_lo, y_span, 240, 200);
-                        opt_pt_svg.push_str(&format!(
+                        let _ = write!(opt_pt_svg,
                             "<line x1=\"{ox}\" y1=\"40\" x2=\"{ox}\" y2=\"240\" stroke=\"#22c55e\" stroke-width=\"1.5\" stroke-dasharray=\"4,2\"/>\n\
                              <circle cx=\"{ox}\" cy=\"{oy}\" r=\"7\" fill=\"#22c55e\" stroke=\"#ffffff\" stroke-width=\"2.2\"><title>Optimum: {ax}={x} => {yn}={y}</title></circle>\n",
                             ox = ox,
@@ -287,7 +288,7 @@ pub fn render_atlas_1d_html(atlas: &Atlas, opt: Option<&OptimizeReport1D>) -> St
                             x = html_escape(&format_human_rational(best.optimal_at)),
                             yn = html_escape(y_node),
                             y = html_escape(&format_human_rational(best.objective_value)),
-                        ));
+                        );
                     }
                 }
             }
@@ -337,10 +338,10 @@ pub fn render_atlas_1d_html(atlas: &Atlas, opt: Option<&OptimizeReport1D>) -> St
             w_rat.to_fixed_decimal(2)
         };
         let color = palette(i);
-        svg_rects.push_str(&format!(
-            "<rect class=\"regime-cell\" data-idx=\"{}\" x=\"{}\" y=\"22\" width=\"{}\" height=\"62\" rx=\"4\" fill=\"{}\" fill-opacity=\"0.78\" stroke=\"#0f172a\" stroke-width=\"1.5\" tabindex=\"0\"/>\n",
+        let _ = writeln!(svg_rects,
+            "<rect class=\"regime-cell\" data-idx=\"{}\" x=\"{}\" y=\"22\" width=\"{}\" height=\"62\" rx=\"4\" fill=\"{}\" fill-opacity=\"0.78\" stroke=\"#0f172a\" stroke-width=\"1.5\" tabindex=\"0\"/>",
             i, x0, w_px, color
-        ));
+        );
 
         let mut outs_summary = Vec::new();
         for (oid, ro) in &reg.outputs {
@@ -362,27 +363,27 @@ pub fn render_atlas_1d_html(atlas: &Atlas, opt: Option<&OptimizeReport1D>) -> St
         let branches: Vec<&str> = reg.active_branches.iter().map(|s| s.as_str()).collect();
         let cites: Vec<&str> = reg.citations.iter().map(|s| s.as_str()).collect();
 
-        rows_html.push_str(&format!(
-            "<tr class=\"regime-row\" data-idx=\"{}\"><td><span class=\"swatch\" style=\"background:{}\"></span>R{}</td><td><code>{}</code></td><td>{}</td><td>{}</td></tr>\n",
+        let _ = writeln!(rows_html,
+            "<tr class=\"regime-row\" data-idx=\"{}\"><td><span class=\"swatch\" style=\"background:{}\"></span>R{}</td><td><code>{}</code></td><td>{}</td><td>{}</td></tr>",
             i,
             color,
             reg.index,
             html_escape(&reg.interval.to_notation()),
             html_escape(&summary_joined),
             html_escape(&branches.join(", "))
-        ));
+        );
 
         if i > 0 {
             detail_data.push(',');
         }
-        detail_data.push_str(&format!(
+        let _ = write!(detail_data,
             "{{\"index\":{},\"interval\":\"{}\",\"outputs\":\"{}\",\"branches\":\"{}\",\"citations\":\"{}\"}}",
             reg.index,
             json_escape(&reg.interval.to_notation()),
             json_escape(&summary_joined),
             json_escape(&branches.join(", ")),
             json_escape(&cites.join("; "))
-        ));
+        );
     }
     detail_data.push(']');
 
@@ -396,10 +397,10 @@ pub fn render_atlas_1d_html(atlas: &Atlas, opt: Option<&OptimizeReport1D>) -> St
             _ => "#94a3b8",
         };
         let label = format!("{} @ {}", b.kind.as_str(), format_human_rational(b.at));
-        boundary_markers.push_str(&format!(
-            "<line x1=\"{}\" y1=\"14\" x2=\"{}\" y2=\"92\" stroke=\"{}\" stroke-width=\"2\" stroke-dasharray=\"4,3\"><title>{}</title></line>\n",
+        let _ = writeln!(boundary_markers,
+            "<line x1=\"{}\" y1=\"14\" x2=\"{}\" y2=\"92\" stroke=\"{}\" stroke-width=\"2\" stroke-dasharray=\"4,3\"><title>{}</title></line>",
             bx, bx, stroke, html_escape(&label)
-        ));
+        );
     }
 
     let mut opt_overlay = String::new();
@@ -407,14 +408,14 @@ pub fn render_atlas_1d_html(atlas: &Atlas, opt: Option<&OptimizeReport1D>) -> St
     if let Some(o) = opt {
         if let Some(best) = &o.best {
             let ox = project_x(best.optimal_at, atlas.lo, span, 84, 776);
-            opt_overlay.push_str(&format!(
-                "<circle cx=\"{}\" cy=\"53\" r=\"7\" fill=\"#22c55e\" stroke=\"#ffffff\" stroke-width=\"2.2\"><title>Optimum: {}={} => {}={}</title></circle>\n",
+            let _ = writeln!(opt_overlay,
+                "<circle cx=\"{}\" cy=\"53\" r=\"7\" fill=\"#22c55e\" stroke=\"#ffffff\" stroke-width=\"2.2\"><title>Optimum: {}={} => {}={}</title></circle>",
                 ox,
                 html_escape(&o.axis),
                 html_escape(&format_human_rational(best.optimal_at)),
                 html_escape(&o.objective),
                 html_escape(&format_human_rational(best.objective_value)),
-            ));
+            );
             opt_banner = format!(
                 "<div class=\"banner\"><strong>Exact Optimum ({} {}):</strong> <code>{} = {}</code> &rarr; <code>{} = {}</code> (Regime #{}, attained: {})</div>",
                 html_escape(o.direction.as_str()),
@@ -548,16 +549,16 @@ pub fn render_atlas_2d_html(
         let wx = project_x(reg.witness.x, atlas.x_lo, x_span, 74, 746);
         let wy = project_y_inv(reg.witness.y, atlas.y_lo, y_span, 440, 400);
 
-        svg_polys.push_str(&format!(
-            "<polygon class=\"regime-cell\" data-idx=\"{}\" points=\"{}\" fill=\"{}\" fill-opacity=\"0.72\" stroke=\"#0f172a\" stroke-width=\"1.8\"/>\n",
+        let _ = writeln!(svg_polys,
+            "<polygon class=\"regime-cell\" data-idx=\"{}\" points=\"{}\" fill=\"{}\" fill-opacity=\"0.72\" stroke=\"#0f172a\" stroke-width=\"1.8\"/>",
             i,
             pts.join(" "),
             color
-        ));
-        svg_polys.push_str(&format!(
-            "<text x=\"{}\" y=\"{}\" fill=\"#f8fafc\" font-size=\"11\" font-family=\"monospace\" text-anchor=\"middle\" pointer-events=\"none\">R{}</text>\n",
+        );
+        let _ = writeln!(svg_polys,
+            "<text x=\"{}\" y=\"{}\" fill=\"#f8fafc\" font-size=\"11\" font-family=\"monospace\" text-anchor=\"middle\" pointer-events=\"none\">R{}</text>",
             wx, wy, reg.index
-        ));
+        );
 
         let mut outs = Vec::new();
         for (oid, ro) in &reg.outputs {
@@ -589,8 +590,8 @@ pub fn render_atlas_2d_html(
         let branches: Vec<&str> = reg.active_branches.iter().map(|s| s.as_str()).collect();
         let cites: Vec<&str> = reg.citations.iter().map(|s| s.as_str()).collect();
 
-        rows_html.push_str(&format!(
-            "<tr class=\"regime-row\" data-idx=\"{}\"><td><span class=\"swatch\" style=\"background:{}\"></span>R{}</td><td>{}%</td><td><code>({}, {})</code></td><td>{}</td></tr>\n",
+        let _ = writeln!(rows_html,
+            "<tr class=\"regime-row\" data-idx=\"{}\"><td><span class=\"swatch\" style=\"background:{}\"></span>R{}</td><td>{}%</td><td><code>({}, {})</code></td><td>{}</td></tr>",
             i,
             color,
             reg.index,
@@ -598,12 +599,12 @@ pub fn render_atlas_2d_html(
             html_escape(&format_tick(reg.witness.x)),
             html_escape(&format_tick(reg.witness.y)),
             html_escape(&summary)
-        ));
+        );
 
         if i > 0 {
             detail_data.push(',');
         }
-        detail_data.push_str(&format!(
+        let _ = write!(detail_data,
             "{{\"index\":{},\"area_pct\":\"{}%\",\"witness\":\"({}, {})\",\"outputs\":\"{}\",\"branches\":\"{}\",\"citations\":\"{}\"}}",
             reg.index,
             json_escape(&pct),
@@ -612,7 +613,7 @@ pub fn render_atlas_2d_html(
             json_escape(&summary),
             json_escape(&branches.join(", ")),
             json_escape(&cites.join("; "))
-        ));
+        );
     }
     detail_data.push(']');
 
@@ -623,15 +624,15 @@ pub fn render_atlas_2d_html(
         if let Some(best) = &o.best {
             let ox = project_x(best.optimal_at.x, atlas.x_lo, x_span, 74, 746);
             let oy = project_y_inv(best.optimal_at.y, atlas.y_lo, y_span, 440, 400);
-            overlay_svg.push_str(&format!(
-                "<circle cx=\"{}\" cy=\"{}\" r=\"8\" fill=\"#22c55e\" stroke=\"#ffffff\" stroke-width=\"2.5\"><title>Optimum: ({}, {}) => {}</title></circle>\n",
+            let _ = writeln!(overlay_svg,
+                "<circle cx=\"{}\" cy=\"{}\" r=\"8\" fill=\"#22c55e\" stroke=\"#ffffff\" stroke-width=\"2.5\"><title>Optimum: ({}, {}) => {}</title></circle>",
                 ox,
                 oy,
                 html_escape(&format_human_rational(best.optimal_at.x)),
                 html_escape(&format_human_rational(best.optimal_at.y)),
                 html_escape(&format_human_rational(best.objective_value))
-            ));
-            banners.push_str(&format!(
+            );
+            let _ = write!(banners,
                 "<div class=\"banner\"><strong>Exact 2D Optimum ({} {}):</strong> <code>({}={}, {}={})</code> &rarr; <code>{} = {}</code> (Regime #{}, attained: {})</div>",
                 html_escape(o.direction.as_str()),
                 html_escape(&o.objective),
@@ -643,7 +644,7 @@ pub fn render_atlas_2d_html(
                 html_escape(&format_human_rational(best.objective_value)),
                 best.regime_index,
                 best.attained,
-            ));
+            );
         }
     }
 
@@ -653,7 +654,7 @@ pub fn render_atlas_2d_html(
             let sy = project_y_inv(fl.start_at.y, atlas.y_lo, y_span, 440, 400);
             let tx = project_x(best.target_at.x, atlas.x_lo, x_span, 74, 746);
             let ty = project_y_inv(best.target_at.y, atlas.y_lo, y_span, 440, 400);
-            overlay_svg.push_str(&format!(
+            let _ = write!(overlay_svg,
                 "<line x1=\"{sx}\" y1=\"{sy}\" x2=\"{tx}\" y2=\"{ty}\" stroke=\"#facc15\" stroke-width=\"3\" stroke-dasharray=\"6,3\" marker-end=\"url(#arrow)\"/>\n\
                  <circle cx=\"{sx}\" cy=\"{sy}\" r=\"7\" fill=\"#ef4444\" stroke=\"#ffffff\" stroke-width=\"2\"><title>Start ({x0}, {y0})</title></circle>\n\
                  <circle cx=\"{tx}\" cy=\"{ty}\" r=\"6.5\" fill=\"{tfill}\" stroke=\"#facc15\" stroke-width=\"2.2\"><title>Boundary flip ({x1}, {y1}), L1={d}</title></circle>\n",
@@ -667,19 +668,19 @@ pub fn render_atlas_2d_html(
                 x1 = html_escape(&format_human_rational(best.target_at.x)),
                 y1 = html_escape(&format_human_rational(best.target_at.y)),
                 d = html_escape(&format_human_rational(best.weighted_l1_distance)),
-            ));
+            );
             let mut action_note = String::new();
             if let Some(act) = &best.actionable {
                 let axp = project_x(act.target_at.x, atlas.x_lo, x_span, 74, 746);
                 let ayp = project_y_inv(act.target_at.y, atlas.y_lo, y_span, 440, 400);
-                overlay_svg.push_str(&format!(
-                    "<circle cx=\"{axp}\" cy=\"{ayp}\" r=\"7\" fill=\"#22c55e\" stroke=\"#ffffff\" stroke-width=\"2.2\"><title>Verified step={st}: ({ax}, {ay})</title></circle>\n",
+                let _ = writeln!(overlay_svg,
+                    "<circle cx=\"{axp}\" cy=\"{ayp}\" r=\"7\" fill=\"#22c55e\" stroke=\"#ffffff\" stroke-width=\"2.2\"><title>Verified step={st}: ({ax}, {ay})</title></circle>",
                     axp = axp,
                     ayp = ayp,
                     st = html_escape(&act.step.to_exact_string()),
                     ax = html_escape(&format_human_rational(act.target_at.x)),
                     ay = html_escape(&format_human_rational(act.target_at.y)),
-                ));
+                );
                 action_note = format!(
                     " &middot; <strong>Verified step ({}):</strong> <code>({}, {})</code> (Δ=<code>({}, {})</code>)",
                     html_escape(&act.step.to_exact_string()),
@@ -689,7 +690,7 @@ pub fn render_atlas_2d_html(
                     html_escape(&format_human_rational(act.delta_y)),
                 );
             }
-            banners.push_str(&format!(
+            let _ = write!(banners,
                 "<div class=\"banner flip-banner\"><strong>Exact 2D Counterfactual Flip:</strong> <code>({}, {})</code> &rarr; <code>({}, {})</code> (Δ=<code>({}, {})</code>, L1=<code>{}</code>, attained: {}){}</div>",
                 html_escape(&format_human_rational(fl.start_at.x)),
                 html_escape(&format_human_rational(fl.start_at.y)),
@@ -700,7 +701,7 @@ pub fn render_atlas_2d_html(
                 html_escape(&format_human_rational(best.weighted_l1_distance)),
                 best.attained,
                 action_note,
-            ));
+            );
         }
     }
 
@@ -823,18 +824,20 @@ pub fn render_tune_html(report: &TuneReport) -> String {
         let frac = Rational::new(step_idx, 4).unwrap_or(Rational::ZERO);
         let y_px = project_y_inv(frac, Rational::ZERO, Rational::ONE, py_bottom, py_height);
         let pct_lbl = format!("{}%", step_idx * 25);
-        grid_svg.push_str(&format!(
+        let _ = write!(
+            grid_svg,
             r##"<line x1="{px_lo}" y1="{y}" x2="{px_hi}" y2="{y}" stroke="#1e293b" stroke-width="1"/>"##,
             px_lo = px_lo,
             px_hi = px_lo + px_span,
             y = y_px,
-        ));
-        grid_svg.push_str(&format!(
+        );
+        let _ = write!(
+            grid_svg,
             r##"<text x="{tx}" y="{y}" dy="4" fill="#94a3b8" font-size="11" font-family="monospace" text-anchor="end">{lbl}</text>"##,
             tx = px_lo - 8,
             y = y_px,
             lbl = pct_lbl,
-        ));
+        );
     }
 
     let mut best_band_svg = String::new();
@@ -859,41 +862,46 @@ pub fn render_tune_html(report: &TuneReport) -> String {
             w_rat.to_fixed_decimal(2)
         };
         let wx = project_x(best.witness, report.lo, span, px_lo, px_span);
-        best_band_svg.push_str(&format!(
+        let _ = write!(
+            best_band_svg,
             r##"<rect x="{x1}" y="{py_top}" width="{w}" height="{py_height}" fill="#22c55e" fill-opacity="0.16" stroke="#22c55e" stroke-width="1.2" stroke-dasharray="4,3"/>"##,
             x1 = x1,
             py_top = py_top,
             w = w_px,
             py_height = py_height,
-        ));
-        best_band_svg.push_str(&format!(
+        );
+        let _ = write!(
+            best_band_svg,
             r##"<line x1="{wx}" y1="{py_top}" x2="{wx}" y2="{py_bottom}" stroke="#22c55e" stroke-width="2" stroke-dasharray="4,2"/>"##,
             wx = wx,
             py_top = py_top,
             py_bottom = py_bottom,
-        ));
-        best_band_svg.push_str(&format!(
+        );
+        let _ = write!(
+            best_band_svg,
             r##"<text x="{wx}" y="22" fill="#86efac" font-size="11" font-family="monospace" font-weight="600" text-anchor="middle">Optimal witness = {wlbl}</text>"##,
             wx = wx,
             wlbl = html_escape(&format_human_rational(best.witness)),
-        ));
+        );
     }
 
     let mut constraint_svg = String::new();
     if let Some(cap) = report.constraints.max_fpr {
         let cy = project_y_inv(cap, Rational::ZERO, Rational::ONE, py_bottom, py_height);
-        constraint_svg.push_str(&format!(
+        let _ = write!(
+            constraint_svg,
             r##"<line x1="{px_lo}" y1="{cy}" x2="{px_hi}" y2="{cy}" stroke="#f87171" stroke-width="1.5" stroke-dasharray="6,4"/>"##,
             px_lo = px_lo,
             px_hi = px_lo + px_span,
             cy = cy,
-        ));
-        constraint_svg.push_str(&format!(
+        );
+        let _ = write!(
+            constraint_svg,
             r##"<text x="{tx}" y="{cy}" dy="-4" fill="#fca5a5" font-size="10" font-family="monospace" text-anchor="end">max FPR = {lbl}</text>"##,
             tx = px_lo + px_span - 4,
             cy = cy,
             lbl = html_escape(&format_pct(cap)),
-        ));
+        );
     }
 
     let mut series_svg = String::new();
@@ -915,20 +923,22 @@ pub fn render_tune_html(report: &TuneReport) -> String {
             w_rat.to_fixed_decimal(2)
         };
 
-        hit_rects_svg.push_str(&format!(
+        let _ = write!(
+            hit_rects_svg,
             r##"<rect class="regime-cell" data-idx="{idx}" x="{x1}" y="{py_top}" width="{w}" height="{py_height}" fill="transparent" stroke="transparent"/>"##,
             idx = iv.index,
             x1 = x1,
             py_top = py_top,
             w = w_str,
             py_height = py_height,
-        ));
+        );
 
         let draw_step = |val_opt: Option<Rational>, color: &str, name: &str, out: &mut String| {
             if let Some(v) = val_opt {
                 let y = project_y_inv(v, Rational::ZERO, Rational::ONE, py_bottom, py_height);
                 if iv.interval.is_point() {
-                    out.push_str(&format!(
+                    let _ = write!(
+                        out,
                         r##"<circle cx="{x1}" cy="{y}" r="3.5" fill="{color}"><title>{name}: {pct} at {iv}</title></circle>"##,
                         x1 = x1,
                         y = y,
@@ -936,9 +946,10 @@ pub fn render_tune_html(report: &TuneReport) -> String {
                         name = name,
                         pct = html_escape(&format_pct(v)),
                         iv = html_escape(&iv.interval.to_notation()),
-                    ));
+                    );
                 } else {
-                    out.push_str(&format!(
+                    let _ = write!(
+                        out,
                         r##"<line x1="{x1}" y1="{y}" x2="{x2}" y2="{y}" stroke="{color}" stroke-width="3" stroke-linecap="round"><title>{name}: {pct} on {iv}</title></line>"##,
                         x1 = x1,
                         x2 = x2,
@@ -947,7 +958,7 @@ pub fn render_tune_html(report: &TuneReport) -> String {
                         name = name,
                         pct = html_escape(&format_pct(v)),
                         iv = html_escape(&iv.interval.to_notation()),
-                    ));
+                    );
                 }
             }
         };
@@ -969,7 +980,8 @@ pub fn render_tune_html(report: &TuneReport) -> String {
             ""
         };
 
-        rows_html.push_str(&format!(
+        let _ = write!(
+            rows_html,
             r##"<tr class="regime-row" data-idx="{idx}"><td>#{idx} <code>{iv}</code>{tag}</td><td><code>{wit}</code></td><td>TP={tp} FP={fp} TN={tn} FN={fn_c}</td><td>{prec}</td><td>{rec}</td><td>{fpr}</td><td>{f1}</td></tr>"##,
             idx = iv.index,
             iv = html_escape(&iv.interval.to_notation()),
@@ -983,7 +995,7 @@ pub fn render_tune_html(report: &TuneReport) -> String {
             rec = html_escape(&format_opt_pct(iv.recall)),
             fpr = html_escape(&format_opt_pct(iv.fpr)),
             f1 = html_escape(&format_opt_pct(iv.f1)),
-        ));
+        );
 
         detail_json_items.push(format!(
             "{{\"index\":{},\"interval\":\"{}\",\"witness\":\"{}\",\"width\":\"{}\",\"counts\":\"TP={} FP={} TN={} FN={}\",\"metrics\":\"Precision={} | Recall={} | FPR={} | F1={}\",\"left_flips\":\"{}\",\"right_flips\":\"{}\",\"feasible\":{}}}",
@@ -1175,7 +1187,7 @@ pub fn render_tune_2d_html(report: &TuneReport2D) -> String {
         let px = project_x(xv, report.x_lo, x_span, px_lo, px_span);
         let py = project_y_inv(yv, report.y_lo, y_span, py_bottom, py_height);
 
-        ticks_svg.push_str(&format!(
+        let _ = write!(ticks_svg,
             "<line x1=\"{px}\" y1=\"{py_bottom}\" x2=\"{px}\" y2=\"{tick_y}\" stroke=\"#64748b\" stroke-width=\"1.2\"/>\n\
              <text x=\"{px}\" y=\"{lbl_y}\" fill=\"#94a3b8\" font-size=\"11\" font-family=\"monospace\" text-anchor=\"middle\">{xlbl}</text>\n",
             px = px,
@@ -1183,8 +1195,8 @@ pub fn render_tune_2d_html(report: &TuneReport2D) -> String {
             tick_y = py_bottom + 5,
             lbl_y = py_bottom + 18,
             xlbl = html_escape(&format_tick(xv)),
-        ));
-        ticks_svg.push_str(&format!(
+        );
+        let _ = write!(ticks_svg,
             "<line x1=\"{tick_x}\" y1=\"{py}\" x2=\"{px_lo}\" y2=\"{py}\" stroke=\"#64748b\" stroke-width=\"1.2\"/>\n\
              <text x=\"{lbl_x}\" y=\"{py}\" dy=\"4\" fill=\"#94a3b8\" font-size=\"11\" font-family=\"monospace\" text-anchor=\"end\">{ylbl}</text>\n",
             tick_x = px_lo - 5,
@@ -1192,7 +1204,7 @@ pub fn render_tune_2d_html(report: &TuneReport2D) -> String {
             py = py,
             lbl_x = px_lo - 10,
             ylbl = html_escape(&format_tick(yv)),
-        ));
+        );
     }
 
     // Effective region-level feasibility per listed cell (includes --min-margin disqualification).
@@ -1262,42 +1274,42 @@ pub fn render_tune_2d_html(report: &TuneReport2D) -> String {
             cell.fn_count
         );
 
-        svg_polys.push_str(&format!(
-            "<polygon class=\"poly-cell\" data-idx=\"{idx}\" points=\"{pts}\" fill=\"{fill}\" fill-opacity=\"{op}\" stroke=\"#0f172a\" stroke-width=\"1.4\" tabindex=\"0\"><title>{title}</title></polygon>\n",
+        let _ = writeln!(svg_polys,
+            "<polygon class=\"poly-cell\" data-idx=\"{idx}\" points=\"{pts}\" fill=\"{fill}\" fill-opacity=\"{op}\" stroke=\"#0f172a\" stroke-width=\"1.4\" tabindex=\"0\"><title>{title}</title></polygon>",
             idx = cell.index,
             pts = pts_str,
             fill = fill,
             op = opacity,
             title = html_escape(&title),
-        ));
+        );
 
         if cell.area_fraction >= min_label_frac {
-            svg_polys.push_str(&format!(
-                "<text x=\"{wx}\" y=\"{wy}\" dy=\"4\" fill=\"#f8fafc\" font-size=\"10.5\" font-family=\"monospace\" font-weight=\"600\" text-anchor=\"middle\" pointer-events=\"none\">C{idx}</text>\n",
+            let _ = writeln!(svg_polys,
+                "<text x=\"{wx}\" y=\"{wy}\" dy=\"4\" fill=\"#f8fafc\" font-size=\"10.5\" font-family=\"monospace\" font-weight=\"600\" text-anchor=\"middle\" pointer-events=\"none\">C{idx}</text>",
                 wx = wx,
                 wy = wy,
                 idx = cell.index,
-            ));
+            );
         }
 
         if in_best_region {
             // The other cells of the region the optimum lies in: the same answer for every
             // record, cut off from the best cell by a line on which nothing changes.
-            svg_plateau_overlays.push_str(&format!(
-                "<polygon points=\"{pts}\" fill=\"none\" stroke=\"#facc15\" stroke-width=\"2\" stroke-linejoin=\"round\" pointer-events=\"none\"/>\n",
+            let _ = writeln!(svg_plateau_overlays,
+                "<polygon points=\"{pts}\" fill=\"none\" stroke=\"#facc15\" stroke-width=\"2\" stroke-linejoin=\"round\" pointer-events=\"none\"/>",
                 pts = pts_str,
-            ));
+            );
         }
 
         if is_co_optimal && !in_best_region {
-            svg_plateau_overlays.push_str(&format!(
-                "<polygon points=\"{pts}\" fill=\"none\" stroke=\"#fde047\" stroke-width=\"2\" stroke-dasharray=\"5,3\" pointer-events=\"none\"/>\n",
+            let _ = writeln!(svg_plateau_overlays,
+                "<polygon points=\"{pts}\" fill=\"none\" stroke=\"#fde047\" stroke-width=\"2\" stroke-dasharray=\"5,3\" pointer-events=\"none\"/>",
                 pts = pts_str,
-            ));
+            );
         }
 
         if is_best {
-            svg_best_overlay.push_str(&format!(
+            let _ = write!(svg_best_overlay,
                 "<polygon points=\"{pts}\" fill=\"none\" stroke=\"#facc15\" stroke-width=\"3.2\" stroke-linejoin=\"round\" pointer-events=\"none\"/>\n\
                  <line x1=\"{wx}\" y1=\"{py_top}\" x2=\"{wx}\" y2=\"{py_bottom}\" stroke=\"#facc15\" stroke-width=\"1.2\" stroke-dasharray=\"4,3\" stroke-opacity=\"0.75\" pointer-events=\"none\"/>\n\
                  <line x1=\"{px_lo}\" y1=\"{wy}\" x2=\"{px_hi}\" y2=\"{wy}\" stroke=\"#facc15\" stroke-width=\"1.2\" stroke-dasharray=\"4,3\" stroke-opacity=\"0.75\" pointer-events=\"none\"/>\n\
@@ -1310,7 +1322,7 @@ pub fn render_tune_2d_html(report: &TuneReport2D) -> String {
                 py_bottom = py_bottom,
                 px_lo = px_lo,
                 px_hi = px_lo + px_span,
-            ));
+            );
             if let Some(region) = &report.best_region {
                 if let Some(m_rat) = region.margin.to_rational() {
                     if m_rat.is_positive() {
@@ -1356,7 +1368,7 @@ pub fn render_tune_2d_html(report: &TuneReport2D) -> String {
                                     py_bottom,
                                     py_height,
                                 );
-                                svg_best_overlay.push_str(&format!(
+                                let _ = write!(svg_best_overlay,
                                     "<rect x=\"{rx0}\" y=\"{ry_top}\" width=\"{rw}\" height=\"{rh}\" fill=\"#38bdf8\" fill-opacity=\"0.12\" stroke=\"#38bdf8\" stroke-width=\"1.6\" stroke-dasharray=\"4,2\" pointer-events=\"none\"/>\n\
                                      <circle cx=\"{mwx}\" cy=\"{mwy}\" r=\"5\" fill=\"#38bdf8\" stroke=\"#0f172a\" stroke-width=\"1.8\" pointer-events=\"none\"><title>Max-margin witness ({ax}={wx}, {ay}={wy}) | box margin {mpct}</title></circle>\n",
                                     rx0 = rx0,
@@ -1370,7 +1382,7 @@ pub fn render_tune_2d_html(report: &TuneReport2D) -> String {
                                     ay = html_escape(&report.axis_y),
                                     wy = html_escape(&format_human_rational(region.witness.y)),
                                     mpct = html_escape(&crate::calibrate::format_pct_wide(&region.margin)),
-                                ));
+                                );
                             }
                         }
                     }
@@ -1463,8 +1475,8 @@ pub fn render_tune_2d_html(report: &TuneReport2D) -> String {
         } else {
             ""
         };
-        rows_html.push_str(&format!(
-            "<tr class=\"poly-row\" data-idx=\"{idx}\"><td><span class=\"swatch\" style=\"background:{fill}\"></span>C{idx}{badge}</td><td>{apct}</td><td><code>({wx}, {wy})</code></td><td>TP={tp} FP={fp} TN={tn} FN={fn_c}</td><td>{prec}</td><td>{rec}</td><td>{fpr}</td><td>{f1}</td></tr>\n",
+        let _ = writeln!(rows_html,
+            "<tr class=\"poly-row\" data-idx=\"{idx}\"><td><span class=\"swatch\" style=\"background:{fill}\"></span>C{idx}{badge}</td><td>{apct}</td><td><code>({wx}, {wy})</code></td><td>TP={tp} FP={fp} TN={tn} FN={fn_c}</td><td>{prec}</td><td>{rec}</td><td>{fpr}</td><td>{f1}</td></tr>",
             idx = cell.index,
             fill = fill,
             badge = badge,
@@ -1479,7 +1491,7 @@ pub fn render_tune_2d_html(report: &TuneReport2D) -> String {
             rec = html_escape(&format_opt_pct(cell.recall)),
             fpr = html_escape(&format_opt_pct(cell.fpr)),
             f1 = html_escape(&format_opt_pct(cell.f1)),
-        ));
+        );
     }
 
     let best_banner = match &report.best {
