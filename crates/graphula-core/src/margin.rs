@@ -1671,13 +1671,13 @@ mod tests {
 
     #[test]
     fn region_max_margin_survives_prime_slope_3x3_overflow() {
-        // Triangle formed by 4-digit coprime prime lines whose vertex denominators are ~27 bits;
-        // naive i128 3x3 LP determinants exceed 128 bits, while WideRational solves exactly and
-        // returns a valid exact box margin matching point_margin_in_region.
+        // Triangle formed by 5-digit coprime prime lines whose vertex denominators are ~28 bits;
+        // naive i128 3x3 Seidel LP intermediates exceed 127 bits, while WideRational solves
+        // exactly and returns a 45-bit witness matching point_margin_in_region.
         let lines = [
-            (1009i128, 1013, -100_000),
-            (-1019, 1021, 10_000),
-            (1031, -2003, 60_000),
+            (10_007i128, 10_009, -1_000_000),
+            (-10_037, 10_039, 100_000),
+            (10_061, -20_011, 600_000),
         ];
         let mut pts = vec![
             line_hit(lines[0], lines[1]),
