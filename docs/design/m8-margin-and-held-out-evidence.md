@@ -54,10 +54,10 @@ Every quantity is a pure rational function (zero floats, zero square roots).
    - At the exact optimum $m^*$, the optimal locus $F^* = \{(u, v) \in R_{\text{norm}} \mid a_j u + b_j v + c_j \ge (|a_j| + |b_j|) m^* \; \forall j\}$ is a non-empty convex 0D point, 1D segment, or 2D polygon. To break ridge ties deterministically and stay centered away from parallel walls (e.g. a long rectangle), the solver computes the exact vertex centroid of $F^*$ (unique point, segment midpoint, or polygon centroid) and maps $(u^*, v^*) \mapsto (x^*, y^*)$.
 
 2. **Exact Disjunctive Branch-and-Bound (Non-Convex Multi-Cell Regions & Holes):**
-   When a multi-cell region $R = \bigcup_{i=1}^p C_i$ has reflex vertices or interior holes, the solver iterates over its convex cells $C_1, \dots, C_p$ (ordered by descending bounding-box upper bound):
+   When a multi-cell region $R = \bigcup_{i=1}^p C_i$ has reflex vertices or interior holes, the solver iterates over its convex cells $C_1, \dots, C_p$:
    - Maintain global incumbent $(p_{\text{best}}, m_{\text{best}})$, seeded from the convex cell LPs verified against $\partial R$.
-   - For cell $C_i$, form the root 3-variable LP with $p \in C_i$ and the outer-box walls (plus any edge of $\partial R$ whose inward half-plane contains all of $C_i$).
-   - Solve the 3-variable LP for $(p^*, m^*)$. If infeasible or $m^* < m_{\text{best}}$ (or $m^* = m_{\text{best}}$ and cannot beat tie-break), prune immediately.
+   - For cell $C_i$, form the root 3-variable LP with $p \in C_i$ and the four outer-box walls ($u \ge m$, $1 - u \ge m$, $v \ge m$, $1 - v \ge m$). Finite interior boundary segments enter on demand on violation so endpoint bbox clearance pieces are never pruned unsoundly.
+   - Solve the 3-variable LP for $(p^*, m^*)$. If infeasible or $m^* < m_{\text{best}}$, prune immediately.
    - Evaluate exact $m_{\text{true}} = \min_{e \in \partial R} d_\infty(p^*, e)$.
      - If $m_{\text{true}} = m^*$, $(p^*, m^*)$ is exact and feasible for all of $\partial R$; update incumbent.
      - Otherwise pick the most violated edge $e_j \in \partial R$ ($d_\infty(p^*, e_j) < m^*$). Because $d_\infty(p, e_j) = \max_{t} f_{j,t}(p)$ over its 6 linear pieces (`u_min - u`, `u - u_max`, `v_min - v`, `v - v_max`, `+(a u + b v + c)/(|a|+|b|)`, `-(a u + b v + c)/(|a|+|b|)`), any point $(p, m)$ with $m \le d_\infty(p, e_j)$ must satisfy $m \le f_{j,t}(p)$ for at least one piece $t$. Branch on each feasible piece $t$ by adding the linear constraint $m \le f_{j,t}(p)$ to the LP.
@@ -81,9 +81,9 @@ Every quantity is a pure rational function (zero floats, zero square roots).
   - Candidate ordering on equal objective remains `margin DESC` (equivalent to `width DESC`), then `fp ASC`, `tp DESC`, `lo ASC`.
 - **2D (`TuneRegion2D` & `TuneReport2D`):**
   - `TuneCell2D` keeps its cell centroid `witness` and `area` unchanged so existing M5/M7 cell invariants hold.
-  - `TuneRegion2D` gains `pub margin: Rational` and `pub witness: Point2D` (the exact max-margin witness of the region).
+  - `TuneRegion2D` gains `pub margin: WideRational`, `pub witness: Point2D` (the exact max-margin witness of the region), and `pub feasible: bool`.
   - Region feasibility requires `largest_cell.feasible && margin >= min_margin`.
-  - Region tie-breaking on equal objective: `margin DESC`, then `area DESC`, then `fp ASC`, `tp DESC`, `witness ASC` (directly answering Finding R7: compact high-margin regions beat thin slivers of equal objective).
+  - Region tie-breaking on equal objective: `margin DESC`, then `area DESC`, then `fp ASC`, `tp DESC`, `largest_cell.witness ASC`, `witness ASC` (directly answering Finding R7: compact high-margin regions beat thin slivers of equal objective).
   - Plateau (`optimal_area_fraction`, `optimal_cells_count`, `optimal_regions_count`) sums only feasible regions attaining the best objective (under `min_margin` when set).
   - `best` remains `best_region.largest_cell` for backwards compatibility with M5/M7 consumers; `best_region.witness` and `best_region.margin` carry the exact M8.1 max-margin witness and margin, and CLI text output prints the region's max-margin witness and margin clearly alongside its area.
 
