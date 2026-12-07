@@ -183,6 +183,33 @@ assert fl["ok"] is True and Fraction(fl["best"]["delta_x"]) == Fraction(-135, 13
 # Negative FFI check: floating-point literal must be rejected cleanly with ok=False
 bad = ffi._call("graphula_eval_json", json.dumps({"graph": tax, "params": {"salary": 42000.5}}))
 assert bad["ok"] is False and "floating-point" in bad["error"], bad
+
+# Strict int validation for max_cells (reject bool/float) and explicit flip2d bounds/max_cells
+for bad_mc in (True, 10.5):
+    try:
+        ffi.atlas2d(cat, "anomaly_score", "trust_score", max_cells=bad_mc)
+        raise AssertionError(f"atlas2d accepted non-int max_cells={bad_mc!r}")
+    except TypeError:
+        pass
+    try:
+        ffi.flip2d(cat, "anomaly_score", "trust_score", "75", "20", ["verdict==allow"], max_cells=bad_mc)
+        raise AssertionError(f"flip2d accepted non-int max_cells={bad_mc!r}")
+    except TypeError:
+        pass
+fl_bounded = ffi.flip2d(
+    cat,
+    axis_x="anomaly_score",
+    axis_y="trust_score",
+    at_x="75",
+    at_y="20",
+    targets=["verdict==allow"],
+    min_x="0",
+    max_x="100",
+    min_y="0",
+    max_y="100",
+    max_cells=1,
+)
+assert fl_bounded["ok"] is False and "cell" in fl_bounded["error"].lower(), fl_bounded
 print("[m2] Python ctypes FFI verified (version=" + ffi.version + ")")
 PY
 

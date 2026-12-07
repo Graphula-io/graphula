@@ -90,6 +90,12 @@ def _to_graph_payload(graph: GraphInput) -> Union[Dict[str, Any], str]:
     return graph
 
 
+def _require_int(name: str, val: Any) -> int:
+    if isinstance(val, bool) or not isinstance(val, int):
+        raise TypeError(f"{name} must be an int, got {type(val).__name__}")
+    return val
+
+
 # --- Ergonomic Zero-Dependency GraphBuilder DSL ---
 
 
@@ -559,7 +565,7 @@ class GraphulaFFI:
         if max_y is not None:
             req["max_y"] = exact(max_y)
         if max_cells is not None:
-            req["max_cells"] = int(max_cells)
+            req["max_cells"] = _require_int("max_cells", max_cells)
         return self._call("graphula_atlas2d_json", json.dumps(req, separators=(",", ":")))
 
     def optimize(
@@ -609,6 +615,11 @@ class GraphulaFFI:
         params: Optional[Dict[str, Optional[ExactScalar]]] = None,
         outputs: Optional[List[str]] = None,
         *,
+        min_x: Optional[ExactScalar] = None,
+        max_x: Optional[ExactScalar] = None,
+        min_y: Optional[ExactScalar] = None,
+        max_y: Optional[ExactScalar] = None,
+        max_cells: Optional[int] = None,
         strict_missing: bool = False,
     ) -> Dict[str, Any]:
         req: Dict[str, Any] = {
@@ -625,6 +636,16 @@ class GraphulaFFI:
             "outputs": outputs or [],
         }
         _apply_strict_missing(req, strict_missing)
+        if min_x is not None:
+            req["min_x"] = exact(min_x)
+        if max_x is not None:
+            req["max_x"] = exact(max_x)
+        if min_y is not None:
+            req["min_y"] = exact(min_y)
+        if max_y is not None:
+            req["max_y"] = exact(max_y)
+        if max_cells is not None:
+            req["max_cells"] = _require_int("max_cells", max_cells)
         if step is not None:
             req["step"] = exact(step)
         return self._call("graphula_flip2d_json", json.dumps(req, separators=(",", ":")))
@@ -801,9 +822,7 @@ class GraphulaFFI:
         elif held_out_records is not None:
             req["held_out_records"] = _norm_records(held_out_records)
         if folds is not None:
-            if isinstance(folds, bool) or not isinstance(folds, int):
-                raise TypeError(f"folds must be an int, got {type(folds).__name__}")
-            req["folds"] = folds
+            req["folds"] = _require_int("folds", folds)
         if jsonl is not None:
             req["jsonl"] = jsonl
         elif records is not None:
@@ -859,9 +878,7 @@ class GraphulaFFI:
         if max_y is not None:
             req["max_y"] = exact(max_y)
         if max_cells is not None:
-            if isinstance(max_cells, bool) or not isinstance(max_cells, int):
-                raise TypeError(f"max_cells must be an int, got {type(max_cells).__name__}")
-            req["max_cells"] = max_cells
+            req["max_cells"] = _require_int("max_cells", max_cells)
         if max_fpr is not None:
             req["max_fpr"] = exact(max_fpr)
         if min_precision is not None:
@@ -875,9 +892,7 @@ class GraphulaFFI:
         elif held_out_records is not None:
             req["held_out_records"] = _norm_records(held_out_records)
         if folds is not None:
-            if isinstance(folds, bool) or not isinstance(folds, int):
-                raise TypeError(f"folds must be an int, got {type(folds).__name__}")
-            req["folds"] = folds
+            req["folds"] = _require_int("folds", folds)
         if jsonl is not None:
             req["jsonl"] = jsonl
         elif records is not None:
@@ -905,6 +920,8 @@ class GraphulaFFI:
                 req["params"] = _norm_params(v)
             elif k == "records":
                 req["records"] = _norm_records(v)
+            elif k == "max_cells":
+                req[k] = _require_int("max_cells", v)
             elif k in (
                 "min",
                 "max",
