@@ -9,7 +9,7 @@
 //! fits, and an exact fraction of two big integers when it does not.
 
 use std::cmp::Ordering;
-use std::fmt;
+use std::fmt::{self, Write};
 
 use crate::rational::{gcd_u128, Rational, RationalError};
 
@@ -285,7 +285,7 @@ impl BigUint {
             .expect("a non-zero number has a digit")
             .to_string();
         for chunk in chunks.iter().rev() {
-            out.push_str(&format!("{:019}", chunk));
+            let _ = write!(out, "{:019}", chunk);
         }
         out
     }
