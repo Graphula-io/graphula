@@ -1819,7 +1819,12 @@ pub fn discretize_2d(
     let mut joint: Vec<(Polygon, BTreeMap<String, CellVal<CellFormula2D>>)> =
         vec![(domain, BTreeMap::new())];
     for oid in &output_ids {
-        let out_cells = &ctx.node_values[oid];
+        let out_cells = ctx.node_values.get(oid).ok_or_else(|| {
+            CoreError::Internal(format!(
+                "output node '{}' missing after evaluating graph '{}'",
+                oid, graph.id
+            ))
+        })?;
         let mut next = Vec::new();
         for (poly, map) in &joint {
             for oc in out_cells {
