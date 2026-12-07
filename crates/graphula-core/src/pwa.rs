@@ -1394,11 +1394,13 @@ pub fn pwa_linear_phaseout(
     })
 }
 
+pub type RefinedOutputs = Vec<(Interval, BTreeMap<String, CellVal<CellFormula>>)>;
+
 pub fn refine_outputs(
     lo: Rational,
     hi: Rational,
     outputs: &BTreeMap<String, PwaVal>,
-) -> Result<Vec<(Interval, BTreeMap<String, CellVal<CellFormula>>)>, CoreError> {
+) -> Result<RefinedOutputs, CoreError> {
     refine_outputs_with_limit(lo, hi, outputs, MAX_SEGMENTS_1D)
 }
 
@@ -1409,7 +1411,7 @@ pub(crate) fn refine_outputs_with_limit(
     hi: Rational,
     outputs: &BTreeMap<String, PwaVal>,
     max_segments: usize,
-) -> Result<Vec<(Interval, BTreeMap<String, CellVal<CellFormula>>)>, CoreError> {
+) -> Result<RefinedOutputs, CoreError> {
     let mut pts = BTreeSet::new();
     pts.insert(lo);
     pts.insert(hi);

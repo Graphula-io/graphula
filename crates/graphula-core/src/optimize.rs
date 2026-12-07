@@ -903,13 +903,9 @@ pub fn optimize_2d(
                         .is_some_and(|v| c.satisfied_by_scalar(v))
                 });
 
-            let take = if idx == 0 {
-                true
-            } else if is_better(val, attained, best_val, best_attained, direction) {
-                true
-            } else {
-                val == best_val && attained == best_attained && pt < best_pt
-            };
+            let take = idx == 0
+                || is_better(val, attained, best_val, best_attained, direction)
+                || (val == best_val && attained == best_attained && pt < best_pt);
             if take {
                 best_pt = pt;
                 best_val = val;

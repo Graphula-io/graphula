@@ -1777,7 +1777,7 @@ fn select_among_all(
                 .map(|(_, c)| {
                     c.area
                         .to_rational()
-                        .ok_or_else(|| CoreError::Rational(RationalError::Overflow))
+                        .ok_or(CoreError::Rational(RationalError::Overflow))
                 })
                 .collect::<Result<Vec<_>, _>>()?;
             let count = opt_areas.len();
