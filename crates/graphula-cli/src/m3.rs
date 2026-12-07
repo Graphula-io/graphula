@@ -3,8 +3,8 @@ use std::fs;
 use std::io::{self, Read};
 
 use graphula_core::{
-    batch_eval, format_human_rational, parse_batch_jsonl, rank_axes, BatchReport, BoundaryJumpInfo,
-    RankAxesReport, StateInput,
+    batch_eval, format_human_rational, format_pct, parse_batch_jsonl, rank_axes, BatchReport,
+    BoundaryJumpInfo, RankAxesReport, StateInput,
 };
 use graphula_ir::{JsonValue, Outcome, Rational, SCHEMA_V1};
 
@@ -401,12 +401,6 @@ fn format_signed(r: Rational) -> String {
     } else {
         format_human_rational(r)
     }
-}
-
-fn format_pct(frac: Rational) -> String {
-    frac.checked_mul(Rational::from_int(100))
-        .map(|p| format!("{}%", p.to_fixed_decimal(2)))
-        .unwrap_or_else(|_| frac.to_exact_string())
 }
 
 fn print_rank_axes(rep: &RankAxesReport) {
