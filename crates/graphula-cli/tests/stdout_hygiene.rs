@@ -117,3 +117,59 @@ fn version_rejects_unknown_flags_and_positional_arguments() {
         String::from_utf8_lossy(&pos.stderr)
     );
 }
+
+#[test]
+fn infeasible_optimize_to_closed_stdout_pipe_preserves_exit_code_2() {
+    let (reader, writer) = std::io::pipe().expect("create pipe");
+    drop(reader);
+
+    let tax = fixture("us-tax-2024.json");
+    let mut child = Command::new(env!("CARGO_BIN_EXE_graphula"))
+        .args([
+            "optimize",
+            &tax,
+            "--axis",
+            "pretax_401k",
+            "--min",
+            "0",
+            "--max",
+            "23000",
+            "--minimize",
+            "total_tax",
+            "--where",
+            "net_cash>=100000",
+            "--circumstance",
+            "filing_status=single",
+            "--circumstance",
+            "qualifying_children=0",
+            "--param",
+            "salary=42000",
+            "--json",
+        ])
+        .stdout(Stdio::from(writer))
+        .stderr(Stdio::piped())
+        .spawn()
+        .expect("spawn graphula");
+
+    let mut stderr = String::new();
+    child
+        .stderr
+        .take()
+        .expect("stderr piped")
+        .read_to_string(&mut stderr)
+        .expect("read stderr");
+    let status = child.wait().expect("wait graphula");
+
+    assert_eq!(
+        status.code(),
+        Some(2),
+        "expected exit 2 preserved on broken pipe, got {:?} with stderr: {}",
+        status,
+        stderr
+    );
+    assert!(
+        stderr.is_empty(),
+        "expected empty stderr on broken pipe, got: {}",
+        stderr
+    );
+}

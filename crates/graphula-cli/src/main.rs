@@ -23,6 +23,7 @@ use std::env;
 use std::fs;
 use std::io::{self, Read, Write};
 use std::process;
+use std::sync::atomic::{AtomicBool, Ordering};
 
 use graphula_core::{
     analyze_cliffs, diff_scenarios, discretize_1d, discretize_2d, eval_point, format_pct,
@@ -34,11 +35,18 @@ use graphula_ir::{FormulaGraph, JsonValue, Outcome, Rational, SCHEMA_V1, WITNESS
 
 const VERSION: &str = env!("CARGO_PKG_VERSION");
 
-/// Writes formatted text to stdout, exiting cleanly with status 0 on `BrokenPipe`
-/// (e.g. `graphula ... | head`) instead of panicking with exit code 101.
-/// Keeps `SIGPIPE` ignored so child-process stdin writes in `graphula_core::oracle`
-/// still observe `ErrorKind::BrokenPipe` cleanly.
+static STDOUT_BROKEN: AtomicBool = AtomicBool::new(false);
+
+/// Writes formatted text to stdout without panicking on `BrokenPipe`
+/// (e.g. `graphula ... | head`). Records broken-pipe state instead of
+/// exiting immediately so commands returning non-zero domain status codes
+/// (`1` on `verify` mismatch, `2` on infeasible `optimize`/`flip`/`tune`)
+/// still propagate their exit status. Keeps `SIGPIPE` ignored so child
+/// stdin writes in `graphula_core::oracle` still observe `BrokenPipe`.
 pub(crate) fn write_stdout(args: std::fmt::Arguments<'_>, newline: bool) {
+    if STDOUT_BROKEN.load(Ordering::Relaxed) {
+        return;
+    }
     let mut out = io::stdout().lock();
     let res = out.write_fmt(args).and_then(|_| {
         if newline {
@@ -49,7 +57,8 @@ pub(crate) fn write_stdout(args: std::fmt::Arguments<'_>, newline: bool) {
     });
     if let Err(err) = res {
         if err.kind() == io::ErrorKind::BrokenPipe {
-            process::exit(0);
+            STDOUT_BROKEN.store(true, Ordering::Relaxed);
+            return;
         }
         eprintln!("error: failed writing to stdout: {}", err);
         process::exit(1);
@@ -57,9 +66,13 @@ pub(crate) fn write_stdout(args: std::fmt::Arguments<'_>, newline: bool) {
 }
 
 fn flush_stdout() {
+    if STDOUT_BROKEN.load(Ordering::Relaxed) {
+        return;
+    }
     if let Err(err) = io::stdout().flush() {
         if err.kind() == io::ErrorKind::BrokenPipe {
-            process::exit(0);
+            STDOUT_BROKEN.store(true, Ordering::Relaxed);
+            return;
         }
         eprintln!("error: failed writing to stdout: {}", err);
         process::exit(1);
