@@ -582,16 +582,12 @@ pub fn render_atlas_2d_html(
             outs.push(txt);
         }
         let summary = outs.join(" | ");
-        let pct = reg
-            .area_fraction
-            .checked_mul(Rational::from_int(100))
-            .map(|p| p.to_fixed_decimal(2))
-            .unwrap_or_else(|_| reg.area_fraction.to_exact_string());
+        let pct = format_pct(reg.area_fraction);
         let branches: Vec<&str> = reg.active_branches.iter().map(|s| s.as_str()).collect();
         let cites: Vec<&str> = reg.citations.iter().map(|s| s.as_str()).collect();
 
         let _ = writeln!(rows_html,
-            "<tr class=\"regime-row\" data-idx=\"{}\"><td><span class=\"swatch\" style=\"background:{}\"></span>R{}</td><td>{}%</td><td><code>({}, {})</code></td><td>{}</td></tr>",
+            "<tr class=\"regime-row\" data-idx=\"{}\"><td><span class=\"swatch\" style=\"background:{}\"></span>R{}</td><td>{}</td><td><code>({}, {})</code></td><td>{}</td></tr>",
             i,
             color,
             reg.index,
@@ -605,7 +601,7 @@ pub fn render_atlas_2d_html(
             detail_data.push(',');
         }
         let _ = write!(detail_data,
-            "{{\"index\":{},\"area_pct\":\"{}%\",\"witness\":\"({}, {})\",\"outputs\":\"{}\",\"branches\":\"{}\",\"citations\":\"{}\"}}",
+            "{{\"index\":{},\"area_pct\":\"{}\",\"witness\":\"({}, {})\",\"outputs\":\"{}\",\"branches\":\"{}\",\"citations\":\"{}\"}}",
             reg.index,
             json_escape(&pct),
             json_escape(&format_human_rational(reg.witness.x)),
