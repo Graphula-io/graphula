@@ -1257,3 +1257,99 @@ func TestReadmeExample(t *testing.T) {
 		t.Fatalf("README example expected F1=1, got %+v", tuned.Best)
 	}
 }
+
+func TestTuneM8MarginHeldOutAndFolds(t *testing.T) {
+	client := testClient(t)
+	root := repoRoot(t)
+	graph := graphula.GraphFile(filepath.Join(root, "fixtures", "brand-impersonation.json"))
+	corpusPath := filepath.Join(root, "fixtures", "brand-impersonation-labeled.jsonl")
+	rawBytes, err := os.ReadFile(corpusPath)
+	if err != nil {
+		t.Fatalf("read brand corpus: %v", err)
+	}
+	lines := strings.Split(strings.TrimSpace(string(rawBytes)), "\n")
+	if len(lines) != 20 {
+		t.Fatalf("expected 20 rows in fixture corpus, got %d", len(lines))
+	}
+	trainJSONL := strings.Join(lines[:14], "\n") + "\n"
+	heldOutJSONL := strings.Join(lines[14:], "\n") + "\n"
+
+	// 1D Tune with HeldOut + Folds + MinMargin
+	minM := graphula.Frac(1, 20)
+	t1, err := client.Tune(
+		context.Background(),
+		graph,
+		graphula.JSONLReader(strings.NewReader(trainJSONL)),
+		graphula.TuneOptions{
+			Param:     "visual_weight",
+			Output:    "verdict",
+			Positive:  "impersonation",
+			MinMargin: &minM,
+			HeldOut:   graphula.JSONLReader(strings.NewReader(heldOutJSONL)),
+			Folds:     3,
+		},
+	)
+	if err != nil {
+		t.Fatalf("Tune with M8 options failed: %v", err)
+	}
+	if t1.Best == nil || t1.Best.Margin == "" {
+		t.Fatalf("expected feasible 1D best with exact Margin, got %+v", t1.Best)
+	}
+	if t1.HeldOut == nil || t1.HeldOut.LabeledRecords != 6 {
+		t.Fatalf("expected HeldOut with 6 labeled records, got %+v", t1.HeldOut)
+	}
+	if t1.KFold == nil || t1.KFold.K != 3 || len(t1.KFold.Folds) != 3 {
+		t.Fatalf("expected 3-fold 1D KFold report, got %+v", t1.KFold)
+	}
+
+	// 2D Tune2D with HeldOut + Folds + region Margin/Witness
+	t2, err := client.Tune2D(
+		context.Background(),
+		graph,
+		graphula.JSONLFile(corpusPath),
+		graphula.Tune2DOptions{
+			ParamX:   "impersonation_threshold",
+			ParamY:   "visual_weight",
+			Output:   "verdict",
+			Positive: "impersonation",
+			HeldOut:  graphula.JSONLReader(strings.NewReader(heldOutJSONL)),
+			Folds:    4,
+		},
+	)
+	if err != nil {
+		t.Fatalf("Tune2D with M8 options failed: %v", err)
+	}
+	if t2.BestRegion == nil || t2.BestRegion.Margin != "73/1113" || !t2.BestRegion.Feasible {
+		t.Fatalf("expected exact M8 BestRegion margin 73/1113, got %+v", t2.BestRegion)
+	}
+	if t2.BestRegion.Witness.X != "113432/1855" || t2.BestRegion.Witness.Y != "104000/1113" {
+		t.Fatalf("unexpected M8 max-margin witness: %+v", t2.BestRegion.Witness)
+	}
+	if t2.HeldOut == nil || t2.HeldOut.LabeledRecords != 6 {
+		t.Fatalf("expected 2D HeldOut with 6 labeled records, got %+v", t2.HeldOut)
+	}
+	if t2.KFold == nil || t2.KFold.K != 4 || t2.KFold.Consensus.Empty || t2.KFold.Consensus.Margin == nil || *t2.KFold.Consensus.Margin != "73/1113" {
+		t.Fatalf("expected non-empty 4-fold 2D consensus with margin 73/1113, got %+v", t2.KFold)
+	}
+
+	// Impossible MinMargin > 1/2 returns Best==nil cleanly (CLI exits 2)
+	tooLarge := graphula.Frac(3, 5)
+	infeas, err := client.Tune2D(
+		context.Background(),
+		graph,
+		graphula.JSONLFile(corpusPath),
+		graphula.Tune2DOptions{
+			ParamX:    "impersonation_threshold",
+			ParamY:    "visual_weight",
+			Output:    "verdict",
+			Positive:  "impersonation",
+			MinMargin: &tooLarge,
+		},
+	)
+	if err != nil {
+		t.Fatalf("Tune2D infeasible min-margin should not return CLIError: %v", err)
+	}
+	if infeas.Best != nil || infeas.BestRegion != nil {
+		t.Fatalf("expected nil Best and BestRegion for min-margin 3/5, got best=%+v reg=%+v", infeas.Best, infeas.BestRegion)
+	}
+}

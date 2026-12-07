@@ -802,6 +802,90 @@ type CalibrateReport struct {
 	Comparison    *CalibrationComparison `json:"comparison,omitempty"`
 }
 
+// EvalSummary holds exact confusion counts and rational metrics on a corpus split.
+type EvalSummary struct {
+	LabeledRecords    int     `json:"labeled_records"`
+	DeterminedRecords int     `json:"determined_records"`
+	TP                int     `json:"tp"`
+	FP                int     `json:"fp"`
+	TN                int     `json:"tn"`
+	FN                int     `json:"fn"`
+	Unresolved        int     `json:"unresolved"`
+	OutsideScope      int     `json:"outside_scope"`
+	Precision         *Scalar `json:"precision"`
+	Recall            *Scalar `json:"recall"`
+	FPR               *Scalar `json:"fpr"`
+	FNR               *Scalar `json:"fnr"`
+	Accuracy          *Scalar `json:"accuracy"`
+	F1                *Scalar `json:"f1"`
+	WeightedCost      Scalar  `json:"weighted_cost"`
+}
+
+// FoldResult1D holds train/val evidence and optimal intervals for one 1D fold.
+type FoldResult1D struct {
+	Fold             int          `json:"fold"`
+	TrainRecords     int          `json:"train_records"`
+	ValRecords       int          `json:"val_records"`
+	BestWitness      *Scalar      `json:"best_witness"`
+	BestMargin       *Scalar      `json:"best_margin"`
+	Train            *EvalSummary `json:"train"`
+	Val              *EvalSummary `json:"val"`
+	OptimalIntervals []Interval   `json:"optimal_intervals"`
+}
+
+// Consensus1D holds the exact intersection of per-fold 1D optimal interval sets.
+type Consensus1D struct {
+	Empty         bool       `json:"empty"`
+	Intervals     []Interval `json:"intervals"`
+	TotalWidth    Scalar     `json:"total_width"`
+	WidthFraction Scalar     `json:"width_fraction"`
+	Witness       *Scalar    `json:"witness"`
+	Margin        *Scalar    `json:"margin"`
+}
+
+// KFoldReport1D holds deterministic k-fold validation and consensus for Client.Tune.
+type KFoldReport1D struct {
+	K              int            `json:"k"`
+	EvaluatedFolds int            `json:"evaluated_folds"`
+	AggregateVal   EvalSummary    `json:"aggregate_val"`
+	Folds          []FoldResult1D `json:"folds"`
+	Consensus      Consensus1D    `json:"consensus"`
+}
+
+// FoldResult2D holds train/val evidence for one 2D fold.
+type FoldResult2D struct {
+	Fold                int          `json:"fold"`
+	TrainRecords        int          `json:"train_records"`
+	ValRecords          int          `json:"val_records"`
+	BestWitness         *Point2D     `json:"best_witness"`
+	BestMargin          *Scalar      `json:"best_margin"`
+	Train               *EvalSummary `json:"train"`
+	Val                 *EvalSummary `json:"val"`
+	OptimalCellsCount   int          `json:"optimal_cells_count"`
+	OptimalRegionsCount int          `json:"optimal_regions_count"`
+	OptimalAreaFraction Scalar       `json:"optimal_area_fraction"`
+}
+
+// Consensus2D holds the exact intersection of per-fold 2D optimal region sets.
+type Consensus2D struct {
+	Empty        bool        `json:"empty"`
+	CellsCount   int         `json:"cells_count"`
+	Cells        [][]Point2D `json:"cells"`
+	TotalArea    Scalar      `json:"total_area"`
+	AreaFraction Scalar      `json:"area_fraction"`
+	Witness      *Point2D    `json:"witness"`
+	Margin       *Scalar     `json:"margin"`
+}
+
+// KFoldReport2D holds deterministic k-fold validation and consensus for Client.Tune2D.
+type KFoldReport2D struct {
+	K              int            `json:"k"`
+	EvaluatedFolds int            `json:"evaluated_folds"`
+	AggregateVal   EvalSummary    `json:"aggregate_val"`
+	Folds          []FoldResult2D `json:"folds"`
+	Consensus      Consensus2D    `json:"consensus"`
+}
+
 // TuneInterval is one exact constant-confusion 1D interval from Client.Tune.
 type TuneInterval struct {
 	Index        int      `json:"index"`
@@ -811,6 +895,7 @@ type TuneInterval struct {
 	Hi           Scalar   `json:"hi"`
 	HiInc        bool     `json:"hi_inc"`
 	Width        Scalar   `json:"width"`
+	Margin       Scalar   `json:"margin"`
 	Witness      Scalar   `json:"witness"`
 	TP           int      `json:"tp"`
 	FP           int      `json:"fp"`
@@ -848,6 +933,8 @@ type TuneReport struct {
 	Best             *TuneInterval  `json:"best"`
 	ParetoFrontier   []TuneInterval `json:"pareto_frontier"`
 	Intervals        []TuneInterval `json:"intervals"`
+	HeldOut          *EvalSummary   `json:"held_out,omitempty"`
+	KFold            *KFoldReport1D `json:"kfold,omitempty"`
 }
 
 // TuneCounters2D exposes machine-independent work counts from exact 2D tuning.
@@ -906,6 +993,9 @@ type TuneRegion2D struct {
 	Index        int                `json:"index"`
 	Area         Scalar             `json:"area"`
 	AreaFraction Scalar             `json:"area_fraction"`
+	Margin       Scalar             `json:"margin"`
+	Witness      Point2D            `json:"witness"`
+	Feasible     bool               `json:"feasible"`
 	Pieces       int                `json:"pieces"`
 	LargestCell  TuneCell2D         `json:"largest_cell"`
 	Cells        []int              `json:"cells"`
@@ -944,4 +1034,6 @@ type TuneReport2D struct {
 	Best                 *TuneCell2D    `json:"best"`
 	ParetoFrontier       []TuneCell2D   `json:"pareto_frontier"`
 	Cells                []TuneCell2D   `json:"cells"`
+	HeldOut              *EvalSummary   `json:"held_out,omitempty"`
+	KFold                *KFoldReport2D `json:"kfold,omitempty"`
 }
