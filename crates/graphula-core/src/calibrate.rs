@@ -132,6 +132,63 @@ pub fn parse_labeled_jsonl(jsonl: &str) -> Result<Vec<LabeledRecord>, CoreError>
 
 // --- Exact Rational Metric Helpers ---
 
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct ConfusionEval {
+    pub(crate) precision: Option<Rational>,
+    pub(crate) recall: Option<Rational>,
+    pub(crate) fpr: Option<Rational>,
+    pub(crate) fnr: Option<Rational>,
+    pub(crate) accuracy: Option<Rational>,
+    pub(crate) f1: Option<Rational>,
+    pub(crate) weighted_cost: Rational,
+    pub(crate) metrics_feasible: bool,
+}
+
+/// Evaluates exact binary confusion ratios, weighted cost, and metric constraints
+/// (`max_fpr`, `min_precision`, `min_recall`). Callers combine `metrics_feasible`
+/// with any interval- or region-level `min_margin` check.
+pub(crate) fn eval_confusion_metrics(
+    tp: usize,
+    fp: usize,
+    tn: usize,
+    fn_count: usize,
+    fp_cost: Rational,
+    fn_cost: Rational,
+    constraints: &TuneConstraints,
+) -> Result<ConfusionEval, CoreError> {
+    let determined = tp + fp + tn + fn_count;
+    let precision = exact_ratio(tp, tp + fp);
+    let recall = exact_ratio(tp, tp + fn_count);
+    let fpr = exact_ratio(fp, fp + tn);
+    let fnr = exact_ratio(fn_count, tp + fn_count);
+    let accuracy = exact_ratio(tp + tn, determined);
+    let f1 = exact_ratio(2 * tp, 2 * tp + fp + fn_count);
+    let weighted_cost = fp_cost
+        .checked_mul(Rational::from_int(fp as i128))?
+        .checked_add(fn_cost.checked_mul(Rational::from_int(fn_count as i128))?)?;
+
+    let fpr_ok = constraints
+        .max_fpr
+        .is_none_or(|cap| fpr.is_none_or(|v| v <= cap));
+    let prec_ok = constraints
+        .min_precision
+        .is_none_or(|floor| precision.is_some_and(|v| v >= floor));
+    let rec_ok = constraints
+        .min_recall
+        .is_none_or(|floor| recall.is_some_and(|v| v >= floor));
+
+    Ok(ConfusionEval {
+        precision,
+        recall,
+        fpr,
+        fnr,
+        accuracy,
+        f1,
+        weighted_cost,
+        metrics_feasible: fpr_ok && prec_ok && rec_ok,
+    })
+}
+
 pub(crate) fn exact_ratio(num: usize, den: usize) -> Option<Rational> {
     if den == 0 {
         None
@@ -1040,28 +1097,10 @@ pub fn tune_1d(
         let width = m.interval.hi.checked_sub(m.interval.lo)?;
         let margin = interval_margin(m.interval, lo, hi)?;
         let witness = m.interval.midpoint()?;
-        let determined = c.tp + c.fp + c.tn + c.fn_count;
-        let precision = exact_ratio(c.tp, c.tp + c.fp);
-        let recall = exact_ratio(c.tp, c.tp + c.fn_count);
-        let fpr = exact_ratio(c.fp, c.fp + c.tn);
-        let fnr = exact_ratio(c.fn_count, c.tp + c.fn_count);
-        let accuracy = exact_ratio(c.tp + c.tn, determined);
-        let f1 = exact_ratio(2 * c.tp, 2 * c.tp + c.fp + c.fn_count);
-        let weighted_cost = fp_cost
-            .checked_mul(Rational::from_int(c.fp as i128))?
-            .checked_add(fn_cost.checked_mul(Rational::from_int(c.fn_count as i128))?)?;
-
-        let fpr_ok = constraints
-            .max_fpr
-            .is_none_or(|cap| fpr.is_none_or(|v| v <= cap));
-        let prec_ok = constraints
-            .min_precision
-            .is_none_or(|floor| precision.is_some_and(|v| v >= floor));
-        let rec_ok = constraints
-            .min_recall
-            .is_none_or(|floor| recall.is_some_and(|v| v >= floor));
+        let ev =
+            eval_confusion_metrics(c.tp, c.fp, c.tn, c.fn_count, fp_cost, fn_cost, constraints)?;
         let margin_ok = constraints.min_margin.is_none_or(|floor| margin >= floor);
-        let feasible = fpr_ok && prec_ok && rec_ok && margin_ok;
+        let feasible = ev.metrics_feasible && margin_ok;
 
         intervals.push(TuneInterval {
             index: idx,
@@ -1075,13 +1114,13 @@ pub fn tune_1d(
             fn_count: c.fn_count,
             unresolved: c.unresolved,
             outside_scope: c.outside_scope,
-            precision,
-            recall,
-            fpr,
-            fnr,
-            accuracy,
-            f1,
-            weighted_cost,
+            precision: ev.precision,
+            recall: ev.recall,
+            fpr: ev.fpr,
+            fnr: ev.fnr,
+            accuracy: ev.accuracy,
+            f1: ev.f1,
+            weighted_cost: ev.weighted_cost,
             feasible,
             left_flip_ids,
             right_flip_ids,

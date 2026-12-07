@@ -1,12 +1,13 @@
 use std::cmp::Ordering;
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 
+use graphula_ir::rational::gcd_u128;
 use graphula_ir::{
     FormulaGraph, JsonValue, Outcome, Rational, RationalError, WideRational, WideSum,
 };
 
 use crate::calibrate::{
-    ensure_categorical_output, exact_ratio, LabeledRecord, PredClass, TuneConstraints,
+    ensure_categorical_output, eval_confusion_metrics, LabeledRecord, PredClass, TuneConstraints,
     TuneObjective,
 };
 use crate::engine::{eval_point, StateInput};
@@ -22,15 +23,6 @@ pub(crate) struct CanonicalLine {
     pub(crate) a: Rational,
     pub(crate) b: Rational,
     pub(crate) c: Rational,
-}
-
-fn gcd_u128(mut a: u128, mut b: u128) -> u128 {
-    while b != 0 {
-        let r = a % b;
-        a = b;
-        b = r;
-    }
-    a
 }
 
 fn lcm_i128(a: i128, b: i128) -> Option<i128> {
@@ -1445,34 +1437,15 @@ impl Scoring<'_> {
         let unresolved = tuple.0[UNRESOLVED];
         let outside_scope = tuple.0[OUTSIDE_SCOPE];
 
-        let determined = tp + fp + tn + fn_count;
-        let precision = exact_ratio(tp, tp + fp);
-        let recall = exact_ratio(tp, tp + fn_count);
-        let fpr = exact_ratio(fp, fp + tn);
-        let fnr = exact_ratio(fn_count, tp + fn_count);
-        let accuracy = exact_ratio(tp + tn, determined);
-        let f1 = exact_ratio(2 * tp, 2 * tp + fp + fn_count);
-        let weighted_cost = self
-            .fp_cost
-            .checked_mul(Rational::from_int(fp as i128))?
-            .checked_add(
-                self.fn_cost
-                    .checked_mul(Rational::from_int(fn_count as i128))?,
-            )?;
-
-        let fpr_ok = match self.constraints.max_fpr {
-            Some(cap) => fpr.map_or(true, |v| v <= cap),
-            None => true,
-        };
-        let prec_ok = match self.constraints.min_precision {
-            Some(floor) => precision.map_or(false, |v| v >= floor),
-            None => true,
-        };
-        let rec_ok = match self.constraints.min_recall {
-            Some(floor) => recall.map_or(false, |v| v >= floor),
-            None => true,
-        };
-        let feasible = fpr_ok && prec_ok && rec_ok;
+        let ev = eval_confusion_metrics(
+            tp,
+            fp,
+            tn,
+            fn_count,
+            self.fp_cost,
+            self.fn_cost,
+            self.constraints,
+        )?;
 
         Ok(TuneCell2D {
             index,
@@ -1486,14 +1459,14 @@ impl Scoring<'_> {
             fn_count,
             unresolved,
             outside_scope,
-            precision,
-            recall,
-            fpr,
-            fnr,
-            accuracy,
-            f1,
-            weighted_cost,
-            feasible,
+            precision: ev.precision,
+            recall: ev.recall,
+            fpr: ev.fpr,
+            fnr: ev.fnr,
+            accuracy: ev.accuracy,
+            f1: ev.f1,
+            weighted_cost: ev.weighted_cost,
+            feasible: ev.metrics_feasible,
         })
     }
 }
