@@ -25,16 +25,15 @@ fn html_escape(s: &str) -> String {
 }
 
 fn json_escape(s: &str) -> String {
-    let mut out = String::with_capacity(s.len());
-    for ch in s.chars() {
+    let quoted = graphula_ir::json::escape_json_string(s);
+    let inner = &quoted[1..quoted.len() - 1];
+    let mut out = String::with_capacity(inner.len());
+    for ch in inner.chars() {
         match ch {
-            '\\' => out.push_str("\\\\"),
-            '"' => out.push_str("\\\""),
-            '\n' => out.push_str("\\n"),
-            '\r' => out.push_str("\\r"),
-            '\t' => out.push_str("\\t"),
             '<' => out.push_str("\\u003c"),
             '>' => out.push_str("\\u003e"),
+            '\u{2028}' => out.push_str("\\u2028"),
+            '\u{2029}' => out.push_str("\\u2029"),
             _ => out.push(ch),
         }
     }
@@ -1653,4 +1652,31 @@ if (CELLS.length > 0) selectCell({default_idx});
         js_esc = JS_HTML_ESCAPE,
         default_idx = default_idx,
     )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::json_escape;
+    use graphula_ir::{parse_json, JsonValue};
+
+    #[test]
+    fn json_escape_handles_control_chars_script_tags_and_line_separators() {
+        let raw = "a\x00\x08\x0c\x1fb</script>\u{2028}\u{2029}\"\\";
+        let escaped = json_escape(raw);
+        assert!(!escaped.contains('\x00'));
+        assert!(!escaped.contains('\x08'));
+        assert!(!escaped.contains('\x0c'));
+        assert!(!escaped.contains('\x1f'));
+        assert!(!escaped.contains('<'));
+        assert!(!escaped.contains('>'));
+        assert!(!escaped.contains('\u{2028}'));
+        assert!(!escaped.contains('\u{2029}'));
+        assert!(escaped.contains("\\u0000"));
+        assert!(escaped.contains("\\u001f"));
+        assert!(escaped.contains("\\u003c/script\\u003e"));
+        assert!(escaped.contains("\\u2028\\u2029"));
+
+        let parsed = parse_json(&format!("\"{}\"", escaped)).expect("valid JSON string");
+        assert_eq!(parsed, JsonValue::Str(raw.to_string()));
+    }
 }
