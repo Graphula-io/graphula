@@ -8,6 +8,14 @@ extern "C" {
 /* Returns a static NUL-terminated version string. Do not free. */
 const char *graphula_version(void);
 
+/* Common request/response conventions for all non-validate JSON endpoints below:
+ * - Every request object accepts optional "strict_missing": true|false (default false).
+ *   When true, omitted parameters and circumstances stay unresolved instead of taking defaults.
+ * - "eval", "atlas", "atlas2d", and "explain" responses include "defaulted": [...] listing
+ *   input names filled from graph defaults; "batch" responses include "defaulted_records"
+ *   (count) and per-item "defaulted": [...].
+ * - Internal panics are caught at the C ABI boundary and returned as {"ok":false,"error":"..."}. */
+
 /* Validates a graphula/v1 JSON document.
  * Returns a newly allocated UTF-8 JSON object: {"ok":true,...} or {"ok":false,"error":"..."}.
  * Caller MUST free the returned pointer with graphula_free_string(). */

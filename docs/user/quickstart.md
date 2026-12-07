@@ -2,7 +2,8 @@
 
 ## Prerequisites
 
-- Rust toolchain (`rustc` and `cargo`, edition 2021). Graphula has **zero external crate dependencies** and builds offline.
+- Rust toolchain (`rustc`, `cargo`, `rustfmt`, `clippy`, edition 2021). Graphula has **zero external crate dependencies** and builds offline.
+- Go `1.21+` and Python 3 (required by `sh hack/ci.sh` to verify `bindings/go` and the acceptance gates).
 
 ## 1. Build and verify
 
