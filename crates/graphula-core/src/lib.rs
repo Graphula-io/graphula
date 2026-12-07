@@ -2053,4 +2053,42 @@ mod tests {
         .collect();
         assert_eq!(got, expect);
     }
+
+    #[test]
+    fn unvalidated_empty_graph_returns_error_instead_of_panicking() {
+        let json = r#"{
+            "schema": "graphula/v1",
+            "id": "empty-guard",
+            "title": "Empty Guard",
+            "params": [{"name": "x", "min": "0", "max": "10", "default": "5"}],
+            "nodes": [{"id": "out", "expr": {"op": "param", "name": "x"}}]
+        }"#;
+        let mut graph = FormulaGraph::from_json_str(json).unwrap();
+        graph.nodes.clear();
+
+        let err_sel = select_outputs(&graph, &[]).unwrap_err();
+        assert!(
+            matches!(err_sel, CoreError::InvalidInput(_)),
+            "{:?}",
+            err_sel
+        );
+
+        let err_eval = eval_point(&graph, &StateInput::default(), None, &[]).unwrap_err();
+        assert!(
+            matches!(err_eval, CoreError::InvalidInput(_)),
+            "{:?}",
+            err_eval
+        );
+
+        let err_1d = discretize_1d(
+            &graph,
+            "x",
+            Rational::ZERO,
+            Rational::from_int(10),
+            &StateInput::default(),
+            &[],
+        )
+        .unwrap_err();
+        assert!(matches!(err_1d, CoreError::InvalidInput(_)), "{:?}", err_1d);
+    }
 }
