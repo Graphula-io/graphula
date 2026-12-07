@@ -1224,13 +1224,12 @@ fn branch_and_bound_cell(
             }
         };
 
-    if worst_idx.is_none() {
+    let Some(idx) = worst_idx else {
         update_best(u, v, m_ub, best);
         return;
-    }
+    };
 
     update_best(u, v, worst_dist, best);
-    let idx = worst_idx.unwrap();
     if branched[idx] {
         // Guard against impossible re-branching (every child already enforces one piece of `idx`).
         return;

@@ -1110,27 +1110,23 @@ pub fn tune_1d(
             }
         }
     }
-    let unique_pts: Vec<TuneInterval> = best_by_point.into_values().collect();
-    let mut pareto_frontier = Vec::new();
-    for cand in &unique_pts {
-        let cf = cand.fpr.unwrap();
-        let cr = cand.recall.unwrap();
-        let dominated = unique_pts.iter().any(|other| {
-            let of = other.fpr.unwrap();
-            let or = other.recall.unwrap();
-            of <= cf && or >= cr && (of < cf || or > cr)
-        });
+    let unique_pts: Vec<((Rational, Rational), TuneInterval)> = best_by_point.into_iter().collect();
+    let mut pareto_frontier: Vec<((Rational, Rational), TuneInterval)> = Vec::new();
+    for ((cf, cr), cand) in &unique_pts {
+        let dominated = unique_pts
+            .iter()
+            .any(|((of, or), _)| of <= cf && or >= cr && (of < cf || or > cr));
         if !dominated {
-            pareto_frontier.push(cand.clone());
+            pareto_frontier.push(((*cf, *cr), cand.clone()));
         }
     }
-    pareto_frontier.sort_by(|a, b| {
-        a.fpr
-            .unwrap()
-            .cmp(&b.fpr.unwrap())
-            .then_with(|| b.recall.unwrap().cmp(&a.recall.unwrap()))
+    pareto_frontier.sort_by(|((af, ar), a), ((bf, br), b)| {
+        af.cmp(bf)
+            .then_with(|| br.cmp(ar))
             .then_with(|| a.interval.lo.cmp(&b.interval.lo))
     });
+    let pareto_frontier: Vec<TuneInterval> =
+        pareto_frontier.into_iter().map(|(_, iv)| iv).collect();
 
     Ok(TuneReport {
         graph_id: graph.id.clone(),
@@ -1301,29 +1297,24 @@ pub fn explain_point(
     let all_pruned =
         !sensitivity.axes.is_empty() && sensitivity.axes.iter().all(|a| a.pruned_zero_influence);
 
-    let top_flip_axis = sensitivity
-        .axes
-        .iter()
-        .find(|a| !a.pruned_zero_influence && a.nearest_label_flip.is_some());
+    let top_flip_axis = sensitivity.axes.iter().find_map(|a| {
+        (!a.pruned_zero_influence)
+            .then_some(a.nearest_label_flip.as_ref())
+            .flatten()
+            .map(|info| (a, info))
+    });
 
-    let top_any_axis = sensitivity
-        .axes
-        .iter()
-        .find(|a| !a.pruned_zero_influence && a.nearest_boundary.is_some());
+    let top_any_axis = sensitivity.axes.iter().find_map(|a| {
+        (!a.pruned_zero_influence)
+            .then_some(a.nearest_boundary.as_ref())
+            .flatten()
+            .map(|info| (a, info))
+    });
 
     let stability = if all_pruned {
         StabilityLevel::LockedByOverride
-    } else if let Some(ax) = top_flip_axis {
-        let norm = ax.nearest_label_flip.as_ref().unwrap().normalized_margin;
-        if norm <= borderline_cap {
-            StabilityLevel::Borderline
-        } else if norm <= moderate_cap {
-            StabilityLevel::Moderate
-        } else {
-            StabilityLevel::Stable
-        }
-    } else if let Some(ax) = top_any_axis {
-        let norm = ax.nearest_boundary.as_ref().unwrap().normalized_margin;
+    } else if let Some((_, info)) = top_flip_axis.or(top_any_axis) {
+        let norm = info.normalized_margin;
         if norm <= borderline_cap {
             StabilityLevel::Borderline
         } else if norm <= moderate_cap {
@@ -1356,12 +1347,7 @@ pub fn explain_point(
             "No numeric tipping point exists under current circumstances (all {} bounded axes are pruned).",
             sensitivity.axes.len()
         ))
-    } else if let Some(ax) = top_flip_axis.or(top_any_axis) {
-        let info = ax
-            .nearest_label_flip
-            .as_ref()
-            .or(ax.nearest_boundary.as_ref())
-            .unwrap();
+    } else if let Some((ax, info)) = top_flip_axis.or(top_any_axis) {
         let verb = if info.signed_delta.is_negative() {
             "lowering"
         } else {

@@ -689,11 +689,13 @@ fn fit_collinear_model(
     if pts.len() < 2 {
         return Ok(None);
     }
-    match pts[0].1 {
+    let (Some(&(x0, first_out)), Some(&last)) = (pts.first(), pts.last()) else {
+        return Ok(None);
+    };
+    match first_out {
         Outcome::Determined(ScalarValue::Num(y0)) => {
-            let x0 = pts[0].0;
-            let (x1, y1) = match pts.last().unwrap() {
-                (x, Outcome::Determined(ScalarValue::Num(y))) => (*x, *y),
+            let (x1, y1) = match last {
+                (x, Outcome::Determined(ScalarValue::Num(y))) => (x, *y),
                 _ => return Ok(None),
             };
             if x1 == x0 {

@@ -66,15 +66,25 @@ impl Constraint {
     /// - `node==val` (Num) or `node==sym` (Sym)
     /// - `node!~tag` (LacksTag) or `node~tag` (HasTag)
     pub fn parse_for_graph(raw: &str, graph: &FormulaGraph) -> Result<Self, CoreError> {
+        #[derive(Clone, Copy)]
+        enum OpKind {
+            Ge,
+            Le,
+            Eq,
+            Lacks,
+            Has,
+            Gt,
+            Lt,
+        }
         let s = raw.trim();
         for (op, kind) in [
-            (">=", "ge"),
-            ("<=", "le"),
-            ("==", "eq"),
-            ("!~", "lacks"),
-            ("~", "has"),
-            (">", "gt"),
-            ("<", "lt"),
+            (">=", OpKind::Ge),
+            ("<=", OpKind::Le),
+            ("==", OpKind::Eq),
+            ("!~", OpKind::Lacks),
+            ("~", OpKind::Has),
+            (">", OpKind::Gt),
+            ("<", OpKind::Lt),
         ] {
             if let Some((lhs, rhs)) = s.split_once(op) {
                 let node = lhs.trim().to_string();
@@ -89,35 +99,35 @@ impl Constraint {
                     CoreError::InvalidInput(format!("unknown constraint node '{}'", node))
                 })?;
                 return match kind {
-                    "ge" => {
+                    OpKind::Ge => {
                         ensure_num_type(&node, node_ty)?;
                         Ok(Constraint::NumGe {
                             node,
                             bound: Rational::parse_exact(val_str)?,
                         })
                     }
-                    "le" => {
+                    OpKind::Le => {
                         ensure_num_type(&node, node_ty)?;
                         Ok(Constraint::NumLe {
                             node,
                             bound: Rational::parse_exact(val_str)?,
                         })
                     }
-                    "gt" => {
+                    OpKind::Gt => {
                         ensure_num_type(&node, node_ty)?;
                         Ok(Constraint::NumGt {
                             node,
                             bound: Rational::parse_exact(val_str)?,
                         })
                     }
-                    "lt" => {
+                    OpKind::Lt => {
                         ensure_num_type(&node, node_ty)?;
                         Ok(Constraint::NumLt {
                             node,
                             bound: Rational::parse_exact(val_str)?,
                         })
                     }
-                    "eq" => match node_ty {
+                    OpKind::Eq => match node_ty {
                         ValueType::Sym => Ok(Constraint::SymEq {
                             node,
                             sym: strip_optional_quotes(val_str).to_string(),
@@ -137,21 +147,20 @@ impl Constraint {
                             node
                         ))),
                     },
-                    "has" => {
+                    OpKind::Has => {
                         ensure_set_type(&node, node_ty)?;
                         Ok(Constraint::HasTag {
                             node,
                             tag: strip_optional_quotes(val_str).to_string(),
                         })
                     }
-                    "lacks" => {
+                    OpKind::Lacks => {
                         ensure_set_type(&node, node_ty)?;
                         Ok(Constraint::LacksTag {
                             node,
                             tag: strip_optional_quotes(val_str).to_string(),
                         })
                     }
-                    _ => unreachable!(),
                 };
             }
         }
