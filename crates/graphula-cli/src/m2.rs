@@ -106,7 +106,7 @@ pub fn cmd_optimize(args: &[String]) -> Result<i32, String> {
     .map_err(|e| e.to_string())?;
 
     if json {
-        println!("{}", optimize1d_to_json(&report).to_pretty_string());
+        outln!("{}", optimize1d_to_json(&report).to_pretty_string());
     } else {
         print_optimize1d(&report);
     }
@@ -232,7 +232,7 @@ pub fn cmd_optimize2d(args: &[String]) -> Result<i32, String> {
     .map_err(|e| e.to_string())?;
 
     if json {
-        println!("{}", optimize2d_to_json(&report).to_pretty_string());
+        outln!("{}", optimize2d_to_json(&report).to_pretty_string());
     } else {
         print_optimize2d(&report);
     }
@@ -320,7 +320,7 @@ pub fn cmd_flip(args: &[String]) -> Result<i32, String> {
     )
     .map_err(|e| e.to_string())?;
     if json {
-        println!("{}", flip1d_to_json(&report).to_pretty_string());
+        outln!("{}", flip1d_to_json(&report).to_pretty_string());
     } else {
         print_flip1d(&report);
     }
@@ -454,7 +454,7 @@ pub fn cmd_flip2d(args: &[String]) -> Result<i32, String> {
     )
     .map_err(|e| e.to_string())?;
     if json {
-        println!("{}", flip2d_to_json(&report).to_pretty_string());
+        outln!("{}", flip2d_to_json(&report).to_pretty_string());
     } else {
         print_flip2d(&report);
     }
@@ -558,7 +558,7 @@ pub fn cmd_transition(args: &[String]) -> Result<(), String> {
     )
     .map_err(|e| e.to_string())?;
     if json {
-        println!("{}", transition1d_to_json(&report).to_pretty_string());
+        outln!("{}", transition1d_to_json(&report).to_pretty_string());
     } else {
         print_transition1d(&report);
     }
@@ -795,7 +795,7 @@ pub fn cmd_export_html(args: &[String]) -> Result<(), String> {
     if let Some(dest) = out_file {
         fs::write(&dest, &html).map_err(|e| format!("failed to write '{}': {}", dest, e))?;
     } else {
-        print!("{}", html);
+        out!("{}", html);
     }
     Ok(())
 }
@@ -1358,7 +1358,7 @@ fn fmt_outcome_human(v: &Outcome<ScalarValue>) -> String {
 }
 
 fn print_optimize1d(rep: &OptimizeReport1D) {
-    println!(
+    outln!(
         "Graphula Exact Lever Optimizer — {} ({} {} over {} in [{}, {}])",
         rep.graph_id,
         rep.direction.as_str(),
@@ -1369,16 +1369,18 @@ fn print_optimize1d(rep: &OptimizeReport1D) {
     );
     if !rep.constraints.is_empty() {
         let cs: Vec<String> = rep.constraints.iter().map(|c| c.to_expr_string()).collect();
-        println!("Constraints: {}", cs.join(" AND "));
+        outln!("Constraints: {}", cs.join(" AND "));
     }
-    println!(
+    outln!(
         "Regimes: {} feasible / {} total ({} infeasible)\n",
-        rep.feasible_regimes, rep.total_regimes, rep.infeasible_regimes
+        rep.feasible_regimes,
+        rep.total_regimes,
+        rep.infeasible_regimes
     );
     match &rep.best {
-        None => println!("No feasible regime satisfies all constraints."),
+        None => outln!("No feasible regime satisfies all constraints."),
         Some(b) => {
-            println!(
+            outln!(
                 "Global Optimum: {} = {}  =>  {} = {}  (Regime #{}, attained: {}{})",
                 rep.axis,
                 format_human_rational(b.optimal_at),
@@ -1389,11 +1391,11 @@ fn print_optimize1d(rep: &OptimizeReport1D) {
                 if b.plateau { ", plateau" } else { "" }
             );
             for (oid, v) in &b.outputs_at_optimum {
-                println!("  {:24} = {}", oid, fmt_outcome_human(v));
+                outln!("  {:24} = {}", oid, fmt_outcome_human(v));
             }
-            println!("\nPer-regime ranking:");
+            outln!("\nPer-regime ranking:");
             for r in &rep.per_regime {
-                println!(
+                outln!(
                     "  R{:<2} {:<24} @ {} => {} = {} (attained: {})",
                     r.regime_index,
                     r.feasible_interval.to_notation(),
@@ -1408,7 +1410,7 @@ fn print_optimize1d(rep: &OptimizeReport1D) {
 }
 
 fn print_optimize2d(rep: &OptimizeReport2D) {
-    println!(
+    outln!(
         "Graphula 2D Exact Optimizer — {} ({} {} over {} x {})",
         rep.graph_id,
         rep.direction.as_str(),
@@ -1416,14 +1418,16 @@ fn print_optimize2d(rep: &OptimizeReport2D) {
         rep.axis_x,
         rep.axis_y
     );
-    println!(
+    outln!(
         "Regimes: {} feasible / {} total ({} infeasible)\n",
-        rep.feasible_regimes, rep.total_regimes, rep.infeasible_regimes
+        rep.feasible_regimes,
+        rep.total_regimes,
+        rep.infeasible_regimes
     );
     match &rep.best {
-        None => println!("No feasible 2D regime satisfies all constraints."),
+        None => outln!("No feasible 2D regime satisfies all constraints."),
         Some(b) => {
-            println!(
+            outln!(
                 "Global Optimum: ({}={}, {}={})  =>  {} = {}  (Regime #{}, attained: {})",
                 rep.axis_x,
                 format_human_rational(b.optimal_at.x),
@@ -1435,14 +1439,14 @@ fn print_optimize2d(rep: &OptimizeReport2D) {
                 b.attained
             );
             for (oid, v) in &b.outputs_at_optimum {
-                println!("  {:24} = {}", oid, fmt_outcome_human(v));
+                outln!("  {:24} = {}", oid, fmt_outcome_human(v));
             }
         }
     }
 }
 
 fn print_flip1d(rep: &FlipReport1D) {
-    println!(
+    outln!(
         "Graphula Minimal-Perturbation Counterfactual — {} (axis {} in [{}, {}], start={})",
         rep.graph_id,
         rep.axis,
@@ -1451,9 +1455,9 @@ fn print_flip1d(rep: &FlipReport1D) {
         format_human_rational(rep.start_at)
     );
     match &rep.best {
-        None => println!("No reachable regime in range satisfies target constraints."),
+        None => outln!("No reachable regime in range satisfies target constraints."),
         Some(b) => {
-            println!(
+            outln!(
                 "Nearest flip: {} = {} (Δ = {}, |Δ| = {}, Regime #{}, attained: {})",
                 rep.axis,
                 format_human_rational(b.target_at),
@@ -1463,10 +1467,10 @@ fn print_flip1d(rep: &FlipReport1D) {
                 b.attained
             );
             for (oid, v) in &b.outputs_at_target {
-                println!("  {:24} = {}", oid, fmt_outcome_human(v));
+                outln!("  {:24} = {}", oid, fmt_outcome_human(v));
             }
             if let Some(act) = &b.actionable {
-                println!(
+                outln!(
                     "Verified actionable point (step={}): {} = {} (Δ = {}, |Δ| = {})",
                     act.step,
                     rep.axis,
@@ -1475,7 +1479,7 @@ fn print_flip1d(rep: &FlipReport1D) {
                     format_human_rational(act.distance)
                 );
                 for (oid, v) in &act.outputs_at_target {
-                    println!("  {:24} = {}", oid, fmt_outcome_human(v));
+                    outln!("  {:24} = {}", oid, fmt_outcome_human(v));
                 }
             }
         }
@@ -1483,7 +1487,7 @@ fn print_flip1d(rep: &FlipReport1D) {
 }
 
 fn print_flip2d(rep: &FlipReport2D) {
-    println!(
+    outln!(
         "Graphula 2D Exact L1 Counterfactual — {} (start=({}, {}), weights=({}, {}))",
         rep.graph_id,
         format_human_rational(rep.start_at.x),
@@ -1492,9 +1496,9 @@ fn print_flip2d(rep: &FlipReport2D) {
         rep.weight_y
     );
     match &rep.best {
-        None => println!("No reachable 2D regime in range satisfies target constraints."),
+        None => outln!("No reachable 2D regime in range satisfies target constraints."),
         Some(b) => {
-            println!(
+            outln!(
                 "Nearest weighted L1 flip: ({}={}, {}={})  Δ=({}, {})  L1={}  (Regime #{}, attained: {})",
                 rep.axis_x,
                 format_human_rational(b.target_at.x),
@@ -1507,10 +1511,10 @@ fn print_flip2d(rep: &FlipReport2D) {
                 b.attained
             );
             for (oid, v) in &b.outputs_at_target {
-                println!("  {:24} = {}", oid, fmt_outcome_human(v));
+                outln!("  {:24} = {}", oid, fmt_outcome_human(v));
             }
             if let Some(act) = &b.actionable {
-                println!(
+                outln!(
                     "Verified actionable point (step={}): ({}={}, {}={})  Δ=({}, {})  L1={}",
                     act.step,
                     rep.axis_x,
@@ -1522,7 +1526,7 @@ fn print_flip2d(rep: &FlipReport2D) {
                     format_human_rational(act.weighted_l1_distance)
                 );
                 for (oid, v) in &act.outputs_at_target {
-                    println!("  {:24} = {}", oid, fmt_outcome_human(v));
+                    outln!("  {:24} = {}", oid, fmt_outcome_human(v));
                 }
             }
         }
@@ -1530,18 +1534,22 @@ fn print_flip2d(rep: &FlipReport2D) {
 }
 
 fn print_transition1d(rep: &TransitionReport1D) {
-    println!(
+    outln!(
         "Graphula Policy/Period Transition — {} -> {} (axis {} in [{}, {}])",
-        rep.graph_a_id, rep.graph_b_id, rep.axis, rep.lo, rep.hi
+        rep.graph_a_id,
+        rep.graph_b_id,
+        rep.axis,
+        rep.lo,
+        rep.hi
     );
-    println!(
+    outln!(
         "Joint segments: {} ({} changed, changed domain fraction = {})\n",
         rep.segments.len(),
         rep.changed_segments,
         format_human_rational(rep.changed_domain_fraction)
     );
     for (oid, d) in &rep.max_numeric_divergences {
-        println!(
+        outln!(
             "  Max |Δ{}| = {} (Δ={} at {}={})",
             oid,
             format_human_rational(d.abs_delta),
@@ -1551,13 +1559,13 @@ fn print_transition1d(rep: &TransitionReport1D) {
         );
     }
     for (oid, frac) in &rep.sym_flip_fractions {
-        println!(
+        outln!(
             "  Label flip fraction ({}) = {}",
             oid,
             format_human_rational(*frac)
         );
     }
-    println!("\nSegments:");
+    outln!("\nSegments:");
     for s in &rep.segments {
         let mut parts = Vec::new();
         for (oid, tr) in &s.outputs {
@@ -1597,7 +1605,7 @@ fn print_transition1d(rep: &TransitionReport1D) {
                 }
             }
         }
-        println!(
+        outln!(
             "  S{:<2} {:<24} [R{} -> R{}]  {}",
             s.index,
             s.interval.to_notation(),

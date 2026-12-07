@@ -98,7 +98,7 @@ pub fn cmd_explain(args: &[String]) -> Result<(), String> {
     let report =
         explain_point(&graph, &state, &outputs, &targets, step).map_err(|e| e.to_string())?;
     if json {
-        println!("{}", explain_to_json(&report).to_pretty_string());
+        outln!("{}", explain_to_json(&report).to_pretty_string());
     } else {
         print_explain(&report);
     }
@@ -162,7 +162,7 @@ pub fn cmd_calibrate(args: &[String]) -> Result<(), String> {
     .map_err(|e| e.to_string())?;
 
     if json {
-        println!("{}", calibrate_to_json(&report).to_pretty_string());
+        outln!("{}", calibrate_to_json(&report).to_pretty_string());
     } else {
         print_calibrate(&report);
     }
@@ -359,12 +359,12 @@ pub fn cmd_tune(args: &[String]) -> Result<i32, String> {
         fs::write(html_path, html)
             .map_err(|e| format!("failed to write '{}': {}", html_path, e))?;
         if !json {
-            println!("Wrote interactive tuning chart to {}", html_path);
+            outln!("Wrote interactive tuning chart to {}", html_path);
         }
     }
 
     if json {
-        println!(
+        outln!(
             "{}",
             tune_to_json(
                 &report,
@@ -884,34 +884,34 @@ fn fmt_opt_pct(v: Option<Rational>) -> String {
 }
 
 fn print_explain(r: &ExplainReport) {
-    println!("=== {} ({}) ===", r.graph_title, r.graph_id);
-    println!("{}", r.headline);
-    println!();
-    println!("Verdict:");
+    outln!("=== {} ({}) ===", r.graph_title, r.graph_id);
+    outln!("{}", r.headline);
+    outln!();
+    outln!("Verdict:");
     for line in &r.decision_lines {
-        println!("  - {}", line);
+        outln!("  - {}", line);
     }
     if !r.defaulted.is_empty() {
         let defs: Vec<&str> = r.defaulted.iter().map(|s| s.as_str()).collect();
-        println!();
-        println!(
+        outln!();
+        outln!(
             "Defaulted inputs (omitted, evaluated at declared defaults): {}",
             defs.join(", ")
         );
     }
-    println!();
-    println!("Stability: {}", r.stability_summary);
+    outln!();
+    outln!("Stability: {}", r.stability_summary);
     if let Some(tip) = &r.closest_tipping_point {
-        println!("Closest tipping point: {}", tip);
+        outln!("Closest tipping point: {}", tip);
     }
     if let Some(rec) = &r.recommendation {
-        println!();
-        println!("How to change the outcome:");
-        println!("  -> {}", rec.summary);
+        outln!();
+        outln!("How to change the outcome:");
+        outln!("  -> {}", rec.summary);
     }
     if !r.active_rules.is_empty() {
-        println!();
-        println!("Rules that drove this decision:");
+        outln!();
+        outln!("Rules that drove this decision:");
         for rn in &r.active_rules {
             let desc = rn.description.as_deref().unwrap_or("(no description)");
             let cites = if rn.citations.is_empty() {
@@ -919,13 +919,13 @@ fn print_explain(r: &ExplainReport) {
             } else {
                 format!(" [{}]", rn.citations.join(", "))
             };
-            println!("  - {}: {}{}", rn.node_id, desc, cites);
+            outln!("  - {}: {}{}", rn.node_id, desc, cites);
         }
     }
 }
 
 fn print_single_cal(label: &str, c: &SingleCalibration) {
-    println!(
+    outln!(
         "{} ({}): {} labeled | {} determined ({} unresolved, {} outsideScope)",
         label,
         c.graph_id,
@@ -934,18 +934,22 @@ fn print_single_cal(label: &str, c: &SingleCalibration) {
         c.unresolved_records,
         c.outside_scope_records
     );
-    println!(
+    outln!(
         "  Accuracy: {} ({}/{} determined)",
         fmt_opt_pct(c.accuracy),
         c.correct_records,
         c.determined_records
     );
     if let Some(b) = &c.binary {
-        println!(
+        outln!(
             "  Binary (positive=\"{}\"): TP={} FP={} TN={} FN={}",
-            b.positive_label, b.tp, b.fp, b.tn, b.fn_count
+            b.positive_label,
+            b.tp,
+            b.fp,
+            b.tn,
+            b.fn_count
         );
-        println!(
+        outln!(
             "    Precision={} | Recall={} | FPR={} | F1={}",
             fmt_opt_pct(b.precision),
             fmt_opt_pct(b.recall),
@@ -954,16 +958,21 @@ fn print_single_cal(label: &str, c: &SingleCalibration) {
         );
     }
     if !c.branch_blame.is_empty() {
-        println!("  Branch blame (top error contributors):");
+        outln!("  Branch blame (top error contributors):");
         for bb in c.branch_blame.iter().take(6) {
-            println!(
+            outln!(
                 "    - {:<34} total={:<3} ok={:<3} err={:<3} (FP={}, FN={})",
-                bb.branch_id, bb.total, bb.correct, bb.incorrect, bb.fp, bb.fn_count
+                bb.branch_id,
+                bb.total,
+                bb.correct,
+                bb.incorrect,
+                bb.fp,
+                bb.fn_count
             );
         }
     }
     if !c.error_forensics.is_empty() {
-        println!(
+        outln!(
             "  Error forensics ({} misclassified / non-determined):",
             c.error_forensics.len()
         );
@@ -981,7 +990,7 @@ fn print_single_cal(label: &str, c: &SingleCalibration) {
                 ),
                 _ => "no single-axis flip (structural/override)".to_string(),
             };
-            println!(
+            outln!(
                 "    - {} [{} | {}]: expected={} got={} | {}",
                 ef.id,
                 ef.error_kind.as_str(),
@@ -995,20 +1004,20 @@ fn print_single_cal(label: &str, c: &SingleCalibration) {
 }
 
 fn print_calibrate(r: &CalibrateReport) {
-    println!("Calibration report for output '{}':", r.output);
+    outln!("Calibration report for output '{}':", r.output);
     print_single_cal("Primary", &r.primary);
     if let Some(cmp) = &r.comparison {
-        println!();
+        outln!();
         print_single_cal("Compare", &cmp.graph_b);
-        println!();
-        println!("Comparison summary:");
+        outln!();
+        outln!("Comparison summary:");
         if let Some(d) = cmp.accuracy_delta {
-            println!("  Accuracy delta: {}", format_pct(d));
+            outln!("  Accuracy delta: {}", format_pct(d));
         }
         if let (Some(fp_d), Some(fn_d)) = (cmp.fp_delta, cmp.fn_delta) {
-            println!("  FP delta: {:+} | FN delta: {:+}", fp_d, fn_d);
+            outln!("  FP delta: {:+} | FN delta: {:+}", fp_d, fn_d);
         }
-        println!(
+        outln!(
             "  Fixed ({}): {}",
             cmp.fixed_ids.len(),
             if cmp.fixed_ids.is_empty() {
@@ -1017,7 +1026,7 @@ fn print_calibrate(r: &CalibrateReport) {
                 cmp.fixed_ids.join(", ")
             }
         );
-        println!(
+        outln!(
             "  Regressed ({}): {}",
             cmp.regressed_ids.len(),
             if cmp.regressed_ids.is_empty() {
@@ -1030,7 +1039,7 @@ fn print_calibrate(r: &CalibrateReport) {
 }
 
 fn print_tune(r: &TuneReport, held_out: Option<&EvalSummary>, kfold: Option<&KFoldReport1D>) {
-    println!(
+    outln!(
         "Exact 1D Parameter Tune: {} | {} ∈ [{}, {}] | {} == \"{}\" | objective={}",
         r.graph_id,
         r.axis,
@@ -1040,16 +1049,16 @@ fn print_tune(r: &TuneReport, held_out: Option<&EvalSummary>, kfold: Option<&KFo
         r.positive_label,
         r.objective.as_str()
     );
-    println!(
+    outln!(
         "Evaluated {} labeled records ({} skipped) -> {} exact constant-confusion intervals",
         r.evaluated_records,
         r.skipped_unlabeled,
         r.intervals.len()
     );
-    println!();
+    outln!();
     match &r.best {
         Some(b) => {
-            println!(
+            outln!(
                 "OPTIMAL INTERVAL: {} ∈ {}  (width {}, margin {} ({}), witness {})",
                 r.axis,
                 b.interval.to_notation(),
@@ -1058,11 +1067,16 @@ fn print_tune(r: &TuneReport, held_out: Option<&EvalSummary>, kfold: Option<&KFo
                 b.margin,
                 format_human_rational(b.witness)
             );
-            println!(
+            outln!(
                 "  Counts: TP={} FP={} TN={} FN={} (unresolved={}, outsideScope={})",
-                b.tp, b.fp, b.tn, b.fn_count, b.unresolved, b.outside_scope
+                b.tp,
+                b.fp,
+                b.tn,
+                b.fn_count,
+                b.unresolved,
+                b.outside_scope
             );
-            println!(
+            outln!(
                 "  Metrics: Precision={} | Recall={} | FPR={} | F1={} | Cost={}",
                 fmt_opt_pct(b.precision),
                 fmt_opt_pct(b.recall),
@@ -1071,7 +1085,7 @@ fn print_tune(r: &TuneReport, held_out: Option<&EvalSummary>, kfold: Option<&KFo
                 format_human_rational(b.weighted_cost)
             );
             if !b.left_flip_ids.is_empty() || !b.right_flip_ids.is_empty() {
-                println!(
+                outln!(
                     "  Boundary records: left=[{}] | right=[{}]",
                     b.left_flip_ids.join(", "),
                     b.right_flip_ids.join(", ")
@@ -1079,20 +1093,26 @@ fn print_tune(r: &TuneReport, held_out: Option<&EvalSummary>, kfold: Option<&KFo
             }
         }
         None => {
-            println!("NO FEASIBLE INTERVAL satisfies the requested constraints.");
+            outln!("NO FEASIBLE INTERVAL satisfies the requested constraints.");
         }
     }
     if let Some(ho) = held_out {
-        println!();
-        println!(
+        outln!();
+        outln!(
             "HELD-OUT EVALUATION ({} labeled, {} determined | unresolved={}, outsideScope={}):",
-            ho.labeled_records, ho.determined_records, ho.unresolved, ho.outside_scope
+            ho.labeled_records,
+            ho.determined_records,
+            ho.unresolved,
+            ho.outside_scope
         );
-        println!(
+        outln!(
             "  Counts: TP={} FP={} TN={} FN={}",
-            ho.tp, ho.fp, ho.tn, ho.fn_count
+            ho.tp,
+            ho.fp,
+            ho.tn,
+            ho.fn_count
         );
-        println!(
+        outln!(
             "  Metrics: Precision={} | Recall={} | FPR={} | F1={} | Accuracy={} | Cost={}",
             fmt_opt_pct(ho.precision),
             fmt_opt_pct(ho.recall),
@@ -1103,15 +1123,17 @@ fn print_tune(r: &TuneReport, held_out: Option<&EvalSummary>, kfold: Option<&KFo
         );
     }
     if let Some(kf) = kfold {
-        println!();
-        println!(
+        outln!();
+        outln!(
             "K-FOLD CROSS-VALIDATION (k={}, {}/{} folds feasible):",
-            kf.k, kf.evaluated_folds, kf.k
+            kf.k,
+            kf.evaluated_folds,
+            kf.k
         );
         for f in &kf.folds {
             match (&f.train, &f.val, f.best_witness, f.best_margin) {
                 (Some(tr), Some(va), Some(w), Some(m)) => {
-                    println!(
+                    outln!(
                         "  Fold {}: witness={} margin={} | train TP={} FP={} TN={} FN={} (F1={}) | val TP={} FP={} TN={} FN={} (F1={})",
                         f.fold,
                         format_human_rational(w),
@@ -1121,14 +1143,16 @@ fn print_tune(r: &TuneReport, held_out: Option<&EvalSummary>, kfold: Option<&KFo
                     );
                 }
                 _ => {
-                    println!(
+                    outln!(
                         "  Fold {}: INFEASIBLE (train={}, val={})",
-                        f.fold, f.train_records, f.val_records
+                        f.fold,
+                        f.train_records,
+                        f.val_records
                     );
                 }
             }
         }
-        println!(
+        outln!(
             "  Aggregate validation: TP={} FP={} TN={} FN={} (unresolved={}, outsideScope={}) | Precision={} | Recall={} | FPR={} | F1={}",
             kf.aggregate_val.tp,
             kf.aggregate_val.fp,
@@ -1142,7 +1166,7 @@ fn print_tune(r: &TuneReport, held_out: Option<&EvalSummary>, kfold: Option<&KFo
             fmt_opt_pct(kf.aggregate_val.f1),
         );
         if kf.consensus.empty {
-            println!("  Exact consensus across all {} folds: EMPTY (no parameter value is simultaneously optimal in every fold)", kf.k);
+            outln!("  Exact consensus across all {} folds: EMPTY (no parameter value is simultaneously optimal in every fold)", kf.k);
         } else {
             let ivs: Vec<String> = kf
                 .consensus
@@ -1150,7 +1174,7 @@ fn print_tune(r: &TuneReport, held_out: Option<&EvalSummary>, kfold: Option<&KFo
                 .iter()
                 .map(|iv| iv.to_notation())
                 .collect();
-            println!(
+            outln!(
                 "  Exact consensus across all {} folds: {} (width {}, {} of range)",
                 kf.k,
                 ivs.join(" ∪ "),
@@ -1158,7 +1182,7 @@ fn print_tune(r: &TuneReport, held_out: Option<&EvalSummary>, kfold: Option<&KFo
                 format_pct(kf.consensus.width_fraction),
             );
             if let (Some(w), Some(m)) = (kf.consensus.witness, kf.consensus.margin) {
-                println!(
+                outln!(
                     "  Consensus witness: {}={} | box margin: {} ({})",
                     r.axis,
                     format_human_rational(w),
@@ -1169,10 +1193,10 @@ fn print_tune(r: &TuneReport, held_out: Option<&EvalSummary>, kfold: Option<&KFo
         }
     }
     if !r.pareto_frontier.is_empty() {
-        println!();
-        println!("Exact (FPR, Recall) Pareto frontier:");
+        outln!();
+        outln!("Exact (FPR, Recall) Pareto frontier:");
         for iv in &r.pareto_frontier {
-            println!(
+            outln!(
                 "  - {:<20} witness={:<12} FPR={:<16} Recall={:<16} Precision={}",
                 iv.interval.to_notation(),
                 format_human_rational(iv.witness),

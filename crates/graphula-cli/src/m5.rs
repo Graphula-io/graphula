@@ -276,12 +276,12 @@ pub fn cmd_tune2d(args: &[String]) -> Result<i32, String> {
         fs::write(html_path, html)
             .map_err(|e| format!("failed to write '{}': {}", html_path, e))?;
         if !json {
-            println!("Wrote interactive 2D tuning heatmap to {}", html_path);
+            outln!("Wrote interactive 2D tuning heatmap to {}", html_path);
         }
     }
 
     if json {
-        println!(
+        outln!(
             "{}",
             tune2d_to_json(
                 &report,
@@ -468,7 +468,7 @@ fn fmt_opt_pct(v: Option<Rational>) -> String {
 }
 
 fn print_tune2d(r: &TuneReport2D, held_out: Option<&EvalSummary>, kfold: Option<&KFoldReport2D>) {
-    println!(
+    outln!(
         "Exact 2D Joint Parameter Tune: {} | {} ∈ [{}, {}] × {} ∈ [{}, {}] | {} == \"{}\" | objective={}",
         r.graph_id,
         r.axis_x,
@@ -481,7 +481,7 @@ fn print_tune2d(r: &TuneReport2D, held_out: Option<&EvalSummary>, kfold: Option<
         r.positive_label,
         r.objective.as_str()
     );
-    println!(
+    outln!(
         "Evaluated {} labeled records ({} skipped) -> {} separating lines -> {} exact convex polygons (total area {})",
         r.evaluated_records,
         r.skipped_unlabeled,
@@ -489,24 +489,24 @@ fn print_tune2d(r: &TuneReport2D, held_out: Option<&EvalSummary>, kfold: Option<
         r.cells_count,
         format_human_rational(r.total_area)
     );
-    println!(
+    outln!(
         "Counted by classifying each record once and carrying the counts across {} shared cell edges ({} class changes applied, at most {} cells crossed by the sweep line at once)",
         r.counters.dual_edges, r.counters.owner_updates, r.counters.peak_active_cells
     );
-    println!(
+    outln!(
         "Regions: {} (a region is a set of polygons on which no record changes class; shared edges that separate nothing: {} of {})",
         r.regions_count, r.counters.phantom_edges, r.counters.dual_edges
     );
     if !r.cells_listed {
-        println!(
+        outln!(
             "The cells and the regions are not listed: there are more than {} cells. The optimum, the plateau and the frontier cover all of them.",
             MAX_LISTED_TUNE_CELLS_2D
         );
     }
-    println!();
+    outln!();
     match &r.best {
         Some(b) => {
-            println!(
+            outln!(
                 "OPTIMAL POLYGON #C{}: centroid witness ({}={}, {}={})",
                 b.index,
                 r.axis_x,
@@ -518,7 +518,7 @@ fn print_tune2d(r: &TuneReport2D, held_out: Option<&EvalSummary>, kfold: Option<
                 Some(fits) => format_human_rational(fits),
                 None => b.area.to_exact_string(),
             };
-            println!(
+            outln!(
                 "  Polygon area: {} ({} of 2D plane) | Full optimal plateau: {} ({} polygon{})",
                 best_area,
                 format_pct_wide(&b.area_fraction),
@@ -538,7 +538,7 @@ fn print_tune2d(r: &TuneReport2D, held_out: Option<&EvalSummary>, kfold: Option<
                 } else {
                     "Its region".to_string()
                 };
-                println!(
+                outln!(
                     "  {}: {} ({} of 2D plane) in {} polygon{}, of which this one is the largest | regions at the optimum: {}{}",
                     named,
                     area,
@@ -552,7 +552,7 @@ fn print_tune2d(r: &TuneReport2D, held_out: Option<&EvalSummary>, kfold: Option<
                         " | its borders are not given: the cells are not listed"
                     }
                 );
-                println!(
+                outln!(
                     "  Max-margin witness: ({}={}, {}={}) | box margin: {} ({})",
                     r.axis_x,
                     format_human_rational(region.witness.x),
@@ -569,7 +569,7 @@ fn print_tune2d(r: &TuneReport2D, held_out: Option<&EvalSummary>, kfold: Option<
                         .map(|c| format!("{} {}->{}", c.id, c.from, c.to))
                         .collect();
                     let more = boundary.changes.len().saturating_sub(shown.len());
-                    println!(
+                    outln!(
                         "    borders #R{}: {} ({}{})",
                         boundary.neighbor,
                         if boundary.changes.len() == 1 {
@@ -586,11 +586,16 @@ fn print_tune2d(r: &TuneReport2D, held_out: Option<&EvalSummary>, kfold: Option<
                     );
                 }
             }
-            println!(
+            outln!(
                 "  Counts: TP={} FP={} TN={} FN={} (unresolved={}, outsideScope={})",
-                b.tp, b.fp, b.tn, b.fn_count, b.unresolved, b.outside_scope
+                b.tp,
+                b.fp,
+                b.tn,
+                b.fn_count,
+                b.unresolved,
+                b.outside_scope
             );
-            println!(
+            outln!(
                 "  Metrics: Precision={} | Recall={} | FPR={} | F1={} | Cost={}",
                 fmt_opt_pct(b.precision),
                 fmt_opt_pct(b.recall),
@@ -600,20 +605,26 @@ fn print_tune2d(r: &TuneReport2D, held_out: Option<&EvalSummary>, kfold: Option<
             );
         }
         None => {
-            println!("NO FEASIBLE 2D POLYGON satisfies the requested constraints.");
+            outln!("NO FEASIBLE 2D POLYGON satisfies the requested constraints.");
         }
     }
     if let Some(ho) = held_out {
-        println!();
-        println!(
+        outln!();
+        outln!(
             "HELD-OUT EVALUATION ({} labeled, {} determined | unresolved={}, outsideScope={}):",
-            ho.labeled_records, ho.determined_records, ho.unresolved, ho.outside_scope
+            ho.labeled_records,
+            ho.determined_records,
+            ho.unresolved,
+            ho.outside_scope
         );
-        println!(
+        outln!(
             "  Counts: TP={} FP={} TN={} FN={}",
-            ho.tp, ho.fp, ho.tn, ho.fn_count
+            ho.tp,
+            ho.fp,
+            ho.tn,
+            ho.fn_count
         );
-        println!(
+        outln!(
             "  Metrics: Precision={} | Recall={} | FPR={} | F1={} | Accuracy={} | Cost={}",
             fmt_opt_pct(ho.precision),
             fmt_opt_pct(ho.recall),
@@ -624,15 +635,17 @@ fn print_tune2d(r: &TuneReport2D, held_out: Option<&EvalSummary>, kfold: Option<
         );
     }
     if let Some(kf) = kfold {
-        println!();
-        println!(
+        outln!();
+        outln!(
             "K-FOLD CROSS-VALIDATION (k={}, {}/{} folds feasible):",
-            kf.k, kf.evaluated_folds, kf.k
+            kf.k,
+            kf.evaluated_folds,
+            kf.k
         );
         for f in &kf.folds {
             match (&f.train, &f.val, f.best_witness, &f.best_margin) {
                 (Some(tr), Some(va), Some(w), Some(m)) => {
-                    println!(
+                    outln!(
                         "  Fold {}: witness=({}, {}) margin={} | train TP={} FP={} TN={} FN={} (F1={}) | val TP={} FP={} TN={} FN={} (F1={})",
                         f.fold,
                         format_human_rational(w.x),
@@ -643,14 +656,16 @@ fn print_tune2d(r: &TuneReport2D, held_out: Option<&EvalSummary>, kfold: Option<
                     );
                 }
                 _ => {
-                    println!(
+                    outln!(
                         "  Fold {}: INFEASIBLE (train={}, val={})",
-                        f.fold, f.train_records, f.val_records
+                        f.fold,
+                        f.train_records,
+                        f.val_records
                     );
                 }
             }
         }
-        println!(
+        outln!(
             "  Aggregate validation: TP={} FP={} TN={} FN={} (unresolved={}, outsideScope={}) | Precision={} | Recall={} | FPR={} | F1={}",
             kf.aggregate_val.tp,
             kf.aggregate_val.fp,
@@ -664,12 +679,12 @@ fn print_tune2d(r: &TuneReport2D, held_out: Option<&EvalSummary>, kfold: Option<
             fmt_opt_pct(kf.aggregate_val.f1),
         );
         if kf.consensus.empty {
-            println!(
+            outln!(
                 "  Exact consensus across all {} folds: EMPTY (no 2D parameter region is simultaneously optimal in every fold)",
                 kf.k
             );
         } else {
-            println!(
+            outln!(
                 "  Exact consensus across all {} folds: {} cell{} ({} of 2D plane)",
                 kf.k,
                 kf.consensus.cells_count,
@@ -681,7 +696,7 @@ fn print_tune2d(r: &TuneReport2D, held_out: Option<&EvalSummary>, kfold: Option<
                 format_pct_wide(&kf.consensus.area_fraction),
             );
             if let (Some(w), Some(m)) = (kf.consensus.witness, &kf.consensus.margin) {
-                println!(
+                outln!(
                     "  Consensus witness: ({}={}, {}={}) | box margin: {} ({})",
                     r.axis_x,
                     format_human_rational(w.x),
@@ -694,10 +709,10 @@ fn print_tune2d(r: &TuneReport2D, held_out: Option<&EvalSummary>, kfold: Option<
         }
     }
     if !r.pareto_frontier.is_empty() {
-        println!();
-        println!("Exact 2D (FPR, Recall) Pareto frontier:");
+        outln!();
+        outln!("Exact 2D (FPR, Recall) Pareto frontier:");
         for c in &r.pareto_frontier {
-            println!(
+            outln!(
                 "  - C{:<4} area={:<8} witness=({}, {}) FPR={:<16} Recall={:<16} F1={}",
                 c.index,
                 format_pct_wide(&c.area_fraction),

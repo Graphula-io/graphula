@@ -51,7 +51,7 @@ pub fn cmd_rank_axes(args: &[String]) -> Result<(), String> {
     apply_circumstance_args(&graph, &mut state, &raw_circs);
     let report = rank_axes(&graph, &state, &outputs).map_err(|e| e.to_string())?;
     if json {
-        println!("{}", rank_axes_to_json(&report).to_pretty_string());
+        outln!("{}", rank_axes_to_json(&report).to_pretty_string());
     } else {
         print_rank_axes(&report);
     }
@@ -118,7 +118,7 @@ pub fn cmd_batch(args: &[String]) -> Result<(), String> {
         batch_eval(&graph_a, graph_b.as_ref(), &records, &outputs).map_err(|e| e.to_string())?;
 
     if json {
-        println!(
+        outln!(
             "{}",
             batch_to_json(&report, drifted_only).to_pretty_string()
         );
@@ -410,15 +410,15 @@ fn format_pct(frac: Rational) -> String {
 }
 
 fn print_rank_axes(rep: &RankAxesReport) {
-    println!("Graphula Multi-Axis Sensitivity Radar — {}", rep.graph_id);
-    print!("Base point outputs:");
+    outln!("Graphula Multi-Axis Sensitivity Radar — {}", rep.graph_id);
+    out!("Base point outputs:");
     for (oid, val) in &rep.base_outputs {
-        print!("  {}={}", oid, val);
+        out!("  {}={}", oid, val);
     }
-    println!("\n");
+    outln!("\n");
     for (rank, a) in rep.axes.iter().enumerate() {
         if a.pruned_zero_influence {
-            println!(
+            outln!(
                 "  #{:<2} {:<22} @ {:<8} [PRUNED / zero influence across [{}, {}]]",
                 rank + 1,
                 a.axis,
@@ -458,7 +458,7 @@ fn print_rank_axes(rep: &RankAxesReport) {
                 details.push(format!("∂{}/∂x={}", oid, format_human_rational(*sl)));
             }
         }
-        println!(
+        outln!(
             "  #{:<2} {:<22} @ {:<8} ({} regimes)  {}",
             rank + 1,
             a.axis,
@@ -471,30 +471,35 @@ fn print_rank_axes(rep: &RankAxesReport) {
 
 fn print_batch(rep: &BatchReport, drifted_only: bool) {
     match &rep.graph_b_id {
-        Some(gb) => println!(
+        Some(gb) => outln!(
             "Graphula Batch Policy Audit — {} vs {} ({} records, {} drifted)",
-            rep.graph_a_id, gb, rep.total_records, rep.drifted_records
+            rep.graph_a_id,
+            gb,
+            rep.total_records,
+            rep.drifted_records
         ),
-        None => println!(
+        None => outln!(
             "Graphula Batch Evaluation — {} ({} records)",
-            rep.graph_a_id, rep.total_records
+            rep.graph_a_id,
+            rep.total_records
         ),
     }
     if rep.defaulted_records > 0 {
-        println!(
+        outln!(
             "Defaulted records (Graph A): {} of {}",
-            rep.defaulted_records, rep.total_records
+            rep.defaulted_records,
+            rep.total_records
         );
     }
     if !rep.category_counts.is_empty() {
-        println!("\nCategory distribution (Graph A):");
+        outln!("\nCategory distribution (Graph A):");
         for (oid, map) in &rep.category_counts {
             let parts: Vec<String> = map.iter().map(|(k, v)| format!("{}={}", k, v)).collect();
-            println!("  {:20}: {}", oid, parts.join(", "));
+            outln!("  {:20}: {}", oid, parts.join(", "));
         }
     }
     if !rep.transition_matrix.is_empty() {
-        println!("\nTransition matrix (Graph A -> Graph B):");
+        outln!("\nTransition matrix (Graph A -> Graph B):");
         for (oid, map) in &rep.transition_matrix {
             let changed: Vec<String> = map
                 .iter()
@@ -502,14 +507,14 @@ fn print_batch(rep: &BatchReport, drifted_only: bool) {
                 .map(|(k, v)| format!("{} ({})", k, v))
                 .collect();
             if !changed.is_empty() {
-                println!("  {:20}: {}", oid, changed.join(", "));
+                outln!("  {:20}: {}", oid, changed.join(", "));
             }
         }
     }
     if !rep.max_numeric_deltas.is_empty() {
-        println!("\nMax numeric drift:");
+        outln!("\nMax numeric drift:");
         for (oid, (rid, delta)) in &rep.max_numeric_deltas {
-            println!(
+            outln!(
                 "  {:20}: {} on record '{}'",
                 oid,
                 format_signed(*delta),
@@ -517,7 +522,7 @@ fn print_batch(rep: &BatchReport, drifted_only: bool) {
             );
         }
     }
-    println!("\nRecords:");
+    outln!("\nRecords:");
     for it in &rep.items {
         if drifted_only && !it.drifted {
             continue;
@@ -541,7 +546,7 @@ fn print_batch(rep: &BatchReport, drifted_only: bool) {
             for (k, d) in &it.numeric_deltas {
                 diffs.push(format!("Δ{}={}", k, format_signed(*d)));
             }
-            println!(
+            outln!(
                 "  [{}] {:24}  {}  {}",
                 tag,
                 it.id,
@@ -553,7 +558,7 @@ fn print_batch(rep: &BatchReport, drifted_only: bool) {
                 }
             );
         } else {
-            println!("  {:24}  {}", it.id, outs.join(", "));
+            outln!("  {:24}  {}", it.id, outs.join(", "));
         }
     }
 }
