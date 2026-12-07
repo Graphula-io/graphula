@@ -24,13 +24,13 @@ func TestClientTimeoutKillsProcessGroup(t *testing.T) {
 	dir := t.TempDir()
 	pidFile := filepath.Join(dir, "child.pid")
 	script := filepath.Join(dir, "fake-graphula")
-	body := "#!/bin/sh\nsleep 30 &\necho $! > '" + pidFile + "'\nsleep 30\n"
+	body := "#!/bin/sh\nsleep 30 &\necho $! > '" + pidFile + ".tmp'\nmv '" + pidFile + ".tmp' '" + pidFile + "'\nsleep 30\n"
 	if err := os.WriteFile(script, []byte(body), 0o755); err != nil {
 		t.Fatalf("write helper: %v", err)
 	}
 	c, err := graphula.NewClient(
 		graphula.WithBinary(script),
-		graphula.WithTimeout(150*time.Millisecond),
+		graphula.WithTimeout(500*time.Millisecond),
 	)
 	if err != nil {
 		t.Fatalf("NewClient: %v", err)
