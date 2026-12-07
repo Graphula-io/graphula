@@ -3,9 +3,10 @@ use std::fs;
 use std::io::{self, Read};
 
 use graphula_core::{
-    format_human_rational, format_pct, format_pct_wide, parse_labeled_jsonl, render_tune_2d_html,
-    tune_2d, tune_regions_2d_json, TuneCell2D, TuneConstraints, TuneObjective, TuneReport2D,
-    DEFAULT_MAX_TUNE_CELLS_2D, MAX_LISTED_TUNE_CELLS_2D,
+    eval_summary_json, evaluate_held_out_2d, format_human_rational, format_pct, format_pct_wide,
+    kfold_2d_json, kfold_tune_2d, parse_labeled_jsonl, render_tune_2d_html, tune_2d,
+    tune_regions_2d_json, EvalSummary, KFoldReport2D, TuneCell2D, TuneConstraints, TuneObjective,
+    TuneReport2D, DEFAULT_MAX_TUNE_CELLS_2D, MAX_LISTED_TUNE_CELLS_2D,
 };
 use graphula_ir::{FormulaGraph, JsonValue, Rational, SCHEMA_V1};
 
@@ -58,6 +59,8 @@ pub fn cmd_tune2d(args: &[String]) -> Result<i32, String> {
     let mut fp_cost = Rational::ONE;
     let mut fn_cost = Rational::ONE;
     let mut constraints = TuneConstraints::default();
+    let mut held_out_path: Option<String> = None;
+    let mut folds: Option<usize> = None;
     let mut strict_missing = false;
     let mut html_out: Option<String> = None;
     let mut json = false;
@@ -134,6 +137,25 @@ pub fn cmd_tune2d(args: &[String]) -> Result<i32, String> {
                         .map_err(|e| e.to_string())?,
                 );
             }
+            "--min-margin" => {
+                constraints.min_margin = Some(
+                    Rational::parse_exact(next_arg(args, &mut i, "--min-margin")?)
+                        .map_err(|e| e.to_string())?,
+                );
+            }
+            "--held-out" => {
+                held_out_path = Some(next_arg(args, &mut i, "--held-out")?.to_string());
+            }
+            "--folds" => {
+                let raw_k = next_arg(args, &mut i, "--folds")?;
+                let k: usize = raw_k.parse().map_err(|_| {
+                    format!("invalid --folds value '{}': expected integer >= 2", raw_k)
+                })?;
+                if k < 2 {
+                    return Err(format!("--folds must be >= 2, got {}", k));
+                }
+                folds = Some(k);
+            }
             "--strict-missing" => strict_missing = true,
             "--html" => html_out = Some(next_arg(args, &mut i, "--html")?.to_string()),
             "--json" => json = true,
@@ -157,6 +179,9 @@ pub fn cmd_tune2d(args: &[String]) -> Result<i32, String> {
     let output = output.ok_or_else(|| "tune2d requires --output <node>".to_string())?;
     let positive = positive.ok_or_else(|| "tune2d requires --positive <label>".to_string())?;
 
+    if input_path == "-" && held_out_path.as_deref() == Some("-") {
+        return Err("--input and --held-out cannot both read from stdin ('-')".to_string());
+    }
     let graph = load_graph(&path)?;
     let (x_lo, x_hi) = resolve_bounds(&graph, &ax, min_x, max_x)?;
     let (y_lo, y_hi) = resolve_bounds(&graph, &ay, min_y, max_y)?;
@@ -167,6 +192,19 @@ pub fn cmd_tune2d(args: &[String]) -> Result<i32, String> {
             rec.state.strict_missing = true;
         }
     }
+    let held_out_records = match held_out_path.as_deref() {
+        Some(hp) => {
+            let ho_raw = read_jsonl_input(hp)?;
+            let mut ho_recs = parse_labeled_jsonl(&ho_raw).map_err(|e| e.to_string())?;
+            if strict_missing {
+                for rec in &mut ho_recs {
+                    rec.state.strict_missing = true;
+                }
+            }
+            Some(ho_recs)
+        }
+        None => None,
+    };
 
     let report = tune_2d(
         &graph,
@@ -187,6 +225,52 @@ pub fn cmd_tune2d(args: &[String]) -> Result<i32, String> {
     )
     .map_err(|e| e.to_string())?;
 
+    let held_out_eval: Option<Option<EvalSummary>> = match held_out_records.as_deref() {
+        Some(ho_recs) => match &report.best_region {
+            Some(reg) => Some(Some(
+                evaluate_held_out_2d(
+                    &graph,
+                    &ax,
+                    &ay,
+                    reg.witness,
+                    ho_recs,
+                    &output,
+                    &positive,
+                    fp_cost,
+                    fn_cost,
+                )
+                .map_err(|e| e.to_string())?,
+            )),
+            None => Some(None),
+        },
+        None => None,
+    };
+
+    let kfold_report: Option<KFoldReport2D> = match folds {
+        Some(k) => Some(
+            kfold_tune_2d(
+                &graph,
+                &ax,
+                x_lo,
+                x_hi,
+                &ay,
+                y_lo,
+                y_hi,
+                &records,
+                &output,
+                &positive,
+                objective,
+                fp_cost,
+                fn_cost,
+                &constraints,
+                max_cells,
+                k,
+            )
+            .map_err(|e| e.to_string())?,
+        ),
+        None => None,
+    };
+
     if let Some(html_path) = &html_out {
         let html = render_tune_2d_html(&report);
         fs::write(html_path, html)
@@ -197,9 +281,21 @@ pub fn cmd_tune2d(args: &[String]) -> Result<i32, String> {
     }
 
     if json {
-        println!("{}", tune2d_to_json(&report).to_pretty_string());
+        println!(
+            "{}",
+            tune2d_to_json(
+                &report,
+                held_out_eval.as_ref().map(|o| o.as_ref()),
+                kfold_report.as_ref(),
+            )
+            .to_pretty_string()
+        );
     } else {
-        print_tune2d(&report);
+        print_tune2d(
+            &report,
+            held_out_eval.as_ref().and_then(|o| o.as_ref()),
+            kfold_report.as_ref(),
+        );
     }
 
     if report.best.is_some() {
@@ -262,7 +358,11 @@ fn tune_cell_2d_to_json(c: &TuneCell2D) -> JsonValue {
     JsonValue::Object(m)
 }
 
-fn tune2d_to_json(r: &TuneReport2D) -> JsonValue {
+fn tune2d_to_json(
+    r: &TuneReport2D,
+    held_out: Option<Option<&EvalSummary>>,
+    kfold: Option<&KFoldReport2D>,
+) -> JsonValue {
     let mut m = BTreeMap::new();
     m.insert("schema".to_string(), JsonValue::Str(SCHEMA_V1.to_string()));
     m.insert("graph_id".to_string(), JsonValue::Str(r.graph_id.clone()));
@@ -345,6 +445,18 @@ fn tune2d_to_json(r: &TuneReport2D) -> JsonValue {
         "cells".to_string(),
         JsonValue::Array(r.cells.iter().map(tune_cell_2d_to_json).collect()),
     );
+    if let Some(ho) = held_out {
+        m.insert(
+            "held_out".to_string(),
+            match ho {
+                Some(s) => eval_summary_json(s),
+                None => JsonValue::Null,
+            },
+        );
+    }
+    if let Some(kf) = kfold {
+        m.insert("kfold".to_string(), kfold_2d_json(kf));
+    }
     JsonValue::Object(m)
 }
 
@@ -355,7 +467,7 @@ fn fmt_opt_pct(v: Option<Rational>) -> String {
     }
 }
 
-fn print_tune2d(r: &TuneReport2D) {
+fn print_tune2d(r: &TuneReport2D, held_out: Option<&EvalSummary>, kfold: Option<&KFoldReport2D>) {
     println!(
         "Exact 2D Joint Parameter Tune: {} | {} ∈ [{}, {}] × {} ∈ [{}, {}] | {} == \"{}\" | objective={}",
         r.graph_id,
@@ -440,6 +552,15 @@ fn print_tune2d(r: &TuneReport2D) {
                         " | its borders are not given: the cells are not listed"
                     }
                 );
+                println!(
+                    "  Max-margin witness: ({}={}, {}={}) | box margin: {} ({})",
+                    r.axis_x,
+                    format_human_rational(region.witness.x),
+                    r.axis_y,
+                    format_human_rational(region.witness.y),
+                    format_pct_wide(&region.margin),
+                    region.margin.to_exact_string(),
+                );
                 for boundary in &region.boundaries {
                     let shown: Vec<String> = boundary
                         .changes
@@ -480,6 +601,96 @@ fn print_tune2d(r: &TuneReport2D) {
         }
         None => {
             println!("NO FEASIBLE 2D POLYGON satisfies the requested constraints.");
+        }
+    }
+    if let Some(ho) = held_out {
+        println!();
+        println!(
+            "HELD-OUT EVALUATION ({} labeled, {} determined | unresolved={}, outsideScope={}):",
+            ho.labeled_records, ho.determined_records, ho.unresolved, ho.outside_scope
+        );
+        println!(
+            "  Counts: TP={} FP={} TN={} FN={}",
+            ho.tp, ho.fp, ho.tn, ho.fn_count
+        );
+        println!(
+            "  Metrics: Precision={} | Recall={} | FPR={} | F1={} | Accuracy={} | Cost={}",
+            fmt_opt_pct(ho.precision),
+            fmt_opt_pct(ho.recall),
+            fmt_opt_pct(ho.fpr),
+            fmt_opt_pct(ho.f1),
+            fmt_opt_pct(ho.accuracy),
+            format_human_rational(ho.weighted_cost)
+        );
+    }
+    if let Some(kf) = kfold {
+        println!();
+        println!(
+            "K-FOLD CROSS-VALIDATION (k={}, {}/{} folds feasible):",
+            kf.k, kf.evaluated_folds, kf.k
+        );
+        for f in &kf.folds {
+            match (&f.train, &f.val, f.best_witness, &f.best_margin) {
+                (Some(tr), Some(va), Some(w), Some(m)) => {
+                    println!(
+                        "  Fold {}: witness=({}, {}) margin={} | train TP={} FP={} TN={} FN={} (F1={}) | val TP={} FP={} TN={} FN={} (F1={})",
+                        f.fold,
+                        format_human_rational(w.x),
+                        format_human_rational(w.y),
+                        format_pct_wide(m),
+                        tr.tp, tr.fp, tr.tn, tr.fn_count, fmt_opt_pct(tr.f1),
+                        va.tp, va.fp, va.tn, va.fn_count, fmt_opt_pct(va.f1)
+                    );
+                }
+                _ => {
+                    println!(
+                        "  Fold {}: INFEASIBLE (train={}, val={})",
+                        f.fold, f.train_records, f.val_records
+                    );
+                }
+            }
+        }
+        println!(
+            "  Aggregate validation: TP={} FP={} TN={} FN={} (unresolved={}, outsideScope={}) | Precision={} | Recall={} | FPR={} | F1={}",
+            kf.aggregate_val.tp,
+            kf.aggregate_val.fp,
+            kf.aggregate_val.tn,
+            kf.aggregate_val.fn_count,
+            kf.aggregate_val.unresolved,
+            kf.aggregate_val.outside_scope,
+            fmt_opt_pct(kf.aggregate_val.precision),
+            fmt_opt_pct(kf.aggregate_val.recall),
+            fmt_opt_pct(kf.aggregate_val.fpr),
+            fmt_opt_pct(kf.aggregate_val.f1),
+        );
+        if kf.consensus.empty {
+            println!(
+                "  Exact consensus across all {} folds: EMPTY (no 2D parameter region is simultaneously optimal in every fold)",
+                kf.k
+            );
+        } else {
+            println!(
+                "  Exact consensus across all {} folds: {} cell{} ({} of 2D plane)",
+                kf.k,
+                kf.consensus.cells_count,
+                if kf.consensus.cells_count == 1 {
+                    ""
+                } else {
+                    "s"
+                },
+                format_pct_wide(&kf.consensus.area_fraction),
+            );
+            if let (Some(w), Some(m)) = (kf.consensus.witness, &kf.consensus.margin) {
+                println!(
+                    "  Consensus witness: ({}={}, {}={}) | box margin: {} ({})",
+                    r.axis_x,
+                    format_human_rational(w.x),
+                    r.axis_y,
+                    format_human_rational(w.y),
+                    format_pct_wide(m),
+                    m.to_exact_string()
+                );
+            }
         }
     }
     if !r.pareto_frontier.is_empty() {

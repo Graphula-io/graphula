@@ -1765,4 +1765,57 @@ mod tests {
             );
         }
     }
+
+    #[test]
+    fn ffi_tune_and_tune2d_support_m8_margin_held_out_and_folds() {
+        let g = include_str!("../../../fixtures/brand-impersonation.json");
+        let lines: Vec<&str> = include_str!("../../../fixtures/brand-impersonation-labeled.jsonl")
+            .lines()
+            .filter(|l| !l.trim().is_empty())
+            .collect();
+        let train = lines[..14].join("\n");
+        let held_out = lines[14..].join("\n");
+        let train_js = graphula_ir::JsonValue::Str(train).to_compact_string();
+        let ho_js = graphula_ir::JsonValue::Str(held_out).to_compact_string();
+        let all_js = graphula_ir::JsonValue::Str(lines.join("\n")).to_compact_string();
+
+        let req1 = format!(
+            r#"{{"graph":{},"axis":"visual_weight","output":"verdict","positive":"impersonation","jsonl":{},"min_margin":"1/20","held_out_jsonl":{},"folds":3}}"#,
+            g, train_js, ho_js
+        );
+        let out1 = call_json(graphula_tune_json, &req1);
+        assert!(
+            out1.contains("\"ok\":true")
+                && out1.contains("\"margin\":")
+                && out1.contains("\"held_out\":")
+                && out1.contains("\"kfold\":"),
+            "got: {}",
+            out1
+        );
+
+        let req2 = format!(
+            r#"{{"graph":{},"axis_x":"impersonation_threshold","axis_y":"visual_weight","output":"verdict","positive":"impersonation","jsonl":{},"held_out_jsonl":{},"folds":4}}"#,
+            g, all_js, ho_js
+        );
+        let out2 = call_json(graphula_tune2d_json, &req2);
+        assert!(
+            out2.contains("\"ok\":true")
+                && out2.contains("\"margin\":\"73/1113\"")
+                && out2.contains("\"held_out\":")
+                && out2.contains("\"kfold\":"),
+            "got: {}",
+            out2
+        );
+
+        let bad_folds = format!(
+            r#"{{"graph":{},"axis":"visual_weight","output":"verdict","positive":"impersonation","jsonl":{},"folds":1}}"#,
+            g, train_js
+        );
+        let out_bad = call_json(graphula_tune_json, &bad_folds);
+        assert!(
+            out_bad.contains("\"ok\":false") && out_bad.contains("folds"),
+            "got: {}",
+            out_bad
+        );
+    }
 }

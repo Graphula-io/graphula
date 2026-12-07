@@ -9,6 +9,7 @@ use crate::analysis::{
 };
 use crate::engine::{discretize_1d, eval_point, select_outputs, StateInput};
 use crate::html::format_human_rational;
+use crate::margin::interval_margin;
 use crate::optimize::{flip_1d, Constraint};
 use crate::pwa::{CellFormula, CoreError, Interval, ScalarValue};
 
@@ -704,6 +705,7 @@ pub struct TuneConstraints {
     pub max_fpr: Option<Rational>,
     pub min_precision: Option<Rational>,
     pub min_recall: Option<Rational>,
+    pub min_margin: Option<Rational>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -741,6 +743,8 @@ pub struct TuneInterval {
     pub index: usize,
     pub interval: Interval,
     pub width: Rational,
+    /// Exact normalized box half-width margin `width / (2 * (hi - lo))` in `[0, 1/2]`.
+    pub margin: Rational,
     pub witness: Rational,
     pub tp: usize,
     pub fp: usize,
@@ -807,7 +811,7 @@ fn regime_pred_class(
     }
 }
 
-fn compare_tune_candidates(
+pub fn compare_objective_1d(
     a: &TuneInterval,
     b: &TuneInterval,
     objective: TuneObjective,
@@ -818,14 +822,22 @@ fn compare_tune_candidates(
         (None, Some(_)) => std::cmp::Ordering::Greater,
         (None, None) => std::cmp::Ordering::Equal,
     };
-    let primary = match objective {
+    match objective {
         TuneObjective::F1 => opt_desc(a.f1, b.f1),
         TuneObjective::Recall => opt_desc(a.recall, b.recall),
         TuneObjective::Precision => opt_desc(a.precision, b.precision),
         TuneObjective::Accuracy => opt_desc(a.accuracy, b.accuracy),
         TuneObjective::Cost => a.weighted_cost.cmp(&b.weighted_cost),
-    };
-    primary
+    }
+}
+
+fn compare_tune_candidates(
+    a: &TuneInterval,
+    b: &TuneInterval,
+    objective: TuneObjective,
+) -> std::cmp::Ordering {
+    compare_objective_1d(a, b, objective)
+        .then_with(|| b.margin.cmp(&a.margin))
         .then_with(|| b.width.cmp(&a.width))
         .then_with(|| a.fp.cmp(&b.fp))
         .then_with(|| b.tp.cmp(&a.tp))
@@ -862,6 +874,13 @@ pub fn tune_1d(
         return Err(CoreError::InvalidInput(
             "fp_cost and fn_cost must be non-negative".to_string(),
         ));
+    }
+    if let Some(floor) = constraints.min_margin {
+        if floor.is_negative() {
+            return Err(CoreError::InvalidInput(
+                "min_margin must be non-negative".to_string(),
+            ));
+        }
     }
     ensure_categorical_output(graph, output)?;
 
@@ -1019,6 +1038,7 @@ pub fn tune_1d(
 
         let c = m.counts;
         let width = m.interval.hi.checked_sub(m.interval.lo)?;
+        let margin = interval_margin(m.interval, lo, hi)?;
         let witness = m.interval.midpoint()?;
         let determined = c.tp + c.fp + c.tn + c.fn_count;
         let precision = exact_ratio(c.tp, c.tp + c.fp);
@@ -1031,24 +1051,23 @@ pub fn tune_1d(
             .checked_mul(Rational::from_int(c.fp as i128))?
             .checked_add(fn_cost.checked_mul(Rational::from_int(c.fn_count as i128))?)?;
 
-        let fpr_ok = match constraints.max_fpr {
-            Some(cap) => fpr.map_or(true, |v| v <= cap),
-            None => true,
-        };
-        let prec_ok = match constraints.min_precision {
-            Some(floor) => precision.map_or(false, |v| v >= floor),
-            None => true,
-        };
-        let rec_ok = match constraints.min_recall {
-            Some(floor) => recall.map_or(false, |v| v >= floor),
-            None => true,
-        };
-        let feasible = fpr_ok && prec_ok && rec_ok;
+        let fpr_ok = constraints
+            .max_fpr
+            .is_none_or(|cap| fpr.is_none_or(|v| v <= cap));
+        let prec_ok = constraints
+            .min_precision
+            .is_none_or(|floor| precision.is_some_and(|v| v >= floor));
+        let rec_ok = constraints
+            .min_recall
+            .is_none_or(|floor| recall.is_some_and(|v| v >= floor));
+        let margin_ok = constraints.min_margin.is_none_or(|floor| margin >= floor);
+        let feasible = fpr_ok && prec_ok && rec_ok && margin_ok;
 
         intervals.push(TuneInterval {
             index: idx,
             interval: m.interval,
             width,
+            margin,
             witness,
             tp: c.tp,
             fp: c.fp,

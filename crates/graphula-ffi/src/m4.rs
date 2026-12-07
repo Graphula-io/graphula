@@ -1,12 +1,13 @@
 use std::collections::BTreeMap;
 
 use graphula_core::{
-    batch_eval, calibrate_corpus, discretize_1d, discretize_2d, explain_point, flip_2d,
-    optimize_1d, optimize_2d, parse_batch_jsonl, parse_labeled_jsonl, render_atlas_1d_html,
-    render_atlas_2d_html, render_tune_2d_html, render_tune_html, transition_1d, tune_1d, tune_2d,
-    BatchRecord, BinaryMetrics, CellFormula2D, Constraint, LabeledRecord, OptDirection, Point2D,
-    SingleCalibration, StateInput, TuneCell2D, TuneConstraints, TuneInterval, TuneObjective,
-    DEFAULT_MAX_CELLS_2D, DEFAULT_MAX_TUNE_CELLS_2D,
+    batch_eval, calibrate_corpus, discretize_1d, discretize_2d, eval_summary_json,
+    evaluate_held_out_1d, evaluate_held_out_2d, explain_point, flip_2d, kfold_1d_json,
+    kfold_2d_json, kfold_tune_1d, kfold_tune_2d, optimize_1d, optimize_2d, parse_batch_jsonl,
+    parse_labeled_jsonl, render_atlas_1d_html, render_atlas_2d_html, render_tune_2d_html,
+    render_tune_html, transition_1d, tune_1d, tune_2d, BatchRecord, BinaryMetrics, CellFormula2D,
+    Constraint, LabeledRecord, OptDirection, Point2D, SingleCalibration, StateInput, TuneCell2D,
+    TuneConstraints, TuneInterval, TuneObjective, DEFAULT_MAX_CELLS_2D, DEFAULT_MAX_TUNE_CELLS_2D,
 };
 use graphula_ir::{parse_json, FormulaGraph, JsonValue, Outcome, Rational};
 
@@ -71,29 +72,69 @@ fn parse_records_batch(obj: &BTreeMap<String, JsonValue>) -> Result<Vec<BatchRec
 }
 
 fn parse_records_labeled(obj: &BTreeMap<String, JsonValue>) -> Result<Vec<LabeledRecord>, String> {
+    parse_records_labeled_keys(obj, "jsonl", "records")?
+        .ok_or_else(|| "expected 'records' (array) or 'jsonl' (string)".to_string())
+}
+
+fn parse_records_labeled_keys(
+    obj: &BTreeMap<String, JsonValue>,
+    jsonl_key: &str,
+    records_key: &str,
+) -> Result<Option<Vec<LabeledRecord>>, String> {
     let strict_missing = get_opt_bool(obj, "strict_missing")?;
-    let mut out = if let Some(JsonValue::Str(jsonl)) = obj.get("jsonl") {
-        parse_labeled_jsonl(jsonl).map_err(|e| e.to_string())?
-    } else if let Some(JsonValue::Array(arr)) = obj.get("records") {
-        // Route through the strict JSONL parser so FFI records get the same
-        // unknown-key, non-object and duplicate-id rejection as the CLI.
-        let mut lines = Vec::with_capacity(arr.len());
-        for (idx, item) in arr.iter().enumerate() {
-            if !matches!(item, JsonValue::Object(_)) {
-                return Err(format!("record {}: expected JSON object", idx));
-            }
-            lines.push(item.to_compact_string());
+    let has_jsonl = matches!(obj.get(jsonl_key), Some(v) if !matches!(v, JsonValue::Null));
+    let has_records = matches!(obj.get(records_key), Some(v) if !matches!(v, JsonValue::Null));
+    if !has_jsonl && !has_records {
+        return Ok(None);
+    }
+    let mut out = if has_jsonl {
+        match obj.get(jsonl_key) {
+            Some(JsonValue::Str(jsonl)) => parse_labeled_jsonl(jsonl).map_err(|e| e.to_string())?,
+            _ => return Err(format!("'{}' must be a JSONL string", jsonl_key)),
         }
-        parse_labeled_jsonl(&lines.join("\n")).map_err(|e| e.to_string())?
     } else {
-        return Err("expected 'records' (array) or 'jsonl' (string)".to_string());
+        match obj.get(records_key) {
+            Some(JsonValue::Array(arr)) => {
+                // Route through the strict JSONL parser so FFI records get the same
+                // unknown-key, non-object and duplicate-id rejection as the CLI.
+                let mut lines = Vec::with_capacity(arr.len());
+                for (idx, item) in arr.iter().enumerate() {
+                    if !matches!(item, JsonValue::Object(_)) {
+                        return Err(format!("{}[{}]: expected JSON object", records_key, idx));
+                    }
+                    lines.push(item.to_compact_string());
+                }
+                parse_labeled_jsonl(&lines.join("\n")).map_err(|e| e.to_string())?
+            }
+            _ => {
+                return Err(format!(
+                    "'{}' must be an array of record objects",
+                    records_key
+                ))
+            }
+        }
     };
     if strict_missing {
         for rec in &mut out {
             rec.state.strict_missing = true;
         }
     }
-    Ok(out)
+    Ok(Some(out))
+}
+
+fn parse_opt_folds(obj: &BTreeMap<String, JsonValue>) -> Result<Option<usize>, String> {
+    match obj.get("folds") {
+        None | Some(JsonValue::Null) => Ok(None),
+        Some(JsonValue::Int(n)) => {
+            let k =
+                usize::try_from(*n).map_err(|_| "'folds' must be an integer >= 2".to_string())?;
+            if k < 2 {
+                return Err(format!("'folds' must be >= 2, got {}", k));
+            }
+            Ok(Some(k))
+        }
+        _ => Err("'folds' must be an integer >= 2".to_string()),
+    }
 }
 
 fn parse_state_field(
@@ -261,6 +302,10 @@ fn tune_interval_json(iv: &TuneInterval) -> JsonValue {
     m.insert(
         "width".to_string(),
         JsonValue::Str(iv.width.to_exact_string()),
+    );
+    m.insert(
+        "margin".to_string(),
+        JsonValue::Str(iv.margin.to_exact_string()),
     );
     m.insert(
         "witness".to_string(),
@@ -728,7 +773,11 @@ pub fn dispatch_tune(req_json: &str) -> String {
             max_fpr: get_opt_rat(obj, "max_fpr")?,
             min_precision: get_opt_rat(obj, "min_precision")?,
             min_recall: get_opt_rat(obj, "min_recall")?,
+            min_margin: get_opt_rat(obj, "min_margin")?,
         };
+        let held_out_records =
+            parse_records_labeled_keys(obj, "held_out_jsonl", "held_out_records")?;
+        let folds = parse_opt_folds(obj)?;
         let rep = tune_1d(
             &graph,
             axis,
@@ -743,6 +792,39 @@ pub fn dispatch_tune(req_json: &str) -> String {
             &constraints,
         )
         .map_err(|e| e.to_string())?;
+
+        let held_out_val = match held_out_records.as_deref() {
+            Some(ho_recs) => Some(match &rep.best {
+                Some(b) => eval_summary_json(
+                    &evaluate_held_out_1d(
+                        &graph, axis, b.witness, ho_recs, output, positive, fp_cost, fn_cost,
+                    )
+                    .map_err(|e| e.to_string())?,
+                ),
+                None => JsonValue::Null,
+            }),
+            None => None,
+        };
+        let kfold_val = match folds {
+            Some(k) => Some(kfold_1d_json(
+                &kfold_tune_1d(
+                    &graph,
+                    axis,
+                    lo,
+                    hi,
+                    &records,
+                    output,
+                    positive,
+                    objective,
+                    fp_cost,
+                    fn_cost,
+                    &constraints,
+                    k,
+                )
+                .map_err(|e| e.to_string())?,
+            )),
+            None => None,
+        };
 
         let mut out = BTreeMap::new();
         out.insert("ok".to_string(), JsonValue::Bool(true));
@@ -767,6 +849,12 @@ pub fn dispatch_tune(req_json: &str) -> String {
             "intervals".to_string(),
             JsonValue::Array(rep.intervals.iter().map(tune_interval_json).collect()),
         );
+        if let Some(ho) = held_out_val {
+            out.insert("held_out".to_string(), ho);
+        }
+        if let Some(kf) = kfold_val {
+            out.insert("kfold".to_string(), kf);
+        }
         Ok(JsonValue::Object(out))
     };
     match run() {
@@ -893,7 +981,11 @@ pub fn dispatch_tune2d(req_json: &str) -> String {
             max_fpr: get_opt_rat(obj, "max_fpr")?,
             min_precision: get_opt_rat(obj, "min_precision")?,
             min_recall: get_opt_rat(obj, "min_recall")?,
+            min_margin: get_opt_rat(obj, "min_margin")?,
         };
+        let held_out_records =
+            parse_records_labeled_keys(obj, "held_out_jsonl", "held_out_records")?;
+        let folds = parse_opt_folds(obj)?;
 
         let rep = tune_2d(
             &graph,
@@ -913,6 +1005,51 @@ pub fn dispatch_tune2d(req_json: &str) -> String {
             max_cells,
         )
         .map_err(|e| e.to_string())?;
+
+        let held_out_val = match held_out_records.as_deref() {
+            Some(ho_recs) => Some(match &rep.best_region {
+                Some(reg) => eval_summary_json(
+                    &evaluate_held_out_2d(
+                        &graph,
+                        axis_x,
+                        axis_y,
+                        reg.witness,
+                        ho_recs,
+                        output,
+                        positive,
+                        fp_cost,
+                        fn_cost,
+                    )
+                    .map_err(|e| e.to_string())?,
+                ),
+                None => JsonValue::Null,
+            }),
+            None => None,
+        };
+        let kfold_val = match folds {
+            Some(k) => Some(kfold_2d_json(
+                &kfold_tune_2d(
+                    &graph,
+                    axis_x,
+                    x_lo,
+                    x_hi,
+                    axis_y,
+                    y_lo,
+                    y_hi,
+                    &records,
+                    output,
+                    positive,
+                    objective,
+                    fp_cost,
+                    fn_cost,
+                    &constraints,
+                    max_cells,
+                    k,
+                )
+                .map_err(|e| e.to_string())?,
+            )),
+            None => None,
+        };
 
         let mut out = BTreeMap::new();
         out.insert("ok".to_string(), JsonValue::Bool(true));
@@ -986,6 +1123,12 @@ pub fn dispatch_tune2d(req_json: &str) -> String {
             "cells".to_string(),
             JsonValue::Array(rep.cells.iter().map(tune_cell_2d_json).collect()),
         );
+        if let Some(ho) = held_out_val {
+            out.insert("held_out".to_string(), ho);
+        }
+        if let Some(kf) = kfold_val {
+            out.insert("kfold".to_string(), kf);
+        }
         Ok(JsonValue::Object(out))
     };
     match run() {
@@ -1151,6 +1294,7 @@ pub fn dispatch_export_html(req_json: &str) -> String {
                     max_fpr: get_opt_rat(obj, "max_fpr")?,
                     min_precision: get_opt_rat(obj, "min_precision")?,
                     min_recall: get_opt_rat(obj, "min_recall")?,
+                    min_margin: get_opt_rat(obj, "min_margin")?,
                 };
                 let rep = tune_1d(
                     &graph,
@@ -1204,6 +1348,7 @@ pub fn dispatch_export_html(req_json: &str) -> String {
                     max_fpr: get_opt_rat(obj, "max_fpr")?,
                     min_precision: get_opt_rat(obj, "min_precision")?,
                     min_recall: get_opt_rat(obj, "min_recall")?,
+                    min_margin: get_opt_rat(obj, "min_margin")?,
                 };
                 let rep = tune_2d(
                     &graph,
