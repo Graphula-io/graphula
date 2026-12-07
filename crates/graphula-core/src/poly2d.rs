@@ -305,7 +305,7 @@ impl Polygon {
     pub fn area(&self) -> Result<Rational, CoreError> {
         self.wide_area()?
             .to_rational()
-            .ok_or_else(|| CoreError::Rational(RationalError::Overflow))
+            .ok_or(CoreError::Rational(RationalError::Overflow))
     }
 
     /// Exact vertex centroid — strictly inside any non-degenerate convex polygon.
@@ -1939,15 +1939,12 @@ pub fn discretize_2d(
                         (
                             Outcome::Determined(CellFormula2D::Set(lset)),
                             Outcome::Determined(CellFormula2D::Set(rset)),
-                        ) => {
-                            if lset != rset {
-                                has_label_flip = true;
-                                let added: BTreeSet<String> =
-                                    rset.difference(lset).cloned().collect();
-                                let removed: BTreeSet<String> =
-                                    lset.difference(rset).cloned().collect();
-                                tag_flips.insert(oid.clone(), (added, removed));
-                            }
+                        ) if lset != rset => {
+                            has_label_flip = true;
+                            let added: BTreeSet<String> = rset.difference(lset).cloned().collect();
+                            let removed: BTreeSet<String> =
+                                lset.difference(rset).cloned().collect();
+                            tag_flips.insert(oid.clone(), (added, removed));
                         }
                         _ => {}
                     }

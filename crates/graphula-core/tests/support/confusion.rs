@@ -129,13 +129,13 @@ pub fn metrics(
     // An undefined rate meets a cap and fails a floor.
     let feasible = constraints
         .max_fpr
-        .map_or(true, |cap| fpr.map_or(true, |v| v <= cap))
+        .is_none_or(|cap| fpr.is_none_or(|v| v <= cap))
         && constraints
             .min_precision
-            .map_or(true, |floor| precision.map_or(false, |v| v >= floor))
+            .is_none_or(|floor| precision.is_some_and(|v| v >= floor))
         && constraints
             .min_recall
-            .map_or(true, |floor| recall.map_or(false, |v| v >= floor));
+            .is_none_or(|floor| recall.is_some_and(|v| v >= floor));
     Metrics {
         precision,
         recall,

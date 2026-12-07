@@ -1160,10 +1160,16 @@ pub fn generate_tune_1d(seed: u64) -> TuneCase {
             None
         }
     };
-    let mut constraints = TuneConstraints::default();
-    constraints.max_fpr = fraction(&mut b);
-    constraints.min_precision = fraction(&mut b);
-    constraints.min_recall = fraction(&mut b);
+    // Assign fields onto Default::default() so hack/acceptance/m6.sh can also compile this
+    // generator against tag v0.1.0, where TuneConstraints predates min_margin.
+    #[allow(clippy::field_reassign_with_default)]
+    let constraints = {
+        let mut c = TuneConstraints::default();
+        c.max_fpr = fraction(&mut b);
+        c.min_precision = fraction(&mut b);
+        c.min_recall = fraction(&mut b);
+        c
+    };
 
     let mut param_json =
         vec!["{\"name\":\"x\",\"min\":\"0\",\"max\":\"100\",\"default\":\"0\"}".to_string()];
@@ -1364,10 +1370,16 @@ pub fn generate_tune_2d(seed: u64) -> TuneCase2D {
             None
         }
     };
-    let mut constraints = TuneConstraints::default();
-    constraints.max_fpr = fraction(&mut b);
-    constraints.min_precision = fraction(&mut b);
-    constraints.min_recall = fraction(&mut b);
+    // Assign fields onto Default::default() so hack/acceptance/m6.sh can also compile this
+    // generator against tag v0.1.0, where TuneConstraints predates min_margin.
+    #[allow(clippy::field_reassign_with_default)]
+    let constraints = {
+        let mut c = TuneConstraints::default();
+        c.max_fpr = fraction(&mut b);
+        c.min_precision = fraction(&mut b);
+        c.min_recall = fraction(&mut b);
+        c
+    };
 
     let mut param_json = vec![
         "{\"name\":\"x\",\"min\":\"0\",\"max\":\"100\",\"default\":\"0\"}".to_string(),

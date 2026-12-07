@@ -222,7 +222,7 @@ pub(crate) fn apply_circumstance_args(
     for (k, v) in raw_circs {
         let is_declared_val = graph
             .circumstance_def(k)
-            .map_or(false, |c| c.values.contains(v));
+            .is_some_and(|c| c.values.contains(v));
         if !is_declared_val && (v.eq_ignore_ascii_case("missing") || v.eq_ignore_ascii_case("null"))
         {
             state.circumstances.remove(k);

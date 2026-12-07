@@ -808,13 +808,11 @@ pub fn discretize_1d(
                 (
                     Outcome::Determined(CellFormula::Set(lset)),
                     Outcome::Determined(CellFormula::Set(rset)),
-                ) => {
-                    if lset != rset {
-                        has_label_flip = true;
-                        let added: BTreeSet<String> = rset.difference(lset).cloned().collect();
-                        let removed: BTreeSet<String> = lset.difference(rset).cloned().collect();
-                        tag_flips.insert(oid.clone(), (added, removed));
-                    }
+                ) if lset != rset => {
+                    has_label_flip = true;
+                    let added: BTreeSet<String> = rset.difference(lset).cloned().collect();
+                    let removed: BTreeSet<String> = lset.difference(rset).cloned().collect();
+                    tag_flips.insert(oid.clone(), (added, removed));
                 }
                 _ => {}
             }

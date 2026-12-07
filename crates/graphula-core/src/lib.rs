@@ -1396,8 +1396,10 @@ mod tests {
 
         // 5. strict_missing treats every omitted param and circumstance (with or without default)
         // as unresolved and leaves `defaulted` empty.
-        let mut strict = StateInput::default();
-        strict.strict_missing = true;
+        let strict = StateInput {
+            strict_missing: true,
+            ..Default::default()
+        };
         let ev_strict = eval_point(&graph, &strict, None, &outs).unwrap();
         assert_eq!(ev_strict.outputs["y"], Outcome::Unresolved("x".to_string()));
         assert_eq!(
@@ -1501,8 +1503,10 @@ mod tests {
             Outcome::Determined(ScalarValue::Sym("missing".to_string()))
         );
         assert!(pm_null_ev.defaulted.is_empty());
-        let mut pm_strict = StateInput::default();
-        pm_strict.strict_missing = true;
+        let pm_strict = StateInput {
+            strict_missing: true,
+            ..Default::default()
+        };
         let pm_strict_ev = eval_point(&pm_graph, &pm_strict, None, &pm_out).unwrap();
         assert_eq!(
             pm_strict_ev.outputs["is_missing"],
@@ -1622,8 +1626,10 @@ mod tests {
         );
 
         // Under strict_missing, x and y are swept cleanly while tier, region, extra are unresolved.
-        let mut strict = StateInput::default();
-        strict.strict_missing = true;
+        let strict = StateInput {
+            strict_missing: true,
+            ..Default::default()
+        };
         let a2d = discretize_2d(
             &graph,
             "x",

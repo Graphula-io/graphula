@@ -531,7 +531,7 @@ fn compare_with_default_listing(
         && default
             .best_region
             .as_ref()
-            .map_or(true, |r| r.cells.is_empty() && r.boundaries.is_empty());
+            .is_none_or(|r| r.cells.is_empty() && r.boundaries.is_empty());
     if default.cells_listed
         || !default.cells.is_empty()
         || !listed_nothing
@@ -769,7 +769,7 @@ fn check_regions(
     for region in regions {
         let mut last: Option<usize> = None;
         for boundary in &region.boundaries {
-            if last.map_or(false, |n| n >= boundary.neighbor)
+            if last.is_some_and(|n| n >= boundary.neighbor)
                 || !listed.insert((region.index, boundary.neighbor))
             {
                 return fail(

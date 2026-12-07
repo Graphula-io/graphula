@@ -658,8 +658,7 @@ pub fn verify_against_oracle(
     let responses = invoke_oracle_batch(oracle_cmd, &requests)?;
     let mut mismatches = Vec::new();
     let mut passed = 0usize;
-    for ((label, axis_val, expected), resp) in expected_list.into_iter().zip(responses.into_iter())
-    {
+    for ((label, axis_val, expected), resp) in expected_list.into_iter().zip(responses) {
         if expected == resp.outcome {
             passed += 1;
         } else {
@@ -796,7 +795,7 @@ fn eval_probe_batch(
     }
     *total_queries += reqs.len();
     let resps = invoke_oracle_batch(oracle_cmd, &reqs)?;
-    for (x, r) in missing.into_iter().zip(resps.into_iter()) {
+    for (x, r) in missing.into_iter().zip(resps) {
         cache.insert(x, r.outcome);
     }
     Ok(())
