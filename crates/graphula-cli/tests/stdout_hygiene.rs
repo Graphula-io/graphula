@@ -92,3 +92,28 @@ fn export_html_to_closed_stdout_pipe_exits_cleanly_without_panicking() {
         "pretax_401k=0",
     ]);
 }
+
+#[test]
+fn version_rejects_unknown_flags_and_positional_arguments() {
+    let flag = Command::new(env!("CARGO_BIN_EXE_graphula"))
+        .args(["version", "--bogus"])
+        .output()
+        .expect("spawn graphula");
+    assert_eq!(flag.status.code(), Some(1));
+    assert!(
+        String::from_utf8_lossy(&flag.stderr).contains("unknown flag '--bogus'"),
+        "{}",
+        String::from_utf8_lossy(&flag.stderr)
+    );
+
+    let pos = Command::new(env!("CARGO_BIN_EXE_graphula"))
+        .args(["version", "extra"])
+        .output()
+        .expect("spawn graphula");
+    assert_eq!(pos.status.code(), Some(1));
+    assert!(
+        String::from_utf8_lossy(&pos.stderr).contains("unexpected positional argument 'extra'"),
+        "{}",
+        String::from_utf8_lossy(&pos.stderr)
+    );
+}

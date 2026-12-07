@@ -306,7 +306,14 @@ pub(crate) fn parse_max_depth(v: &str) -> Result<usize, String> {
 }
 
 fn cmd_version(args: &[String]) -> Result<(), String> {
-    let json = args.iter().any(|a| a == "--json");
+    let mut json = false;
+    for arg in args {
+        match arg.as_str() {
+            "--json" => json = true,
+            a if a.starts_with('-') => return Err(format!("unknown flag '{}'", a)),
+            a => return Err(format!("unexpected positional argument '{}'", a)),
+        }
+    }
     if json {
         let mut obj = BTreeMap::new();
         obj.insert("version".to_string(), JsonValue::Str(VERSION.to_string()));
