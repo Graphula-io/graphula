@@ -21,8 +21,7 @@ pub fn cmd_optimize(args: &[String]) -> Result<i32, String> {
     let mut axis: Option<String> = None;
     let mut min_val: Option<Rational> = None;
     let mut max_val: Option<Rational> = None;
-    let mut objective: Option<String> = None;
-    let mut direction: Option<OptDirection> = None;
+    let mut objective: Option<(String, OptDirection)> = None;
     let mut raw_constraints: Vec<String> = Vec::new();
     let mut outputs: Vec<String> = Vec::new();
     let mut state = StateInput::default();
@@ -46,12 +45,16 @@ pub fn cmd_optimize(args: &[String]) -> Result<i32, String> {
                 )
             }
             "--maximize" => {
-                objective = Some(next_arg(args, &mut i, "--maximize")?.to_string());
-                direction = Some(OptDirection::Maximize);
+                objective = Some((
+                    next_arg(args, &mut i, "--maximize")?.to_string(),
+                    OptDirection::Maximize,
+                ));
             }
             "--minimize" => {
-                objective = Some(next_arg(args, &mut i, "--minimize")?.to_string());
-                direction = Some(OptDirection::Minimize);
+                objective = Some((
+                    next_arg(args, &mut i, "--minimize")?.to_string(),
+                    OptDirection::Minimize,
+                ));
             }
             "--where" | "-w" => {
                 raw_constraints.push(next_arg(args, &mut i, "--where")?.to_string());
@@ -81,9 +84,8 @@ pub fn cmd_optimize(args: &[String]) -> Result<i32, String> {
 
     let path = path.ok_or_else(|| "optimize requires <graph.json>".to_string())?;
     let axis = axis.ok_or_else(|| "optimize requires --axis <param>".to_string())?;
-    let objective = objective
+    let (objective, direction) = objective
         .ok_or_else(|| "optimize requires --maximize <node> or --minimize <node>".to_string())?;
-    let direction = direction.unwrap();
     let graph = load_graph(&path)?;
     apply_circumstance_args(&graph, &mut state, &raw_circs);
     let (lo, hi) = resolve_axis_bounds(&graph, &axis, min_val, max_val)?;
@@ -122,8 +124,7 @@ pub fn cmd_optimize2d(args: &[String]) -> Result<i32, String> {
     let mut min_y: Option<Rational> = None;
     let mut max_y: Option<Rational> = None;
     let mut max_cells: usize = DEFAULT_MAX_CELLS_2D;
-    let mut objective: Option<String> = None;
-    let mut direction: Option<OptDirection> = None;
+    let mut objective: Option<(String, OptDirection)> = None;
     let mut raw_constraints: Vec<String> = Vec::new();
     let mut outputs: Vec<String> = Vec::new();
     let mut state = StateInput::default();
@@ -166,12 +167,16 @@ pub fn cmd_optimize2d(args: &[String]) -> Result<i32, String> {
                 )?;
             }
             "--maximize" => {
-                objective = Some(next_arg(args, &mut i, "--maximize")?.to_string());
-                direction = Some(OptDirection::Maximize);
+                objective = Some((
+                    next_arg(args, &mut i, "--maximize")?.to_string(),
+                    OptDirection::Maximize,
+                ));
             }
             "--minimize" => {
-                objective = Some(next_arg(args, &mut i, "--minimize")?.to_string());
-                direction = Some(OptDirection::Minimize);
+                objective = Some((
+                    next_arg(args, &mut i, "--minimize")?.to_string(),
+                    OptDirection::Minimize,
+                ));
             }
             "--where" | "-w" => {
                 raw_constraints.push(next_arg(args, &mut i, "--where")?.to_string());
@@ -202,9 +207,8 @@ pub fn cmd_optimize2d(args: &[String]) -> Result<i32, String> {
     let path = path.ok_or_else(|| "optimize2d requires <graph.json>".to_string())?;
     let axis_x = axis_x.ok_or_else(|| "optimize2d requires --axis-x <param>".to_string())?;
     let axis_y = axis_y.ok_or_else(|| "optimize2d requires --axis-y <param>".to_string())?;
-    let objective = objective
+    let (objective, direction) = objective
         .ok_or_else(|| "optimize2d requires --maximize <node> or --minimize <node>".to_string())?;
-    let direction = direction.unwrap();
     let graph = load_graph(&path)?;
     apply_circumstance_args(&graph, &mut state, &raw_circs);
     let (x_lo, x_hi) = resolve_axis_bounds(&graph, &axis_x, min_x, max_x)?;
@@ -577,8 +581,7 @@ pub fn cmd_export_html(args: &[String]) -> Result<(), String> {
     let mut min_y: Option<Rational> = None;
     let mut max_y: Option<Rational> = None;
     let mut max_cells: usize = DEFAULT_MAX_CELLS_2D;
-    let mut objective: Option<String> = None;
-    let mut direction: Option<OptDirection> = None;
+    let mut objective: Option<(String, OptDirection)> = None;
     let mut raw_constraints: Vec<String> = Vec::new();
     let mut flip_at_x: Option<Rational> = None;
     let mut flip_at_y: Option<Rational> = None;
@@ -640,12 +643,16 @@ pub fn cmd_export_html(args: &[String]) -> Result<(), String> {
                 )?;
             }
             "--maximize" => {
-                objective = Some(next_arg(args, &mut i, "--maximize")?.to_string());
-                direction = Some(OptDirection::Maximize);
+                objective = Some((
+                    next_arg(args, &mut i, "--maximize")?.to_string(),
+                    OptDirection::Maximize,
+                ));
             }
             "--minimize" => {
-                objective = Some(next_arg(args, &mut i, "--minimize")?.to_string());
-                direction = Some(OptDirection::Minimize);
+                objective = Some((
+                    next_arg(args, &mut i, "--minimize")?.to_string(),
+                    OptDirection::Minimize,
+                ));
             }
             "--where" | "-w" => {
                 raw_constraints.push(next_arg(args, &mut i, "--where")?.to_string());
@@ -719,8 +726,8 @@ pub fn cmd_export_html(args: &[String]) -> Result<(), String> {
             &graph, &ax, x_lo, x_hi, &ay, y_lo, y_hi, &state, &outputs, max_cells,
         )
         .map_err(|e| e.to_string())?;
-        let opt = match (objective.as_deref(), direction) {
-            (Some(obj), Some(dir)) => Some(
+        let opt = match &objective {
+            Some((obj, dir)) => Some(
                 optimize_2d(
                     &graph,
                     &ax,
@@ -731,14 +738,14 @@ pub fn cmd_export_html(args: &[String]) -> Result<(), String> {
                     y_hi,
                     &state,
                     obj,
-                    dir,
+                    *dir,
                     &constraints,
                     &outputs,
                     max_cells,
                 )
                 .map_err(|e| e.to_string())?,
             ),
-            _ => None,
+            None => None,
         };
         let flip = match (flip_at_x, flip_at_y) {
             (Some(fx), Some(fy)) if !targets.is_empty() => Some(
@@ -768,8 +775,8 @@ pub fn cmd_export_html(args: &[String]) -> Result<(), String> {
         let (lo, hi) = resolve_axis_bounds(&graph, &ax, min_val, max_val)?;
         let atlas =
             discretize_1d(&graph, &ax, lo, hi, &state, &outputs).map_err(|e| e.to_string())?;
-        let opt = match (objective.as_deref(), direction) {
-            (Some(obj), Some(dir)) => Some(
+        let opt = match &objective {
+            Some((obj, dir)) => Some(
                 optimize_1d(
                     &graph,
                     &ax,
@@ -777,13 +784,13 @@ pub fn cmd_export_html(args: &[String]) -> Result<(), String> {
                     hi,
                     &state,
                     obj,
-                    dir,
+                    *dir,
                     &constraints,
                     &outputs,
                 )
                 .map_err(|e| e.to_string())?,
             ),
-            _ => None,
+            None => None,
         };
         render_atlas_1d_html(&atlas, opt.as_ref())
     } else {
