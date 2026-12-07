@@ -13,25 +13,8 @@ use graphula_ir::{parse_json, FormulaGraph, JsonValue, Outcome, Rational};
 
 use crate::{
     err_json, get_opt_bool, get_opt_rat, get_req_str, outcome_scalar_json, parse_graph_field,
-    parse_state, parse_string_list, resolve_bounds, set_json,
+    parse_graph_named, parse_state, parse_string_list, resolve_bounds, set_json,
 };
-
-fn parse_graph_named(obj: &BTreeMap<String, JsonValue>, key: &str) -> Result<FormulaGraph, String> {
-    let gval = obj
-        .get(key)
-        .ok_or_else(|| format!("missing required field '{}'", key))?;
-    let gstr = match gval {
-        JsonValue::Str(s) => s.clone(),
-        JsonValue::Object(_) => gval.to_compact_string(),
-        _ => {
-            return Err(format!(
-                "'{}' must be a graphula/v1 JSON object or JSON string",
-                key
-            ))
-        }
-    };
-    FormulaGraph::from_json_str(&gstr).map_err(|e| e.to_string())
-}
 
 fn parse_opt_graph_named(
     obj: &BTreeMap<String, JsonValue>,
@@ -40,6 +23,71 @@ fn parse_opt_graph_named(
     match obj.get(key) {
         None | Some(JsonValue::Null) => Ok(None),
         _ => Ok(Some(parse_graph_named(obj, key)?)),
+    }
+}
+
+fn merge_state_override(base: &mut StateInput, extra: StateInput) {
+    for (k, v) in extra.circumstances {
+        base.missing_circumstances.remove(&k);
+        base.circumstances.insert(k, v);
+    }
+    for k in extra.missing_circumstances {
+        base.circumstances.remove(&k);
+        base.missing_circumstances.insert(k);
+    }
+    for (k, v) in extra.params {
+        base.params.insert(k, v);
+    }
+}
+
+fn parse_tune_options(
+    obj: &BTreeMap<String, JsonValue>,
+) -> Result<(TuneObjective, Rational, Rational, TuneConstraints), String> {
+    let objective = match obj.get("objective") {
+        Some(JsonValue::Str(s)) => TuneObjective::parse(s).map_err(|e| e.to_string())?,
+        None | Some(JsonValue::Null) => TuneObjective::F1,
+        _ => return Err("'objective' must be a string".to_string()),
+    };
+    let fp_cost = get_opt_rat(obj, "fp_cost")?.unwrap_or(Rational::ONE);
+    let fn_cost = get_opt_rat(obj, "fn_cost")?.unwrap_or(Rational::ONE);
+    let constraints = TuneConstraints {
+        max_fpr: get_opt_rat(obj, "max_fpr")?,
+        min_precision: get_opt_rat(obj, "min_precision")?,
+        min_recall: get_opt_rat(obj, "min_recall")?,
+        min_margin: get_opt_rat(obj, "min_margin")?,
+    };
+    Ok((objective, fp_cost, fn_cost, constraints))
+}
+
+struct OptOverlay<'a> {
+    objective: &'a str,
+    direction: OptDirection,
+    constraints: Vec<Constraint>,
+}
+
+fn parse_opt_overlay<'a>(
+    obj: &'a BTreeMap<String, JsonValue>,
+    graph: &FormulaGraph,
+) -> Result<Option<OptOverlay<'a>>, String> {
+    if let (Some(JsonValue::Str(obj_node)), Some(JsonValue::Str(dir_s))) =
+        (obj.get("objective"), obj.get("direction"))
+    {
+        let direction = match dir_s.as_str() {
+            "maximize" => OptDirection::Maximize,
+            "minimize" => OptDirection::Minimize,
+            other => return Err(format!("invalid direction '{}'", other)),
+        };
+        let mut constraints = Vec::new();
+        for cs in parse_string_list(obj, "constraints")? {
+            constraints.push(Constraint::parse_for_graph(&cs, graph).map_err(|e| e.to_string())?);
+        }
+        Ok(Some(OptOverlay {
+            objective: obj_node.as_str(),
+            direction,
+            constraints,
+        }))
+    } else {
+        Ok(None)
     }
 }
 
@@ -451,28 +499,8 @@ pub fn dispatch_transition(req_json: &str) -> String {
         let mut state_b = shared;
         let extra_a = parse_state_field(obj, "a_circumstances", "a_params")?;
         let extra_b = parse_state_field(obj, "b_circumstances", "b_params")?;
-        for (k, v) in extra_a.circumstances {
-            state_a.missing_circumstances.remove(&k);
-            state_a.circumstances.insert(k, v);
-        }
-        for k in extra_a.missing_circumstances {
-            state_a.circumstances.remove(&k);
-            state_a.missing_circumstances.insert(k);
-        }
-        for (k, v) in extra_a.params {
-            state_a.params.insert(k, v);
-        }
-        for (k, v) in extra_b.circumstances {
-            state_b.missing_circumstances.remove(&k);
-            state_b.circumstances.insert(k, v);
-        }
-        for k in extra_b.missing_circumstances {
-            state_b.circumstances.remove(&k);
-            state_b.missing_circumstances.insert(k);
-        }
-        for (k, v) in extra_b.params {
-            state_b.params.insert(k, v);
-        }
+        merge_state_override(&mut state_a, extra_a);
+        merge_state_override(&mut state_b, extra_b);
         let outputs = parse_string_list(obj, "outputs")?;
         let tr = transition_1d(
             &graph_a, &graph_b, axis, lo, hi, &state_a, &state_b, &outputs,
@@ -762,19 +790,7 @@ pub fn dispatch_tune(req_json: &str) -> String {
         let records = parse_records_labeled(obj)?;
         let output = get_req_str(obj, "output")?;
         let positive = get_req_str(obj, "positive")?;
-        let objective = match obj.get("objective") {
-            Some(JsonValue::Str(s)) => TuneObjective::parse(s).map_err(|e| e.to_string())?,
-            None | Some(JsonValue::Null) => TuneObjective::F1,
-            _ => return Err("'objective' must be a string".to_string()),
-        };
-        let fp_cost = get_opt_rat(obj, "fp_cost")?.unwrap_or(Rational::ONE);
-        let fn_cost = get_opt_rat(obj, "fn_cost")?.unwrap_or(Rational::ONE);
-        let constraints = TuneConstraints {
-            max_fpr: get_opt_rat(obj, "max_fpr")?,
-            min_precision: get_opt_rat(obj, "min_precision")?,
-            min_recall: get_opt_rat(obj, "min_recall")?,
-            min_margin: get_opt_rat(obj, "min_margin")?,
-        };
+        let (objective, fp_cost, fn_cost, constraints) = parse_tune_options(obj)?;
         let held_out_records =
             parse_records_labeled_keys(obj, "held_out_jsonl", "held_out_records")?;
         let folds = parse_opt_folds(obj)?;
@@ -970,19 +986,7 @@ pub fn dispatch_tune2d(req_json: &str) -> String {
         let records = parse_records_labeled(obj)?;
         let output = get_req_str(obj, "output")?;
         let positive = get_req_str(obj, "positive")?;
-        let objective = match obj.get("objective") {
-            Some(JsonValue::Str(s)) => TuneObjective::parse(s).map_err(|e| e.to_string())?,
-            None | Some(JsonValue::Null) => TuneObjective::F1,
-            _ => return Err("'objective' must be a string".to_string()),
-        };
-        let fp_cost = get_opt_rat(obj, "fp_cost")?.unwrap_or(Rational::ONE);
-        let fn_cost = get_opt_rat(obj, "fn_cost")?.unwrap_or(Rational::ONE);
-        let constraints = TuneConstraints {
-            max_fpr: get_opt_rat(obj, "max_fpr")?,
-            min_precision: get_opt_rat(obj, "min_precision")?,
-            min_recall: get_opt_rat(obj, "min_recall")?,
-            min_margin: get_opt_rat(obj, "min_margin")?,
-        };
+        let (objective, fp_cost, fn_cost, constraints) = parse_tune_options(obj)?;
         let held_out_records =
             parse_records_labeled_keys(obj, "held_out_jsonl", "held_out_records")?;
         let folds = parse_opt_folds(obj)?;
@@ -1159,26 +1163,22 @@ pub fn dispatch_export_html(req_json: &str) -> String {
                 let outputs = parse_string_list(obj, "outputs")?;
                 let atlas = discretize_1d(&graph, axis, lo, hi, &state, &outputs)
                     .map_err(|e| e.to_string())?;
-                let opt = if let (Some(JsonValue::Str(obj_node)), Some(JsonValue::Str(dir_s))) =
-                    (obj.get("objective"), obj.get("direction"))
-                {
-                    let dir = match dir_s.as_str() {
-                        "maximize" => OptDirection::Maximize,
-                        "minimize" => OptDirection::Minimize,
-                        other => return Err(format!("invalid direction '{}'", other)),
-                    };
-                    let mut cvec = Vec::new();
-                    for cs in parse_string_list(obj, "constraints")? {
-                        cvec.push(
-                            Constraint::parse_for_graph(&cs, &graph).map_err(|e| e.to_string())?,
-                        );
-                    }
-                    Some(
-                        optimize_1d(&graph, axis, lo, hi, &state, obj_node, dir, &cvec, &outputs)
-                            .map_err(|e| e.to_string())?,
-                    )
-                } else {
-                    None
+                let opt = match parse_opt_overlay(obj, &graph)? {
+                    Some(ov) => Some(
+                        optimize_1d(
+                            &graph,
+                            axis,
+                            lo,
+                            hi,
+                            &state,
+                            ov.objective,
+                            ov.direction,
+                            &ov.constraints,
+                            &outputs,
+                        )
+                        .map_err(|e| e.to_string())?,
+                    ),
+                    None => None,
                 };
                 render_atlas_1d_html(&atlas, opt.as_ref())
             }
@@ -1208,29 +1208,26 @@ pub fn dispatch_export_html(req_json: &str) -> String {
                     &graph, axis_x, x_lo, x_hi, axis_y, y_lo, y_hi, &state, &outputs, max_cells,
                 )
                 .map_err(|e| e.to_string())?;
-                let opt = if let (Some(JsonValue::Str(obj_node)), Some(JsonValue::Str(dir_s))) =
-                    (obj.get("objective"), obj.get("direction"))
-                {
-                    let dir = match dir_s.as_str() {
-                        "maximize" => OptDirection::Maximize,
-                        "minimize" => OptDirection::Minimize,
-                        other => return Err(format!("invalid direction '{}'", other)),
-                    };
-                    let mut cvec = Vec::new();
-                    for cs in parse_string_list(obj, "constraints")? {
-                        cvec.push(
-                            Constraint::parse_for_graph(&cs, &graph).map_err(|e| e.to_string())?,
-                        );
-                    }
-                    Some(
+                let opt = match parse_opt_overlay(obj, &graph)? {
+                    Some(ov) => Some(
                         optimize_2d(
-                            &graph, axis_x, x_lo, x_hi, axis_y, y_lo, y_hi, &state, obj_node, dir,
-                            &cvec, &outputs, max_cells,
+                            &graph,
+                            axis_x,
+                            x_lo,
+                            x_hi,
+                            axis_y,
+                            y_lo,
+                            y_hi,
+                            &state,
+                            ov.objective,
+                            ov.direction,
+                            &ov.constraints,
+                            &outputs,
+                            max_cells,
                         )
                         .map_err(|e| e.to_string())?,
-                    )
-                } else {
-                    None
+                    ),
+                    None => None,
                 };
                 let flip = if let (Some(ax), Some(ay)) = (
                     get_opt_rat(obj, "flip_at_x")?,
@@ -1281,21 +1278,7 @@ pub fn dispatch_export_html(req_json: &str) -> String {
                 let records = parse_records_labeled(obj)?;
                 let output = get_req_str(obj, "output")?;
                 let positive = get_req_str(obj, "positive")?;
-                let objective = match obj.get("objective") {
-                    Some(JsonValue::Str(s)) => {
-                        TuneObjective::parse(s).map_err(|e| e.to_string())?
-                    }
-                    None | Some(JsonValue::Null) => TuneObjective::F1,
-                    _ => return Err("'objective' must be a string".to_string()),
-                };
-                let fp_cost = get_opt_rat(obj, "fp_cost")?.unwrap_or(Rational::ONE);
-                let fn_cost = get_opt_rat(obj, "fn_cost")?.unwrap_or(Rational::ONE);
-                let constraints = TuneConstraints {
-                    max_fpr: get_opt_rat(obj, "max_fpr")?,
-                    min_precision: get_opt_rat(obj, "min_precision")?,
-                    min_recall: get_opt_rat(obj, "min_recall")?,
-                    min_margin: get_opt_rat(obj, "min_margin")?,
-                };
+                let (objective, fp_cost, fn_cost, constraints) = parse_tune_options(obj)?;
                 let rep = tune_1d(
                     &graph,
                     axis,
@@ -1335,21 +1318,7 @@ pub fn dispatch_export_html(req_json: &str) -> String {
                 let records = parse_records_labeled(obj)?;
                 let output = get_req_str(obj, "output")?;
                 let positive = get_req_str(obj, "positive")?;
-                let objective = match obj.get("objective") {
-                    Some(JsonValue::Str(s)) => {
-                        TuneObjective::parse(s).map_err(|e| e.to_string())?
-                    }
-                    None | Some(JsonValue::Null) => TuneObjective::F1,
-                    _ => return Err("'objective' must be a string".to_string()),
-                };
-                let fp_cost = get_opt_rat(obj, "fp_cost")?.unwrap_or(Rational::ONE);
-                let fn_cost = get_opt_rat(obj, "fn_cost")?.unwrap_or(Rational::ONE);
-                let constraints = TuneConstraints {
-                    max_fpr: get_opt_rat(obj, "max_fpr")?,
-                    min_precision: get_opt_rat(obj, "min_precision")?,
-                    min_recall: get_opt_rat(obj, "min_recall")?,
-                    min_margin: get_opt_rat(obj, "min_margin")?,
-                };
+                let (objective, fp_cost, fn_cost, constraints) = parse_tune_options(obj)?;
                 let rep = tune_2d(
                     &graph,
                     axis_x,
