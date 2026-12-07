@@ -1,9 +1,9 @@
 ---
 repo: graphula
 schema: phases/v1
-current_phase: M7.5-complete
-updated: 2026-12-02
-updated_by: M6.5 and M7.5 (time and memory that M6.4 and M7.3 cost where nothing was gained, taken back with every output unchanged), verified green under sh hack/ci.sh
+current_phase: M8-complete
+updated: 2026-12-06
+updated_by: M8 (exact normalized box margin, max-margin witnesses, --min-margin, --held-out, deterministic --folds exact consensus intersection, and rewritten M8.3 case study on generated 120/80 train/held-out corpus), verified green under sh hack/ci.sh
 
 phases:
   - id: M0
@@ -387,46 +387,47 @@ phases:
 
   - id: M8
     title: Margin of a tuned region and its performance on records it did not see
-    status: open
+    status: done
+    completed: 2026-12-06
     depends_on:
       - M7
-    design: docs/DESIGN.md §7 (M8); subsystem design due before M8.1 merges
+    design: docs/DESIGN.md §7 (M8), docs/design/m8-margin-and-held-out-evidence.md
     subphases:
       - id: M8.1
         title: Max-margin witness and a minimum-margin constraint in 1D and 2D
-        status: open
+        status: done
         deliverables:
           - id: M8.1-d1
-            done: false
-            desc: docs/design/m8-margin-and-held-out-evidence.md defining the margin of a point in a region as the largest box centred on it, with half-widths in proportion to the swept ranges, that fits inside the region; the point of largest margin as the reported witness; and a minimum-margin constraint on tune and tune2d
+            done: true
+            desc: docs/design/m8-margin-and-held-out-evidence.md, WideRational exact field arithmetic in crates/graphula-ir/src/wide.rs, exact normalized box margin and 2D max-margin solver in crates/graphula-core/src/margin.rs (3D->2D->1D LP + canonical ridge centroid + exact disjunctive branch-and-bound for non-convex unions/holes + 1D interval edge cancellation across T-junctions), margin-first region tie-breaking, and --min-margin constraint on tune and tune2d across CLI, FFI, Go SDK, and Python
         acceptance:
           - id: M8.1-a1
-            met: false
-            check: hack/acceptance/m8.sh proves on every fixture and on the M6 generated cases that the reported witness has a margin at least that of every M5 witness inside the same region and at least that of every point of a fixed grid drawn in the region, and that a minimum margin no region meets exits 2
+            met: true
+            check: hack/acceptance/m8.sh and cargo test -p graphula-core --test m8_margin_and_heldout prove on all labeled fixture pairs and 60 M6 generated 2D cases that the reported max-margin witness has exact box margin >= every M5 witness and >= every point of a fixed grid drawn inside the region, strictly beats the M5 centroid on brand-impersonation (73/1113 on the fixture; 353/5288 vs 1801/57575 on the generated corpus), and exits 2 when --min-margin is infeasible (2026-12-06)
             method: e2e
       - id: M8.2
         title: Held-out and k-fold evaluation with the exact intersection of per-fold optimal sets
-        status: open
+        status: done
         deliverables:
           - id: M8.2-d1
-            done: false
-            desc: a held-out corpus option and a deterministic k-fold option on tune and tune2d, reporting tuned and held-out confusion counts side by side and the exact set of parameter values optimal on every fold
+            done: true
+            desc: crates/graphula-core/src/validation.rs (--held-out EvalSummary matching eval_point/calibrate, deterministic i % k --folds k-fold CV, exact Consensus1D interval intersection and exact Consensus2D Sutherland-Hodgman polygon intersection with max-margin witness), wired with full JSON/text parity across CLI, C/WASM FFI, Go SDK (bindings/go), and Python (bindings/python/graphula.py)
         acceptance:
           - id: M8.2-a1
-            met: false
-            check: hack/acceptance/m8.sh proves held-out counts equal graphula calibrate at the witness on the held-out file, and the reported consensus set equals the intersection of the per-fold optimal sets computed separately
+            met: true
+            check: hack/acceptance/m8.sh proves held-out counts and exact rational metrics equal graphula calibrate at the witness on the held-out file in 1D and 2D, and proves reported 1D and 2D 5-fold consensus sets equal the exact intersection of per-fold optimal sets computed from separate CLI invocations, with FFI/Python and Go SDK parity (2026-12-06)
             method: e2e
       - id: M8.3
         title: Case study rewritten on a generated corpus with a held-out split
-        status: open
+        status: done
         deliverables:
           - id: M8.3-d1
-            done: false
-            desc: a checked-in deterministic corpus generator, and docs/case-study-pareto-wall.md rewritten to report tuned and held-out results with the margin of the chosen region
+            done: true
+            desc: hack/generate_brand_corpus.py (deterministic zero-float integer JSONL generator) and docs/case-study-pareto-wall.md rewritten around the 120-record train / 80-record held-out split reporting baseline calibration, threshold Pareto wall (empty 5-fold consensus), visual_weight breakthrough, and 2D joint region margin + held-out + 5-fold consensus
         acceptance:
           - id: M8.3-a1
-            met: false
-            check: every number in the case study is asserted by a command in hack/acceptance/m8.sh
+            met: true
+            check: hack/acceptance/m8.sh verifies byte-for-byte determinism and zero floats in hack/generate_brand_corpus.py and asserts all 53 verified numerical figures and exact tokens in docs/case-study-pareto-wall.md (2026-12-06)
             method: e2e
 
   - id: M9
@@ -574,7 +575,7 @@ This document is the authoritative delivery ledger for Graphula. Milestone proof
 
 ## Open work
 
-M6 to M11 are the plan for `v0.2.0`. M6 and M7 are done, and M8 is next. M7.4 was taken ahead of M7.3 because the regions of M7.3 sum cell areas, and M7.2 showed such sums leaving `i128`. M6.4 was added to M6 on 2026-12-02 and taken before M7.3 as well: it changes a rule of the specification that every later slice reads. M6.5 and M7.5 were added the same day, after both were measured against `v0.1.0`: each takes back time that the slice before it cost where nothing was gained. The others carry no dates; order and exits are the plan.
+M6 to M11 are the plan for `v0.2.0`. M6, M7, and M8 are done, and M9 is next. M7.4 was taken ahead of M7.3 because the regions of M7.3 sum cell areas, and M7.2 showed such sums leaving `i128`. M6.4 was added to M6 on 2026-12-02 and taken before M7.3 as well: it changes a rule of the specification that every later slice reads. M6.5 and M7.5 were added the same day, after both were measured against `v0.1.0`: each takes back time that the slice before it cost where nothing was gained. The others carry no dates; order and exits are the plan.
 
 - **Status words:** `done`, `active`, `open`, `blocked`. A subphase is `done` when its acceptance check passes under the command it names, and not before. A check marked `manual` passes when a maintainer records its result in the evidence log.
 - **Two terms:** a *tracer bullet* is the thinnest end-to-end version of a slice, built to show that the path exists and expected to be replaced. A *steel thread* is the version that stays.
@@ -583,6 +584,12 @@ M6 to M11 are the plan for `v0.2.0`. M6 and M7 are done, and M8 is next. M7.4 wa
 - **Blocked:** M10.2 waits on something outside this repository. It does not hold the release; M11 depends on M8 and M9.
 
 ## Evidence log
+
+- **2026-12-06 (M8 complete: exact normalized box margin, held-out & k-fold consensus, and generated-corpus case study):** Answers findings R7 (witness is not a margin) and R10 (tuned metrics are in-sample) from `docs/DESIGN.md` §3 across 1D and 2D tuning, CLI, C/WASM FFI, Go SDK, and Python bindings.
+  - *M8.1 (Exact box margin & max-margin witness).* Added exact field arithmetic (`one`, `neg`, `abs`, `add`, `sub`, `mul`, `checked_div_wide`) to `WideRational` in `crates/graphula-ir/src/wide.rs` and implemented `crates/graphula-core/src/margin.rs`: 1D normalized box margin `width / (2 * span)` on `TuneInterval`, and exact 2D normalized box margin + max-margin witness on `TuneRegion2D` via Separating Axis Theorem $L_\infty$ distance (zero floats, zero square roots), 1D supporting-line interval cancellation (handling phantom splits, collinear merges, T-junctions, holes, and disconnected unions), an exact 3D->2D->1D `WideRational` LP with canonical optimal-ridge centroid, and exact disjunctive branch-and-bound for non-convex multi-cell regions and holes. Tied optimal regions now prefer larger `margin` before `area`, and `--min-margin` filters both 1D and 2D candidates (exiting `2` when infeasible, `1` when negative). Unlisted large sweeps (`cells_count > 2048`) prune non-winning cells with an $O(k)$ bounding-box upper bound before invoking the LP so M7.5 large-corpus throughput is preserved.
+  - *M8.2 (Held-out evaluation & deterministic k-fold consensus).* Implemented `crates/graphula-core/src/validation.rs`: `--held-out <file.jsonl>` scores the held-out split at the exact reported witness (`best.witness` in 1D; `best_region.witness` in 2D) through `eval_point` with identical 3-valued semantics to `graphula calibrate`; `--folds <k>` partitions labeled records deterministically (`i % k`), reports per-fold train/val and aggregate out-of-fold metrics, and computes the exact geometric intersection of per-fold optimal sets (`Consensus1D` via exact interval intersection, `Consensus2D` via exact Sutherland-Hodgman polygon intersection + max-margin witness). Wired across `graphula-cli`, `graphula-ffi` (`include/graphula.h`), `bindings/go`, `bindings/python/graphula.py`, and zero-CDN HTML exports (`render_tune_html`, `render_tune_2d_html`).
+  - *M8.3 (Deterministic generator & case study).* Added `hack/generate_brand_corpus.py` (`--seed 20261206 --train 120 --held-out 80`, pure integer JSONL, zero floats) and rewrote `docs/case-study-pareto-wall.md` around its train/held-out split: baseline v1 hits `F1=76.79%` train / `81.08%` held-out; 1D threshold tuning (`--max-fpr 0`) stalls at `48.00%` train recall / `53.13%` held-out recall with `0.70%` box margin and an empty 5-fold consensus; 1D `visual_weight` reaches `100.00%` F1 on both train and held-out with `12.95%` (`104/803`) box margin and exact 5-fold consensus `(59500/803, 100]`; 2D joint tuning finds optimal region `#R132` (`3.62%` of plane) where the M8 max-margin witness `(3171057/52880, 123375/1322)` achieves exact box margin `6.68%` (`353/5288`) — over 2.13× the M5 vertex centroid's `3.13%` (`1801/57575`) — with `100.00%` held-out F1 and exact 1-cell 5-fold consensus.
+  - *Checked by.* `cargo test -p graphula-ir` (18 unit + 2 vector tests), `cargo test -p graphula-core` (including `margin::` unit tests on phantom diagonal splits, non-convex T-junction L-shapes, and regions with interior holes, `tests/m8_margin_and_heldout.rs` over all labeled fixture pairs + 60 M6 generated 2D cases, and `tests/tune2d_paths.rs` across 412 cases), `cargo test -p graphula-ffi` (10 unit tests), `CGO_ENABLED=0 go test ./...` (`TestTuneM8MarginHeldOutAndFolds`), `hack/acceptance/m8.sh` (asserting generator determinism, zero floats, `calibrate` parity, independent 5-fold 1D/2D intersection parity, FFI/Python parity, `--min-margin` exit `2`, and all 53 figures in `docs/case-study-pareto-wall.md`), and full `sh hack/ci.sh` + `sh hack/bench.sh` (3,200 records / 1,606 lines / 291,761 cells in 3,332 ms with unchanged work counts: 566,582 shared edges, 0 point evals, 1,516 peak active cells).
 
 - **2026-12-02 (M7.5 complete: a cell that is a region by itself costs what a cell cost before regions):** On the largest corpus of `hack/bench.sh`, 3,200 records and 291,761 cells that are each a region, M7.3 made `tune2d` take 18% longer and 7.7 MB more at peak, and bought nothing there. A profile of the release build gave three causes, and each is removed with no report changed.
   - *What was wrong.* The selection scored the largest cell of every region a second time when the region was handed over: its area and every metric, computed again in exact arithmetic. The tracker put a record into an ordered map for every cell that opened and took it out at a join or when the cell's region was handed over. And it kept a number as wide as a pointer and a flag for every cell behind the sweep line, nine bytes on a 64-bit machine.

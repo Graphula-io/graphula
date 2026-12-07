@@ -61,7 +61,7 @@
     "tier": "e2e",
     "requires": ["rust-toolchain", "python3"],
     "manual": false,
-    "skeleton": true
+    "skeleton": false
   },
   "M9": {
     "gate": "hack/acceptance/m9.sh",
