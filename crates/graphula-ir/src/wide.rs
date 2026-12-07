@@ -328,6 +328,12 @@ impl WideRational {
         }
     }
 
+    pub fn one() -> Self {
+        WideRational {
+            inner: WideInner::Small(Rational::ONE),
+        }
+    }
+
     fn reduced(negative: bool, num: BigUint, den: BigUint) -> Self {
         if num.is_zero() {
             return WideRational::zero();
@@ -392,6 +398,106 @@ impl WideRational {
             ),
             WideInner::Wide { negative, num, den } => (*negative, num.clone(), den.clone()),
         }
+    }
+
+    /// This number negated, without overflow even at `i128::MIN`.
+    pub fn neg(&self) -> WideRational {
+        if let WideInner::Small(r) = self.inner {
+            if let Ok(v) = r.checked_neg() {
+                return WideRational::from_rational(v);
+            }
+        }
+        let (negative, num, den) = self.as_wide_parts();
+        if num.is_zero() {
+            WideRational::zero()
+        } else {
+            WideRational::reduced(!negative, num, den)
+        }
+    }
+
+    /// Exact absolute value, without overflow even at `i128::MIN`.
+    pub fn abs(&self) -> WideRational {
+        if self.is_negative() {
+            self.neg()
+        } else {
+            self.clone()
+        }
+    }
+
+    /// Exact sum of two wide rationals.
+    pub fn add(&self, other: &WideRational) -> WideRational {
+        if let (WideInner::Small(a), WideInner::Small(b)) = (&self.inner, &other.inner) {
+            if let Ok(sum) = a.checked_add(*b) {
+                return WideRational::from_rational(sum);
+            }
+        }
+        let (neg_a, num_a, den_a) = self.as_wide_parts();
+        let (neg_b, num_b, den_b) = other.as_wide_parts();
+        if num_a.is_zero() {
+            return other.clone();
+        }
+        if num_b.is_zero() {
+            return self.clone();
+        }
+        let lhs = num_a.mul(&den_b);
+        let rhs = num_b.mul(&den_a);
+        let den = den_a.mul(&den_b);
+        if neg_a == neg_b {
+            WideRational::reduced(neg_a, lhs.add(&rhs), den)
+        } else {
+            match lhs.cmp_magnitude(&rhs) {
+                Ordering::Equal => WideRational::zero(),
+                Ordering::Greater => WideRational::reduced(neg_a, lhs.sub(&rhs), den),
+                Ordering::Less => WideRational::reduced(neg_b, rhs.sub(&lhs), den),
+            }
+        }
+    }
+
+    /// Exact difference `self - other`.
+    pub fn sub(&self, other: &WideRational) -> WideRational {
+        if let (WideInner::Small(a), WideInner::Small(b)) = (&self.inner, &other.inner) {
+            if let Ok(diff) = a.checked_sub(*b) {
+                return WideRational::from_rational(diff);
+            }
+        }
+        self.add(&other.neg())
+    }
+
+    /// Exact product of two wide rationals.
+    pub fn mul(&self, other: &WideRational) -> WideRational {
+        if let (WideInner::Small(a), WideInner::Small(b)) = (&self.inner, &other.inner) {
+            if let Ok(prod) = a.checked_mul(*b) {
+                return WideRational::from_rational(prod);
+            }
+        }
+        let (neg_a, num_a, den_a) = self.as_wide_parts();
+        let (neg_b, num_b, den_b) = other.as_wide_parts();
+        if num_a.is_zero() || num_b.is_zero() {
+            return WideRational::zero();
+        }
+        WideRational::reduced(neg_a != neg_b, num_a.mul(&num_b), den_a.mul(&den_b))
+    }
+
+    /// Exact quotient `self / other`, returning `ZeroDenominator` when `other` is zero.
+    pub fn checked_div_wide(&self, other: &WideRational) -> Result<WideRational, RationalError> {
+        if other.is_zero() {
+            return Err(RationalError::ZeroDenominator);
+        }
+        if let (WideInner::Small(a), WideInner::Small(b)) = (&self.inner, &other.inner) {
+            if let Ok(q) = a.checked_div(*b) {
+                return Ok(WideRational::from_rational(q));
+            }
+        }
+        let (neg_a, num_a, den_a) = self.as_wide_parts();
+        let (neg_b, num_b, den_b) = other.as_wide_parts();
+        if num_a.is_zero() {
+            return Ok(WideRational::zero());
+        }
+        Ok(WideRational::reduced(
+            neg_a != neg_b,
+            num_a.mul(&den_b),
+            den_a.mul(&num_b),
+        ))
     }
 
     /// This number times `factor`.
@@ -1150,5 +1256,26 @@ mod tests {
         let s = half.to_fixed_decimal(usize::MAX);
         assert!(s.starts_with("0.5000"));
         assert_eq!(s.len(), 2 + WideRational::MAX_FIXED_DECIMAL_PLACES);
+    }
+
+    #[test]
+    fn wide_field_arithmetic_preserves_exactness_past_i128() {
+        let max_r = WideRational::from_rational(Rational::from_int(i128::MAX));
+        let min_r = WideRational::from_rational(Rational::from_int(i128::MIN));
+        let big = max_r.mul(&max_r);
+        assert!(big.to_rational().is_none());
+        // (max^2) / max == max, canonicalized back to Small.
+        assert_eq!(
+            big.checked_div_wide(&max_r).unwrap(),
+            Rational::from_int(i128::MAX)
+        );
+        assert_eq!(big.sub(&big), Rational::ZERO);
+        assert_eq!(min_r.abs(), min_r.neg());
+        assert!(min_r.abs().is_positive());
+        assert_eq!(min_r.add(&min_r.abs()), Rational::ZERO);
+        assert_eq!(
+            max_r.checked_div_wide(&WideRational::zero()),
+            Err(RationalError::ZeroDenominator)
+        );
     }
 }
