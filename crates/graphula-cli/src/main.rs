@@ -1,3 +1,18 @@
+macro_rules! outln {
+    () => {
+        $crate::write_stdout(format_args!(""), true)
+    };
+    ($($arg:tt)*) => {
+        $crate::write_stdout(format_args!($($arg)*), true)
+    };
+}
+
+macro_rules! out {
+    ($($arg:tt)*) => {
+        $crate::write_stdout(format_args!($($arg)*), false)
+    };
+}
+
 mod m2;
 mod m3;
 mod m4;
@@ -6,6 +21,7 @@ mod m5;
 use std::collections::{BTreeMap, BTreeSet};
 use std::env;
 use std::fs;
+use std::io::{self, Write};
 use std::process;
 
 use graphula_core::{
@@ -18,10 +34,43 @@ use graphula_ir::{FormulaGraph, JsonValue, Outcome, Rational, SCHEMA_V1, WITNESS
 
 const VERSION: &str = env!("CARGO_PKG_VERSION");
 
+/// Writes formatted text to stdout, exiting cleanly with status 0 on `BrokenPipe`
+/// (e.g. `graphula ... | head`) instead of panicking with exit code 101.
+/// Keeps `SIGPIPE` ignored so child-process stdin writes in `graphula_core::oracle`
+/// still observe `ErrorKind::BrokenPipe` cleanly.
+pub(crate) fn write_stdout(args: std::fmt::Arguments<'_>, newline: bool) {
+    let mut out = io::stdout().lock();
+    let res = out.write_fmt(args).and_then(|_| {
+        if newline {
+            out.write_all(b"\n")
+        } else {
+            Ok(())
+        }
+    });
+    if let Err(err) = res {
+        if err.kind() == io::ErrorKind::BrokenPipe {
+            process::exit(0);
+        }
+        eprintln!("error: failed writing to stdout: {}", err);
+        process::exit(1);
+    }
+}
+
+fn flush_stdout() {
+    if let Err(err) = io::stdout().flush() {
+        if err.kind() == io::ErrorKind::BrokenPipe {
+            process::exit(0);
+        }
+        eprintln!("error: failed writing to stdout: {}", err);
+        process::exit(1);
+    }
+}
+
 fn main() {
     let args: Vec<String> = env::args().skip(1).collect();
     match run(&args) {
         Ok(code) => {
+            flush_stdout();
             if code != 0 {
                 process::exit(code);
             }
@@ -112,7 +161,7 @@ fn usage() -> &'static str {
 
 fn run(args: &[String]) -> Result<i32, String> {
     if args.is_empty() || args[0] == "-h" || args[0] == "--help" {
-        println!("{}", usage());
+        outln!("{}", usage());
         return Ok(0);
     }
     match args[0].as_str() {
@@ -266,11 +315,13 @@ fn cmd_version(args: &[String]) -> Result<(), String> {
             "witness_schema".to_string(),
             JsonValue::Str(WITNESS_SCHEMA_V1.to_string()),
         );
-        println!("{}", JsonValue::Object(obj).to_pretty_string());
+        outln!("{}", JsonValue::Object(obj).to_pretty_string());
     } else {
-        println!(
+        outln!(
             "graphula {} (schema {}, witness {})",
-            VERSION, SCHEMA_V1, WITNESS_SCHEMA_V1
+            VERSION,
+            SCHEMA_V1,
+            WITNESS_SCHEMA_V1
         );
     }
     Ok(())
@@ -309,9 +360,9 @@ fn cmd_validate(args: &[String]) -> Result<(), String> {
             "nodes".to_string(),
             JsonValue::Int(graph.nodes.len() as i128),
         );
-        println!("{}", JsonValue::Object(obj).to_pretty_string());
+        outln!("{}", JsonValue::Object(obj).to_pretty_string());
     } else {
-        println!(
+        outln!(
             "valid: {} ({}, {} params, {} circumstances, {} nodes)",
             graph.id,
             graph.schema,
@@ -384,7 +435,7 @@ fn cmd_eval(args: &[String]) -> Result<(), String> {
     };
     let res = eval_point(&graph, &state, axis_window, &outputs).map_err(|e| e.to_string())?;
     if json {
-        println!("{}", point_eval_to_json(&res).to_pretty_string());
+        outln!("{}", point_eval_to_json(&res).to_pretty_string());
     } else {
         print_point_eval(&res);
     }
@@ -448,7 +499,7 @@ fn cmd_atlas(args: &[String]) -> Result<(), String> {
     let atlas =
         discretize_1d(&graph, &axis, lo, hi, &state, &outputs).map_err(|e| e.to_string())?;
     if json {
-        println!("{}", atlas_to_json(&atlas).to_pretty_string());
+        outln!("{}", atlas_to_json(&atlas).to_pretty_string());
     } else {
         print_atlas(&atlas);
     }
@@ -554,7 +605,7 @@ fn cmd_atlas2d(args: &[String]) -> Result<(), String> {
     )
     .map_err(|e| e.to_string())?;
     if json {
-        println!("{}", atlas2d_to_json(&atlas).to_pretty_string());
+        outln!("{}", atlas2d_to_json(&atlas).to_pretty_string());
     } else {
         print_atlas2d(&atlas);
     }
@@ -625,7 +676,7 @@ fn cmd_cliffs(args: &[String]) -> Result<(), String> {
     let report = analyze_cliffs(&graph, &axis, lo, hi, &state, at_val, &outputs)
         .map_err(|e| e.to_string())?;
     if json {
-        println!("{}", cliff_report_to_json(&report).to_pretty_string());
+        outln!("{}", cliff_report_to_json(&report).to_pretty_string());
     } else {
         print_cliff_report(&report);
     }
@@ -714,7 +765,7 @@ fn cmd_diff(args: &[String]) -> Result<(), String> {
     let diff = diff_scenarios(&graph, &state_a, &state_b, axis_window, &outputs)
         .map_err(|e| e.to_string())?;
     if json {
-        println!("{}", scenario_diff_to_json(&diff).to_pretty_string());
+        outln!("{}", scenario_diff_to_json(&diff).to_pretty_string());
     } else {
         print_scenario_diff(&diff);
     }
@@ -812,7 +863,7 @@ fn cmd_verify(args: &[String]) -> Result<i32, String> {
     .map_err(|e| e.to_string())?;
 
     if json {
-        println!("{}", verify_report_to_json(&report).to_pretty_string());
+        outln!("{}", verify_report_to_json(&report).to_pretty_string());
     } else {
         print_verify_report(&report);
     }
@@ -906,7 +957,7 @@ fn cmd_probe(args: &[String]) -> Result<(), String> {
     )
     .map_err(|e| e.to_string())?;
     if json {
-        println!("{}", probe_report_to_json(&report).to_pretty_string());
+        outln!("{}", probe_report_to_json(&report).to_pretty_string());
     } else {
         print_probe_report(&report);
     }
@@ -1659,61 +1710,64 @@ fn probe_report_to_json(r: &ProbeReport) -> JsonValue {
 // --- Human-readable printers ---
 
 fn print_point_eval(p: &PointEval) {
-    println!("Graph: {}", p.graph_id);
+    outln!("Graph: {}", p.graph_id);
     let cs = format_circumstance_list(&p.circumstances, &p.missing_circumstances);
     if !cs.is_empty() {
-        println!("Circumstances: {}", cs.join(", "));
+        outln!("Circumstances: {}", cs.join(", "));
     }
     if !p.defaulted.is_empty() {
         let defs: Vec<&str> = p.defaulted.iter().map(|s| s.as_str()).collect();
-        println!("Defaulted: {}", defs.join(", "));
+        outln!("Defaulted: {}", defs.join(", "));
     }
     if let Some(intv) = p.regime_interval {
-        println!("Active regime: {}", intv);
+        outln!("Active regime: {}", intv);
     }
-    println!("Outputs:");
+    outln!("Outputs:");
     for (oid, val) in &p.outputs {
         let slope_note = p
             .marginal_slopes
             .get(oid)
             .map(|s| format!("  (marginal slope: {})", s))
             .unwrap_or_default();
-        println!("  {:24} = {}{}", oid, val, slope_note);
+        outln!("  {:24} = {}{}", oid, val, slope_note);
     }
     if !p.active_branches.is_empty() {
         let b: Vec<&str> = p.active_branches.iter().map(|s| s.as_str()).collect();
-        println!("Active branches: {}", b.join(", "));
+        outln!("Active branches: {}", b.join(", "));
     }
     if !p.citations.is_empty() {
         let c: Vec<&str> = p.citations.iter().map(|s| s.as_str()).collect();
-        println!("Citations: {}", c.join("; "));
+        outln!("Citations: {}", c.join("; "));
     }
 }
 
 fn print_atlas(a: &Atlas) {
-    println!(
+    outln!(
         "Graphula Regime Atlas — {} (axis: {} in [{}, {}])",
-        a.graph_id, a.axis, a.lo, a.hi
+        a.graph_id,
+        a.axis,
+        a.lo,
+        a.hi
     );
     let cs = format_circumstance_list(&a.circumstances, &a.missing_circumstances);
     if !cs.is_empty() {
-        println!("Stratum: {}", cs.join(", "));
+        outln!("Stratum: {}", cs.join(", "));
     }
     if !a.defaulted.is_empty() {
         let defs: Vec<&str> = a.defaulted.iter().map(|s| s.as_str()).collect();
-        println!("Defaulted: {}", defs.join(", "));
+        outln!("Defaulted: {}", defs.join(", "));
     }
-    println!(
+    outln!(
         "Regimes: {} | Boundaries: {}\n",
         a.regimes.len(),
         a.boundaries.len()
     );
     for r in &a.regimes {
-        println!("Regime #{}: {}", r.index, r.interval);
+        outln!("Regime #{}: {}", r.index, r.interval);
         for (oid, ro) in &r.outputs {
             match &ro.formula {
                 Outcome::Determined(CellFormula::Num(aff)) => {
-                    println!(
+                    outln!(
                         "  {:22} = {:32}  slope={:<10} [lo: {}, hi: {}]",
                         oid,
                         aff.to_formula_string(&a.axis),
@@ -1723,20 +1777,20 @@ fn print_atlas(a: &Atlas) {
                     );
                 }
                 Outcome::Determined(other) => {
-                    println!("  {:22} = {}", oid, other.to_formula_string(&a.axis));
+                    outln!("  {:22} = {}", oid, other.to_formula_string(&a.axis));
                 }
                 other => {
-                    println!("  {:22} = {}", oid, other);
+                    outln!("  {:22} = {}", oid, other);
                 }
             }
         }
         if !r.active_branches.is_empty() {
             let b: Vec<&str> = r.active_branches.iter().map(|s| s.as_str()).collect();
-            println!("  active: {}", b.join(", "));
+            outln!("  active: {}", b.join(", "));
         }
     }
     if !a.boundaries.is_empty() {
-        println!("\nBoundaries:");
+        outln!("\nBoundaries:");
         for b in &a.boundaries {
             print_boundary_line(b);
         }
@@ -1744,19 +1798,25 @@ fn print_atlas(a: &Atlas) {
 }
 
 fn print_atlas2d(a: &Atlas2D) {
-    println!(
+    outln!(
         "Graphula 2D Regime Atlas — {} ({} in [{}, {}] x {} in [{}, {}])",
-        a.graph_id, a.axis_x, a.x_lo, a.x_hi, a.axis_y, a.y_lo, a.y_hi
+        a.graph_id,
+        a.axis_x,
+        a.x_lo,
+        a.x_hi,
+        a.axis_y,
+        a.y_lo,
+        a.y_hi
     );
     let cs = format_circumstance_list(&a.circumstances, &a.missing_circumstances);
     if !cs.is_empty() {
-        println!("Stratum: {}", cs.join(", "));
+        outln!("Stratum: {}", cs.join(", "));
     }
     if !a.defaulted.is_empty() {
         let defs: Vec<&str> = a.defaulted.iter().map(|s| s.as_str()).collect();
-        println!("Defaulted: {}", defs.join(", "));
+        outln!("Defaulted: {}", defs.join(", "));
     }
-    println!(
+    outln!(
         "Regimes: {} | Adjacencies: {} | Total Area: {}\n",
         a.regimes.len(),
         a.adjacencies.len(),
@@ -1768,7 +1828,7 @@ fn print_atlas2d(a: &Atlas2D) {
             .checked_mul(Rational::from_int(100))
             .map(|p| p.to_fixed_decimal(2))
             .unwrap_or_else(|_| r.area_fraction.to_exact_string());
-        println!(
+        outln!(
             "Regime #{} ({} vertices, area={} [{}%], witness={})",
             r.index,
             r.polygon.vertices.len(),
@@ -1779,21 +1839,21 @@ fn print_atlas2d(a: &Atlas2D) {
         for (oid, ro) in &r.outputs {
             match &ro.formula {
                 Outcome::Determined(f) => {
-                    println!(
+                    outln!(
                         "  {:22} = {}  (at witness: {})",
                         oid,
                         f.to_formula_string(&a.axis_x, &a.axis_y),
                         ro.at_witness
                     );
                 }
-                other => println!("  {:22} = {}", oid, other.status_tag()),
+                other => outln!("  {:22} = {}", oid, other.status_tag()),
             }
         }
     }
     if !a.adjacencies.is_empty() {
-        println!("\nAdjacencies ({}):", a.adjacencies.len());
+        outln!("\nAdjacencies ({}):", a.adjacencies.len());
         for adj in &a.adjacencies {
-            println!(
+            outln!(
                 "  R{} <-> R{}  [{:<13}] edge {} -- {}",
                 adj.left_regime,
                 adj.right_regime,
@@ -1833,7 +1893,7 @@ fn print_boundary_line(b: &Boundary) {
     for s in &b.deactivated_branches {
         diff.push(format!("-{}", s));
     }
-    println!(
+    outln!(
         "  @ {:>10}  [{:<13}] R{} -> R{}  {}  {}",
         b.at,
         b.kind.as_str(),
@@ -1849,39 +1909,45 @@ fn print_boundary_line(b: &Boundary) {
 }
 
 fn print_cliff_report(r: &CliffReport) {
-    println!(
+    outln!(
         "Graphula Cliff & Boundary Radar — {} (axis: {} in [{}, {}])",
-        r.atlas.graph_id, r.atlas.axis, r.atlas.lo, r.atlas.hi
+        r.atlas.graph_id,
+        r.atlas.axis,
+        r.atlas.lo,
+        r.atlas.hi
     );
     if let Some(p) = &r.proximity {
-        println!(
+        outln!(
             "Current position: {} = {} (Regime #{}, interval {})",
-            r.atlas.axis, p.at, p.active_regime, p.regime_interval
+            r.atlas.axis,
+            p.at,
+            p.active_regime,
+            p.regime_interval
         );
         match &p.nearest_lower {
-            Some((dist, b)) => println!(
+            Some((dist, b)) => outln!(
                 "  Nearest lower boundary: -{} at {} [{}]",
                 dist,
                 b.at,
                 b.kind.as_str()
             ),
-            None => println!("  Nearest lower boundary: none (at lower edge)"),
+            None => outln!("  Nearest lower boundary: none (at lower edge)"),
         }
         match &p.nearest_upper {
-            Some((dist, b)) => println!(
+            Some((dist, b)) => outln!(
                 "  Nearest upper boundary: +{} at {} [{}]",
                 dist,
                 b.at,
                 b.kind.as_str()
             ),
-            None => println!("  Nearest upper boundary: none (at upper edge)"),
+            None => outln!("  Nearest upper boundary: none (at upper edge)"),
         }
-        println!();
+        outln!();
     }
     if r.atlas.boundaries.is_empty() {
-        println!("No regime boundaries in range.");
+        outln!("No regime boundaries in range.");
     } else {
-        println!("All boundaries ({}):", r.atlas.boundaries.len());
+        outln!("All boundaries ({}):", r.atlas.boundaries.len());
         for b in &r.atlas.boundaries {
             print_boundary_line(b);
         }
@@ -1889,8 +1955,8 @@ fn print_cliff_report(r: &CliffReport) {
 }
 
 fn print_scenario_diff(d: &ScenarioDiff) {
-    println!("Graphula Scenario Diff — {}", d.graph_id);
-    println!("Outputs (Scenario A -> Scenario B):");
+    outln!("Graphula Scenario Diff — {}", d.graph_id);
+    outln!("Outputs (Scenario A -> Scenario B):");
     for (oid, va) in &d.a.outputs {
         let vb = &d.b.outputs[oid];
         if let Some(Some(r)) = d.output_deltas.get(oid) {
@@ -1911,9 +1977,9 @@ fn print_scenario_diff(d: &ScenarioDiff) {
                     format!("  (Δmarginal slope: {})", s)
                 })
                 .unwrap_or_default();
-            println!("  {:22}: {} -> {}  [Δ {}]{}", oid, va, vb, delta, slope_str);
+            outln!("  {:22}: {} -> {}  [Δ {}]{}", oid, va, vb, delta, slope_str);
         } else if let Some((from, to)) = d.label_changes.get(oid) {
-            println!("  {:22}: \"{}\" -> \"{}\"  [LABEL FLIP]", oid, from, to);
+            outln!("  {:22}: \"{}\" -> \"{}\"  [LABEL FLIP]", oid, from, to);
         } else if let Some((added, removed)) = d.tag_changes.get(oid) {
             let mut parts = Vec::new();
             for t in added {
@@ -1922,27 +1988,29 @@ fn print_scenario_diff(d: &ScenarioDiff) {
             for t in removed {
                 parts.push(format!("-{}", t));
             }
-            println!("  {:22}: {} -> {}  [{}]", oid, va, vb, parts.join(" "));
+            outln!("  {:22}: {} -> {}  [{}]", oid, va, vb, parts.join(" "));
         } else {
-            println!("  {:22}: {} -> {}  [unchanged]", oid, va, vb);
+            outln!("  {:22}: {} -> {}  [unchanged]", oid, va, vb);
         }
     }
     if !d.activated_branches.is_empty() {
         let list: Vec<&str> = d.activated_branches.iter().map(|s| s.as_str()).collect();
-        println!("Activated branches:   +{}", list.join(", +"));
+        outln!("Activated branches:   +{}", list.join(", +"));
     }
     if !d.deactivated_branches.is_empty() {
         let list: Vec<&str> = d.deactivated_branches.iter().map(|s| s.as_str()).collect();
-        println!("Deactivated branches: -{}", list.join(", -"));
+        outln!("Deactivated branches: -{}", list.join(", -"));
     }
 }
 
 fn print_verify_report(r: &VerifyReport) {
-    println!(
+    outln!(
         "Graphula Oracle Verification — {} vs rule '{}' (output: {})",
-        r.graph_id, r.rule, r.output
+        r.graph_id,
+        r.rule,
+        r.output
     );
-    println!(
+    outln!(
         "Witnesses: {}/{} passed ({})",
         r.passed,
         r.total_witnesses,
@@ -1953,19 +2021,25 @@ fn print_verify_report(r: &VerifyReport) {
         }
     );
     for m in &r.mismatches {
-        println!(
+        outln!(
             "  MISMATCH [{}] {}: expected {}, oracle returned {}",
-            m.witness_id, m.label, m.expected, m.actual
+            m.witness_id,
+            m.label,
+            m.expected,
+            m.actual
         );
     }
 }
 
 fn print_probe_report(r: &ProbeReport) {
-    println!(
+    outln!(
         "Graphula Adaptive Oracle Probe — rule '{}' (axis: {} in [{}, {}])",
-        r.rule, r.axis, r.lo, r.hi
+        r.rule,
+        r.axis,
+        r.lo,
+        r.hi
     );
-    println!(
+    outln!(
         "Oracle queries: {} | Discovered regimes: {} | Boundaries: {}\n",
         r.total_oracle_queries,
         r.regimes.len(),
@@ -1985,6 +2059,6 @@ fn print_probe_report(r: &ProbeReport) {
             ProbedModel::OutsideScope(b) => format!("outsideScope({})", b),
             ProbedModel::UnresolvedSplit => "transition_bracket".to_string(),
         };
-        println!("  Regime #{}: {}  =>  {}", reg.index, reg.interval, desc);
+        outln!("  Regime #{}: {}  =>  {}", reg.index, reg.interval, desc);
     }
 }
