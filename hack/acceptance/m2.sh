@@ -199,6 +199,11 @@ for bad_mc in (True, 10.5):
         raise AssertionError(f"flip2d accepted non-int max_cells={bad_mc!r}")
     except TypeError:
         pass
+    try:
+        ffi.export_html("atlas2d", cat, axis_x="anomaly_score", axis_y="trust_score", max_cells=bad_mc)
+        raise AssertionError(f"export_html accepted non-int max_cells={bad_mc!r}")
+    except TypeError:
+        pass
 fl_bounded = ffi.flip2d(
     cat,
     axis_x="anomaly_score",
