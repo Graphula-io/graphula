@@ -1,143 +1,127 @@
-# Case Study: Breaking a Threshold Pareto Wall with Exact Continuous Weight Tuning
+# Case Study: Breaking a Threshold Pareto Wall with Exact Margin and Held-Out Evidence
 
-> **Interactive charts:** Open the live zero-CDN step curves from this walkthrough at **[graphula-io.github.io/graphula](https://graphula-io.github.io/graphula/)** (Tabs 01 & 02), or reproduce every number offline with `cargo run --release -p graphula-cli`.
+> **Reproduce offline:** Every figure below is generated from `fixtures/brand-impersonation.json` and the deterministic zero-float corpus generator `hack/generate_brand_corpus.py` (`--seed 20261206 --train 120 --held-out 80`), and every number is asserted mechanically by `hack/acceptance/m8.sh`. Interactive zero-CDN charts are also available at **[graphula-io.github.io/graphula](https://graphula-io.github.io/graphula/)**.
 
-## The problem every policy & classifier team hits
+## The setup
 
-You ship a clean, interpretable rule graph for brand-impersonation detection (`fixtures/brand-impersonation.json`). It combines six signals — visual similarity, lexical similarity, login-form score, domain age, certificate age, and hosting trust — with a verified-owner allowlist override and explicit `unresolved` / `outsideScope` gating for missing signals or unreachable pages.
+`fixtures/brand-impersonation.json` scores candidate brand-impersonation pages from six bounded signals (visual similarity, lexical similarity, login-form score, domain age, certificate age, and hosting trust) with a verified-owner allowlist override and explicit `unresolved` / `outsideScope` gating for missing signals or unreachable pages.
 
-Then a legitimate site gets flagged as `impersonation`.
+To test calibration and tuning with out-of-sample evidence instead of a single in-sample fixture, generate a deterministic 120-record training split and an 80-record held-out split (pure integer JSONL, zero floats):
 
-The standard playbook is to slide the alert threshold up on a grid (`60, 62, 64, 66...`) until the false positive disappears. Here is what happens when you inspect the rules **geometrically** instead of guessing on a grid.
+```sh
+python3 -I -B hack/generate_brand_corpus.py \
+  --seed 20261206 --train 120 --held-out 80 --out-dir /tmp/brand-corpus
+```
 
 ---
 
-## Step 1 — Pinpoint the false alarm and its blame branch (`calibrate`)
+## Step 1: Baseline calibration on train and held-out (`calibrate`)
 
-Run Graphula's ground-truth calibration against the 20 synthetic labeled candidates (`fixtures/brand-impersonation-labeled.jsonl`):
+Evaluate the default v1 policy (`impersonation_threshold = 60`, `visual_weight = 50`) on both splits:
 
 ```sh
 cargo run --release -p graphula-cli -- calibrate fixtures/brand-impersonation.json \
-  --input fixtures/brand-impersonation-labeled.jsonl \
-  --output verdict --positive impersonation
+  --input /tmp/brand-corpus/train.jsonl --output verdict --positive impersonation
+
+cargo run --release -p graphula-cli -- calibrate fixtures/brand-impersonation.json \
+  --input /tmp/brand-corpus/heldout.jsonl --output verdict --positive impersonation
 ```
 
-Observed exact rational metrics:
-- **18 determined** (`1 unresolved` on `cand-19`, `1 outsideScope` on `cand-20` — preserved explicitly instead of silently coerced to zero)
-- **Confusion matrix:** `TP = 8`, `FP = 1`, `TN = 9`, `FN = 0`
-- **Precision:** `88.89% (8/9)` · **Recall:** `100.00% (1)` · **FPR:** `10.00% (0.1)` · **F1:** `94.12% (16/17)`
-- **Branch blame & error forensics:** `verdict:impersonation_cut` accounts for the sole false positive — **`cand-09`**, classified as a **`near_miss`** (`composite_risk = 64.75`, closest single-signal tipping point `cert_age_days` by `+2`, `0.55%` of range).
+| Split | Labeled | Determined (`unresolved`, `outsideScope`) | TP / FP / TN / FN | Precision | Recall | FPR | F1 |
+|---|---:|---|---|---:|---:|---:|---:|
+| Train | `120` | `114` (`3`, `3`) | `43 / 19 / 45 / 7` | `69.35% (43/62)` | `86.00% (0.86)` | `29.69% (0.296875)` | `76.79% (43/56)` |
+| Held-out | `80` | `76` (`2`, `2`) | `30 / 12 / 32 / 2` | `71.43% (5/7)` | `93.75% (0.9375)` | `27.27% (3/11)` | `81.08% (30/37)` |
 
-Inspecting `cand-09` reveals why it slipped over the line: it looks textually similar (`lexical_similarity = 86`) like a fan blog or partner subdomain, but looks completely different visually (`visual_similarity = 44`). At the default 50/50 blend (`visual_weight = 50`), the lexical score drags the blended score above the alert cutoff.
+At the 50/50 similarity blend, lexical-lookalike benign sites (high `lexical_similarity`, low `visual_similarity`) cross `impersonation_threshold = 60` (`19` false positives on train, `12` on held-out), while stealth visual clones with low lexical similarity fall just under `60` (`7` false negatives on train, `2` on held-out).
 
 ---
 
-## Step 2 — Prove that sliding the threshold hits a hard Pareto wall (`tune`)
+## Step 2: Threshold tuning hits a Pareto wall and fails 5-fold consensus (`tune`)
 
-Before touching the formula, test whether **any** value of `impersonation_threshold ∈ [20, 95]` can drop false positives to zero without hurting recall:
+Sweep `impersonation_threshold ∈ [20, 95]` for maximum recall at zero false positives, while scoring the chosen witness on the 80-record held-out split and running 5-fold cross-validation:
 
 ```sh
 cargo run --release -p graphula-cli -- tune fixtures/brand-impersonation.json \
-  --input fixtures/brand-impersonation-labeled.jsonl \
+  --input /tmp/brand-corpus/train.jsonl \
+  --held-out /tmp/brand-corpus/heldout.jsonl \
+  --folds 5 \
   --param impersonation_threshold \
   --output verdict --positive impersonation \
-  --objective recall --max-fpr 0 \
-  --html tune-threshold-wall.html
+  --objective recall --max-fpr 0
 ```
 
-Instead of sampling 100 grid points, Graphula solves the exact rational flip point of every record and partitions `[20, 95]` into **12 exact constant-confusion intervals**:
+Graphula partitions `[20, 95]` into **82 exact constant-confusion intervals** and proves that sliding the threshold alone cannot fix the policy:
 
-```text
-OPTIMAL INTERVAL: impersonation_threshold ∈ (64.75, 67.6]  (width 2.85, witness 66.175)
-  Counts: TP=7 FP=0 TN=10 FN=1 (unresolved=1, outsideScope=1)
-  Metrics: Precision=100.00% (1) | Recall=87.50% (0.875) | FPR=0.00% (0) | F1=93.33% (14/15)
-  Boundary records: left=[cand-09] | right=[cand-06]
-
-Exact (FPR, Recall) Pareto frontier:
-  - (64.75, 67.6]   witness=66.175  FPR=0.00%  Recall=87.50%  Precision=100.00%
-  - (59.1, 61.2]    witness=60.15   FPR=10.00% Recall=100.00% Precision=88.89%
-```
-
-**The finding:** No grid resolution can fix this. Raising the threshold past `64.75` clears `cand-09`, but by the time you clear `cand-09`, you have already lost a real impersonation case (`Recall` drops from `100%` to `87.5%`). Threshold tuning is **provably stuck on a 2-point Pareto wall**.
+- **Optimal zero-FPR interval:** `impersonation_threshold ∈ (69.675, 70.725]`: width **`1.05`**, normalized box margin **`0.70% (0.007)`**, witness **`70.2`** (bounded by `left=[train-099]` and `right=[train-033]`).
+- **Train counts:** `TP = 24`, `FP = 0`, `TN = 64`, `FN = 26` (`3 unresolved`, `3 outsideScope`); Recall **`48.00% (0.48)`**, F1 **`64.86% (24/37)`**.
+- **Held-out counts (at witness `70.2`):** `TP = 17`, `FP = 0`, `TN = 44`, `FN = 15` (`2 unresolved`, `2 outsideScope`); Recall **`53.13% (0.53125)`**, F1 **`69.39% (34/49)`**, Accuracy **`80.26% (61/76)`**.
+- **5-fold cross-validation:** Aggregate validation `TP = 23`, `FP = 1`, `TN = 63`, `FN = 27` (`Precision 95.83% (23/24)`, `Recall 46.00% (0.46)`, `FPR 1.56% (0.015625)`, `F1 62.16% (23/37)`). Fold 3 shifts to witness `68.4125` (margin `0.32%`) and leaks a false positive on validation. The **exact 5-fold consensus intersection is empty** (`empty: true`): no single threshold is optimal on all five folds.
+- **Minimum-margin constraint:** Requiring `--min-margin 1/100` (`1%`) filters out `(69.675, 70.725]` and forces the solver to `(71.975, 74.625]` (margin `1.77% (53/3000)`), dropping recall further to `44.00% (0.44)` (`TP = 22`, `FN = 28`); requiring `--min-margin 1/10` (`10%`) makes zero-FPR threshold tuning **infeasible** (`best: null`, exit code `2`).
 
 ---
 
-## Step 3 — Sweep the signal blend weight continuously (`tune`)
+## Step 3: Sweeping `visual_weight` breaks the wall with wide margin and 5-fold consensus (`tune`)
 
-Because Graphula treats **any** affine parameter in the formula graph — including a feature weight multiplied by a record's fixed feature value — as an exact continuous sweep axis, we sweep `visual_weight ∈ [0, 100]` on the exact same dataset:
+Because every record's features are fixed during a weight sweep, `similarity_blend` stays strictly affine in `visual_weight ∈ [0, 100]`:
 
 ```sh
 cargo run --release -p graphula-cli -- tune fixtures/brand-impersonation.json \
-  --input fixtures/brand-impersonation-labeled.jsonl \
+  --input /tmp/brand-corpus/train.jsonl \
+  --held-out /tmp/brand-corpus/heldout.jsonl \
+  --folds 5 \
   --param visual_weight \
   --output verdict --positive impersonation \
-  --objective f1 \
-  --html tune-weight-breakthrough.html
+  --objective f1
 ```
 
-Graphula partitions the entire continuous `[0, 100]` weight range into **4 exact constant-confusion intervals**:
+Graphula partitions `[0, 100]` into **40 exact constant-confusion intervals**:
 
-| Exact `visual_weight` interval | Width | TP / FP / TN / FN | Precision | Recall | FPR | F1 | Boundary flips |
-|---|---:|---|---:|---:|---:|---:|---|
-| `[0, 450/11)` (`0 .. 40.91`) | `40.91` | `7 / 2 / 8 / 1` | `77.78%` | `87.50%` | `20.00%` | `82.35%` | right: `cand-08` |
-| `[450/11, 5600/121]` (`40.91 .. 46.28`) | `5.37` | `8 / 2 / 8 / 0` | `80.00%` | `100.00%` | `20.00%` | `88.89%` | left: `cand-08`, right: `cand-10` |
-| `(5600/121, 16300/231]` (`46.28 .. 70.56`) | `24.28` | `8 / 1 / 9 / 0` | `88.89%` | `100.00%` | `10.00%` | `94.12%` | left: `cand-10`, right: `cand-09` |
-| **`(16300/231, 100]`** (`70.56 .. 100`) | **`29.44`** | **`8 / 0 / 10 / 0`** | **`100.00%`** | **`100.00%`** | **`0.00%`** | **`100.00%`** | **left: `cand-09`** |
-
-**The breakthrough:** Shifting weight toward visual similarity above the exact rational boundary **`16300/231` (`≈ 70.56%`)** breaks the Pareto wall completely. Better yet, Graphula proves a **safety margin of `29.44` percentage points** (`(16300/231, 100]`), recommending the centered witness **`85.28` (`19700/231`)** instead of hugging the brittle `70.56` knife-edge.
+- **Optimal interval:** `visual_weight ∈ (59500/803, 100]` (`≈ 74.10 .. 100`): width **`25.90` (`20800/803`)**, normalized box margin **`12.95% (104/803)`**, witness **`87.05` (`69900/803`)** (`left=[train-099]`, `right=[]`).
+- **Train counts:** `TP = 50`, `FP = 0`, `TN = 64`, `FN = 0` (`3 unresolved`, `3 outsideScope`); Precision **`100.00% (1)`**, Recall **`100.00% (1)`**, FPR **`0.00% (0)`**, F1 **`100.00% (1)`**.
+- **Held-out counts (at witness `69900/803`):** `TP = 32`, `FP = 0`, `TN = 44`, `FN = 0` (`2 unresolved`, `2 outsideScope`); Precision **`100.00% (1)`**, Recall **`100.00% (1)`**, FPR **`0.00% (0)`**, F1 **`100.00% (1)`**.
+- **5-fold cross-validation:** `5/5` folds feasible; aggregate validation `TP = 50`, `FP = 0`, `TN = 64`, `FN = 0` (`F1 100.00% (1)`). The **exact 5-fold consensus interval is `(59500/803, 100]`** (`25.90%` of range, consensus witness `69900/803`, box margin `12.95% (104/803)`).
 
 ---
 
-## Step 4 — Verify v1 → v2 before shipping (`calibrate --compare`)
+## Step 4: Joint 2D tuning, max-margin witness vs. centroid, and 2D 5-fold consensus (`tune2d`)
 
-Applying `visual_weight = 85` in `fixtures/brand-impersonation-v2.json` and diffing v1 against v2 confirms zero regressions:
-
-```sh
-cargo run --release -p graphula-cli -- calibrate fixtures/brand-impersonation.json \
-  --compare fixtures/brand-impersonation-v2.json \
-  --input fixtures/brand-impersonation-labeled.jsonl \
-  --output verdict --positive impersonation
-```
-
-```text
-Comparison summary:
-  Accuracy delta: 5.56%
-  FP delta: -1 | FN delta: +0
-  Fixed (1): cand-09
-  Regressed (0): none
-```
-
-`cand-19` (`unresolved`) and `cand-20` (`outsideScope`) remain strictly unchanged — proving the weight update didn't disturb scope or missing-signal gating.
-
----
-
-## Step 5 — Optimize threshold & weight jointly in 2D (`tune2d`)
-
-Instead of sweeping one axis at a time, Graphula's `tune2d` partitions the full 2D `(impersonation_threshold, visual_weight)` plane (`[20, 95] × [0, 100]`, area `7500`) into an exact convex-polygon arrangement:
+Sweep `impersonation_threshold ∈ [20, 95]` and `visual_weight ∈ [0, 100]` jointly (plane area `7500`) with held-out scoring and 5-fold exact polygon consensus:
 
 ```sh
 cargo run --release -p graphula-cli -- tune2d fixtures/brand-impersonation.json \
-  --input fixtures/brand-impersonation-labeled.jsonl \
+  --input /tmp/brand-corpus/train.jsonl \
+  --held-out /tmp/brand-corpus/heldout.jsonl \
+  --folds 5 \
   --param-x impersonation_threshold --param-y visual_weight \
   --output verdict --positive impersonation \
-  --objective f1 --html tune2d-heatmap.html
+  --objective f1
 ```
 
-```text
-Evaluated 20 labeled records (0 skipped) -> 11 separating lines -> 22 exact convex polygons (total area 7500)
+Observed exact 2D geometry and out-of-sample evidence:
 
-OPTIMAL POLYGON #C5: centroid witness (impersonation_threshold=61.16 (exact: 3364/55), visual_weight=86.59 (exact: 94300/1089))
-  Polygon area: 293.61 (exact: 106580/363) (3.91% of 2D plane) | Full optimal plateau: 3.91% (1 polygon)
-  Counts: TP=8 FP=0 TN=10 FN=0 (unresolved=1, outsideScope=1)
-  Metrics: Precision=100.00% (1) | Recall=100.00% (1) | FPR=0.00% (0) | F1=100.00% (1) | Cost=0
-```
-
-**Why this matters:** Only **`3.91%`** of the 2D `(threshold, weight)` plane achieves `100% F1 / 0% FPR`. A coarse grid easily misses or clips the boundary of polygon `#C5`; Graphula constructs the exact 22-polygon arrangement and places you at its exact rational centroid `(3364/55, 94300/1089)`.
+- **Arrangement & dual walk:** `120` records -> **`84` separating lines** -> **`1458` exact convex polygons** in **`1458` regions** (`2825` shared cell edges, `2868` class changes applied, `0` point evaluations during counting, peak `82` active cells).
+- **Optimal region `#R132` (`#C132`):** area **`271.76` (`56527/208`)**, **`3.62%` (`56527/1560000`)** of the 2D plane, bounded by four single-record borders: `train-032`, `train-026`, `train-099` (`negative->positive`), and `train-116` (`positive->negative`).
+- **Max-margin witness vs. vertex centroid inside `#R132`:**
+  - Vertex centroid (M5): `(56.26 (2925717/52000), 92.37 (26419/286))`: exact normalized box margin **`3.13%` (`1801/57575`)**.
+  - Max-margin witness (M8): **`(59.97 (3171057/52880), 93.32 (123375/1322))`**: exact normalized box margin **`6.68%` (`353/5288`)**, more than **2.13×** the box margin of the centroid inside the same polygon.
+- **Train counts:** `TP = 50`, `FP = 0`, `TN = 64`, `FN = 0` (`3 unresolved`, `3 outsideScope`), `F1 = 100.00% (1)`, `FPR = 0.00% (0)`.
+- **Held-out counts (evaluated at max-margin witness `(3171057/52880, 123375/1322)`):** `TP = 32`, `FP = 0`, `TN = 44`, `FN = 0` (`2 unresolved`, `2 outsideScope`), `F1 = 100.00% (1)`, `FPR = 0.00% (0)`, matching `graphula calibrate` on `heldout.jsonl` at those exact parameter values.
+- **5-fold cross-validation:** `5/5` folds feasible; aggregate validation `TP = 50`, `FP = 0`, `TN = 64`, `FN = 0` (`F1 = 100.00% (1)`). The **exact 5-fold 2D consensus intersection is `1` cell (`3.62%` / `56527/1560000` of the 2D plane)** with consensus witness `(3171057/52880, 123375/1322)` and exact box margin **`6.68%` (`353/5288`)**.
+- **Minimum-margin constraint:** `--min-margin 1/20` (`5%`) keeps `#R132` feasible (exit `0`); `--max-fpr 0 --min-margin 1/10` (`10%`) and unconstrained `--min-margin 1/5` (`20%`) find no satisfying region (`best: null`, `best_region: null`, exit `2`).
 
 ---
 
-## How it works under the hood
+## Summary across methods
 
-1. **Per-record exact discretization:** For each labeled record, every other input is held fixed, turning the formula DAG into a 1D piecewise-affine function of the swept parameter (threshold or feature weight). Multiplying an active weight `w` by a fixed record feature `vis = 44` stays strictly affine (`44·w`), while nonlinear products along swept axes fail closed (`NonAffineSweep`).
-2. **Exact rational event line:** Collecting every record's open/closed label-flip breakpoints onto a single sorted rational event line (`i128` checked numerator/denominator — zero IEEE-754 rounding) yields the exact minimal set of constant-confusion intervals in one sweep.
-3. **Safety-width witness selection:** Among tied optimal intervals, Graphula maximizes interval width and picks the exact rational midpoint (`19700/231 ≈ 85.28`), guarding against brittle overfit thresholds.
+| Policy / tuning method | Train TP / FP / TN / FN (F1) | Held-out TP / FP / TN / FN (F1) | Exact box margin | 5-fold exact consensus |
+|---|---|---|---|---|
+| Baseline v1 (`threshold=60, visual_weight=50`) | `43 / 19 / 45 / 7` (`76.79%`) | `30 / 12 / 32 / 2` (`81.08%`) | n/a | n/a |
+| 1D `impersonation_threshold` (`--max-fpr 0`) | `24 / 0 / 64 / 26` (`64.86%`) | `17 / 0 / 44 / 15` (`69.39%`) | `0.70%` (`0.007`) | **Empty** (fold 3 drifts) |
+| 1D `visual_weight` (`--objective f1`) | `50 / 0 / 64 / 0` (`100.00%`) | `32 / 0 / 44 / 0` (`100.00%`) | `12.95%` (`104/803`) | `(59500/803, 100]` (`25.90%` of range) |
+| 2D `(impersonation_threshold, visual_weight)` | `50 / 0 / 64 / 0` (`100.00%`) | `32 / 0 / 44 / 0` (`100.00%`) | `6.68%` (`353/5288`) | `1` cell (`3.62%` of plane) |
+
+## What makes this exact
+
+1. **Exact normalized box margin (`margin.rs`):** For any point `p` inside a region `R`, the normalized box margin is the largest rational `m ∈ [0, 1/2]` whose centered axis-aligned box with half-widths proportional to the swept ranges fits inside `R`. Solved in exact `WideRational` arithmetic with zero floats and zero square roots, canceling interior phantom edges and T-junctions across merged multi-cell regions.
+2. **Exact held-out parity (`validation.rs`):** `--held-out` evaluates every held-out record at the exact rational witness through `eval_point`, matching `graphula calibrate` identically while preserving `unresolved` and `outsideScope`.
+3. **Exact k-fold consensus (`--folds k`):** Instead of averaging point estimates across folds, Graphula intersects the exact optimal interval sets (1D) or convex polygon sets (2D) across all `k` deterministic folds (`i % k`). An empty consensus immediately reveals fold instability, as on the 1D threshold Pareto wall above.
