@@ -167,7 +167,9 @@ t_thr = json.loads(run_cli([
 ]))
 assert len(t_thr["intervals"]) == 82
 b = t_thr["best"]
-assert b["interval"] == "(2787/40, 2829/40]" or (Fraction(b["lo"]) == Fraction("69.675") and Fraction(b["hi"]) == Fraction("70.725"))
+assert b["interval"] == "(69.675, 70.725]" and (Fraction(b["lo"]), b["lo_inc"], Fraction(b["hi"]), b["hi_inc"]) == (
+    Fraction("69.675"), False, Fraction("70.725"), True
+)
 assert Fraction(b["width"]) == Fraction("1.05")
 assert Fraction(b["margin"]) == Fraction("0.007")
 assert Fraction(b["witness"]) == Fraction("70.2")
@@ -209,12 +211,26 @@ t_thr_inf = json.loads(run_cli([
 ], expect_code=2))
 assert t_thr_inf["best"] is None
 
-# Negative --min-margin fails closed (exit 1)
-run_cli([
-    "tune", str(graph_path), "--input", str(train_path),
-    "--param", "impersonation_threshold", "--output", "verdict", "--positive", "impersonation",
-    "--min-margin", "-1/100", "--json",
-], expect_code=1)
+# Negative --min-margin and invalid --folds fail closed (exit 1) on both tune and tune2d
+for bad_args in (
+    ["tune", str(graph_path), "--input", str(train_path), "--param", "impersonation_threshold",
+     "--output", "verdict", "--positive", "impersonation", "--min-margin", "-1/100", "--json"],
+    ["tune2d", str(graph_path), "--input", str(train_path), "--param-x", "impersonation_threshold",
+     "--param-y", "visual_weight", "--output", "verdict", "--positive", "impersonation", "--min-margin", "-1/100", "--json"],
+    ["tune", str(graph_path), "--input", str(train_path), "--param", "impersonation_threshold",
+     "--output", "verdict", "--positive", "impersonation", "--folds", "1", "--json"],
+    ["tune2d", str(graph_path), "--input", str(train_path), "--param-x", "impersonation_threshold",
+     "--param-y", "visual_weight", "--output", "verdict", "--positive", "impersonation", "--folds", "999", "--json"],
+):
+    run_cli(bad_args, expect_code=1)
+
+# Multi-cell merged region CLI check on fixture (login_form_score x domain_age_days has pieces > 1)
+multi = json.loads(run_cli([
+    "tune2d", str(graph_path), "--input", str(root / "fixtures" / "brand-impersonation-labeled.jsonl"),
+    "--param-x", "login_form_score", "--param-y", "domain_age_days",
+    "--output", "verdict", "--positive", "impersonation", "--json",
+]))
+assert multi["best_region"]["pieces"] > 1 and Fraction(multi["best_region"]["margin"]) > 0
 
 # --- 3. Case study Step 3: 1D visual_weight breakthrough + 5-fold exact consensus ---
 t_vw = json.loads(run_cli([
