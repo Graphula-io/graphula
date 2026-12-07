@@ -1126,8 +1126,8 @@ if (INTERVALS.length > 0) selectInterval(0);
     )
 }
 
-fn tune_2d_cell_style(cell: &TuneCell2D) -> (&'static str, &'static str) {
-    if !cell.feasible {
+fn tune_2d_cell_style(cell: &TuneCell2D, feasible: bool) -> (&'static str, &'static str) {
+    if !feasible {
         return ("#7f1d1d", "0.58");
     }
     let c95 = Rational::new(95, 100).unwrap_or(Rational::ONE);
@@ -1196,6 +1196,21 @@ pub fn render_tune_2d_html(report: &TuneReport2D) -> String {
         ));
     }
 
+    // Effective region-level feasibility per listed cell (includes --min-margin disqualification).
+    let mut cell_feasible_map: std::collections::BTreeMap<usize, bool> =
+        std::collections::BTreeMap::new();
+    for reg in &report.regions {
+        for &ci in &reg.cells {
+            cell_feasible_map.insert(ci, reg.feasible);
+        }
+    }
+    let effective_feasible = |cell: &TuneCell2D| -> bool {
+        cell_feasible_map
+            .get(&cell.index)
+            .copied()
+            .unwrap_or(cell.feasible)
+    };
+
     let best_idx = report.best.as_ref().map(|b| b.index);
     // The cells of the region the optimum lies in. Empty when the cells are not listed.
     let best_region_cells: Vec<usize> = report
@@ -1222,11 +1237,12 @@ pub fn render_tune_2d_html(report: &TuneReport2D) -> String {
             })
             .collect();
         let pts_str = pts.join(" ");
-        let (fill, opacity) = tune_2d_cell_style(cell);
+        let is_feasible = effective_feasible(cell);
+        let (fill, opacity) = tune_2d_cell_style(cell, is_feasible);
         let is_best = best_idx == Some(cell.index);
         let in_best_region = !is_best && best_region_cells.contains(&cell.index);
         let is_co_optimal = !is_best
-            && cell.feasible
+            && is_feasible
             && report
                 .best
                 .as_ref()
@@ -1373,7 +1389,7 @@ pub fn render_tune_2d_html(report: &TuneReport2D) -> String {
             "★ OPTIMAL"
         } else if is_co_optimal {
             "◆ CO-OPTIMAL"
-        } else if cell.feasible {
+        } else if is_feasible {
             "FEASIBLE"
         } else {
             "INFEASIBLE"
@@ -1404,7 +1420,7 @@ pub fn render_tune_2d_html(report: &TuneReport2D) -> String {
             json_escape(&format_opt_pct(cell.f1)),
             json_escape(&format_opt_pct(cell.accuracy)),
             json_escape(&format_human_rational(cell.weighted_cost)),
-            cell.feasible
+            is_feasible
         ));
     }
 
@@ -1423,16 +1439,17 @@ pub fn render_tune_2d_html(report: &TuneReport2D) -> String {
         };
         rank(a)
             .cmp(&rank(b))
-            .then_with(|| b.feasible.cmp(&a.feasible))
+            .then_with(|| effective_feasible(b).cmp(&effective_feasible(a)))
             .then_with(|| compare_tune_2d_candidates(a, b, report.objective))
     });
 
     let mut rows_html = String::new();
     for cell in sorted_cells {
-        let (fill, _) = tune_2d_cell_style(cell);
+        let is_feasible = effective_feasible(cell);
+        let (fill, _) = tune_2d_cell_style(cell, is_feasible);
         let is_best = best_idx == Some(cell.index);
         let is_co_optimal = !is_best
-            && cell.feasible
+            && is_feasible
             && report
                 .best
                 .as_ref()
@@ -1442,7 +1459,7 @@ pub fn render_tune_2d_html(report: &TuneReport2D) -> String {
             " <span style=\"color:#facc15;font-weight:700\">★ OPTIMAL</span>"
         } else if is_co_optimal {
             " <span style=\"color:#fde047\">◆ plateau</span>"
-        } else if !cell.feasible {
+        } else if !is_feasible {
             " <span style=\"color:#fca5a5\">(infeasible)</span>"
         } else {
             ""

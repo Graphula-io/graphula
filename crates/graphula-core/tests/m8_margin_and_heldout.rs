@@ -9,9 +9,9 @@ use std::path::PathBuf;
 use graphula_core::{
     calibrate_corpus, compare_objective_1d, compare_objective_2d, evaluate_held_out_1d,
     evaluate_held_out_2d, intersect_interval_sets, intersect_polygon_sets, kfold_tune_1d,
-    kfold_tune_2d, parse_labeled_jsonl, point_margin_in_region, tune_1d, tune_2d, CoreError,
-    Point2D, Polygon, TuneConstraints, TuneObjective, DEFAULT_MAX_CELLS_2D,
-    DEFAULT_MAX_TUNE_CELLS_2D,
+    kfold_tune_2d, parse_labeled_jsonl, point_margin_in_region, render_tune_2d_html, tune_1d,
+    tune_2d, CoreError, Interval, Point2D, Polygon, TuneConstraints, TuneObjective,
+    DEFAULT_MAX_CELLS_2D, DEFAULT_MAX_TUNE_CELLS_2D,
 };
 use graphula_ir::{FormulaGraph, Rational, WideRational};
 
@@ -565,5 +565,142 @@ fn m8_2_held_out_matches_calibrate_and_kfold_consensus_matches_separate_intersec
     assert_eq!(
         kf2.consensus.cells,
         intersect_polygon_sets(&manual_2d, DEFAULT_MAX_TUNE_CELLS_2D).unwrap()
+    );
+}
+
+#[test]
+fn kfold_1d_coalesces_touching_optimal_intervals_and_matches_2d_margin() {
+    let g_raw = std::fs::read_to_string(fixture_path("brand-impersonation.json")).unwrap();
+    let graph = FormulaGraph::from_json_str(&g_raw).unwrap();
+
+    let recall_jsonl = r#"{"id":"p1","params":{"visual_similarity":"90","lexical_similarity":"90","login_form_score":"0","domain_age_days":"200","cert_age_days":"100","hosting_trust":"25"},"expected":{"verdict":"impersonation"}}
+{"id":"p2","params":{"visual_similarity":"90","lexical_similarity":"90","login_form_score":"0","domain_age_days":"200","cert_age_days":"100","hosting_trust":"25"},"expected":{"verdict":"impersonation"}}
+{"id":"n1","params":{"visual_similarity":"50","lexical_similarity":"50","login_form_score":"0","domain_age_days":"200","cert_age_days":"100","hosting_trust":"25"},"expected":{"verdict":"benign"}}
+{"id":"n2","params":{"visual_similarity":"70","lexical_similarity":"70","login_form_score":"0","domain_age_days":"200","cert_age_days":"100","hosting_trust":"25"},"expected":{"verdict":"benign"}}"#;
+    let recall_recs = parse_labeled_jsonl(recall_jsonl).unwrap();
+    let constraints = TuneConstraints::default();
+
+    let kf1 = kfold_tune_1d(
+        &graph,
+        "impersonation_threshold",
+        Rational::from_int(20),
+        Rational::from_int(95),
+        &recall_recs,
+        "verdict",
+        "impersonation",
+        TuneObjective::Recall,
+        Rational::ONE,
+        Rational::ONE,
+        &constraints,
+        2,
+    )
+    .unwrap();
+    let kf2 = kfold_tune_2d(
+        &graph,
+        "impersonation_threshold",
+        Rational::from_int(20),
+        Rational::from_int(95),
+        "visual_weight",
+        Rational::ZERO,
+        Rational::from_int(100),
+        &recall_recs,
+        "verdict",
+        "impersonation",
+        TuneObjective::Recall,
+        Rational::ONE,
+        Rational::ONE,
+        &constraints,
+        DEFAULT_MAX_TUNE_CELLS_2D,
+        2,
+    )
+    .unwrap();
+
+    let expected_iv =
+        Interval::closed(Rational::from_int(20), Rational::new(89, 2).unwrap()).unwrap();
+    assert_eq!(kf1.consensus.intervals, vec![expected_iv]);
+    assert_eq!(kf1.consensus.witness, Some(Rational::new(129, 4).unwrap()));
+    assert_eq!(kf1.consensus.margin, Some(Rational::new(49, 300).unwrap()));
+    assert_eq!(
+        WideRational::from_rational(kf1.consensus.margin.unwrap()),
+        kf2.consensus.margin.clone().unwrap()
+    );
+
+    let acc_jsonl = r#"{"id":"p1","params":{"visual_similarity":"60","lexical_similarity":"60","login_form_score":"0","domain_age_days":"200","cert_age_days":"100","hosting_trust":"25"},"expected":{"verdict":"impersonation"}}
+{"id":"p2","params":{"visual_similarity":"60","lexical_similarity":"60","login_form_score":"0","domain_age_days":"200","cert_age_days":"100","hosting_trust":"25"},"expected":{"verdict":"impersonation"}}
+{"id":"n1","params":{"visual_similarity":"60","lexical_similarity":"60","login_form_score":"0","domain_age_days":"200","cert_age_days":"100","hosting_trust":"25"},"expected":{"verdict":"benign"}}
+{"id":"n2","params":{"visual_similarity":"60","lexical_similarity":"60","login_form_score":"0","domain_age_days":"200","cert_age_days":"100","hosting_trust":"25"},"expected":{"verdict":"benign"}}"#;
+    let acc_recs = parse_labeled_jsonl(acc_jsonl).unwrap();
+    let kf_acc = kfold_tune_1d(
+        &graph,
+        "impersonation_threshold",
+        Rational::from_int(20),
+        Rational::from_int(95),
+        &acc_recs,
+        "verdict",
+        "impersonation",
+        TuneObjective::Accuracy,
+        Rational::ONE,
+        Rational::ONE,
+        &constraints,
+        2,
+    )
+    .unwrap();
+    assert_eq!(
+        kf_acc.consensus.intervals,
+        vec![Interval::closed(Rational::from_int(20), Rational::from_int(95)).unwrap()]
+    );
+    assert_eq!(
+        kf_acc.consensus.witness,
+        Some(Rational::new(115, 2).unwrap())
+    );
+    assert_eq!(kf_acc.consensus.margin, Some(Rational::new(1, 2).unwrap()));
+}
+
+#[test]
+fn render_tune_2d_html_marks_margin_disqualified_cells_infeasible() {
+    let g_raw = std::fs::read_to_string(fixture_path("brand-impersonation.json")).unwrap();
+    let graph = FormulaGraph::from_json_str(&g_raw).unwrap();
+    let d_raw = std::fs::read_to_string(fixture_path("brand-impersonation-labeled.jsonl")).unwrap();
+    let records = parse_labeled_jsonl(&d_raw).unwrap();
+
+    let constraints = TuneConstraints {
+        min_margin: Some(Rational::new(1, 10).unwrap()),
+        ..TuneConstraints::default()
+    };
+    let report = tune_2d(
+        &graph,
+        "impersonation_threshold",
+        Rational::from_int(20),
+        Rational::from_int(95),
+        "visual_weight",
+        Rational::ZERO,
+        Rational::from_int(100),
+        &records,
+        "verdict",
+        "impersonation",
+        TuneObjective::F1,
+        Rational::ONE,
+        Rational::ONE,
+        &constraints,
+        DEFAULT_MAX_TUNE_CELLS_2D,
+    )
+    .unwrap();
+    assert_eq!(report.best_region.as_ref().unwrap().index, 2);
+
+    let html = render_tune_2d_html(&report);
+    assert!(
+        html.contains(r#"data-idx="5" points="#)
+            && html.contains(r#"{"index":5,"status":"INFEASIBLE""#),
+        "cell 5 should be marked INFEASIBLE in HTML inspector data"
+    );
+    assert!(
+        html.contains(
+            r#"data-idx="5"><td><span class="swatch" style="background:#7f1d1d"></span>C5 <span style="color:#fca5a5">(infeasible)</span></td>"#
+        ),
+        "cell 5 table row must display infeasible swatch and badge"
+    );
+    assert!(
+        !html.contains(r#"{"index":5,"status":"FEASIBLE""#),
+        "margin-disqualified cell 5 must not be labeled FEASIBLE"
     );
 }
