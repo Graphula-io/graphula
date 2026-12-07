@@ -1,47 +1,18 @@
 use std::collections::BTreeMap;
 use std::fs;
-use std::io::{self, Read};
 
 use graphula_core::{
-    eval_summary_json, evaluate_held_out_2d, format_human_rational, format_pct, format_pct_wide,
-    kfold_2d_json, kfold_tune_2d, parse_labeled_jsonl, render_tune_2d_html, tune_2d,
-    tune_regions_2d_json, EvalSummary, KFoldReport2D, TuneCell2D, TuneConstraints, TuneObjective,
-    TuneReport2D, DEFAULT_MAX_TUNE_CELLS_2D, MAX_LISTED_TUNE_CELLS_2D,
+    eval_summary_json, evaluate_held_out_2d, format_human_rational, format_pct_wide, kfold_2d_json,
+    kfold_tune_2d, parse_labeled_jsonl, render_tune_2d_html, tune_2d, tune_regions_2d_json,
+    EvalSummary, KFoldReport2D, TuneCell2D, TuneConstraints, TuneObjective, TuneReport2D,
+    DEFAULT_MAX_TUNE_CELLS_2D, MAX_LISTED_TUNE_CELLS_2D,
 };
-use graphula_ir::{FormulaGraph, JsonValue, Rational, SCHEMA_V1};
+use graphula_ir::{JsonValue, Rational, SCHEMA_V1};
 
-use crate::{load_graph, next_arg, point2d_to_json};
-
-fn resolve_bounds(
-    graph: &FormulaGraph,
-    axis: &str,
-    min_opt: Option<Rational>,
-    max_opt: Option<Rational>,
-) -> Result<(Rational, Rational), String> {
-    let pdef = graph
-        .param_def(axis)
-        .ok_or_else(|| format!("unknown tune parameter '{}'", axis))?;
-    let lo = min_opt
-        .or(pdef.min)
-        .ok_or_else(|| format!("missing min bound for parameter '{}'", axis))?;
-    let hi = max_opt
-        .or(pdef.max)
-        .ok_or_else(|| format!("missing max bound for parameter '{}'", axis))?;
-    Ok((lo, hi))
-}
-
-fn read_jsonl_input(input_path: &str) -> Result<String, String> {
-    if input_path == "-" {
-        let mut buf = String::new();
-        io::stdin()
-            .read_to_string(&mut buf)
-            .map_err(|e| format!("failed to read stdin: {}", e))?;
-        Ok(buf)
-    } else {
-        fs::read_to_string(input_path)
-            .map_err(|e| format!("failed to read '{}': {}", input_path, e))
-    }
-}
+use crate::{
+    fmt_opt_pct, load_graph, next_arg, opt_rat_json, point2d_to_json, read_jsonl_input,
+    resolve_axis_bounds,
+};
 
 pub fn cmd_tune2d(args: &[String]) -> Result<i32, String> {
     let mut path: Option<String> = None;
@@ -183,8 +154,8 @@ pub fn cmd_tune2d(args: &[String]) -> Result<i32, String> {
         return Err("--input and --held-out cannot both read from stdin ('-')".to_string());
     }
     let graph = load_graph(&path)?;
-    let (x_lo, x_hi) = resolve_bounds(&graph, &ax, min_x, max_x)?;
-    let (y_lo, y_hi) = resolve_bounds(&graph, &ay, min_y, max_y)?;
+    let (x_lo, x_hi) = resolve_axis_bounds(&graph, &ax, min_x, max_x)?;
+    let (y_lo, y_hi) = resolve_axis_bounds(&graph, &ay, min_y, max_y)?;
     let raw = read_jsonl_input(&input_path)?;
     let mut records = parse_labeled_jsonl(&raw).map_err(|e| e.to_string())?;
     if strict_missing {
@@ -302,13 +273,6 @@ pub fn cmd_tune2d(args: &[String]) -> Result<i32, String> {
         Ok(0)
     } else {
         Ok(2)
-    }
-}
-
-fn opt_rat_json(r: Option<Rational>) -> JsonValue {
-    match r {
-        Some(v) => JsonValue::Str(v.to_exact_string()),
-        None => JsonValue::Null,
     }
 }
 
@@ -458,13 +422,6 @@ fn tune2d_to_json(
         m.insert("kfold".to_string(), kfold_2d_json(kf));
     }
     JsonValue::Object(m)
-}
-
-fn fmt_opt_pct(v: Option<Rational>) -> String {
-    match v {
-        Some(r) => format!("{} ({})", format_pct(r), r),
-        None => "n/a".to_string(),
-    }
 }
 
 fn print_tune2d(r: &TuneReport2D, held_out: Option<&EvalSummary>, kfold: Option<&KFoldReport2D>) {

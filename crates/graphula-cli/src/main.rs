@@ -21,14 +21,14 @@ mod m5;
 use std::collections::{BTreeMap, BTreeSet};
 use std::env;
 use std::fs;
-use std::io::{self, Write};
+use std::io::{self, Read, Write};
 use std::process;
 
 use graphula_core::{
-    analyze_cliffs, diff_scenarios, discretize_1d, discretize_2d, eval_point, probe_oracle_1d,
-    verify_against_oracle, Atlas, Atlas2D, Boundary, CellFormula, CellFormula2D, CliffReport,
-    Interval, Point2D, PointEval, ProbeReport, ProbedModel, ScalarValue, ScenarioDiff, StateInput,
-    VerifyReport, DEFAULT_MAX_CELLS_2D, MAX_PROBE_DEPTH,
+    analyze_cliffs, diff_scenarios, discretize_1d, discretize_2d, eval_point, format_pct,
+    probe_oracle_1d, verify_against_oracle, Atlas, Atlas2D, Boundary, CellFormula, CellFormula2D,
+    CliffReport, Interval, Point2D, PointEval, ProbeReport, ProbedModel, ScalarValue, ScenarioDiff,
+    StateInput, VerifyReport, DEFAULT_MAX_CELLS_2D, MAX_PROBE_DEPTH,
 };
 use graphula_ir::{FormulaGraph, JsonValue, Outcome, Rational, SCHEMA_V1, WITNESS_SCHEMA_V1};
 
@@ -234,7 +234,7 @@ pub(crate) fn apply_circumstance_args(
     }
 }
 
-pub(crate) fn circumstances_to_json(
+fn circumstances_to_json(
     present: &BTreeMap<String, String>,
     missing: &BTreeSet<String>,
 ) -> JsonValue {
@@ -291,8 +291,35 @@ pub(crate) fn next_arg<'a>(
         .ok_or_else(|| format!("missing value for {}", flag))
 }
 
+pub(crate) fn read_jsonl_input(input_path: &str) -> Result<String, String> {
+    if input_path == "-" {
+        let mut buf = String::new();
+        io::stdin()
+            .read_to_string(&mut buf)
+            .map_err(|e| format!("failed to read stdin: {}", e))?;
+        Ok(buf)
+    } else {
+        fs::read_to_string(input_path)
+            .map_err(|e| format!("failed to read '{}': {}", input_path, e))
+    }
+}
+
+pub(crate) fn opt_rat_json(r: Option<Rational>) -> JsonValue {
+    match r {
+        Some(v) => JsonValue::Str(v.to_exact_string()),
+        None => JsonValue::Null,
+    }
+}
+
+pub(crate) fn fmt_opt_pct(v: Option<Rational>) -> String {
+    match v {
+        Some(r) => format!("{} ({})", format_pct(r), r),
+        None => "n/a".to_string(),
+    }
+}
+
 /// Parses a `--max-depth` value, rejecting anything above `MAX_PROBE_DEPTH`.
-pub(crate) fn parse_max_depth(v: &str) -> Result<usize, String> {
+fn parse_max_depth(v: &str) -> Result<usize, String> {
     let n = v
         .parse::<usize>()
         .map_err(|_| "--max-depth expects an integer".to_string())?;

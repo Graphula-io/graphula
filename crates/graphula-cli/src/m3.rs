@@ -1,6 +1,4 @@
 use std::collections::BTreeMap;
-use std::fs;
-use std::io::{self, Read};
 
 use graphula_core::{
     batch_eval, format_human_rational, format_pct, parse_batch_jsonl, rank_axes, BatchReport,
@@ -10,7 +8,7 @@ use graphula_ir::{JsonValue, Outcome, Rational, SCHEMA_V1};
 
 use crate::{
     apply_circumstance_args, label_flips_to_json, load_graph, next_arg, outcome_scalar_to_json,
-    parse_kv, parse_param_val, set_to_json, tag_flips_to_json,
+    parse_kv, parse_param_val, read_jsonl_input, set_to_json, tag_flips_to_json,
 };
 
 pub fn cmd_rank_axes(args: &[String]) -> Result<(), String> {
@@ -97,16 +95,7 @@ pub fn cmd_batch(args: &[String]) -> Result<(), String> {
         None => None,
     };
 
-    let raw_jsonl = if input_path == "-" {
-        let mut buf = String::new();
-        io::stdin()
-            .read_to_string(&mut buf)
-            .map_err(|e| format!("failed to read stdin: {}", e))?;
-        buf
-    } else {
-        fs::read_to_string(&input_path)
-            .map_err(|e| format!("failed to read '{}': {}", input_path, e))?
-    };
+    let raw_jsonl = read_jsonl_input(&input_path)?;
 
     let mut records = parse_batch_jsonl(&raw_jsonl).map_err(|e| e.to_string())?;
     if strict_missing {

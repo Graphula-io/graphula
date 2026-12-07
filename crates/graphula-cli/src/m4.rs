@@ -1,6 +1,5 @@
 use std::collections::BTreeMap;
 use std::fs;
-use std::io::{self, Read};
 
 use graphula_core::{
     calibrate_corpus, eval_summary_json, evaluate_held_out_1d, explain_point,
@@ -9,43 +8,13 @@ use graphula_core::{
     ExplainReport, KFoldReport1D, SingleCalibration, StateInput, TuneConstraints, TuneInterval,
     TuneObjective, TuneReport,
 };
-use graphula_ir::{FormulaGraph, JsonValue, Rational, SCHEMA_V1};
+use graphula_ir::{JsonValue, Rational, SCHEMA_V1};
 
 use crate::{
-    apply_circumstance_args, load_graph, next_arg, outcome_scalar_to_json, parse_kv,
-    parse_param_val, set_to_json,
+    apply_circumstance_args, fmt_opt_pct, load_graph, next_arg, opt_rat_json,
+    outcome_scalar_to_json, parse_kv, parse_param_val, read_jsonl_input, resolve_axis_bounds,
+    set_to_json,
 };
-
-fn resolve_bounds(
-    graph: &FormulaGraph,
-    axis: &str,
-    min_opt: Option<Rational>,
-    max_opt: Option<Rational>,
-) -> Result<(Rational, Rational), String> {
-    let pdef = graph
-        .param_def(axis)
-        .ok_or_else(|| format!("unknown tune parameter '{}'", axis))?;
-    let lo = min_opt
-        .or(pdef.min)
-        .ok_or_else(|| format!("missing --min bound for parameter '{}'", axis))?;
-    let hi = max_opt
-        .or(pdef.max)
-        .ok_or_else(|| format!("missing --max bound for parameter '{}'", axis))?;
-    Ok((lo, hi))
-}
-
-fn read_jsonl_input(input_path: &str) -> Result<String, String> {
-    if input_path == "-" {
-        let mut buf = String::new();
-        io::stdin()
-            .read_to_string(&mut buf)
-            .map_err(|e| format!("failed to read stdin: {}", e))?;
-        Ok(buf)
-    } else {
-        fs::read_to_string(input_path)
-            .map_err(|e| format!("failed to read '{}': {}", input_path, e))
-    }
-}
 
 pub fn cmd_explain(args: &[String]) -> Result<(), String> {
     let mut path: Option<String> = None;
@@ -283,7 +252,7 @@ pub fn cmd_tune(args: &[String]) -> Result<i32, String> {
         return Err("--input and --held-out cannot both read from stdin ('-')".to_string());
     }
     let graph = load_graph(&path)?;
-    let (lo, hi) = resolve_bounds(&graph, &axis, min_val, max_val)?;
+    let (lo, hi) = resolve_axis_bounds(&graph, &axis, min_val, max_val)?;
     let raw = read_jsonl_input(&input_path)?;
     let mut records = parse_labeled_jsonl(&raw).map_err(|e| e.to_string())?;
     if strict_missing {
@@ -389,13 +358,6 @@ pub fn cmd_tune(args: &[String]) -> Result<i32, String> {
 }
 
 // --- JSON Serializers ---
-
-fn opt_rat_json(r: Option<Rational>) -> JsonValue {
-    match r {
-        Some(v) => JsonValue::Str(v.to_exact_string()),
-        None => JsonValue::Null,
-    }
-}
 
 fn binary_metrics_to_json(b: &BinaryMetrics) -> JsonValue {
     let mut m = BTreeMap::new();
@@ -875,13 +837,6 @@ fn explain_to_json(r: &ExplainReport) -> JsonValue {
 }
 
 // --- Human-Readable Printers ---
-
-fn fmt_opt_pct(v: Option<Rational>) -> String {
-    match v {
-        Some(r) => format!("{} ({})", format_pct(r), r),
-        None => "n/a".to_string(),
-    }
-}
 
 fn print_explain(r: &ExplainReport) {
     outln!("=== {} ({}) ===", r.graph_title, r.graph_id);
