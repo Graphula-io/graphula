@@ -140,6 +140,21 @@ func JSONLReader(r io.Reader) RecordSource {
 	return jsonlReaderSource{r: r}
 }
 
+func materializeRecordFile(src RecordSource) (string, func(), error) {
+	flag, r, err := src.bindInput()
+	if err != nil {
+		return "", func() {}, err
+	}
+	if r == nil {
+		return flag, func() {}, nil
+	}
+	data, err := io.ReadAll(r)
+	if err != nil {
+		return "", func() {}, fmt.Errorf("graphula: read held-out records: %w", err)
+	}
+	return writeTempJSON("graphula-heldout-*.jsonl", data)
+}
+
 // Client invokes the standalone Rust graphula CLI over canonical JSON/JSONL
 // with zero external dependencies and CGO_ENABLED=0.
 type Client struct {
@@ -575,6 +590,9 @@ type TuneOptions struct {
 	MaxFPR        *Scalar
 	MinPrecision  *Scalar
 	MinRecall     *Scalar
+	MinMargin     *Scalar
+	HeldOut       RecordSource
+	Folds         int
 	StrictMissing bool
 	HTMLOut       string
 }
@@ -596,6 +614,9 @@ type Tune2DOptions struct {
 	MaxFPR        *Scalar
 	MinPrecision  *Scalar
 	MinRecall     *Scalar
+	MinMargin     *Scalar
+	HeldOut       RecordSource
+	Folds         int
 	StrictMissing bool
 	HTMLOut       string
 }
@@ -1378,6 +1399,23 @@ func (c *Client) Tune(ctx context.Context, graph GraphSource, records RecordSour
 	if err := appendOptScalar(&args, "--min-recall", opts.MinRecall); err != nil {
 		return nil, err
 	}
+	if err := appendOptScalar(&args, "--min-margin", opts.MinMargin); err != nil {
+		return nil, err
+	}
+	if opts.HeldOut != nil {
+		hoPath, hoCleanup, err := materializeRecordFile(opts.HeldOut)
+		if err != nil {
+			return nil, err
+		}
+		defer hoCleanup()
+		args = append(args, "--held-out", hoPath)
+	}
+	if opts.Folds < 0 || opts.Folds == 1 {
+		return nil, fmt.Errorf("graphula: Folds must be >= 2 when set, got %d", opts.Folds)
+	}
+	if opts.Folds >= 2 {
+		args = append(args, "--folds", strconv.Itoa(opts.Folds))
+	}
 	if opts.StrictMissing {
 		args = append(args, "--strict-missing")
 	}
@@ -1447,6 +1485,23 @@ func (c *Client) Tune2D(ctx context.Context, graph GraphSource, records RecordSo
 	}
 	if err := appendOptScalar(&args, "--min-recall", opts.MinRecall); err != nil {
 		return nil, err
+	}
+	if err := appendOptScalar(&args, "--min-margin", opts.MinMargin); err != nil {
+		return nil, err
+	}
+	if opts.HeldOut != nil {
+		hoPath, hoCleanup, err := materializeRecordFile(opts.HeldOut)
+		if err != nil {
+			return nil, err
+		}
+		defer hoCleanup()
+		args = append(args, "--held-out", hoPath)
+	}
+	if opts.Folds < 0 || opts.Folds == 1 {
+		return nil, fmt.Errorf("graphula: Folds must be >= 2 when set, got %d", opts.Folds)
+	}
+	if opts.Folds >= 2 {
+		args = append(args, "--folds", strconv.Itoa(opts.Folds))
 	}
 	if opts.StrictMissing {
 		args = append(args, "--strict-missing")
