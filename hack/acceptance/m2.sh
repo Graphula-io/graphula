@@ -1,12 +1,14 @@
 #!/bin/sh
 set -eu
 
-ROOT="$(CDPATH= cd -- "$(dirname -- "$0")/../.." && pwd)"
+ROOT="$(CDPATH='' cd -- "$(dirname -- "$0")/../.." && pwd)"
 cd "$ROOT"
 
 CARGO="${CARGO:-cargo}"
 if ! command -v "$CARGO" >/dev/null 2>&1 && [ -x "$HOME/.cargo/bin/cargo" ]; then
   CARGO="$HOME/.cargo/bin/cargo"
+  PATH="$HOME/.cargo/bin:$PATH"
+  export PATH
 fi
 
 "$CARGO" build --quiet -p graphula-cli -p graphula-ffi
@@ -14,6 +16,7 @@ BIN="$ROOT/target/debug/graphula"
 
 TMPDIR_M2="$(mktemp -d)"
 trap 'rm -rf "$TMPDIR_M2"' EXIT
+trap 'exit 130' INT TERM
 
 echo "[m2] 1. prove 1D non-convex tax cliff lever optimization (jumps disconnected Saver's Credit cliff)"
 OPT_CLIFF="$("$BIN" optimize fixtures/us-tax-2024.json \

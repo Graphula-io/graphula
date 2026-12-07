@@ -7,7 +7,7 @@
 # GRAPHULA_CHECK_SEED, if set, moves the first seed, so repeated soaks cover new cases.
 set -eu
 
-ROOT="$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)"
+ROOT="$(CDPATH='' cd -- "$(dirname -- "$0")/.." && pwd)"
 cd "$ROOT"
 
 CARGO="${CARGO:-cargo}"
@@ -23,6 +23,7 @@ TUNE_CASES=$((CASES / 10))
 
 LOG="$(mktemp)"
 trap 'rm -f "$LOG"' EXIT
+trap 'exit 130' INT TERM
 
 run() {
   # $1 = case count; the rest = test targets. The log is shown in full on failure.

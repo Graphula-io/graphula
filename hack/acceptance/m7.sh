@@ -3,7 +3,7 @@
 # (docs/design/m7-arrangement-dual-graph-tuning.md).
 set -eu
 
-ROOT="$(CDPATH= cd -- "$(dirname -- "$0")/../.." && pwd)"
+ROOT="$(CDPATH='' cd -- "$(dirname -- "$0")/../.." && pwd)"
 cd "$ROOT"
 
 CARGO="${CARGO:-cargo}"

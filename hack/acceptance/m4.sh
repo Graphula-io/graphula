@@ -1,7 +1,7 @@
 #!/bin/sh
 set -eu
 
-ROOT="$(CDPATH= cd -- "$(dirname -- "$0")/../.." && pwd)"
+ROOT="$(CDPATH='' cd -- "$(dirname -- "$0")/../.." && pwd)"
 cd "$ROOT"
 
 CARGO="${CARGO:-cargo}"
@@ -16,6 +16,7 @@ BIN="$ROOT/target/debug/graphula"
 
 TMPDIR_M4="$(mktemp -d)"
 trap 'rm -rf "$TMPDIR_M4"' EXIT
+trap 'exit 130' INT TERM
 
 echo "[m4] 1. validate clean-room brand-impersonation v1 and v2 fixtures"
 "$BIN" validate fixtures/brand-impersonation.json >/dev/null

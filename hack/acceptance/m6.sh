@@ -3,7 +3,7 @@
 # (docs/design/m6-randomized-differential-harness.md).
 set -eu
 
-ROOT="$(CDPATH= cd -- "$(dirname -- "$0")/../.." && pwd)"
+ROOT="$(CDPATH='' cd -- "$(dirname -- "$0")/../.." && pwd)"
 cd "$ROOT"
 
 CARGO="${CARGO:-cargo}"
@@ -99,11 +99,11 @@ must_pass "$TMPDIR_M6/repro-true.log" env GRAPHULA_CHECK_SEED="$SEED" GRAPHULA_C
 echo "[m6]    seed $SEED fails P3 against the wrong reference and passes against the true one"
 
 echo "[m6] 4. the tests of and/or and the seeds pinned for finding R12 fail against the v0.1.0 sources"
-git rev-parse -q --verify 'refs/tags/v0.1.0^{commit}' >/dev/null \
+GIT_CONFIG_NOSYSTEM=1 GIT_CONFIG_GLOBAL=/dev/null git rev-parse -q --verify 'refs/tags/v0.1.0^{commit}' >/dev/null \
   || fail "tag v0.1.0 is not present; fetch tags from the upstream repository before running this gate"
 OLD="$TMPDIR_M6/v0.1.0"
 mkdir "$OLD"
-git archive v0.1.0 | tar -x -C "$OLD"
+GIT_CONFIG_NOSYSTEM=1 GIT_CONFIG_GLOBAL=/dev/null git archive v0.1.0 | tar -x -C "$OLD"
 [ -f "$OLD/Cargo.toml" ] || fail "could not export the sources of the tag v0.1.0"
 [ ! -e "$OLD/crates/graphula-core/tests" ] || fail "v0.1.0 is expected to have no integration tests"
 cp -R crates/graphula-core/tests "$OLD/crates/graphula-core/tests"

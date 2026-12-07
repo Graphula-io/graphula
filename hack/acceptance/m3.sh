@@ -1,12 +1,14 @@
 #!/bin/sh
 set -eu
 
-ROOT="$(CDPATH= cd -- "$(dirname -- "$0")/../.." && pwd)"
+ROOT="$(CDPATH='' cd -- "$(dirname -- "$0")/../.." && pwd)"
 cd "$ROOT"
 
 CARGO="${CARGO:-cargo}"
 if ! command -v "$CARGO" >/dev/null 2>&1 && [ -x "$HOME/.cargo/bin/cargo" ]; then
   CARGO="$HOME/.cargo/bin/cargo"
+  PATH="$HOME/.cargo/bin:$PATH"
+  export PATH
 fi
 
 "$CARGO" build --quiet -p graphula-cli -p graphula-ffi
@@ -14,6 +16,7 @@ BIN="$ROOT/target/debug/graphula"
 
 TMPDIR_M3="$(mktemp -d)"
 trap 'rm -rf "$TMPDIR_M3"' EXIT
+trap 'exit 130' INT TERM
 
 echo "[m3] 1. validate clean-room 8-signal web categorization fixtures (v1 & v2)"
 "$BIN" validate fixtures/web-categorization.json >/dev/null
