@@ -898,7 +898,8 @@ mod wasm_abi {
     /// Validates a UTF-8 `graphula/v1` JSON document in linear memory.
     ///
     /// # Safety
-    /// If `ptr` is non-null, `ptr` must be valid for reads of `len` initialized UTF-8 bytes.
+    /// If `ptr` is non-null and `len <= isize::MAX as usize`, `ptr` must be valid for reads of
+    /// `len` initialized bytes.
     #[no_mangle]
     pub unsafe extern "C" fn graphula_wasm_validate(ptr: *const u8, len: usize) -> u64 {
         wasm_json_call(ptr, len, dispatch_validate)
@@ -907,7 +908,8 @@ mod wasm_abi {
     /// Evaluates a formula graph from a UTF-8 JSON request in linear memory.
     ///
     /// # Safety
-    /// If `ptr` is non-null, `ptr` must be valid for reads of `len` initialized UTF-8 bytes.
+    /// If `ptr` is non-null and `len <= isize::MAX as usize`, `ptr` must be valid for reads of
+    /// `len` initialized bytes.
     #[no_mangle]
     pub unsafe extern "C" fn graphula_wasm_eval(ptr: *const u8, len: usize) -> u64 {
         wasm_json_call(ptr, len, dispatch_eval)
@@ -916,7 +918,8 @@ mod wasm_abi {
     /// Computes a 1D regime atlas from a UTF-8 JSON request in linear memory.
     ///
     /// # Safety
-    /// If `ptr` is non-null, `ptr` must be valid for reads of `len` initialized UTF-8 bytes.
+    /// If `ptr` is non-null and `len <= isize::MAX as usize`, `ptr` must be valid for reads of
+    /// `len` initialized bytes.
     #[no_mangle]
     pub unsafe extern "C" fn graphula_wasm_atlas(ptr: *const u8, len: usize) -> u64 {
         wasm_json_call(ptr, len, dispatch_atlas)
@@ -925,7 +928,8 @@ mod wasm_abi {
     /// Computes a 1D constrained optimum from a UTF-8 JSON request in linear memory.
     ///
     /// # Safety
-    /// If `ptr` is non-null, `ptr` must be valid for reads of `len` initialized UTF-8 bytes.
+    /// If `ptr` is non-null and `len <= isize::MAX as usize`, `ptr` must be valid for reads of
+    /// `len` initialized bytes.
     #[no_mangle]
     pub unsafe extern "C" fn graphula_wasm_optimize(ptr: *const u8, len: usize) -> u64 {
         wasm_json_call(ptr, len, dispatch_optimize)
@@ -934,7 +938,8 @@ mod wasm_abi {
     /// Computes a 2D weighted-L1 flip from a UTF-8 JSON request in linear memory.
     ///
     /// # Safety
-    /// If `ptr` is non-null, `ptr` must be valid for reads of `len` initialized UTF-8 bytes.
+    /// If `ptr` is non-null and `len <= isize::MAX as usize`, `ptr` must be valid for reads of
+    /// `len` initialized bytes.
     #[no_mangle]
     pub unsafe extern "C" fn graphula_wasm_flip2d(ptr: *const u8, len: usize) -> u64 {
         wasm_json_call(ptr, len, dispatch_flip2d)
@@ -943,7 +948,8 @@ mod wasm_abi {
     /// Ranks bounded numeric axes from a UTF-8 JSON request in linear memory.
     ///
     /// # Safety
-    /// If `ptr` is non-null, `ptr` must be valid for reads of `len` initialized UTF-8 bytes.
+    /// If `ptr` is non-null and `len <= isize::MAX as usize`, `ptr` must be valid for reads of
+    /// `len` initialized bytes.
     #[no_mangle]
     pub unsafe extern "C" fn graphula_wasm_rank_axes(ptr: *const u8, len: usize) -> u64 {
         wasm_json_call(ptr, len, dispatch_rank_axes)
@@ -952,7 +958,8 @@ mod wasm_abi {
     /// Computes a 2D regime atlas from a UTF-8 JSON request in linear memory.
     ///
     /// # Safety
-    /// If `ptr` is non-null, `ptr` must be valid for reads of `len` initialized UTF-8 bytes.
+    /// If `ptr` is non-null and `len <= isize::MAX as usize`, `ptr` must be valid for reads of
+    /// `len` initialized bytes.
     #[no_mangle]
     pub unsafe extern "C" fn graphula_wasm_atlas2d(ptr: *const u8, len: usize) -> u64 {
         wasm_json_call(ptr, len, dispatch_atlas2d)
@@ -961,7 +968,8 @@ mod wasm_abi {
     /// Computes a 1D transition diff from a UTF-8 JSON request in linear memory.
     ///
     /// # Safety
-    /// If `ptr` is non-null, `ptr` must be valid for reads of `len` initialized UTF-8 bytes.
+    /// If `ptr` is non-null and `len <= isize::MAX as usize`, `ptr` must be valid for reads of
+    /// `len` initialized bytes.
     #[no_mangle]
     pub unsafe extern "C" fn graphula_wasm_transition(ptr: *const u8, len: usize) -> u64 {
         wasm_json_call(ptr, len, dispatch_transition)
@@ -970,7 +978,8 @@ mod wasm_abi {
     /// Evaluates a JSONL/array batch from a UTF-8 JSON request in linear memory.
     ///
     /// # Safety
-    /// If `ptr` is non-null, `ptr` must be valid for reads of `len` initialized UTF-8 bytes.
+    /// If `ptr` is non-null and `len <= isize::MAX as usize`, `ptr` must be valid for reads of
+    /// `len` initialized bytes.
     #[no_mangle]
     pub unsafe extern "C" fn graphula_wasm_batch(ptr: *const u8, len: usize) -> u64 {
         wasm_json_call(ptr, len, dispatch_batch)
@@ -979,7 +988,8 @@ mod wasm_abi {
     /// Explains a single decision from a UTF-8 JSON request in linear memory.
     ///
     /// # Safety
-    /// If `ptr` is non-null, `ptr` must be valid for reads of `len` initialized UTF-8 bytes.
+    /// If `ptr` is non-null and `len <= isize::MAX as usize`, `ptr` must be valid for reads of
+    /// `len` initialized bytes.
     #[no_mangle]
     pub unsafe extern "C" fn graphula_wasm_explain(ptr: *const u8, len: usize) -> u64 {
         wasm_json_call(ptr, len, dispatch_explain)
@@ -988,7 +998,8 @@ mod wasm_abi {
     /// Calibrates a graph from a UTF-8 JSON request in linear memory.
     ///
     /// # Safety
-    /// If `ptr` is non-null, `ptr` must be valid for reads of `len` initialized UTF-8 bytes.
+    /// If `ptr` is non-null and `len <= isize::MAX as usize`, `ptr` must be valid for reads of
+    /// `len` initialized bytes.
     #[no_mangle]
     pub unsafe extern "C" fn graphula_wasm_calibrate(ptr: *const u8, len: usize) -> u64 {
         wasm_json_call(ptr, len, dispatch_calibrate)
@@ -997,7 +1008,8 @@ mod wasm_abi {
     /// Runs exact 1D tuning from a UTF-8 JSON request in linear memory.
     ///
     /// # Safety
-    /// If `ptr` is non-null, `ptr` must be valid for reads of `len` initialized UTF-8 bytes.
+    /// If `ptr` is non-null and `len <= isize::MAX as usize`, `ptr` must be valid for reads of
+    /// `len` initialized bytes.
     #[no_mangle]
     pub unsafe extern "C" fn graphula_wasm_tune(ptr: *const u8, len: usize) -> u64 {
         wasm_json_call(ptr, len, dispatch_tune)
@@ -1006,7 +1018,8 @@ mod wasm_abi {
     /// Runs exact 2D tuning from a UTF-8 JSON request in linear memory.
     ///
     /// # Safety
-    /// If `ptr` is non-null, `ptr` must be valid for reads of `len` initialized UTF-8 bytes.
+    /// If `ptr` is non-null and `len <= isize::MAX as usize`, `ptr` must be valid for reads of
+    /// `len` initialized bytes.
     #[no_mangle]
     pub unsafe extern "C" fn graphula_wasm_tune2d(ptr: *const u8, len: usize) -> u64 {
         wasm_json_call(ptr, len, dispatch_tune2d)
@@ -1015,7 +1028,8 @@ mod wasm_abi {
     /// Exports an interactive HTML+SVG chart from a UTF-8 JSON request in linear memory.
     ///
     /// # Safety
-    /// If `ptr` is non-null, `ptr` must be valid for reads of `len` initialized UTF-8 bytes.
+    /// If `ptr` is non-null and `len <= isize::MAX as usize`, `ptr` must be valid for reads of
+    /// `len` initialized bytes.
     #[no_mangle]
     pub unsafe extern "C" fn graphula_wasm_export_html(ptr: *const u8, len: usize) -> u64 {
         wasm_json_call(ptr, len, dispatch_export_html)
