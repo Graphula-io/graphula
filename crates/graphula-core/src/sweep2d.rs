@@ -14,7 +14,7 @@
 use std::cmp::Ordering;
 use std::collections::{BTreeMap, BTreeSet};
 
-use graphula_ir::Rational;
+use graphula_ir::{Rational, WideRational};
 
 use crate::calibrate::PredClass;
 use crate::engine::StateInput;
@@ -54,6 +54,18 @@ pub(crate) trait SweepSink {
 
     /// The sweep line has left a cell. Every edge of the cell has been handed over by now.
     fn cell(&mut self, id: usize, polygon: Polygon, tuple: Tuple) -> Result<(), CoreError>;
+
+    /// Like [`SweepSink::cell`], supplying the polygon's precomputed exact area so sinks do not
+    /// recompute `signed_area2_wide`.
+    fn cell_with_area(
+        &mut self,
+        id: usize,
+        polygon: Polygon,
+        _area: WideRational,
+        tuple: Tuple,
+    ) -> Result<(), CoreError> {
+        self.cell(id, polygon, tuple)
+    }
 }
 
 /// A sink that takes the cells and ignores how they meet. The tests of the sweep use it.
@@ -729,11 +741,12 @@ pub(crate) fn sweep_cells(
             let mut vertices = cell.lower;
             vertices.push(p);
             vertices.extend(cell.upper.into_iter().rev());
-            let polygon = Polygon::from_ccw_vertices(vertices)?.ok_or_else(|| {
-                CoreError::Internal("the sweep closed a cell of no area".to_string())
-            })?;
+            let (polygon, area) =
+                Polygon::from_ccw_vertices_with_area(vertices)?.ok_or_else(|| {
+                    CoreError::Internal("the sweep closed a cell of no area".to_string())
+                })?;
             counters.cells += 1;
-            sink.cell(cell.id, polygon, cell.tuple)?;
+            sink.cell_with_area(cell.id, polygon, area, cell.tuple)?;
         }
         for id in first_new..opened {
             sink.open(id)?;

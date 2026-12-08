@@ -1423,11 +1423,22 @@ impl Scoring<'_> {
         polygon: Polygon,
         tuple: Tuple,
     ) -> Result<TuneCell2D, CoreError> {
+        let area = polygon.wide_area()?;
+        self.cell_with_area(index, witness, polygon, area, tuple)
+    }
+
+    fn cell_with_area(
+        &self,
+        index: usize,
+        witness: Point2D,
+        polygon: Polygon,
+        area: WideRational,
+        tuple: Tuple,
+    ) -> Result<TuneCell2D, CoreError> {
         #[cfg(test)]
         SCORINGS.with(|n| n.set(n.get() + 1));
         // Every path lists a cell's vertices from its least vertex, so equal cells compare equal.
         let polygon = polygon.starting_at_least_vertex();
-        let area = polygon.wide_area()?;
         let area_fraction = area.checked_div(self.total_area)?;
 
         let tp = tuple.0[TP];
@@ -2266,8 +2277,21 @@ impl SweepSink for RegionSink<'_> {
     }
 
     fn cell(&mut self, id: usize, polygon: Polygon, tuple: Tuple) -> Result<(), CoreError> {
+        let area = polygon.wide_area()?;
+        self.cell_with_area(id, polygon, area, tuple)
+    }
+
+    fn cell_with_area(
+        &mut self,
+        id: usize,
+        polygon: Polygon,
+        area: WideRational,
+        tuple: Tuple,
+    ) -> Result<(), CoreError> {
         let witness = polygon.interior_witness()?;
-        let cell = self.scoring.cell(id, witness, polygon, tuple)?;
+        let cell = self
+            .scoring
+            .cell_with_area(id, witness, polygon, area, tuple)?;
         self.collector.add_cell(id, &cell);
         if !self.collector.listing() && self.edges.is_some() {
             // Nothing will be listed: the real edges and the names of the finished regions were
