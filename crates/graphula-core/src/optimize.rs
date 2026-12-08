@@ -1781,21 +1781,47 @@ pub fn transition_1d(
         }
     }
 
-    let find_regime = |regimes: &[crate::engine::Regime], intv: Interval| -> Option<usize> {
-        if intv.is_point() {
-            regimes.iter().position(|r| r.interval.contains(intv.lo))
-        } else {
-            regimes
-                .iter()
-                .position(|r| r.interval.covers_open(intv.lo, intv.hi))
-        }
-    };
+    let advance_regime =
+        |regimes: &[crate::engine::Regime], intv: Interval, cursor: &mut usize| -> Option<usize> {
+            if intv.is_point() {
+                while *cursor < regimes.len() {
+                    let iv = regimes[*cursor].interval;
+                    if iv.hi < intv.lo || (iv.hi == intv.lo && !iv.hi_inc) {
+                        *cursor += 1;
+                    } else {
+                        break;
+                    }
+                }
+                if regimes
+                    .get(*cursor)
+                    .is_some_and(|r| r.interval.contains(intv.lo))
+                {
+                    Some(*cursor)
+                } else {
+                    None
+                }
+            } else {
+                while *cursor < regimes.len() && regimes[*cursor].interval.hi <= intv.lo {
+                    *cursor += 1;
+                }
+                if regimes
+                    .get(*cursor)
+                    .is_some_and(|r| r.interval.covers_open(intv.lo, intv.hi))
+                {
+                    Some(*cursor)
+                } else {
+                    None
+                }
+            }
+        };
 
+    let mut cur_a = 0usize;
+    let mut cur_b = 0usize;
     let mut raw_segs: Vec<TransitionSegment> = Vec::new();
     for intv in pieces {
-        let ra_idx = find_regime(&atlas_a.regimes, intv)
+        let ra_idx = advance_regime(&atlas_a.regimes, intv, &mut cur_a)
             .ok_or_else(|| CoreError::Internal(format!("uncovered piece {} in graph A", intv)))?;
-        let rb_idx = find_regime(&atlas_b.regimes, intv)
+        let rb_idx = advance_regime(&atlas_b.regimes, intv, &mut cur_b)
             .ok_or_else(|| CoreError::Internal(format!("uncovered piece {} in graph B", intv)))?;
         let ra = &atlas_a.regimes[ra_idx];
         let rb = &atlas_b.regimes[rb_idx];
