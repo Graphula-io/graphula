@@ -1,5 +1,6 @@
+use std::cell::RefCell;
 use std::cmp::Ordering;
-use std::collections::{BTreeMap, BTreeSet, VecDeque};
+use std::collections::{BTreeMap, BTreeSet, HashMap, VecDeque};
 
 use graphula_ir::rational::gcd_u128;
 use graphula_ir::{
@@ -7,8 +8,8 @@ use graphula_ir::{
 };
 
 use crate::calibrate::{
-    ensure_categorical_output, eval_confusion_metrics, LabeledRecord, PredClass, TuneConstraints,
-    TuneObjective,
+    ensure_categorical_output, eval_confusion_metrics, ConfusionEval, LabeledRecord, PredClass,
+    TuneConstraints, TuneObjective,
 };
 use crate::engine::{eval_point, StateInput};
 use crate::margin::{cell_bbox_margin_upper_bound, region_max_margin};
@@ -526,7 +527,7 @@ const UNRESOLVED: usize = 4;
 const OUTSIDE_SCOPE: usize = 5;
 
 /// The confusion tuple of one cell, indexed by the bucket constants above.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
 pub(crate) struct Tuple(pub(crate) [usize; 6]);
 
 impl Tuple {
@@ -1308,6 +1309,7 @@ fn tune_2d_counting(
         x_hi,
         y_lo,
         y_hi,
+        metrics_cache: RefCell::new(HashMap::new()),
     };
 
     let mut counters = TuneCounters2D::default();
@@ -1409,9 +1411,35 @@ struct Scoring<'a> {
     x_hi: Rational,
     y_lo: Rational,
     y_hi: Rational,
+    /// Exact confusion metrics memoized by `[tp, fp, tn, fn]` (never iterated, deterministic).
+    metrics_cache: RefCell<HashMap<[usize; 4], ConfusionEval>>,
 }
 
 impl Scoring<'_> {
+    fn eval_metrics(
+        &self,
+        tp: usize,
+        fp: usize,
+        tn: usize,
+        fn_count: usize,
+    ) -> Result<ConfusionEval, CoreError> {
+        let key = [tp, fp, tn, fn_count];
+        if let Some(&ev) = self.metrics_cache.borrow().get(&key) {
+            return Ok(ev);
+        }
+        let ev = eval_confusion_metrics(
+            tp,
+            fp,
+            tn,
+            fn_count,
+            self.fp_cost,
+            self.fn_cost,
+            self.constraints,
+        )?;
+        self.metrics_cache.borrow_mut().insert(key, ev);
+        Ok(ev)
+    }
+
     fn cell(
         &self,
         index: usize,
@@ -1436,7 +1464,43 @@ impl Scoring<'_> {
         // Every path lists a cell's vertices from its least vertex, so equal cells compare equal.
         let polygon = polygon.starting_at_least_vertex();
         let area_fraction = area.checked_div(self.total_area)?;
+        self.build_cell(index, witness, polygon, area, area_fraction, tuple)
+    }
 
+    /// Scores an unlisted cell without computing its interior witness, vertex rotation, or
+    /// `area_fraction`; any surviving winner or tie-break finalizes those lazily.
+    fn cell_unlisted_with_area(
+        &self,
+        index: usize,
+        polygon: Polygon,
+        area: WideRational,
+        tuple: Tuple,
+    ) -> Result<TuneCell2D, CoreError> {
+        #[cfg(test)]
+        SCORINGS.with(|n| n.set(n.get() + 1));
+        let placeholder_witness = Point2D {
+            x: Rational::ZERO,
+            y: Rational::ZERO,
+        };
+        self.build_cell(
+            index,
+            placeholder_witness,
+            polygon,
+            area,
+            WideRational::zero(),
+            tuple,
+        )
+    }
+
+    fn build_cell(
+        &self,
+        index: usize,
+        witness: Point2D,
+        polygon: Polygon,
+        area: WideRational,
+        area_fraction: WideRational,
+        tuple: Tuple,
+    ) -> Result<TuneCell2D, CoreError> {
         let tp = tuple.0[TP];
         let fp = tuple.0[FP];
         let tn = tuple.0[TN];
@@ -1444,15 +1508,7 @@ impl Scoring<'_> {
         let unresolved = tuple.0[UNRESOLVED];
         let outside_scope = tuple.0[OUTSIDE_SCOPE];
 
-        let ev = eval_confusion_metrics(
-            tp,
-            fp,
-            tn,
-            fn_count,
-            self.fp_cost,
-            self.fn_cost,
-            self.constraints,
-        )?;
+        let ev = self.eval_metrics(tp, fp, tn, fn_count)?;
 
         Ok(TuneCell2D {
             index,
@@ -1513,6 +1569,10 @@ struct Candidate {
     order: usize,
     /// Its largest cell, scored. Every cell of the region has these counts and metrics.
     cell: TuneCell2D,
+    /// Whether `cell.witness` holds `cell.polygon.interior_witness()`.
+    cell_witness_ready: bool,
+    /// Whether `cell.polygon` is rotated to its least vertex and `cell.area_fraction` is exact.
+    cell_finalized: bool,
     area: WideRational,
     pieces: usize,
     /// Exact normalized box margin of the region (`0` if skipped on a non-winning unlisted cell).
@@ -1524,8 +1584,27 @@ struct Candidate {
 }
 
 impl Candidate {
+    fn ensure_cell_witness(&mut self) -> Result<(), CoreError> {
+        if !self.cell_witness_ready {
+            self.cell.witness = self.cell.polygon.interior_witness()?;
+            self.cell_witness_ready = true;
+        }
+        Ok(())
+    }
+
+    fn finalize_cell(&mut self, scoring: &Scoring) -> Result<(), CoreError> {
+        self.ensure_cell_witness()?;
+        if !self.cell_finalized {
+            self.cell.polygon.rotate_to_least_vertex();
+            self.cell.area_fraction = self.cell.area.checked_div(scoring.total_area)?;
+            self.cell_finalized = true;
+        }
+        Ok(())
+    }
+
     /// The region as a report gives it when the regions are not listed.
-    fn unlisted(&self, scoring: &Scoring) -> Result<TuneRegion2D, CoreError> {
+    fn unlisted(&mut self, scoring: &Scoring) -> Result<TuneRegion2D, CoreError> {
+        self.finalize_cell(scoring)?;
         Ok(TuneRegion2D {
             index: self.order,
             area_fraction: self.area.checked_div(scoring.total_area)?,
@@ -1554,10 +1633,43 @@ fn compare_region_candidates(a: &Candidate, b: &Candidate, objective: TuneObject
         .then_with(|| a.witness.cmp(&b.witness))
 }
 
+/// Same order as [`compare_region_candidates`], resolving deferred unlisted cell witnesses only
+/// when all earlier tie-breakers are equal.
+fn compare_region_candidates_lazy(
+    a: &mut Candidate,
+    b: &mut Candidate,
+    objective: TuneObjective,
+) -> Result<Ordering, CoreError> {
+    let primary = compare_objective_2d(&a.cell, &b.cell, objective)
+        .then_with(|| b.margin.cmp(&a.margin))
+        .then_with(|| b.area.cmp(&a.area))
+        .then_with(|| a.cell.fp.cmp(&b.cell.fp))
+        .then_with(|| b.cell.tp.cmp(&a.cell.tp));
+    if primary != Ordering::Equal {
+        return Ok(primary);
+    }
+    a.ensure_cell_witness()?;
+    b.ensure_cell_witness()?;
+    Ok(a.cell
+        .witness
+        .cmp(&b.cell.witness)
+        .then_with(|| a.witness.cmp(&b.witness)))
+}
+
 /// Whether `a` is kept over `b` at one point of the frontier: the larger region, and of two of
 /// equal area the one whose largest cell has the lesser witness.
 fn larger_region(a: &Candidate, b: &Candidate) -> bool {
     a.area > b.area || (a.area == b.area && a.cell.witness < b.cell.witness)
+}
+
+/// Same order as [`larger_region`], resolving deferred unlisted cell witnesses only on equal area.
+fn larger_region_lazy(a: &mut Candidate, b: &mut Candidate) -> Result<bool, CoreError> {
+    if a.area != b.area {
+        return Ok(a.area > b.area);
+    }
+    a.ensure_cell_witness()?;
+    b.ensure_cell_witness()?;
+    Ok(a.cell.witness < b.cell.witness)
 }
 
 /// The regions as a report lists them.
@@ -1754,6 +1866,8 @@ fn select_among_all(
             key: *key,
             order,
             cell: largest.clone(),
+            cell_witness_ready: true,
+            cell_finalized: true,
             area: area.total(),
             pieces: members.len(),
             margin: rm.margin,
@@ -1905,19 +2019,29 @@ impl<'a> Collector<'a> {
         self.listed.is_some()
     }
 
+    /// Whether the next cell passed to `add_cell` will be retained in `self.listed`.
+    fn will_list_next(&self) -> bool {
+        self.listed.is_some() && self.count < self.max_listed
+    }
+
     /// Offers a region for the frontier. A point that another point dominates is not kept, and
     /// cannot come back: whatever replaces the point that dominates it dominates it too.
-    fn offer_point(&mut self, candidate: &Candidate, fpr: Rational, recall: Rational) {
+    fn offer_point(
+        &mut self,
+        candidate: &mut Candidate,
+        fpr: Rational,
+        recall: Rational,
+    ) -> Result<(), CoreError> {
         if let Some(held) = self.by_point.get_mut(&(fpr, recall)) {
-            if larger_region(candidate, held) {
+            if larger_region_lazy(candidate, held)? {
                 *held = candidate.clone();
             }
-            return;
+            return Ok(());
         }
         // Recall is at most one, so this is the last held point whose FPR is not above `fpr`.
         if let Some((&(f, r), _)) = self.by_point.range(..=(fpr, Rational::ONE)).next_back() {
             if r >= recall {
-                return;
+                return Ok(());
             }
             if f == fpr {
                 self.by_point.remove(&(f, r));
@@ -1934,6 +2058,7 @@ impl<'a> Collector<'a> {
             self.by_point.remove(&key);
         }
         self.by_point.insert((fpr, recall), candidate.clone());
+        Ok(())
     }
 
     /// Takes a cell the sweep line has left: `id` is the number the sweep gave it.
@@ -1974,47 +2099,42 @@ impl<'a> Collector<'a> {
         let min_margin = self.scoring.constraints.min_margin;
         let cell_feasible = scored.feasible;
 
-        let single_bbox_ub = if region.pieces == 1 {
-            Some(cell_bbox_margin_upper_bound(
-                &scored.polygon,
-                self.scoring.x_lo,
-                self.scoring.x_hi,
-                self.scoring.y_lo,
-                self.scoring.y_hi,
-            )?)
-        } else {
-            None
-        };
-
         // Always compute exact region margin when listing regions; when unlisted (>2048 cells),
-        // skip the exact LP on regions that cannot be feasible, beat the current best, or join
-        // the optimal plateau.
+        // skip both the bbox upper bound and the exact LP on regions that cannot be feasible,
+        // beat the current best, or join the optimal plateau.
         let need_margin = if self.listing() {
             true
         } else if !cell_feasible {
             false
-        } else if let (Some(floor), Some(ub)) = (min_margin, &single_bbox_ub) {
-            if *ub < floor {
-                false
-            } else {
-                match &self.best {
-                    None => true,
-                    Some(best) => {
-                        compare_objective_2d(scored, &best.cell, objective) != Ordering::Greater
-                    }
-                }
-            }
         } else {
+            let bbox_ub_ge = |threshold: &WideRational| -> Result<bool, CoreError> {
+                if region.pieces > 1 {
+                    return Ok(true);
+                }
+                let ub = cell_bbox_margin_upper_bound(
+                    &scored.polygon,
+                    self.scoring.x_lo,
+                    self.scoring.x_hi,
+                    self.scoring.y_lo,
+                    self.scoring.y_hi,
+                )?;
+                Ok(&ub >= threshold)
+            };
             match &self.best {
-                None => true,
+                None => match min_margin {
+                    Some(floor) => bbox_ub_ge(&WideRational::from_rational(floor))?,
+                    None => true,
+                },
                 Some(best) => match compare_objective_2d(scored, &best.cell, objective) {
                     Ordering::Greater => false,
-                    Ordering::Less => true,
-                    Ordering::Equal => {
-                        min_margin.is_some()
-                            || region.pieces > 1
-                            || single_bbox_ub.as_ref().is_none_or(|ub| *ub >= best.margin)
-                    }
+                    Ordering::Less => match min_margin {
+                        Some(floor) => bbox_ub_ge(&WideRational::from_rational(floor))?,
+                        None => true,
+                    },
+                    Ordering::Equal => match min_margin {
+                        Some(floor) => bbox_ub_ge(&WideRational::from_rational(floor))?,
+                        None => bbox_ub_ge(&best.margin)?,
+                    },
                 },
             }
         };
@@ -2045,10 +2165,12 @@ impl<'a> Collector<'a> {
             (WideRational::zero(), scored.witness, feas)
         };
 
-        let candidate = Candidate {
+        let mut candidate = Candidate {
             key: region.key,
             order,
             cell: region.largest.cell,
+            cell_witness_ready: region.largest.witness_ready,
+            cell_finalized: region.largest.finalized,
             area: region.area.total(),
             pieces: region.pieces,
             margin,
@@ -2075,19 +2197,24 @@ impl<'a> Collector<'a> {
                 }
                 Ordering::Greater => {}
             }
-            let better = match &self.best {
+            let better = match &mut self.best {
                 None => true,
                 Some(best) => {
-                    compare_region_candidates(&candidate, best, objective) == Ordering::Less
+                    compare_region_candidates_lazy(&mut candidate, best, objective)?
+                        == Ordering::Less
                 }
             };
             if better {
+                debug_assert!(
+                    need_margin,
+                    "best candidate must have exact margin and witness"
+                );
                 self.best = Some(candidate.clone());
             }
         }
 
         if let (Some(fpr), Some(recall)) = (candidate.cell.fpr, candidate.cell.recall) {
-            self.offer_point(&candidate, fpr, recall);
+            self.offer_point(&mut candidate, fpr, recall)?;
         }
         if let Some(listed) = &mut self.listed_regions {
             listed.push(candidate);
@@ -2109,6 +2236,9 @@ impl<'a> Collector<'a> {
         // points were dropped as the regions arrived, so this keeps every point that is left.
         let mut frontier: Vec<Candidate> = Vec::new();
         let mut points: Vec<Candidate> = std::mem::take(&mut self.by_point).into_values().collect();
+        for point in &mut points {
+            point.finalize_cell(self.scoring)?;
+        }
         points.sort_by(|a, b| {
             (a.cell.fpr, b.cell.recall, a.cell.witness).cmp(&(
                 b.cell.fpr,
@@ -2139,7 +2269,7 @@ impl<'a> Collector<'a> {
         };
         let (cells, regions, best_region, pareto_frontier) = match listed {
             None => {
-                let best_region = match &self.best {
+                let best_region = match &mut self.best {
                     None => None,
                     Some(best) => Some(best.unlisted(self.scoring)?),
                 };
@@ -2292,10 +2422,15 @@ impl SweepSink for RegionSink<'_> {
         area: WideRational,
         tuple: Tuple,
     ) -> Result<(), CoreError> {
-        let witness = polygon.interior_witness()?;
-        let cell = self
-            .scoring
-            .cell_with_area(id, witness, polygon, area, tuple)?;
+        let will_list = self.collector.will_list_next();
+        let cell = if will_list {
+            let witness = polygon.interior_witness()?;
+            self.scoring
+                .cell_with_area(id, witness, polygon, area, tuple)?
+        } else {
+            self.scoring
+                .cell_unlisted_with_area(id, polygon, area, tuple)?
+        };
         self.collector.add_cell(id, &cell);
         if !self.collector.listing() && self.edges.is_some() {
             // Nothing will be listed: the real edges and the names of the finished regions were
@@ -2303,7 +2438,15 @@ impl SweepSink for RegionSink<'_> {
             self.edges = None;
             self.tracker.forget_finished();
         }
-        if let Some(region) = self.tracker.close(Piece { id, cell }, tuple)? {
+        if let Some(region) = self.tracker.close(
+            Piece {
+                id,
+                cell,
+                witness_ready: will_list,
+                finalized: will_list,
+            },
+            tuple,
+        )? {
             self.collector.add_region(region)?;
         }
         Ok(())
@@ -2982,6 +3125,7 @@ mod tests {
             x_hi,
             y_lo,
             y_hi,
+            metrics_cache: RefCell::new(HashMap::new()),
         };
         // No edge is handed over, so every cell is a region of its own.
         let mut sink = RegionSink::new(&scoring, max_listed);
@@ -3011,6 +3155,7 @@ mod tests {
             x_hi: int(span),
             y_lo: int(0),
             y_hi: int(span),
+            metrics_cache: RefCell::new(HashMap::new()),
         }
     }
 
@@ -3296,6 +3441,7 @@ mod tests {
             x_hi: int(8),
             y_lo: int(0),
             y_hi: int(1),
+            metrics_cache: RefCell::new(HashMap::new()),
         };
         // (false positives, true positives) of the cell standing at x = 0, 1, 2, ...
         let best_of = |cells: &[(usize, usize)]| -> TuneCell2D {
@@ -3398,7 +3544,12 @@ mod tests {
                 tuple,
                 area,
                 pieces: 1,
-                largest: Piece { id: 0, cell },
+                largest: Piece {
+                    id: 0,
+                    cell,
+                    witness_ready: true,
+                    finalized: true,
+                },
                 polygons: Vec::new(),
             }
         };
@@ -3687,6 +3838,7 @@ mod tests {
             x_hi: int(4),
             y_lo: int(0),
             y_hi: int(1),
+            metrics_cache: RefCell::new(HashMap::new()),
         };
         let placed: Vec<(Point2D, Polygon)> = cells
             .iter()

@@ -33,6 +33,22 @@ pub(crate) struct Piece {
     /// has the same counts, so the largest cell of a region is the region scored already, and
     /// nothing is scored a second time when the region is handed over.
     pub(crate) cell: TuneCell2D,
+    /// Whether `cell.witness` holds `cell.polygon.interior_witness()`. Unlisted cells defer
+    /// witness computation until a tie-break or report finalization needs it.
+    pub(crate) witness_ready: bool,
+    /// Whether `cell.polygon` has been rotated to its least vertex and `cell.area_fraction`
+    /// has been computed.
+    pub(crate) finalized: bool,
+}
+
+impl Piece {
+    pub(crate) fn ensure_witness(&mut self) -> Result<(), CoreError> {
+        if !self.witness_ready {
+            self.cell.witness = self.cell.polygon.interior_witness()?;
+            self.witness_ready = true;
+        }
+        Ok(())
+    }
 }
 
 /// A region the sweep line has left behind. It is complete: no later cell joins it.
@@ -217,7 +233,7 @@ impl RegionTracker {
         kept.pieces += gone.pieces;
         kept.polygons.extend(gone.polygons);
         kept.largest = match (kept.largest.take(), gone.largest) {
-            (Some(p), Some(q)) => Some(if larger(&q.cell, &p.cell) { q } else { p }),
+            (Some(mut p), Some(mut q)) => Some(if larger_piece(&mut q, &mut p)? { q } else { p }),
             (p, q) => p.or(q),
         };
         self.live.insert(root, kept);
@@ -267,9 +283,16 @@ impl RegionTracker {
         live.area.add_wide(&piece.cell.area);
         live.pieces += 1;
         live.polygons.push(piece.cell.polygon.clone());
+        let mut piece = piece;
         live.largest = Some(match live.largest.take() {
-            Some(held) if !larger(&piece.cell, &held.cell) => held,
-            _ => piece,
+            Some(mut held) => {
+                if larger_piece(&mut piece, &mut held)? {
+                    piece
+                } else {
+                    held
+                }
+            }
+            None => piece,
         });
         live.open -= 1;
         if live.open > 0 {
@@ -329,9 +352,14 @@ impl RegionTracker {
 }
 
 /// Whether `a` is to be preferred to `b` as the largest cell of a region: the greater area, and
-/// of two equal areas the lesser witness.
-fn larger(a: &TuneCell2D, b: &TuneCell2D) -> bool {
-    a.area > b.area || (a.area == b.area && a.witness < b.witness)
+/// of two equal areas the lesser witness (resolved lazily if deferred on unlisted cells).
+fn larger_piece(a: &mut Piece, b: &mut Piece) -> Result<bool, CoreError> {
+    if a.cell.area != b.cell.area {
+        return Ok(a.cell.area > b.cell.area);
+    }
+    a.ensure_witness()?;
+    b.ensure_witness()?;
+    Ok(a.cell.witness < b.cell.witness)
 }
 
 #[cfg(test)]
@@ -354,6 +382,8 @@ mod tests {
         let area = polygon.wide_area().unwrap();
         Piece {
             id,
+            witness_ready: true,
+            finalized: true,
             cell: TuneCell2D {
                 index: id,
                 witness: polygon.centroid().unwrap(),
@@ -571,6 +601,28 @@ mod tests {
             }
             // Cell 1 lies to the left of cell 0, so its witness is the lesser.
             assert_eq!(done.unwrap().largest.id, 1, "closing order {:?}", order);
+        }
+        // Verify identical tie-breaking when unlisted cells defer witness computation.
+        for order in [[0, 1], [1, 0]] {
+            let mut t = RegionTracker::new();
+            t.open(0).unwrap();
+            t.open(1).unwrap();
+            t.edge(0, 1, false).unwrap();
+            let polygons = [slab(5, 0, 1), slab(2, 0, 1)];
+            let mut done = None;
+            for id in order {
+                let mut p = piece(id, polygons[id].clone());
+                p.cell.witness = crate::poly2d::Point2D {
+                    x: int(0),
+                    y: int(0),
+                };
+                p.witness_ready = false;
+                done = t.close(p, tuple(0)).unwrap();
+            }
+            let largest = done.unwrap().largest;
+            assert_eq!(largest.id, 1, "lazy closing order {:?}", order);
+            assert!(largest.witness_ready);
+            assert_eq!(largest.cell.witness, polygons[1].centroid().unwrap());
         }
     }
 
