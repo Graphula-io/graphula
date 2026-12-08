@@ -29,8 +29,25 @@ pub struct Rational {
     den: i128,
 }
 
-pub fn gcd_u128(mut a: u128, mut b: u128) -> u128 {
+#[inline]
+fn gcd_u64(mut a: u64, mut b: u64) -> u64 {
     while b != 0 {
+        let r = a % b;
+        a = b;
+        b = r;
+    }
+    a
+}
+
+#[inline]
+pub fn gcd_u128(mut a: u128, mut b: u128) -> u128 {
+    if (a | b) <= u64::MAX as u128 {
+        return gcd_u64(a as u64, b as u64) as u128;
+    }
+    while b != 0 {
+        if (a | b) <= u64::MAX as u128 {
+            return gcd_u64(a as u64, b as u64) as u128;
+        }
         let r = a % b;
         a = b;
         b = r;
@@ -104,7 +121,56 @@ impl Rational {
     }
 
     pub fn checked_add(self, rhs: Self) -> Result<Self, RationalError> {
+        if self.num == 0 {
+            return Ok(rhs);
+        }
+        if rhs.num == 0 {
+            return Ok(self);
+        }
+        if self.den == 1 && rhs.den == 1 {
+            return Ok(Self::from_int(
+                self.num
+                    .checked_add(rhs.num)
+                    .ok_or(RationalError::Overflow)?,
+            ));
+        }
+        if self.den == rhs.den {
+            let num = self
+                .num
+                .checked_add(rhs.num)
+                .ok_or(RationalError::Overflow)?;
+            if num == 0 {
+                return Ok(Self::ZERO);
+            }
+            let g = gcd_u128(num.unsigned_abs(), self.den.unsigned_abs()) as i128;
+            return Ok(Self {
+                num: num / g,
+                den: self.den / g,
+            });
+        }
         let g = gcd_u128(self.den.unsigned_abs(), rhs.den.unsigned_abs()) as i128;
+        if g == 1 {
+            let lhs_term = self
+                .num
+                .checked_mul(rhs.den)
+                .ok_or(RationalError::Overflow)?;
+            let rhs_term = rhs
+                .num
+                .checked_mul(self.den)
+                .ok_or(RationalError::Overflow)?;
+            let num = lhs_term
+                .checked_add(rhs_term)
+                .ok_or(RationalError::Overflow)?;
+            if num == 0 {
+                return Ok(Self::ZERO);
+            }
+            let den = self
+                .den
+                .checked_mul(rhs.den)
+                .ok_or(RationalError::Overflow)?;
+            // gcd(self.den, rhs.den) == 1 and each input is reduced, so gcd(|num|, den) == 1.
+            return Ok(Self { num, den });
+        }
         let a_den_g = self.den / g;
         let b_den_g = rhs.den / g;
         let lhs_term = self
@@ -118,10 +184,15 @@ impl Rational {
         let num = lhs_term
             .checked_add(rhs_term)
             .ok_or(RationalError::Overflow)?;
+        if num == 0 {
+            return Ok(Self::ZERO);
+        }
+        // Any common factor of |num| and a_den_g * rhs.den must divide g = gcd(self.den, rhs.den).
+        let g2 = gcd_u128(num.unsigned_abs(), g as u128) as i128;
         let den = a_den_g
-            .checked_mul(rhs.den)
+            .checked_mul(rhs.den / g2)
             .ok_or(RationalError::Overflow)?;
-        Self::new(num, den)
+        Ok(Self { num: num / g2, den })
     }
 
     pub fn checked_sub(self, rhs: Self) -> Result<Self, RationalError> {
@@ -132,22 +203,52 @@ impl Rational {
         if self.num == 0 || rhs.num == 0 {
             return Ok(Self::ZERO);
         }
-        let g1 = gcd_u128(self.num.unsigned_abs(), rhs.den.unsigned_abs()) as i128;
-        let g2 = gcd_u128(rhs.num.unsigned_abs(), self.den.unsigned_abs()) as i128;
+        if self.den == 1 && rhs.den == 1 {
+            return Ok(Self::from_int(
+                self.num
+                    .checked_mul(rhs.num)
+                    .ok_or(RationalError::Overflow)?,
+            ));
+        }
+        let g1 = if rhs.den == 1 {
+            1
+        } else {
+            gcd_u128(self.num.unsigned_abs(), rhs.den.unsigned_abs()) as i128
+        };
+        let g2 = if self.den == 1 {
+            1
+        } else {
+            gcd_u128(rhs.num.unsigned_abs(), self.den.unsigned_abs()) as i128
+        };
         let num = (self.num / g1)
             .checked_mul(rhs.num / g2)
             .ok_or(RationalError::Overflow)?;
         let den = (self.den / g2)
             .checked_mul(rhs.den / g1)
             .ok_or(RationalError::Overflow)?;
-        Self::new(num, den)
+        // Cross-reduction of two reduced fractions with non-zero numerators is already reduced.
+        Ok(Self { num, den })
     }
 
     pub fn checked_div(self, rhs: Self) -> Result<Self, RationalError> {
         if rhs.num == 0 {
             return Err(RationalError::ZeroDenominator);
         }
-        let recip = Self::new(rhs.den, rhs.num)?;
+        if self.num == 0 {
+            return Ok(Self::ZERO);
+        }
+        // Reciprocal of an already-reduced non-zero Rational needs only sign normalization.
+        let recip = if rhs.num < 0 {
+            Self {
+                num: rhs.den.checked_neg().ok_or(RationalError::Overflow)?,
+                den: rhs.num.checked_neg().ok_or(RationalError::Overflow)?,
+            }
+        } else {
+            Self {
+                num: rhs.den,
+                den: rhs.num,
+            }
+        };
         self.checked_mul(recip)
     }
 
@@ -182,19 +283,18 @@ impl Rational {
             if int_part.is_empty() && frac_part.is_empty() {
                 return Err(RationalError::InvalidFormat(input.to_string()));
             }
-            if !int_part.chars().all(|c| c.is_ascii_digit())
-                || !frac_part.chars().all(|c| c.is_ascii_digit())
+            if !int_part.bytes().all(|b| b.is_ascii_digit())
+                || !frac_part.bytes().all(|b| b.is_ascii_digit())
             {
                 return Err(RationalError::InvalidFormat(input.to_string()));
             }
-            let combined = format!(
-                "{}{}",
-                if int_part.is_empty() { "0" } else { int_part },
-                frac_part
-            );
-            let mut num = combined
-                .parse::<i128>()
-                .map_err(|_| RationalError::Overflow)?;
+            let mut num: i128 = 0;
+            for &b in int_part.as_bytes().iter().chain(frac_part.as_bytes()) {
+                num = num
+                    .checked_mul(10)
+                    .and_then(|v| v.checked_add((b - b'0') as i128))
+                    .ok_or(RationalError::Overflow)?;
+            }
             if neg {
                 num = num.checked_neg().ok_or(RationalError::Overflow)?;
             }
