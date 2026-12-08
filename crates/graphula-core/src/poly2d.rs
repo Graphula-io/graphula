@@ -386,12 +386,17 @@ impl Polygon {
         }
     }
 
-    /// The same polygon with its least vertex first. Two polygons with the same vertices in the
-    /// same cyclic order then have equal vertex lists.
-    pub(crate) fn starting_at_least_vertex(mut self) -> Self {
+    /// Rotates vertices in place so the least vertex is first.
+    pub(crate) fn rotate_to_least_vertex(&mut self) {
         if let Some(least) = (0..self.vertices.len()).min_by_key(|&i| self.vertices[i]) {
             self.vertices.rotate_left(least);
         }
+    }
+
+    /// The same polygon with its least vertex first. Two polygons with the same vertices in the
+    /// same cyclic order then have equal vertex lists.
+    pub(crate) fn starting_at_least_vertex(mut self) -> Self {
+        self.rotate_to_least_vertex();
         self
     }
 
