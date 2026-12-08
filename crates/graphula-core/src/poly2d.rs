@@ -214,9 +214,15 @@ impl Polygon {
     pub(crate) fn from_ccw_vertices_with_area(
         raw: Vec<Point2D>,
     ) -> Result<Option<(Self, WideRational)>, CoreError> {
+        Self::from_ccw_slice_with_area(&raw)
+    }
+
+    pub(crate) fn from_ccw_slice_with_area(
+        raw: &[Point2D],
+    ) -> Result<Option<(Self, WideRational)>, CoreError> {
         // Deduplicate consecutive vertices.
         let mut verts: Vec<Point2D> = Vec::with_capacity(raw.len());
-        for p in raw {
+        for &p in raw {
             if verts.last() != Some(&p) {
                 verts.push(p);
             }

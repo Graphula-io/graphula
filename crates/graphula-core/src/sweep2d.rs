@@ -52,6 +52,19 @@ pub(crate) trait SweepSink {
         changes: &[ClassChange],
     ) -> Result<(), CoreError>;
 
+    /// Whether this sink inspects per-record `ClassChange` lists on edges. Returning `false` must
+    /// be monotonic for the remainder of the sweep and lets the sweep call [`SweepSink::edge_flag`]
+    /// instead of populating `ClassChange` vectors.
+    fn needs_edge_changes(&self) -> bool {
+        true
+    }
+
+    /// Like [`SweepSink::edge`], reporting only whether at least one record changes class across
+    /// the edge when [`SweepSink::needs_edge_changes`] is `false`.
+    fn edge_flag(&mut self, _below: usize, _above: usize, _real: bool) -> Result<(), CoreError> {
+        Ok(())
+    }
+
     /// The sweep line has left a cell. Every edge of the cell has been handed over by now.
     fn cell(&mut self, id: usize, polygon: Polygon, tuple: Tuple) -> Result<(), CoreError>;
 
@@ -158,7 +171,12 @@ impl EdgeOwners {
 
     /// Moves to the edge that starts at sheared abscissa `at`. An entry that starts or ends
     /// before `at` and after the start of the edge just finished contradicts Lemma 1.
-    fn advance(&mut self, at: Rational, truth: &[(StateInput, bool)]) -> Result<(), CoreError> {
+    fn advance(
+        &mut self,
+        at: Rational,
+        truth: &[(StateInput, bool)],
+        track_current: bool,
+    ) -> Result<(), CoreError> {
         while self.next_end < self.by_end.len() {
             let index = self.by_end[self.next_end];
             let end = self.entries[index].hi;
@@ -180,7 +198,9 @@ impl EdgeOwners {
             }
             self.apply(index, -1, truth);
             self.covering -= 1;
-            self.current.remove(&index);
+            if track_current {
+                self.current.remove(&index);
+            }
             self.next_end += 1;
         }
         while self.next_start < self.by_start.len() {
@@ -198,7 +218,9 @@ impl EdgeOwners {
             self.added[index] = true;
             self.apply(index, 1, truth);
             self.covering += 1;
-            self.current.insert(index);
+            if track_current {
+                self.current.insert(index);
+            }
             self.next_start += 1;
         }
         Ok(())
@@ -265,13 +287,15 @@ impl Segment {
     }
 }
 
-/// A cell the sweep line is crossing: its number, its tuple and the vertices met so far on its
-/// lower and upper sides, each from left to right.
+/// A cell the sweep line is crossing: its number, its tuple, the vertices met so far on its
+/// lower and upper sides (each from left to right), and the queued crossing of its bounding
+/// segments (if any).
 struct ActiveCell {
     id: usize,
     tuple: Tuple,
     lower: Vec<Point2D>,
     upper: Vec<Point2D>,
+    crossing: Option<Key>,
 }
 
 /// A point at which segments start, end or cross.
@@ -351,21 +375,21 @@ impl Sweep<'_> {
         }
     }
 
-    /// Queues the crossing of two segments that have become neighbors, if they cross further on.
-    fn schedule(&mut self, below: usize, above: usize, now: Key) -> Result<(), CoreError> {
+    /// Queues the crossing of two segments that have become neighbors, if they cross further on,
+    /// returning the scheduled key so the adjacent cell can unschedule in O(1).
+    fn schedule(&mut self, below: usize, above: usize, now: Key) -> Result<Option<Key>, CoreError> {
         if let Some((key, point)) = self.crossing(below, above, now)? {
             self.register(key, point).crossings += 1;
             self.scheduled += 1;
+            Ok(Some(key))
+        } else {
+            Ok(None)
         }
-        Ok(())
     }
 
-    /// Takes the crossing of two segments out of the queue when they stop being neighbors before
-    /// they cross. The point stays queued while something else happens there.
-    fn unschedule(&mut self, below: usize, above: usize, now: Key) -> Result<(), CoreError> {
-        let Some((key, _)) = self.crossing(below, above, now)? else {
-            return Ok(());
-        };
+    /// Takes a previously scheduled crossing key out of the queue when two segments stop being
+    /// neighbors before they cross. The point stays queued while something else happens there.
+    fn unschedule_key(&mut self, key: Key) -> Result<(), CoreError> {
         let Some(event) = self.queue.get_mut(&key) else {
             return internal("a crossing that was scheduled is not in the event queue");
         };
@@ -580,8 +604,21 @@ pub(crate) fn sweep_cells(
     let mut opened = 0usize;
     let mut first = true;
     let mut changes: Vec<ClassChange> = Vec::new();
+    let mut leaving: Vec<usize> = Vec::new();
+    let mut tuples: Vec<Tuple> = Vec::new();
+    let mut closed: Vec<ActiveCell> = Vec::new();
+    let mut raw_verts: Vec<Point2D> = Vec::new();
+    let mut vec_pool: Vec<Vec<Point2D>> = Vec::new();
+    let take_pt_vec = |pool: &mut Vec<Vec<Point2D>>, pt: Point2D| -> Vec<Point2D> {
+        let mut v = pool.pop().unwrap_or_else(|| Vec::with_capacity(4));
+        v.clear();
+        v.push(pt);
+        v
+    };
+
     while let Some((key, event)) = sweep.queue.pop_first() {
         let p = event.point;
+        let track_changes = sink.needs_edge_changes();
         // The crossings queued for this point happen now.
         sweep.scheduled -= event.crossings;
 
@@ -601,21 +638,25 @@ pub(crate) fn sweep_cells(
         // Neighbors that stop being neighbors here lose the crossing scheduled for them.
         if lo < hi {
             if has_below {
-                sweep.unschedule(sweep.status[lo - 1], sweep.status[lo], key)?;
+                if let Some(ckey) = sweep.cells[lo - 1].crossing.take() {
+                    sweep.unschedule_key(ckey)?;
+                }
             }
             if has_above {
-                sweep.unschedule(sweep.status[hi - 1], sweep.status[hi], key)?;
+                if let Some(ckey) = sweep.cells[hi - 1].crossing.take() {
+                    sweep.unschedule_key(ckey)?;
+                }
             }
         }
 
         // Segments that leave p to the right, from bottom to top.
-        let mut leaving: Vec<usize> = Vec::with_capacity(hi - lo + event.starts.len());
+        leaving.clear();
         for &g in &sweep.status[lo..hi] {
             match sweep.segments[g].right_key.cmp(&key) {
                 Ordering::Greater => leaving.push(g),
                 Ordering::Equal => {
                     if let Some(o) = &mut sweep.segments[g].owners {
-                        o.advance(key.0, sweep.truth)?;
+                        o.advance(key.0, sweep.truth, track_changes)?;
                         if !o.finished() {
                             return internal("a class boundary runs past the end of its line");
                         }
@@ -640,7 +681,7 @@ pub(crate) fn sweep_cells(
         // Each separating segment that leaves p starts a new edge of the arrangement there.
         for &g in &leaving {
             if let Some(o) = &mut sweep.segments[g].owners {
-                o.advance(key.0, sweep.truth)?;
+                o.advance(key.0, sweep.truth, track_changes)?;
                 counters.dual_edges += 1;
                 counters.owner_updates += o.covering;
             }
@@ -659,8 +700,12 @@ pub(crate) fn sweep_cells(
         }
 
         // New cells open between consecutive leaving segments.
-        sweep.status.splice(lo..hi, leaving.iter().copied());
-        let mut tuples: Vec<Tuple> = Vec::with_capacity(r.saturating_sub(1));
+        if hi - lo == r {
+            sweep.status[lo..hi].copy_from_slice(&leaving);
+        } else {
+            sweep.status.splice(lo..hi, leaving.iter().copied());
+        }
+        tuples.clear();
         let step =
             |from: Tuple, g: usize, direction: i64, sweep: &Sweep| -> Result<Tuple, CoreError> {
                 let (delta, sign) = sweep.segments[g].upward();
@@ -728,21 +773,39 @@ pub(crate) fn sweep_cells(
         if opened > max_cells {
             return Err(CoreError::CellLimitExceeded(max_cells));
         }
-        let new_cells = tuples.into_iter().enumerate().map(|(j, tuple)| ActiveCell {
-            id: first_new + j,
-            tuple,
-            lower: vec![p],
-            upper: vec![p],
-        });
-        let closed: Vec<ActiveCell> = sweep.cells.splice(lo..above_at, new_cells).collect();
+        closed.clear();
+        if above_at - lo == tuples.len() {
+            for (j, &tuple) in tuples.iter().enumerate() {
+                let new_cell = ActiveCell {
+                    id: first_new + j,
+                    tuple,
+                    lower: take_pt_vec(&mut vec_pool, p),
+                    upper: take_pt_vec(&mut vec_pool, p),
+                    crossing: None,
+                };
+                closed.push(std::mem::replace(&mut sweep.cells[lo + j], new_cell));
+            }
+        } else {
+            let new_cells = tuples.iter().enumerate().map(|(j, &tuple)| ActiveCell {
+                id: first_new + j,
+                tuple,
+                lower: take_pt_vec(&mut vec_pool, p),
+                upper: take_pt_vec(&mut vec_pool, p),
+                crossing: None,
+            });
+            closed.extend(sweep.cells.splice(lo..above_at, new_cells));
+        }
         // The cells that close are handed over before the new ones open, so that the sink never
         // holds more open cells than the sweep line crosses.
-        for cell in closed {
-            let mut vertices = cell.lower;
-            vertices.push(p);
-            vertices.extend(cell.upper.into_iter().rev());
+        for cell in closed.drain(..) {
+            raw_verts.clear();
+            raw_verts.extend_from_slice(&cell.lower);
+            raw_verts.push(p);
+            raw_verts.extend(cell.upper.iter().rev().copied());
+            vec_pool.push(cell.lower);
+            vec_pool.push(cell.upper);
             let (polygon, area) =
-                Polygon::from_ccw_vertices_with_area(vertices)?.ok_or_else(|| {
+                Polygon::from_ccw_slice_with_area(&raw_verts)?.ok_or_else(|| {
                     CoreError::Internal("the sweep closed a cell of no area".to_string())
                 })?;
             counters.cells += 1;
@@ -752,6 +815,7 @@ pub(crate) fn sweep_cells(
             sink.open(id)?;
         }
         // Each separating segment that leaves p lies between two open cells from here on.
+        let report_changes = sink.needs_edge_changes();
         for (j, &g) in leaving.iter().enumerate() {
             let segment = &sweep.segments[g];
             let Some(o) = &segment.owners else {
@@ -761,17 +825,23 @@ pub(crate) fn sweep_cells(
             if at == 0 || at >= sweep.cells.len() {
                 return internal("a separating segment has no cell on one side");
             }
-            o.changes(segment.up_is_positive, &mut changes);
-            sink.edge(sweep.cells[at - 1].id, sweep.cells[at].id, &changes)?;
+            if report_changes {
+                o.changes(segment.up_is_positive, &mut changes);
+                sink.edge(sweep.cells[at - 1].id, sweep.cells[at].id, &changes)?;
+            } else {
+                sink.edge_flag(sweep.cells[at - 1].id, sweep.cells[at].id, o.covering > 0)?;
+            }
         }
 
         // New neighbors may cross further on.
         if r > 0 {
             if has_below {
-                sweep.schedule(sweep.status[lo - 1], sweep.status[lo], key)?;
+                let ckey = sweep.schedule(sweep.status[lo - 1], sweep.status[lo], key)?;
+                sweep.cells[lo - 1].crossing = ckey;
             }
             if has_above {
-                sweep.schedule(sweep.status[lo + r - 1], sweep.status[lo + r], key)?;
+                let ckey = sweep.schedule(sweep.status[lo + r - 1], sweep.status[lo + r], key)?;
+                sweep.cells[lo + r - 1].crossing = ckey;
             }
         }
         if sweep.scheduled > sweep.status.len().saturating_sub(1) {

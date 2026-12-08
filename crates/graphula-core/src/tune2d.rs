@@ -2276,6 +2276,14 @@ impl SweepSink for RegionSink<'_> {
         Ok(())
     }
 
+    fn needs_edge_changes(&self) -> bool {
+        self.edges.is_some()
+    }
+
+    fn edge_flag(&mut self, below: usize, above: usize, real: bool) -> Result<(), CoreError> {
+        self.tracker.edge(below, above, real)
+    }
+
     fn cell(&mut self, id: usize, polygon: Polygon, tuple: Tuple) -> Result<(), CoreError> {
         let area = polygon.wide_area()?;
         self.cell_with_area(id, polygon, area, tuple)
