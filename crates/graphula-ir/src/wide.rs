@@ -563,6 +563,41 @@ impl WideRational {
     /// Rounded half away from zero to `places` decimal places, for display.
     pub fn to_fixed_decimal(&self, places: usize) -> String {
         let places = places.min(Self::MAX_FIXED_DECIMAL_PLACES);
+        if let WideInner::Small(r) = self.inner {
+            if let Some(s) = Self::try_small_fixed_decimal(r, places) {
+                return s;
+            }
+        }
+        self.to_fixed_decimal_wide(places)
+    }
+
+    fn try_small_fixed_decimal(r: Rational, places: usize) -> Option<String> {
+        let mult = 10u128.checked_pow(u32::try_from(places).ok()?)?;
+        let abs_num = r.num().unsigned_abs();
+        let den = r.den().unsigned_abs();
+        let scaled = abs_num.checked_mul(mult)?;
+        let mut q = scaled / den;
+        let rem = scaled % den;
+        let twice_rem = rem.checked_mul(2)?;
+        if twice_rem >= den {
+            q = q.checked_add(1)?;
+        }
+        let sign = if r.is_negative() && q > 0 { "-" } else { "" };
+        if places == 0 {
+            return Some(format!("{}{}", sign, q));
+        }
+        let int_part = q / mult;
+        let frac_part = q % mult;
+        Some(format!(
+            "{}{}.{:0width$}",
+            sign,
+            int_part,
+            frac_part,
+            width = places
+        ))
+    }
+
+    fn to_fixed_decimal_wide(&self, places: usize) -> String {
         let (negative, num, den) = self.as_wide_parts();
         let mut scale = BigUint::one();
         for _ in 0..places {
@@ -1256,6 +1291,34 @@ mod tests {
         let s = half.to_fixed_decimal(usize::MAX);
         assert!(s.starts_with("0.5000"));
         assert_eq!(s.len(), 2 + WideRational::MAX_FIXED_DECIMAL_PLACES);
+    }
+
+    #[test]
+    fn small_to_fixed_decimal_matches_wide_path() {
+        let cases = [
+            Rational::ZERO,
+            Rational::new(1, 2).unwrap(),
+            Rational::new(-1, 2).unwrap(),
+            Rational::new(-1, 4).unwrap(),
+            Rational::new(1, 3).unwrap(),
+            Rational::new(2, 3).unwrap(),
+            Rational::new(-1, 200).unwrap(),
+            Rational::new(999, 1000).unwrap(),
+            Rational::new(i128::MAX, 3).unwrap(),
+            Rational::new(i128::MAX - 1, i128::MAX).unwrap(),
+        ];
+        for r in cases {
+            let w = WideRational::from_rational(r);
+            for places in [0, 1, 2, 6, 38, 39] {
+                assert_eq!(
+                    w.to_fixed_decimal(places),
+                    w.to_fixed_decimal_wide(places),
+                    "mismatch for {} at places={}",
+                    r,
+                    places
+                );
+            }
+        }
     }
 
     #[test]
