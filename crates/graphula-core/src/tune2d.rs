@@ -12,7 +12,7 @@ use crate::calibrate::{
 };
 use crate::engine::{eval_point, StateInput};
 use crate::margin::{cell_bbox_margin_upper_bound, region_max_margin};
-use crate::poly2d::{discretize_2d, CellFormula2D, Point2D, Polygon};
+use crate::poly2d::{discretize_2d_output_cells, shared_edge, CellFormula2D, Point2D, Polygon};
 use crate::pwa::{CoreError, ScalarValue};
 use crate::regions2d::{ClosedRegion, Piece, RegionTracker};
 use crate::sweep2d::{sweep_cells, ClassChange, SweepSink};
@@ -591,7 +591,6 @@ fn read_corpus(
     positive_label: &str,
     max_cells: usize,
 ) -> Result<Corpus, CoreError> {
-    let out_list = vec![output.to_string()];
     let mut corpus = Corpus {
         records: Vec::new(),
         ids: Vec::new(),
@@ -610,7 +609,7 @@ fn read_corpus(
         sweep_state.params.remove(axis_x);
         sweep_state.params.remove(axis_y);
 
-        let atlas = discretize_2d(
+        let cells = discretize_2d_output_cells(
             graph,
             axis_x,
             x_lo,
@@ -619,56 +618,53 @@ fn read_corpus(
             y_lo,
             y_hi,
             &sweep_state,
-            &out_list,
+            output,
             max_cells,
         )?;
 
-        let mut pred_classes: Vec<PredClass> = Vec::with_capacity(atlas.regimes.len());
-        for reg in &atlas.regimes {
-            let ro = reg.outputs.get(output).ok_or_else(|| {
-                CoreError::Internal(format!("missing output '{}' in 2D regime", output))
-            })?;
-            pred_classes.push(regime_pred_class_2d(&ro.formula, positive_label)?);
+        let mut pred_classes: Vec<PredClass> = Vec::with_capacity(cells.len());
+        for (_, formula) in &cells {
+            pred_classes.push(regime_pred_class_2d(formula, positive_label)?);
         }
 
-        // Every positive-length edge shared by two regimes of different class. `adj.edge` runs
-        // along the counter-clockwise boundary of `adj.left_regime`, so that regime is to its left.
+        // Every positive-length edge shared by two cells of different class. `shared_edge`
+        // returns `(e1, e2)` running CCW along `cells[i].0`, so `cells[i]` lies to its left.
         let record = corpus.records.len();
-        for adj in &atlas.adjacencies {
-            let left_class = pred_classes[adj.left_regime];
-            let right_class = pred_classes[adj.right_regime];
-            if left_class == right_class {
-                continue;
+        for i in 0..cells.len() {
+            let left_class = pred_classes[i];
+            for j in (i + 1)..cells.len() {
+                let right_class = pred_classes[j];
+                if left_class == right_class {
+                    continue;
+                }
+                let Some((e1, e2)) = shared_edge(&cells[i].0, &cells[j].0)? else {
+                    continue;
+                };
+                let Some((line, left_is_positive)) = CanonicalLine::from_directed_edge(e1, e2)?
+                else {
+                    continue;
+                };
+                if line.is_outer_box_edge(x_lo, x_hi, y_lo, y_hi) {
+                    continue;
+                }
+                corpus.lines.insert(line);
+                corpus.class_edges.push(ClassEdge {
+                    record,
+                    line,
+                    left_is_positive,
+                    from: e1,
+                    to: e2,
+                    left_class,
+                    right_class,
+                });
             }
-            let Some((line, left_is_positive)) =
-                CanonicalLine::from_directed_edge(adj.edge.0, adj.edge.1)?
-            else {
-                continue;
-            };
-            if line.is_outer_box_edge(x_lo, x_hi, y_lo, y_hi) {
-                continue;
-            }
-            corpus.lines.insert(line);
-            corpus.class_edges.push(ClassEdge {
-                record,
-                line,
-                left_is_positive,
-                from: adj.edge.0,
-                to: adj.edge.1,
-                left_class,
-                right_class,
-            });
         }
 
         corpus.class_maps.push(
-            atlas
-                .regimes
+            cells
                 .into_iter()
                 .zip(pred_classes)
-                .map(|(reg, class)| ClassRegion {
-                    polygon: reg.polygon,
-                    class,
-                })
+                .map(|((polygon, _), class)| ClassRegion { polygon, class })
                 .collect(),
         );
         corpus
