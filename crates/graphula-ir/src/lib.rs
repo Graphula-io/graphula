@@ -85,6 +85,22 @@ mod tests {
             Rational::ONE.checked_div(Rational::ZERO),
             Err(RationalError::ZeroDenominator)
         );
+        assert_eq!(
+            Rational::ZERO
+                .checked_div(Rational::from_int(i128::MIN))
+                .unwrap(),
+            Rational::ZERO
+        );
+        assert_eq!(
+            Rational::ONE.checked_div(Rational::from_int(i128::MIN)),
+            Err(RationalError::Overflow)
+        );
+        // i128::MIN reduction on checked_add with common denominator factor
+        let half_min = Rational::new(i128::MIN / 2, 2).unwrap();
+        assert_eq!(
+            half_min.checked_add(half_min).unwrap(),
+            Rational::new(i128::MIN / 2, 1).unwrap()
+        );
 
         // Zero-alloc decimal parse_exact edge cases
         assert_eq!(
