@@ -332,22 +332,54 @@ impl<T: Clone + Eq> Pwa<T> {
     }
 
     pub fn lookup_atom(&self, atom: Interval) -> Result<&T, CoreError> {
-        if atom.is_point() {
-            self.segments
-                .iter()
-                .find(|s| s.interval.contains(atom.lo))
-                .map(|s| &s.value)
-                .ok_or_else(|| {
-                    CoreError::Internal(format!("point {} not covered by partition", atom.lo))
-                })
+        let mut cursor = if atom.is_point() {
+            self.segments.partition_point(|s| {
+                s.interval.hi < atom.lo || (s.interval.hi == atom.lo && !s.interval.hi_inc)
+            })
         } else {
-            self.segments
-                .iter()
-                .find(|s| s.interval.covers_open(atom.lo, atom.hi))
-                .map(|s| &s.value)
-                .ok_or_else(|| {
-                    CoreError::Internal(format!("interval {} not covered by partition", atom))
-                })
+            self.segments.partition_point(|s| s.interval.hi <= atom.lo)
+        };
+        self.lookup_atom_from(atom, &mut cursor)
+    }
+
+    /// Looks up `atom` advancing `cursor` monotonically across sorted disjoint segments.
+    /// Callers must query atoms in strictly ascending order across `[self.lo, self.hi]`.
+    pub(crate) fn lookup_atom_from(
+        &self,
+        atom: Interval,
+        cursor: &mut usize,
+    ) -> Result<&T, CoreError> {
+        if atom.is_point() {
+            while *cursor < self.segments.len() {
+                let iv = self.segments[*cursor].interval;
+                if iv.hi < atom.lo || (iv.hi == atom.lo && !iv.hi_inc) {
+                    *cursor += 1;
+                } else {
+                    break;
+                }
+            }
+            if let Some(seg) = self.segments.get(*cursor) {
+                if seg.interval.contains(atom.lo) {
+                    return Ok(&seg.value);
+                }
+            }
+            Err(CoreError::Internal(format!(
+                "point {} not covered by partition",
+                atom.lo
+            )))
+        } else {
+            while *cursor < self.segments.len() && self.segments[*cursor].interval.hi <= atom.lo {
+                *cursor += 1;
+            }
+            if let Some(seg) = self.segments.get(*cursor) {
+                if seg.interval.covers_open(atom.lo, atom.hi) {
+                    return Ok(&seg.value);
+                }
+            }
+            Err(CoreError::Internal(format!(
+                "interval {} not covered by partition",
+                atom
+            )))
         }
     }
 
@@ -374,6 +406,35 @@ impl<T: Clone + Eq> Pwa<T> {
     }
 }
 
+fn build_atoms_from_sorted(pts: &[Rational]) -> Vec<Interval> {
+    let mut atoms = Vec::with_capacity(pts.len() * 2);
+    for (idx, p) in pts.iter().enumerate() {
+        atoms.push(Interval::point(*p));
+        if let Some(next) = pts.get(idx + 1) {
+            if *p < *next {
+                atoms.push(Interval::open(*p, *next));
+            }
+        }
+    }
+    atoms
+}
+
+fn build_atoms_from_vec(mut pts: Vec<Rational>, lo: Rational, hi: Rational) -> Vec<Interval> {
+    pts.retain(|p| *p >= lo && *p <= hi);
+    pts.push(lo);
+    pts.push(hi);
+    pts.sort_unstable();
+    pts.dedup();
+    build_atoms_from_sorted(&pts)
+}
+
+fn push_segment_points<T>(pts: &mut Vec<Rational>, segments: &[Segment<T>]) {
+    for s in segments {
+        pts.push(s.interval.lo);
+        pts.push(s.interval.hi);
+    }
+}
+
 /// Builds elementary covering atoms `[t0,t0], (t0,t1), [t1,t1], ..., [tk,tk]` across `[lo, hi]`.
 pub fn build_atoms(points: BTreeSet<Rational>, lo: Rational, hi: Rational) -> Vec<Interval> {
     let mut pts: Vec<Rational> = points
@@ -386,16 +447,7 @@ pub fn build_atoms(points: BTreeSet<Rational>, lo: Rational, hi: Rational) -> Ve
     if pts.last() != Some(&hi) {
         pts.push(hi);
     }
-    let mut atoms = Vec::with_capacity(pts.len() * 2);
-    for (idx, p) in pts.iter().enumerate() {
-        atoms.push(Interval::point(*p));
-        if let Some(next) = pts.get(idx + 1) {
-            if *p < *next {
-                atoms.push(Interval::open(*p, *next));
-            }
-        }
-    }
-    atoms
+    build_atoms_from_sorted(&pts)
 }
 
 pub fn collect_split_points_two<A, B>(a: &Pwa<A>, b: &Pwa<B>) -> BTreeSet<Rational> {
@@ -447,13 +499,17 @@ where
     C: Clone + Eq,
     F: FnMut(Interval, &A, &B) -> Result<Vec<Segment<C>>, CoreError>,
 {
-    let pts = collect_split_points_two(a, b);
-    let atoms = build_atoms(pts, a.lo, a.hi);
+    let mut pts = Vec::with_capacity((a.segments.len() + b.segments.len()) * 2 + 2);
+    push_segment_points(&mut pts, &a.segments);
+    push_segment_points(&mut pts, &b.segments);
+    let atoms = build_atoms_from_vec(pts, a.lo, a.hi);
     check_segment_limit(atoms.len(), max_segments)?;
     let mut segments = Vec::with_capacity(atoms.len());
+    let mut cur_a = 0usize;
+    let mut cur_b = 0usize;
     for atom in atoms {
-        let va = a.lookup_atom(atom)?;
-        let vb = b.lookup_atom(atom)?;
+        let va = a.lookup_atom_from(atom, &mut cur_a)?;
+        let vb = b.lookup_atom_from(atom, &mut cur_b)?;
         segments.extend(f(atom, va, vb)?);
         check_segment_limit(segments.len(), max_segments)?;
     }
@@ -1107,35 +1163,30 @@ pub fn pwa_when_val(
     then_pwa: Option<&PwaVal>,
     else_pwa: Option<&PwaVal>,
 ) -> Result<PwaVal, CoreError> {
-    let mut pts = BTreeSet::new();
-    pts.insert(cond.lo);
-    pts.insert(cond.hi);
-    for s in &cond.segments {
-        pts.insert(s.interval.lo);
-        pts.insert(s.interval.hi);
-    }
+    let cap = cond.segments.len()
+        + then_pwa.map_or(0, |p| p.segments.len())
+        + else_pwa.map_or(0, |p| p.segments.len());
+    let mut pts = Vec::with_capacity(cap * 2 + 2);
+    push_segment_points(&mut pts, &cond.segments);
     if let Some(tp) = then_pwa {
-        for s in &tp.segments {
-            pts.insert(s.interval.lo);
-            pts.insert(s.interval.hi);
-        }
+        push_segment_points(&mut pts, &tp.segments);
     }
     if let Some(ep) = else_pwa {
-        for s in &ep.segments {
-            pts.insert(s.interval.lo);
-            pts.insert(s.interval.hi);
-        }
+        push_segment_points(&mut pts, &ep.segments);
     }
-    let atoms = build_atoms(pts, cond.lo, cond.hi);
+    let atoms = build_atoms_from_vec(pts, cond.lo, cond.hi);
     check_segment_limit(atoms.len(), MAX_SEGMENTS_1D)?;
     let mut segments = Vec::with_capacity(atoms.len());
+    let mut cur_c = 0usize;
+    let mut cur_t = 0usize;
+    let mut cur_e = 0usize;
     for atom in atoms {
-        let vc = cond.lookup_atom(atom)?;
+        let vc = cond.lookup_atom_from(atom, &mut cur_c)?;
         let cell = match &vc.outcome {
             Outcome::Determined(true) => {
                 let vt = then_pwa
                     .ok_or_else(|| CoreError::Internal("missing then branch".to_string()))?
-                    .lookup_atom(atom)?;
+                    .lookup_atom_from(atom, &mut cur_t)?;
                 let mut branches = vc.branches.clone();
                 branches.extend(vt.branches.iter().cloned());
                 if let Some(t) = &then_tag {
@@ -1148,7 +1199,7 @@ pub fn pwa_when_val(
             Outcome::Determined(false) => {
                 let ve = else_pwa
                     .ok_or_else(|| CoreError::Internal("missing else branch".to_string()))?
-                    .lookup_atom(atom)?;
+                    .lookup_atom_from(atom, &mut cur_e)?;
                 let mut branches = vc.branches.clone();
                 branches.extend(ve.branches.iter().cloned());
                 if let Some(t) = &else_tag {
@@ -1412,23 +1463,20 @@ pub(crate) fn refine_outputs_with_limit(
     outputs: &BTreeMap<String, PwaVal>,
     max_segments: usize,
 ) -> Result<RefinedOutputs, CoreError> {
-    let mut pts = BTreeSet::new();
-    pts.insert(lo);
-    pts.insert(hi);
+    let total_segs: usize = outputs.values().map(|p| p.segments.len()).sum();
+    let mut pts = Vec::with_capacity(total_segs * 2 + 2);
     for pwa in outputs.values() {
-        for seg in &pwa.segments {
-            pts.insert(seg.interval.lo);
-            pts.insert(seg.interval.hi);
-        }
+        push_segment_points(&mut pts, &pwa.segments);
     }
-    let atoms = build_atoms(pts, lo, hi);
+    let atoms = build_atoms_from_vec(pts, lo, hi);
     check_segment_limit(atoms.len(), max_segments)?;
+    let mut cursors = vec![0usize; outputs.len()];
     let mut raw: Vec<(Interval, BTreeMap<String, CellVal<CellFormula>>)> =
         Vec::with_capacity(atoms.len());
     for atom in atoms {
         let mut cell_map = BTreeMap::new();
-        for (name, pwa) in outputs {
-            cell_map.insert(name.clone(), pwa.lookup_atom(atom)?.clone());
+        for ((name, pwa), cursor) in outputs.iter().zip(cursors.iter_mut()) {
+            cell_map.insert(name.clone(), pwa.lookup_atom_from(atom, cursor)?.clone());
         }
         raw.push((atom, cell_map));
     }
