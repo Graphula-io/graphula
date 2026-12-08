@@ -1775,7 +1775,7 @@ pub struct Atlas2D {
 
 /// Exact 2D convex-polygon discretization across `[x_lo, x_hi] x [y_lo, y_hi]`.
 #[allow(clippy::too_many_arguments)]
-pub fn discretize_2d(
+fn eval_2d_graph_nodes(
     graph: &FormulaGraph,
     axis_x: &str,
     x_lo: Rational,
@@ -1784,9 +1784,15 @@ pub fn discretize_2d(
     y_lo: Rational,
     y_hi: Rational,
     state: &StateInput,
-    requested_outputs: &[String],
     max_cells: usize,
-) -> Result<Atlas2D, CoreError> {
+) -> Result<
+    (
+        Polygon,
+        crate::engine::ResolvedInputs,
+        BTreeMap<String, Pwa2DVal>,
+    ),
+    CoreError,
+> {
     if axis_x == axis_y {
         return Err(CoreError::InvalidInput(format!(
             "2D sweep requires two distinct axes, got '{}' twice",
@@ -1806,9 +1812,7 @@ pub fn discretize_2d(
         )));
     }
     let domain = Polygon::rect(x_lo, x_hi, y_lo, y_hi)?;
-    let total_area = domain.area()?;
     let resolved = state.resolve_inputs(graph, &[axis_x, axis_y])?;
-    let output_ids = select_outputs(graph, requested_outputs)?;
 
     let mut ctx = Eval2DCtx {
         axis_x,
@@ -1830,11 +1834,73 @@ pub fn discretize_2d(
         ctx.node_values.insert(node.id.clone(), cells);
     }
 
+    let node_values = ctx.node_values;
+    Ok((domain, resolved, node_values))
+}
+
+/// Lightweight 2D discretization returning only `(polygon, outcome)` for a single output node.
+/// Evaluates all graph nodes identically to [`discretize_2d`] (preserving non-affine and budget
+/// refusals), while skipping witness/area/provenance/adjacency construction needed only for full
+/// `Atlas2D` reports.
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn discretize_2d_output_cells(
+    graph: &FormulaGraph,
+    axis_x: &str,
+    x_lo: Rational,
+    x_hi: Rational,
+    axis_y: &str,
+    y_lo: Rational,
+    y_hi: Rational,
+    state: &StateInput,
+    output: &str,
+    max_cells: usize,
+) -> Result<Vec<(Polygon, Outcome<CellFormula2D>)>, CoreError> {
+    if graph.node_def(output).is_none() {
+        return Err(CoreError::InvalidInput(format!(
+            "requested output node '{}' does not exist in graph '{}'",
+            output, graph.id
+        )));
+    }
+    let (_domain, _resolved, mut node_values) = eval_2d_graph_nodes(
+        graph, axis_x, x_lo, x_hi, axis_y, y_lo, y_hi, state, max_cells,
+    )?;
+    let cells = node_values.remove(output).ok_or_else(|| {
+        CoreError::Internal(format!(
+            "output node '{}' missing after evaluating graph '{}'",
+            output, graph.id
+        ))
+    })?;
+    check_limit(cells.len(), max_cells)?;
+    Ok(cells
+        .into_iter()
+        .map(|c| (c.polygon, c.value.outcome))
+        .collect())
+}
+
+#[allow(clippy::too_many_arguments)]
+pub fn discretize_2d(
+    graph: &FormulaGraph,
+    axis_x: &str,
+    x_lo: Rational,
+    x_hi: Rational,
+    axis_y: &str,
+    y_lo: Rational,
+    y_hi: Rational,
+    state: &StateInput,
+    requested_outputs: &[String],
+    max_cells: usize,
+) -> Result<Atlas2D, CoreError> {
+    let output_ids = select_outputs(graph, requested_outputs)?;
+    let (domain, resolved, node_values) = eval_2d_graph_nodes(
+        graph, axis_x, x_lo, x_hi, axis_y, y_lo, y_hi, state, max_cells,
+    )?;
+    let total_area = domain.area()?;
+
     // Jointly refine all requested outputs by intersecting their convex cell partitions.
     let mut joint: Vec<(Polygon, BTreeMap<String, CellVal<CellFormula2D>>)> =
         vec![(domain, BTreeMap::new())];
     for oid in &output_ids {
-        let out_cells = ctx.node_values.get(oid).ok_or_else(|| {
+        let out_cells = node_values.get(oid).ok_or_else(|| {
             CoreError::Internal(format!(
                 "output node '{}' missing after evaluating graph '{}'",
                 oid, graph.id
