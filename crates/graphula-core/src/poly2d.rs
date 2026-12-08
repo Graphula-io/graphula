@@ -206,6 +206,14 @@ impl Polygon {
     }
 
     pub(crate) fn from_ccw_vertices(raw: Vec<Point2D>) -> Result<Option<Self>, CoreError> {
+        Ok(Self::from_ccw_vertices_with_area(raw)?.map(|(poly, _)| poly))
+    }
+
+    /// Like [`Polygon::from_ccw_vertices`], also returning the exact area computed during the
+    /// positive-area check so callers do not recompute `signed_area2_wide`.
+    pub(crate) fn from_ccw_vertices_with_area(
+        raw: Vec<Point2D>,
+    ) -> Result<Option<(Self, WideRational)>, CoreError> {
         // Deduplicate consecutive vertices.
         let mut verts: Vec<Point2D> = Vec::with_capacity(raw.len());
         for p in raw {
@@ -242,7 +250,8 @@ impl Polygon {
         if !area2.is_positive() {
             return Ok(None);
         }
-        Ok(Some(Self::from_verified_ccw_vertices(clean)))
+        let area = area2.checked_div(Rational::from_int(2))?;
+        Ok(Some((Self::from_verified_ccw_vertices(clean), area)))
     }
 
     /// Constructs a `Polygon` from already-validated, deduplicated, collinearity-stripped CCW
