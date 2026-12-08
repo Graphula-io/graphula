@@ -3926,4 +3926,114 @@ mod tests {
             message
         );
     }
+
+    #[test]
+    fn unlisted_min_margin_bbox_pruning_matches_listed_selection() {
+        // Box [0, 10] x [0, 10]. For a rectangle of width w and height h inside this 10x10 box,
+        // exact normalized box margin is min(w, h) / 20. Floor = 1/10 requires min(w, h) >= 2.
+        // Cells exercise every unlisted min_margin branch:
+        //   0: 1x1 rect (ub = 1/20 < floor) while best is None (pruned on None)
+        //   1: 3x3 rect (margin = 3/20 >= floor, F1 = 2/3) -> first feasible best
+        //   2: right triangle with 3x3 bbox (ub = 3/20 >= floor) but exact margin = 3/40 < floor
+        //      and better objective F1 = 1 -> ub passes, exact LP disqualifies
+        //   3: 1x1 rect (ub = 1/20 < floor) with F1 = 1 -> pruned on Less
+        //   4: 4x4 rect (margin = 4/20 >= floor, F1 = 1) -> becomes best
+        //   5: 2x2 rect (margin = 2/20: floor <= margin < best.margin, F1 = 1) -> joins plateau
+        //   6: 1x1 rect (ub = 1/20 < floor, F1 = 1) -> pruned on Equal
+        //   7 & 8: two 1x2 slabs joined by a phantom edge into a 2x2 region (pieces == 2,
+        //      margin = 2/20 >= floor, F1 = 1) -> bypasses single-cell bbox pruning, joins plateau
+        let tri = Polygon::from_ccw_vertices(vec![pt(0, 7), pt(3, 7), pt(0, 10)])
+            .unwrap()
+            .unwrap();
+        let constraints = TuneConstraints {
+            min_margin: Some(Rational::new(1, 10).unwrap()),
+            ..TuneConstraints::default()
+        };
+        let scoring = Scoring {
+            objective: TuneObjective::F1,
+            fp_cost: Rational::ONE,
+            fn_cost: Rational::ONE,
+            constraints: &constraints,
+            total_area: int(100),
+            x_lo: int(0),
+            x_hi: int(10),
+            y_lo: int(0),
+            y_hi: int(10),
+            metrics_cache: RefCell::new(HashMap::new()),
+        };
+
+        let run = |max_listed: usize| -> Selection {
+            let mut sink = RegionSink::new(&scoring, max_listed);
+            let single_cells = [
+                (rect(0, 1, 0, 1), counts(1, 0, 0)),
+                (rect(0, 3, 2, 5), counts(1, 1, 0)),
+                (tri.clone(), counts(1, 0, 0)),
+                (rect(4, 5, 0, 1), counts(1, 0, 0)),
+                (rect(6, 10, 0, 4), counts(1, 0, 0)),
+                (rect(6, 8, 5, 7), counts(1, 0, 0)),
+                (rect(9, 10, 9, 10), counts(1, 0, 0)),
+            ];
+            for (id, (poly, tuple)) in single_cells.iter().enumerate() {
+                sink.open(id).unwrap();
+                sink.cell(id, poly.clone(), *tuple).unwrap();
+            }
+            sink.open(7).unwrap();
+            sink.open(8).unwrap();
+            sink.edge(7, 8, &[]).unwrap();
+            sink.cell(7, rect(4, 5, 5, 7), counts(1, 0, 0)).unwrap();
+            sink.cell(8, rect(5, 6, 5, 7), counts(1, 0, 0)).unwrap();
+            sink.finish(&[], &mut TuneCounters2D::default()).unwrap()
+        };
+
+        let listed = run(64);
+        assert!(listed.cells_listed);
+        assert_eq!(listed.optimal_regions_count, 3);
+        assert_eq!(listed.optimal_cells_count, 4);
+        assert_eq!(
+            listed.optimal_area_fraction,
+            WideRational::from_rational(Rational::new(24, 100).unwrap())
+        );
+        let best_listed = listed.best_region.as_ref().unwrap();
+        assert_eq!(
+            best_listed.margin,
+            WideRational::from_rational(Rational::new(4, 20).unwrap())
+        );
+
+        for max_listed in [0, 1, 3] {
+            let unlisted = run(max_listed);
+            assert!(!unlisted.cells_listed);
+            assert_eq!(unlisted.cells_count, listed.cells_count);
+            assert_eq!(unlisted.regions_count, listed.regions_count);
+            assert_eq!(unlisted.optimal_regions_count, listed.optimal_regions_count);
+            assert_eq!(unlisted.optimal_cells_count, listed.optimal_cells_count);
+            assert_eq!(unlisted.optimal_area_fraction, listed.optimal_area_fraction);
+            let best_u = unlisted.best_region.as_ref().unwrap();
+            assert_eq!(best_u.margin, best_listed.margin);
+            assert_eq!(best_u.witness, best_listed.witness);
+            assert_eq!(best_u.area, best_listed.area);
+            assert_eq!(best_u.area_fraction, best_listed.area_fraction);
+            assert_eq!(
+                best_u.largest_cell.polygon,
+                best_listed.largest_cell.polygon
+            );
+            assert_eq!(
+                best_u.largest_cell.witness,
+                best_listed.largest_cell.witness
+            );
+            assert_eq!(
+                best_u.largest_cell.area_fraction,
+                best_listed.largest_cell.area_fraction
+            );
+            assert_eq!(unlisted.pareto_frontier.len(), listed.pareto_frontier.len());
+            for (u, l) in unlisted
+                .pareto_frontier
+                .iter()
+                .zip(listed.pareto_frontier.iter())
+            {
+                assert_eq!(u.polygon, l.polygon);
+                assert_eq!(u.witness, l.witness);
+                assert_eq!(u.area_fraction, l.area_fraction);
+            }
+        }
+    }
 }
