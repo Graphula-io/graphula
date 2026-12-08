@@ -43,6 +43,74 @@ mod tests {
     }
 
     #[test]
+    fn rational_fast_paths_preserve_reduction_and_overflow_semantics() {
+        // gcd_u128 across u64 fast path and >64-bit drop-down
+        let p = (1u128 << 80) + 13;
+        assert_eq!(rational::gcd_u128(p * 35, p * 49), p * 7);
+        assert_eq!(rational::gcd_u128(48, 18), 6);
+        assert_eq!(rational::gcd_u128(0, p), p);
+
+        // checked_add: same denominator, coprime denominators, shared factor, cancellation to zero
+        let third = Rational::new(1, 3).unwrap();
+        let two_thirds = Rational::new(2, 3).unwrap();
+        assert_eq!(third.checked_add(two_thirds).unwrap(), Rational::ONE);
+        assert_eq!(
+            third.checked_add(third.checked_neg().unwrap()).unwrap(),
+            Rational::ZERO
+        );
+        let sixth = Rational::new(1, 6).unwrap();
+        let tenth = Rational::new(1, 10).unwrap();
+        let sum = sixth.checked_add(tenth).unwrap();
+        assert_eq!((sum.num(), sum.den()), (4, 15));
+        let coprime_sum = Rational::new(2, 7)
+            .unwrap()
+            .checked_add(Rational::new(3, 11).unwrap())
+            .unwrap();
+        assert_eq!((coprime_sum.num(), coprime_sum.den()), (43, 77));
+
+        // checked_mul and checked_div: cross-reduction stays reduced and handles signs & i128::MIN
+        let a = Rational::new(-15, 28).unwrap();
+        let b = Rational::new(14, 25).unwrap();
+        let prod = a.checked_mul(b).unwrap();
+        assert_eq!((prod.num(), prod.den()), (-3, 10));
+        let quot = a.checked_div(b).unwrap();
+        assert_eq!((quot.num(), quot.den()), (-375, 392));
+        let quot_cancel = a.checked_div(Rational::new(25, 14).unwrap()).unwrap();
+        assert_eq!((quot_cancel.num(), quot_cancel.den()), (-3, 10));
+        assert_eq!(
+            Rational::ONE.checked_div(Rational::from_int(i128::MIN)),
+            Err(RationalError::Overflow)
+        );
+        assert_eq!(
+            Rational::ONE.checked_div(Rational::ZERO),
+            Err(RationalError::ZeroDenominator)
+        );
+
+        // Zero-alloc decimal parse_exact edge cases
+        assert_eq!(
+            Rational::parse_exact(".5").unwrap(),
+            Rational::new(1, 2).unwrap()
+        );
+        assert_eq!(
+            Rational::parse_exact("-.25").unwrap(),
+            Rational::new(-1, 4).unwrap()
+        );
+        assert_eq!(Rational::parse_exact("0.000").unwrap(), Rational::ZERO);
+        assert!(matches!(
+            Rational::parse_exact("12a.34"),
+            Err(RationalError::InvalidFormat(_))
+        ));
+        assert!(matches!(
+            Rational::parse_exact("."),
+            Err(RationalError::InvalidFormat(_))
+        ));
+        assert_eq!(
+            Rational::parse_exact("999999999999999999999999999999999999999.1"),
+            Err(RationalError::Overflow)
+        );
+    }
+
+    #[test]
     fn outcome_precedence_outside_over_unresolved_over_determined() {
         let out: Outcome<i32> = Outcome::combine(
             Outcome::Unresolved("basis".to_string()),
