@@ -1304,12 +1304,14 @@ mod tests {
             Rational::new(2, 3).unwrap(),
             Rational::new(-1, 200).unwrap(),
             Rational::new(999, 1000).unwrap(),
+            Rational::from_int(i128::MIN),
+            Rational::new(i128::MIN, 3).unwrap(),
             Rational::new(i128::MAX, 3).unwrap(),
             Rational::new(i128::MAX - 1, i128::MAX).unwrap(),
         ];
         for r in cases {
             let w = WideRational::from_rational(r);
-            for places in [0, 1, 2, 6, 38, 39] {
+            for places in 0..=39 {
                 assert_eq!(
                     w.to_fixed_decimal(places),
                     w.to_fixed_decimal_wide(places),

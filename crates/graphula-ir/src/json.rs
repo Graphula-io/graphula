@@ -461,4 +461,20 @@ mod tests {
             assert!(parse_json(bad).is_err(), "accepted {}", bad);
         }
     }
+
+    #[test]
+    fn bulk_escape_json_string_handles_utf8_and_all_control_chars() {
+        let mut s = String::from("\"start\\");
+        s.push_str("\u{0008}\u{000c}\n\r\t");
+        s.push_str("héllo—🚀");
+        for b in 0u8..0x20 {
+            s.push(b as char);
+        }
+        s.push_str("end\"");
+        let val = JsonValue::Str(s.clone());
+        let encoded = val.to_compact_string();
+        assert_eq!(parse_json(&encoded).unwrap(), val);
+        assert!(encoded.contains("\\\"start\\\\\\b\\f\\n\\r\\théllo—🚀\\u0000"));
+        assert!(encoded.ends_with("end\\\"\""));
+    }
 }
