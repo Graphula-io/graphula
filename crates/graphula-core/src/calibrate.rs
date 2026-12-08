@@ -942,9 +942,9 @@ pub fn tune_1d(
     ensure_categorical_output(graph, output)?;
 
     let out_list = vec![output.to_string()];
-    let mut breakpoints: BTreeSet<Rational> = BTreeSet::new();
-    breakpoints.insert(lo);
-    breakpoints.insert(hi);
+    let mut breakpoint_vec: Vec<Rational> = Vec::with_capacity(records.len() * 2 + 2);
+    breakpoint_vec.push(lo);
+    breakpoint_vec.push(hi);
 
     struct RecSweep {
         id: String,
@@ -952,7 +952,7 @@ pub fn tune_1d(
         segs: Vec<(Interval, PredClass)>,
     }
 
-    let mut sweeps: Vec<RecSweep> = Vec::new();
+    let mut sweeps: Vec<RecSweep> = Vec::with_capacity(records.len());
     let mut skipped_unlabeled = 0usize;
 
     for rec in records {
@@ -969,8 +969,8 @@ pub fn tune_1d(
                 CoreError::Internal(format!("missing output '{}' in regime", output))
             })?;
             let pc = regime_pred_class(&ro.formula, positive_label)?;
-            breakpoints.insert(reg.interval.lo);
-            breakpoints.insert(reg.interval.hi);
+            breakpoint_vec.push(reg.interval.lo);
+            breakpoint_vec.push(reg.interval.hi);
             segs.push((reg.interval, pc));
         }
         sweeps.push(RecSweep {
@@ -980,119 +980,168 @@ pub fn tune_1d(
         });
     }
 
-    let pts: Vec<Rational> = breakpoints.into_iter().collect();
-    let mut elem_cells: Vec<Interval> = Vec::with_capacity(pts.len() * 2);
-    for i in 0..pts.len() {
-        elem_cells.push(Interval::point(pts[i]));
-        if i + 1 < pts.len() {
-            elem_cells.push(Interval::open(pts[i], pts[i + 1]));
+    breakpoint_vec.sort_unstable();
+    breakpoint_vec.dedup();
+    let pts = breakpoint_vec;
+
+    let add_class =
+        |counts: &mut ConfusionTuple, truth_pos: bool, pc: PredClass| match (truth_pos, pc) {
+            (true, PredClass::Positive) => counts.tp += 1,
+            (false, PredClass::Positive) => counts.fp += 1,
+            (false, PredClass::Negative) => counts.tn += 1,
+            (true, PredClass::Negative) => counts.fn_count += 1,
+            (_, PredClass::Unresolved) => counts.unresolved += 1,
+            (_, PredClass::OutsideScope) => counts.outside_scope += 1,
+        };
+    let sub_class =
+        |counts: &mut ConfusionTuple, truth_pos: bool, pc: PredClass| match (truth_pos, pc) {
+            (true, PredClass::Positive) => counts.tp -= 1,
+            (false, PredClass::Positive) => counts.fp -= 1,
+            (false, PredClass::Negative) => counts.tn -= 1,
+            (true, PredClass::Negative) => counts.fn_count -= 1,
+            (_, PredClass::Unresolved) => counts.unresolved -= 1,
+            (_, PredClass::OutsideScope) => counts.outside_scope -= 1,
+        };
+
+    struct FlipEvent {
+        atom_idx: usize,
+        record_idx: usize,
+        old_pc: PredClass,
+        new_pc: PredClass,
+    }
+
+    let mut counts = ConfusionTuple {
+        tp: 0,
+        fp: 0,
+        tn: 0,
+        fn_count: 0,
+        unresolved: 0,
+        outside_scope: 0,
+    };
+    let mut events: Vec<FlipEvent> = Vec::new();
+
+    for (r_idx, sw) in sweeps.iter().enumerate() {
+        let Some(&(first_iv, first_pc)) = sw.segs.first() else {
+            return Err(CoreError::Internal(format!(
+                "sweep partition coverage failure for record '{}': empty regimes",
+                sw.id
+            )));
+        };
+        let Some(&(last_iv, _)) = sw.segs.last() else {
+            unreachable!();
+        };
+        if first_iv.lo != lo || !first_iv.lo_inc || last_iv.hi != hi || !last_iv.hi_inc {
+            return Err(CoreError::Internal(format!(
+                "sweep partition coverage failure for record '{}' across [{}, {}]",
+                sw.id, lo, hi
+            )));
+        }
+        add_class(&mut counts, sw.truth_pos, first_pc);
+        for pair in sw.segs.windows(2) {
+            let (iv_a, pc_a) = pair[0];
+            let (iv_b, pc_b) = pair[1];
+            if iv_a.hi != iv_b.lo || (!iv_a.hi_inc && !iv_b.lo_inc) {
+                return Err(CoreError::Internal(format!(
+                    "sweep partition coverage failure for record '{}' between {} and {}",
+                    sw.id, iv_a, iv_b
+                )));
+            }
+            if pc_a == pc_b {
+                continue;
+            }
+            let pt_idx = pts.binary_search(&iv_a.hi).map_err(|_| {
+                CoreError::Internal(format!(
+                    "breakpoint {} missing for record '{}'",
+                    iv_a.hi, sw.id
+                ))
+            })?;
+            let atom_idx = if !iv_a.hi_inc && iv_b.lo_inc {
+                pt_idx * 2
+            } else {
+                pt_idx * 2 + 1
+            };
+            if atom_idx == 0 {
+                return Err(CoreError::Internal(format!(
+                    "sweep partition coverage failure for record '{}' at {}",
+                    sw.id, iv_a.hi
+                )));
+            }
+            events.push(FlipEvent {
+                atom_idx,
+                record_idx: r_idx,
+                old_pc: pc_a,
+                new_pc: pc_b,
+            });
         }
     }
 
-    let mut cursors: Vec<usize> = vec![0; sweeps.len()];
+    events.sort_unstable_by_key(|e| (e.atom_idx, e.record_idx));
 
     struct MergedCell {
         interval: Interval,
         counts: ConfusionTuple,
-        first_preds: Vec<PredClass>,
-        last_preds: Vec<PredClass>,
+        left_flip_ids: Vec<String>,
+        right_flip_ids: Vec<String>,
     }
 
     let mut merged: Vec<MergedCell> = Vec::new();
+    let mut cur_lo = lo;
+    let mut cur_lo_inc = true;
+    let mut cur_counts = counts;
+    let mut cur_left_flips: Vec<String> = Vec::new();
 
-    for cell in elem_cells {
-        let mut counts = ConfusionTuple {
-            tp: 0,
-            fp: 0,
-            tn: 0,
-            fn_count: 0,
-            unresolved: 0,
-            outside_scope: 0,
-        };
-        let mut preds = Vec::with_capacity(sweeps.len());
-
-        for (r_idx, sw) in sweeps.iter().enumerate() {
-            let cur = &mut cursors[r_idx];
-            if cell.is_point() {
-                while *cur + 1 < sw.segs.len() {
-                    let iv = sw.segs[*cur].0;
-                    if iv.hi < cell.lo || (iv.hi == cell.lo && !iv.hi_inc) {
-                        *cur += 1;
-                    } else {
-                        break;
-                    }
-                }
-            } else {
-                while *cur + 1 < sw.segs.len() {
-                    let iv = sw.segs[*cur].0;
-                    if iv.hi <= cell.lo {
-                        *cur += 1;
-                    } else {
-                        break;
-                    }
-                }
-            }
-
-            let (iv, pc) = sw.segs[*cur];
-            let covered = if cell.is_point() {
-                iv.contains(cell.lo)
-            } else {
-                iv.covers_open(cell.lo, cell.hi)
-            };
-            if !covered {
-                return Err(CoreError::Internal(format!(
-                    "sweep partition coverage failure for record '{}' on cell {}",
-                    sw.id, cell
-                )));
-            }
-            preds.push(pc);
-            match (sw.truth_pos, pc) {
-                (true, PredClass::Positive) => counts.tp += 1,
-                (false, PredClass::Positive) => counts.fp += 1,
-                (false, PredClass::Negative) => counts.tn += 1,
-                (true, PredClass::Negative) => counts.fn_count += 1,
-                (_, PredClass::Unresolved) => counts.unresolved += 1,
-                (_, PredClass::OutsideScope) => counts.outside_scope += 1,
-            }
+    let mut ev_i = 0usize;
+    while ev_i < events.len() {
+        let atom_idx = events[ev_i].atom_idx;
+        let group_start = ev_i;
+        let mut next_counts = cur_counts;
+        while ev_i < events.len() && events[ev_i].atom_idx == atom_idx {
+            let ev = &events[ev_i];
+            let truth_pos = sweeps[ev.record_idx].truth_pos;
+            sub_class(&mut next_counts, truth_pos, ev.old_pc);
+            add_class(&mut next_counts, truth_pos, ev.new_pc);
+            ev_i += 1;
         }
-
-        if let Some(last) = merged.last_mut() {
-            if last.counts == counts {
-                last.interval.hi = cell.hi;
-                last.interval.hi_inc = cell.hi_inc;
-                last.last_preds = preds;
-                continue;
-            }
+        if next_counts == cur_counts {
+            continue;
         }
+        let pt = pts[atom_idx / 2];
+        let boundary_starts_closed = (atom_idx & 1) == 0;
+        let flips: Vec<String> = events[group_start..ev_i]
+            .iter()
+            .map(|e| sweeps[e.record_idx].id.clone())
+            .collect();
         merged.push(MergedCell {
-            interval: cell,
-            counts,
-            first_preds: preds.clone(),
-            last_preds: preds,
+            interval: Interval {
+                lo: cur_lo,
+                lo_inc: cur_lo_inc,
+                hi: pt,
+                hi_inc: !boundary_starts_closed,
+            },
+            counts: cur_counts,
+            left_flip_ids: cur_left_flips,
+            right_flip_ids: flips.clone(),
         });
+        cur_lo = pt;
+        cur_lo_inc = boundary_starts_closed;
+        cur_counts = next_counts;
+        cur_left_flips = flips;
     }
 
-    let mut intervals: Vec<TuneInterval> = Vec::with_capacity(merged.len());
-    for (idx, m) in merged.iter().enumerate() {
-        let mut left_flip_ids = Vec::new();
-        if idx > 0 {
-            let prev = &merged[idx - 1];
-            for (r_idx, sw) in sweeps.iter().enumerate() {
-                if prev.last_preds[r_idx] != m.first_preds[r_idx] {
-                    left_flip_ids.push(sw.id.clone());
-                }
-            }
-        }
-        let mut right_flip_ids = Vec::new();
-        if idx + 1 < merged.len() {
-            let next = &merged[idx + 1];
-            for (r_idx, sw) in sweeps.iter().enumerate() {
-                if m.last_preds[r_idx] != next.first_preds[r_idx] {
-                    right_flip_ids.push(sw.id.clone());
-                }
-            }
-        }
+    merged.push(MergedCell {
+        interval: Interval {
+            lo: cur_lo,
+            lo_inc: cur_lo_inc,
+            hi,
+            hi_inc: true,
+        },
+        counts: cur_counts,
+        left_flip_ids: cur_left_flips,
+        right_flip_ids: Vec::new(),
+    });
 
+    let mut intervals: Vec<TuneInterval> = Vec::with_capacity(merged.len());
+    for (idx, m) in merged.into_iter().enumerate() {
         let c = m.counts;
         let width = m.interval.hi.checked_sub(m.interval.lo)?;
         let margin = interval_margin(m.interval, lo, hi)?;
@@ -1122,8 +1171,8 @@ pub fn tune_1d(
             f1: ev.f1,
             weighted_cost: ev.weighted_cost,
             feasible,
-            left_flip_ids,
-            right_flip_ids,
+            left_flip_ids: m.left_flip_ids,
+            right_flip_ids: m.right_flip_ids,
         });
     }
 
@@ -1149,21 +1198,21 @@ pub fn tune_1d(
             }
         }
     }
-    let unique_pts: Vec<((Rational, Rational), TuneInterval)> = best_by_point.into_iter().collect();
-    let mut pareto_frontier: Vec<((Rational, Rational), TuneInterval)> = Vec::new();
-    for ((cf, cr), cand) in &unique_pts {
-        let dominated = unique_pts
-            .iter()
-            .any(|((of, or), _)| of <= cf && or >= cr && (of < cf || or > cr));
-        if !dominated {
-            pareto_frontier.push(((*cf, *cr), cand.clone()));
-        }
-    }
-    pareto_frontier.sort_by(|((af, ar), a), ((bf, br), b)| {
+    let mut unique_pts: Vec<((Rational, Rational), TuneInterval)> =
+        best_by_point.into_iter().collect();
+    unique_pts.sort_by(|((af, ar), a), ((bf, br), b)| {
         af.cmp(bf)
             .then_with(|| br.cmp(ar))
             .then_with(|| a.interval.lo.cmp(&b.interval.lo))
     });
+    let mut pareto_frontier: Vec<((Rational, Rational), TuneInterval)> = Vec::new();
+    let mut highest_recall: Option<Rational> = None;
+    for ((cf, cr), cand) in unique_pts {
+        if highest_recall.is_none_or(|hr| cr > hr) {
+            highest_recall = Some(cr);
+            pareto_frontier.push(((cf, cr), cand));
+        }
+    }
     let pareto_frontier: Vec<TuneInterval> =
         pareto_frontier.into_iter().map(|(_, iv)| iv).collect();
 
