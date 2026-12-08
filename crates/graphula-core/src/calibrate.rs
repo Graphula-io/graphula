@@ -1040,7 +1040,7 @@ pub fn tune_1d(
         for pair in sw.segs.windows(2) {
             let (iv_a, pc_a) = pair[0];
             let (iv_b, pc_b) = pair[1];
-            if iv_a.hi != iv_b.lo || (!iv_a.hi_inc && !iv_b.lo_inc) {
+            if iv_a.hi != iv_b.lo || iv_a.hi_inc == iv_b.lo_inc {
                 return Err(CoreError::Internal(format!(
                     "sweep partition coverage failure for record '{}' between {} and {}",
                     sw.id, iv_a, iv_b
@@ -1608,4 +1608,314 @@ pub fn explain_point(
         sensitivity,
         recommendation,
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use graphula_ir::FormulaGraph;
+
+    fn threshold_graph_json() -> &'static str {
+        r#"{
+            "schema": "graphula/v1",
+            "id": "tune-1d-edge-test",
+            "title": "Tune 1D Edge Test",
+            "params": [
+                {"name": "score", "unit": "score", "default": "50"},
+                {"name": "cutoff", "unit": "score", "default": "50"}
+            ],
+            "circumstances": [],
+            "nodes": [
+                {
+                    "id": "verdict",
+                    "expr": {
+                        "op": "when",
+                        "cond": {
+                            "op": "cmp",
+                            "cmp": ">=",
+                            "lhs": {"op": "param", "name": "score"},
+                            "rhs": {"op": "param", "name": "cutoff"}
+                        },
+                        "then": {"op": "sym", "value": "pos"},
+                        "else": {"op": "sym", "value": "neg"}
+                    }
+                }
+            ]
+        }"#
+    }
+
+    fn rec(id: &str, score: i128, truth: Option<&str>) -> LabeledRecord {
+        let mut state = StateInput::default();
+        state
+            .params
+            .insert("score".to_string(), Some(Rational::from_int(score)));
+        let mut expected = BTreeMap::new();
+        if let Some(label) = truth {
+            expected.insert("verdict".to_string(), ExpectedValue::Sym(label.to_string()));
+        }
+        LabeledRecord {
+            id: id.to_string(),
+            state,
+            expected,
+        }
+    }
+
+    #[test]
+    fn tune_1d_handles_empty_unlabeled_degenerate_and_point_boundary_flips() {
+        let g = FormulaGraph::from_json_str(threshold_graph_json()).unwrap();
+        let constraints = TuneConstraints::default();
+
+        // Empty and all-unlabeled corpora produce a single [lo, hi] interval with zero counts.
+        for corpus in [vec![], vec![rec("u1", 50, None)]] {
+            let rep = tune_1d(
+                &g,
+                "cutoff",
+                Rational::from_int(0),
+                Rational::from_int(100),
+                &corpus,
+                "verdict",
+                "pos",
+                TuneObjective::F1,
+                Rational::ONE,
+                Rational::ONE,
+                &constraints,
+            )
+            .unwrap();
+            assert_eq!(rep.intervals.len(), 1);
+            assert_eq!(rep.intervals[0].interval.to_string(), "[0, 100]");
+            assert!(rep.intervals[0].left_flip_ids.is_empty());
+            assert!(rep.intervals[0].right_flip_ids.is_empty());
+        }
+
+        // Degenerate lo == hi produces a single point interval [50, 50].
+        let deg = tune_1d(
+            &g,
+            "cutoff",
+            Rational::from_int(50),
+            Rational::from_int(50),
+            &[rec("r1", 50, Some("pos")), rec("r2", 40, Some("neg"))],
+            "verdict",
+            "pos",
+            TuneObjective::F1,
+            Rational::ONE,
+            Rational::ONE,
+            &constraints,
+        )
+        .unwrap();
+        assert_eq!(deg.intervals.len(), 1);
+        assert_eq!(deg.intervals[0].interval.to_string(), "[50, 50]");
+        assert_eq!((deg.intervals[0].tp, deg.intervals[0].tn), (1, 1));
+
+        // Boundary at lo (=0), interior (=50), and hi (=100) plus simultaneous multi-record flips.
+        let corpus = vec![
+            rec("at_lo", 0, Some("pos")),
+            rec("mid_a", 50, Some("pos")),
+            rec("mid_b", 50, Some("neg")),
+            rec("at_hi", 100, Some("pos")),
+        ];
+        let rep = tune_1d(
+            &g,
+            "cutoff",
+            Rational::from_int(0),
+            Rational::from_int(100),
+            &corpus,
+            "verdict",
+            "pos",
+            TuneObjective::F1,
+            Rational::ONE,
+            Rational::ONE,
+            &constraints,
+        )
+        .unwrap();
+        // Intervals: [0, 0] (at_lo flips after 0), (0, 50] (mid_a & mid_b flip after 50), (50, 100].
+        assert_eq!(rep.intervals.len(), 3);
+        assert_eq!(rep.intervals[0].interval.to_string(), "[0, 0]");
+        assert_eq!(rep.intervals[0].right_flip_ids, vec!["at_lo"]);
+        assert_eq!(rep.intervals[1].interval.to_string(), "(0, 50]");
+        assert_eq!(rep.intervals[1].left_flip_ids, vec!["at_lo"]);
+        assert_eq!(rep.intervals[1].right_flip_ids, vec!["mid_a", "mid_b"]);
+        assert_eq!(rep.intervals[2].interval.to_string(), "(50, 100]");
+        assert_eq!(rep.intervals[2].left_flip_ids, vec!["mid_a", "mid_b"]);
+        assert!(rep.intervals[2].right_flip_ids.is_empty());
+    }
+
+    #[test]
+    fn tune_1d_merges_cancelling_simultaneous_flips_without_spurious_boundary() {
+        // Two true-positive records where one turns Positive->Negative and another turns
+        // Negative->Positive at the exact same cutoff = 50: counts stay identical across 50.
+        let json = r#"{
+            "schema": "graphula/v1",
+            "id": "tune-1d-cancel-test",
+            "title": "Tune 1D Cancel Test",
+            "params": [
+                {"name": "dir", "unit": "sign", "default": "1"},
+                {"name": "cutoff", "unit": "score", "default": "50"}
+            ],
+            "circumstances": [],
+            "nodes": [
+                {
+                    "id": "verdict",
+                    "expr": {
+                        "op": "when",
+                        "cond": {
+                            "op": "cmp",
+                            "cmp": ">",
+                            "lhs": {
+                                "op": "mul",
+                                "lhs": {"op": "param", "name": "dir"},
+                                "rhs": {
+                                    "op": "sub",
+                                    "lhs": {"op": "param", "name": "cutoff"},
+                                    "rhs": {"op": "const", "value": "50"}
+                                }
+                            },
+                            "rhs": {"op": "const", "value": "0"}
+                        },
+                        "then": {"op": "sym", "value": "pos"},
+                        "else": {"op": "sym", "value": "neg"}
+                    }
+                }
+            ]
+        }"#;
+        let g = FormulaGraph::from_json_str(json).unwrap();
+        let mk = |id: &str, dir: i128| {
+            let mut state = StateInput::default();
+            state
+                .params
+                .insert("dir".to_string(), Some(Rational::from_int(dir)));
+            let mut expected = BTreeMap::new();
+            expected.insert("verdict".to_string(), ExpectedValue::Sym("pos".to_string()));
+            LabeledRecord {
+                id: id.to_string(),
+                state,
+                expected,
+            }
+        };
+        // For cutoff < 50: dir=-1 is pos (TP=1, FN=1). At cutoff == 50: both are neg (TP=0, FN=2).
+        // For cutoff > 50: dir=1 is pos (TP=1, FN=1). Add a second pair with >= 0 so at 50 they cancel?
+        // Easier: two records both changing at (50, 100] with opposite truth? No, identical truth:
+        // Use dir=1 (>50 -> pos, <=50 -> neg) vs dir=-1 (<50 -> pos, >=50 -> neg):
+        // At [0, 50): TP=1, FN=1. At [50, 50]: TP=0, FN=2 (point regime!). At (50, 100]: TP=1, FN=1.
+        let rep = tune_1d(
+            &g,
+            "cutoff",
+            Rational::from_int(0),
+            Rational::from_int(100),
+            &[mk("down", -1), mk("up", 1)],
+            "verdict",
+            "pos",
+            TuneObjective::F1,
+            Rational::ONE,
+            Rational::ONE,
+            &TuneConstraints::default(),
+        )
+        .unwrap();
+        assert_eq!(rep.intervals.len(), 3);
+        assert_eq!(rep.intervals[0].interval.to_string(), "[0, 50)");
+        assert_eq!(rep.intervals[0].right_flip_ids, vec!["down"]);
+        assert_eq!(rep.intervals[1].interval.to_string(), "[50, 50]");
+        assert_eq!(rep.intervals[1].left_flip_ids, vec!["down"]);
+        assert_eq!(rep.intervals[1].right_flip_ids, vec!["up"]);
+        assert_eq!(rep.intervals[2].interval.to_string(), "(50, 100]");
+        assert_eq!(rep.intervals[2].left_flip_ids, vec!["up"]);
+
+        // Now test true cancelling simultaneous flips at the exact same atom:
+        // mode=0: cutoff <= 50 -> pos, cutoff > 50 -> neg (flips entering (50, 100])
+        // mode=1: cutoff > 50 -> pos, cutoff <= 50 -> neg (flips entering (50, 100])
+        // mode=2: cutoff <= 75 -> pos, cutoff > 75 -> neg (flips entering (75, 100])
+        // At atom (50, 75), mode=0 and mode=1 cancel out (TP=2, FN=1 unchanged), so [0, 75]
+        // stays merged into one interval and the boundary at (75, 100] attributes only "late".
+        let cancel_json = r#"{
+            "schema": "graphula/v1",
+            "id": "tune-1d-true-cancel",
+            "title": "Tune 1D True Cancel",
+            "params": [{"name": "cutoff", "unit": "score", "default": "50"}],
+            "circumstances": [{"name": "mode", "values": ["le50", "gt50", "le75"], "default": "le50"}],
+            "nodes": [
+                {
+                    "id": "verdict",
+                    "expr": {
+                        "op": "first_match",
+                        "cases": [
+                            {
+                                "name": "c_le50",
+                                "cond": {
+                                    "op": "and",
+                                    "args": [
+                                        {"op": "circumstance_eq", "name": "mode", "value": "le50"},
+                                        {"op": "cmp", "cmp": "<=", "lhs": {"op": "param", "name": "cutoff"}, "rhs": {"op": "const", "value": "50"}}
+                                    ]
+                                },
+                                "then": {"op": "sym", "value": "pos"}
+                            },
+                            {
+                                "name": "c_gt50",
+                                "cond": {
+                                    "op": "and",
+                                    "args": [
+                                        {"op": "circumstance_eq", "name": "mode", "value": "gt50"},
+                                        {"op": "cmp", "cmp": ">", "lhs": {"op": "param", "name": "cutoff"}, "rhs": {"op": "const", "value": "50"}}
+                                    ]
+                                },
+                                "then": {"op": "sym", "value": "pos"}
+                            },
+                            {
+                                "name": "c_le75",
+                                "cond": {
+                                    "op": "and",
+                                    "args": [
+                                        {"op": "circumstance_eq", "name": "mode", "value": "le75"},
+                                        {"op": "cmp", "cmp": "<=", "lhs": {"op": "param", "name": "cutoff"}, "rhs": {"op": "const", "value": "75"}}
+                                    ]
+                                },
+                                "then": {"op": "sym", "value": "pos"}
+                            }
+                        ],
+                        "default": {"op": "sym", "value": "neg"}
+                    }
+                }
+            ]
+        }"#;
+        let cg = FormulaGraph::from_json_str(cancel_json).unwrap();
+        let mk_mode = |id: &str, mode: &str| {
+            let mut state = StateInput::default();
+            state
+                .circumstances
+                .insert("mode".to_string(), mode.to_string());
+            let mut expected = BTreeMap::new();
+            expected.insert("verdict".to_string(), ExpectedValue::Sym("pos".to_string()));
+            LabeledRecord {
+                id: id.to_string(),
+                state,
+                expected,
+            }
+        };
+        let crep = tune_1d(
+            &cg,
+            "cutoff",
+            Rational::from_int(0),
+            Rational::from_int(100),
+            &[
+                mk_mode("a", "le50"),
+                mk_mode("b", "gt50"),
+                mk_mode("late", "le75"),
+            ],
+            "verdict",
+            "pos",
+            TuneObjective::F1,
+            Rational::ONE,
+            Rational::ONE,
+            &TuneConstraints::default(),
+        )
+        .unwrap();
+        assert_eq!(crep.intervals.len(), 2);
+        assert_eq!(crep.intervals[0].interval.to_string(), "[0, 75]");
+        assert_eq!((crep.intervals[0].tp, crep.intervals[0].fn_count), (2, 1));
+        assert!(crep.intervals[0].left_flip_ids.is_empty());
+        assert_eq!(crep.intervals[0].right_flip_ids, vec!["late"]);
+        assert_eq!(crep.intervals[1].interval.to_string(), "(75, 100]");
+        assert_eq!((crep.intervals[1].tp, crep.intervals[1].fn_count), (1, 2));
+        assert_eq!(crep.intervals[1].left_flip_ids, vec!["late"]);
+        assert!(crep.intervals[1].right_flip_ids.is_empty());
+    }
 }
