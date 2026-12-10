@@ -15,7 +15,7 @@ sh hack/ci.sh
 2. `cargo fmt --all -- --check` (Rust formatting) and `cargo clippy --workspace --all-targets -- -D warnings` (Rust lints)
 3. `cargo test --workspace` (unit and integration tests across all Rust crates) plus a `wasm32-unknown-unknown` compile check on `graphula-ffi` when that target is installed
 4. Go SDK checks (`gofmt`, `CGO_ENABLED=0 go vet ./...`, and `CGO_ENABLED=0 go test -count=1 ./...` in `bindings/go/`)
-5. Acceptance manifest validation (`hack/acceptance/phases.json` paths, ledger cross-check against `docs/PHASES.md`, and completed milestone gates `m0.sh`–`m8.sh`)
+5. Acceptance manifest validation (`hack/acceptance/phases.json` paths, ledger cross-check against `docs/PHASES.md`, and completed milestone gates `m0.sh`–`m9.sh`)
 6. DCO sign-off verification (`Signed-off-by:` present on every commit)
 
 GitHub Actions (`.github/workflows/ci.yml`) runs this exact script on `ubuntu-latest` and `macos-latest` with Rust (`rustfmt`, `clippy`, `wasm32-unknown-unknown`) and Go installed.
