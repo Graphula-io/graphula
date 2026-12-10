@@ -16,7 +16,7 @@ Most rule systems (tax calculators, risk engines, web categorizers, brand-impers
 - **Where do the cliffs and tipping points sit?** (`atlas`, `atlas2d`, `cliffs`)
 - **Why did this single case get this verdict, and how close is it to flipping?** (`explain`, `rank-axes`, `flip`, `flip2d`)
 - **What input choice maximizes savings or clears a non-convex cliff?** (`optimize`, `optimize2d`)
-- **Which rule branch causes false alarms on labeled data, and what exact threshold or weight fixes it?** (`calibrate`, `tune`, `transition`, `batch`)
+- **Which rule branch causes false alarms on labeled data, and what exact threshold, weight, or directional policy update fixes it?** (`calibrate`, `tune`, `tune2d`, `descent`, `transition`, `batch`)
 
 Every computation uses checked `i128` rational arithmetic — zero floating-point drift, zero grid-sampling blind spots. On `main` the sums over cells in `tune2d`, the area of the optimal plateau and the area of each region, are taken in integers of any size so that they cannot overflow.
 
@@ -48,4 +48,5 @@ Inside each discrete regime cell, Graphula specializes the graph:
 - Dead conditional branches and policy-overridden subgraphs are pruned (cone-of-influence pruning).
 - Active affine chains collapse to `slope * x + intercept`, exposing exact local marginal rates (`slope`).
 - Adjacent cells expose exact **kinks** (slope jumps), **cliffs** (value jumps), and **`label_flip` / `tag_flip`** transitions.
-- Across a labeled JSONL corpus, `calibrate` attributes false positives/negatives to exact active rule branches and classifies near-miss vs. override-locked errors, while `tune` runs an exact continuous event-line sweep over any numeric threshold or feature weight to prove optimal intervals and exact `(FPR, Recall)` Pareto frontiers.
+- Across a labeled JSONL corpus, `calibrate` attributes false positives/negatives to exact active rule branches and classifies near-miss vs. override-locked errors, while `tune` runs an exact continuous event-line sweep over any numeric threshold, feature weight, or rational direction through any number of parameters (`--direction`) to prove optimal intervals and exact `(FPR, Recall)` Pareto frontiers.
+- For more than two parameters, `descent` chains exact directional line searches from seeded rational starts over a fixed direction set and certifies that no searched direction improves the objective at its final point. **Scope boundary:** each 1D line (single-axis or multi-parameter rational direction) and each 2D slice is exact, whereas a global optimum over more than two parameters is not claimed because exact hyperplane arrangements grow as $O(n^d)$ in the number of parameters $d$.

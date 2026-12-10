@@ -1,9 +1,9 @@
 ---
 repo: graphula
 schema: phases/v1
-current_phase: M8-complete
-updated: 2026-12-06
-updated_by: M8 (exact normalized box margin, max-margin witnesses, --min-margin, --held-out, deterministic --folds exact consensus intersection, and rewritten M8.3 case study on generated 120/80 train/held-out corpus), verified green under sh hack/ci.sh
+current_phase: M9-complete
+updated: 2026-12-10
+updated_by: M9 (exact 1D directional line search along p(t) = p0 + t*d, deterministic multi-start descent with directional optimality certificate across 4 parameters, C/WASM/Go/Python bindings, and documented O(n^d) non-global-optimum boundary), verified green under sh hack/ci.sh
 
 phases:
   - id: M0
@@ -432,46 +432,47 @@ phases:
 
   - id: M9
     title: Exact line search along any direction through any number of parameters
-    status: open
+    status: done
+    completed: 2026-12-10
     depends_on:
       - M6
-    design: docs/DESIGN.md §7 (M9); subsystem design due before M9.1 merges
+    design: docs/design/m9-exact-line-search.md
     subphases:
       - id: M9.1
         title: Exact 1D sweep along a rational direction
-        status: open
+        status: done
         deliverables:
           - id: M9.1-d1
-            done: false
-            desc: docs/design/m9-exact-line-search.md, and a direction option on tune that makes several parameters affine in one sweep variable and fails closed with NonAffineSweep when two of them are multiplied
+            done: true
+            desc: docs/design/m9-exact-line-search.md, discretize_line/tune_line/box_line_bounds in graphula-core, and --direction/--origin on graphula tune (plus FFI/Go/Python parity) making multiple parameters affine in one sweep variable and failing closed with NonAffineSweep when two active parameters are multiplied
         acceptance:
           - id: M9.1-a1
-            met: false
-            check: cargo test -p graphula-core --test differential_tune proves that a sweep along a coordinate direction returns the same intervals as tune on that parameter, and that sweeps along generated directions pass properties P10 and P11
+            met: true
+            check: cargo test -p graphula-core --test differential_tune verifies 100 coordinate-direction parity cases (origin=0 and shifted) against tune_1d, 200 generated multi-parameter directional sweeps passing properties P10 and P11, and 57 bilinear NonAffineSweep refusals (2026-12-10)
             method: integration
       - id: M9.2
         title: Deterministic descent built from exact line searches, ending with a stated certificate
-        status: open
+        status: done
         deliverables:
           - id: M9.2-d1
-            done: false
-            desc: a descent command that repeats exact line searches over a fixed direction set from seeded start points and reports, for its final point, that no searched direction improves the objective
+            done: true
+            desc: crates/graphula-core/src/descent.rs, graphula descent CLI subcommand, C/WASM FFI graphula_descent_json, Go Client.Descent, Python GraphulaFFI.descent, and four-parameter synthetic pack fixtures/multi-signal-scoring.json + fixtures/multi-signal-scoring-labeled.jsonl
         acceptance:
           - id: M9.2-a1
-            met: false
-            check: hack/acceptance/m9.sh proves on a four-parameter pack that every step equals a standalone line search, the certificate holds at the final point, and the same seed gives the same path
+            met: true
+            check: hack/acceptance/m9.sh proves on fixtures/multi-signal-scoring.json (4 parameters) that every accepted descent step equals a standalone tune --direction line search, the directional optimality certificate holds at final_point across every searched direction, and identical seeds produce byte-identical paths (2026-12-10)
             method: e2e
       - id: M9.3
         title: The documented limit
-        status: open
+        status: done
         deliverables:
           - id: M9.3-d1
-            done: false
-            desc: the descent report labels its result as optimal along the searched directions, and docs/user/limitations.md and docs/user/concepts.md state that each line and each 2D slice is exact and that a global optimum over more than two parameters is not claimed, with the reason
+            done: true
+            desc: DESCENT_SCOPE_LABEL ("optimal along the searched directions (not a global optimum over >2 parameters)") in every descent text and JSON report, and explicit O(n^d) global-optimum boundary statements in docs/user/limitations.md and docs/user/concepts.md
         acceptance:
           - id: M9.3-a1
-            met: false
-            check: hack/acceptance/m9.sh asserts that the label is present in the descent report and that both documents carry the statement
+            met: true
+            check: hack/acceptance/m9.sh asserts the scope label in both JSON and text descent reports and verifies the exactness/O(n^d) limit statements in docs/user/limitations.md and docs/user/concepts.md (2026-12-10)
             method: e2e
 
   - id: M10
@@ -575,7 +576,7 @@ This document is the authoritative delivery ledger for Graphula. Milestone proof
 
 ## Open work
 
-M6 to M11 are the plan for `v0.2.0`. M6, M7, and M8 are done, and M9 is next. M7.4 was taken ahead of M7.3 because the regions of M7.3 sum cell areas, and M7.2 showed such sums leaving `i128`. M6.4 was added to M6 on 2026-12-02 and taken before M7.3 as well: it changes a rule of the specification that every later slice reads. M6.5 and M7.5 were added the same day, after both were measured against `v0.1.0`: each takes back time that the slice before it cost where nothing was gained. The others carry no dates; order and exits are the plan.
+M6 to M11 are the plan for `v0.2.0`. M6, M7, M8, and M9 are done, and M10 / M11 are next. M7.4 was taken ahead of M7.3 because the regions of M7.3 sum cell areas, and M7.2 showed such sums leaving `i128`. M6.4 was added to M6 on 2026-12-02 and taken before M7.3 as well: it changes a rule of the specification that every later slice reads. M6.5 and M7.5 were added the same day, after both were measured against `v0.1.0`: each takes back time that the slice before it cost where nothing was gained. The others carry no dates; order and exits are the plan.
 
 - **Status words:** `done`, `active`, `open`, `blocked`. A subphase is `done` when its acceptance check passes under the command it names, and not before. A check marked `manual` passes when a maintainer records its result in the evidence log.
 - **Two terms:** a *tracer bullet* is the thinnest end-to-end version of a slice, built to show that the path exists and expected to be replaced. A *steel thread* is the version that stays.
@@ -584,6 +585,12 @@ M6 to M11 are the plan for `v0.2.0`. M6, M7, and M8 are done, and M9 is next. M7
 - **Blocked:** M10.2 waits on something outside this repository. It does not hold the release; M11 depends on M8 and M9.
 
 ## Evidence log
+
+- **2026-12-10 (M9 complete: exact 1D directional line search, deterministic multi-parameter descent with optimality certificate, and documented $O(n^d)$ limit):** Bounds Assumption A3 from `docs/DESIGN.md` §3 across Rust core, CLI, C/WASM FFI, Go SDK, and Python bindings without approximation or external dependencies.
+  - *M9.1 (Exact 1D sweep along a rational direction).* Authored `docs/design/m9-exact-line-search.md`, generalized `EvalCtx` in `crates/graphula-core/src/engine.rs` (`SweepBinding::Line`, `resolve_param_line`, `discretize_line`), added `box_line_bounds`, `line_point_at`, and `tune_line` (`TuneLineReport`) in `crates/graphula-core/src/calibrate.rs`, and added `evaluate_held_out_line` / `kfold_tune_line` in `crates/graphula-core/src/validation.rs`. Wired `--direction` and `--origin` on `graphula tune` (`crates/graphula-cli/src/m4.rs`), `graphula_tune_line_json` / `graphula_wasm_tune_line` in `graphula-ffi`, `Client.TuneLine` in `bindings/go/`, and `GraphulaFFI.tune_line` in `bindings/python/graphula.py`. Any product of two simultaneously swept parameters fails closed with `CoreError::NonAffineSweep`.
+  - *M9.2 (Deterministic descent and certificate).* Implemented `crates/graphula-core/src/descent.rs` (`descent`, `DirectionPreset::Coordinate` / `CoordinateAndDiagonal`, pure integer `SplitMix64` multi-start seeding, exact standalone `tune_line` steps accepting strictly improving exact objective transitions only, and a directional optimality certificate checking every searched direction freshly at `final_point`, plus honest `max_iters_reached` and `infeasible` exit-2 states). Added `graphula descent` (`crates/graphula-cli/src/m9.rs`), `graphula_descent_json` / `graphula_wasm_descent`, `Client.Descent`, `GraphulaFFI.descent`, and clean-room 4-parameter synthetic fixture `fixtures/multi-signal-scoring.json` + `fixtures/multi-signal-scoring-labeled.jsonl`.
+  - *M9.3 (Documented limit).* Embedded `DESCENT_SCOPE_LABEL` (`"optimal along the searched directions (not a global optimum over >2 parameters)"`) in every descent JSON and text report, and updated `docs/user/limitations.md` and `docs/user/concepts.md` to state that each 1D line and 2D slice is exact while global optimality over $>2$ parameters is not claimed due to $O(n^d)$ arrangement scaling.
+  - *Checked by.* `cargo test -p graphula-core --test differential_tune` (100 coordinate-direction parity cases including shifted origins, 200 generated multi-parameter directional sweeps passing P10/P11 across 68,126 record evaluations, and 57 bilinear `NonAffineSweep` refusals, while keeping `m6.sh` `v0.1.0` compilation clean via default `line-search` feature), `cargo test -p graphula-core --lib descent::tests`, `cargo test -p graphula-ffi`, `CGO_ENABLED=0 go test ./...` (`TestM9TuneLineAndDescent`), `hack/acceptance/m9.sh` (verifying every accepted descent step equals a standalone `tune --direction` call on the 4-parameter pack, independent re-verification of all 16 searched directions at `final_point`, byte-for-byte seed determinism, `--held-out` parity with `calibrate`, FFI parity, and M9.3 scope/doc checks), and full `sh hack/ci.sh`.
 
 - **2026-12-06 (M8 complete: exact normalized box margin, held-out & k-fold consensus, and generated-corpus case study):** Answers findings R7 (witness is not a margin) and R10 (tuned metrics are in-sample) from `docs/DESIGN.md` §3 across 1D and 2D tuning, CLI, C/WASM FFI, Go SDK, and Python bindings.
   - *M8.1 (Exact box margin & max-margin witness).* Added exact field arithmetic (`one`, `neg`, `abs`, `add`, `sub`, `mul`, `checked_div_wide`) to `WideRational` in `crates/graphula-ir/src/wide.rs` and implemented `crates/graphula-core/src/margin.rs`: 1D normalized box margin `width / (2 * span)` on `TuneInterval`, and exact 2D normalized box margin + max-margin witness on `TuneRegion2D` via Separating Axis Theorem $L_\infty$ distance (zero floats, zero square roots), 1D supporting-line interval cancellation (handling phantom splits, collinear merges, T-junctions, holes, and disconnected unions), an exact 3D->2D->1D `WideRational` LP with canonical optimal-ridge centroid, and exact disjunctive branch-and-bound for non-convex multi-cell regions and holes. Tied optimal regions now prefer larger `margin` before `area`, and `--min-margin` filters both 1D and 2D candidates (exiting `2` when infeasible, `1` when negative). Unlisted large sweeps (`cells_count > 2048`) prune non-winning cells with an $O(k)$ bounding-box upper bound before invoking the LP so M7.5 large-corpus throughput is preserved.
