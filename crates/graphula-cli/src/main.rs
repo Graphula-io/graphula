@@ -17,6 +17,7 @@ mod m2;
 mod m3;
 mod m4;
 mod m5;
+mod m9;
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::env;
@@ -151,7 +152,9 @@ fn usage() -> &'static str {
                    [--strict-missing] [--output id]... [--target expr]... [--step val] [--json]
   graphula calibrate <graph.json> --input <file.jsonl|-> --output <node>
                      [--positive label] [--compare <graph_b.json>] [--strict-missing] [--json]
-  graphula tune <graph.json> --input <file.jsonl|-> --param <axis> [--min lo] [--max hi]
+  graphula tune <graph.json> --input <file.jsonl|->
+                (--param <axis> | --direction <p1=d1,p2=d2,...> [--origin <p1=v1,...>])
+                [--min lo] [--max hi]
                 --output <node> --positive <label>
                 [--objective f1|cost|recall|precision|accuracy]
                 [--fp-cost 1] [--fn-cost 1] [--max-fpr q] [--min-precision q] [--min-recall q]
@@ -164,6 +167,13 @@ fn usage() -> &'static str {
                   [--fp-cost 1] [--fn-cost 1] [--max-fpr q] [--min-precision q] [--min-recall q]
                   [--min-margin q] [--held-out <file.jsonl|->] [--folds k]
                   [--strict-missing] [--html file.html] [--json]
+  graphula descent <graph.json> --input <file.jsonl|-> --params <p1,p2,...>
+                   --output <node> --positive <label>
+                   [--bounds <p=lo:hi,...>] [--directions coordinate|coordinate+diagonal | --direction <p1=d1,...>...]
+                   [--start <p1=v1,...>] [--seed 0] [--restarts 3] [--max-iters 50]
+                   [--objective f1|cost|recall|precision|accuracy]
+                   [--fp-cost 1] [--fn-cost 1] [--max-fpr q] [--min-precision q] [--min-recall q]
+                   [--min-margin q] [--held-out <file.jsonl|->] [--strict-missing] [--json]
   graphula export-html <graph.json> (--axis name [--min lo] [--max hi] |
                        --axis-x name [--min-x lo] [--max-x hi] --axis-y name [--min-y lo] [--max-y hi])
                        [--maximize node | --minimize node] [--where expr]...
@@ -198,6 +208,7 @@ fn run(args: &[String]) -> Result<i32, String> {
         "calibrate" => m4::cmd_calibrate(&args[1..]).map(|()| 0),
         "tune" => m4::cmd_tune(&args[1..]),
         "tune2d" => m5::cmd_tune2d(&args[1..]),
+        "descent" => m9::cmd_descent(&args[1..]),
         "export-html" => m2::cmd_export_html(&args[1..]).map(|()| 0),
         other => Err(format!("unknown subcommand '{}'\n\n{}", other, usage())),
     }
