@@ -451,6 +451,8 @@ class GraphulaFFI:
         "graphula_calibrate_json",
         "graphula_tune_json",
         "graphula_tune2d_json",
+        "graphula_tune_line_json",
+        "graphula_descent_json",
         "graphula_export_html_json",
     )
 
@@ -900,6 +902,145 @@ class GraphulaFFI:
         else:
             raise ValueError("tune2d requires either records or jsonl")
         return self._call("graphula_tune2d_json", json.dumps(req, separators=(",", ":")))
+
+    def tune_line(
+        self,
+        graph: GraphInput,
+        direction: Dict[str, ExactScalar],
+        output: str,
+        positive: str,
+        records: Optional[Sequence[Dict[str, Any]]] = None,
+        *,
+        origin: Optional[Dict[str, ExactScalar]] = None,
+        jsonl: Optional[str] = None,
+        min_val: Optional[ExactScalar] = None,
+        max_val: Optional[ExactScalar] = None,
+        objective: str = "f1",
+        fp_cost: ExactScalar = "1",
+        fn_cost: ExactScalar = "1",
+        max_fpr: Optional[ExactScalar] = None,
+        min_precision: Optional[ExactScalar] = None,
+        min_recall: Optional[ExactScalar] = None,
+        min_margin: Optional[ExactScalar] = None,
+        held_out_records: Optional[Sequence[Dict[str, Any]]] = None,
+        held_out_jsonl: Optional[str] = None,
+        folds: Optional[int] = None,
+        strict_missing: bool = False,
+    ) -> Dict[str, Any]:
+        req: Dict[str, Any] = {
+            "graph": _to_graph_payload(graph),
+            "direction": {str(k): exact(v) for k, v in direction.items()},
+            "output": output,
+            "positive": positive,
+            "objective": objective,
+            "fp_cost": exact(fp_cost),
+            "fn_cost": exact(fn_cost),
+        }
+        if origin is not None:
+            req["origin"] = {str(k): exact(v) for k, v in origin.items()}
+        _apply_strict_missing(req, strict_missing)
+        if min_val is not None:
+            req["min"] = exact(min_val)
+        if max_val is not None:
+            req["max"] = exact(max_val)
+        if max_fpr is not None:
+            req["max_fpr"] = exact(max_fpr)
+        if min_precision is not None:
+            req["min_precision"] = exact(min_precision)
+        if min_recall is not None:
+            req["min_recall"] = exact(min_recall)
+        if min_margin is not None:
+            req["min_margin"] = exact(min_margin)
+        if held_out_jsonl is not None:
+            req["held_out_jsonl"] = held_out_jsonl
+        elif held_out_records is not None:
+            req["held_out_records"] = _norm_records(held_out_records)
+        if folds is not None:
+            req["folds"] = _require_int("folds", folds)
+        if jsonl is not None:
+            req["jsonl"] = jsonl
+        elif records is not None:
+            req["records"] = _norm_records(records)
+        else:
+            raise ValueError("tune_line requires either records or jsonl")
+        return self._call("graphula_tune_line_json", json.dumps(req, separators=(",", ":")))
+
+    def descent(
+        self,
+        graph: GraphInput,
+        params: Sequence[str],
+        output: str,
+        positive: str,
+        records: Optional[Sequence[Dict[str, Any]]] = None,
+        *,
+        jsonl: Optional[str] = None,
+        bounds: Optional[Dict[str, Tuple[ExactScalar, ExactScalar]]] = None,
+        directions_preset: Optional[str] = None,
+        directions: Optional[Sequence[Dict[str, ExactScalar]]] = None,
+        start: Optional[Dict[str, ExactScalar]] = None,
+        seed: Optional[int] = None,
+        restarts: Optional[int] = None,
+        max_iters: Optional[int] = None,
+        objective: str = "f1",
+        fp_cost: ExactScalar = "1",
+        fn_cost: ExactScalar = "1",
+        max_fpr: Optional[ExactScalar] = None,
+        min_precision: Optional[ExactScalar] = None,
+        min_recall: Optional[ExactScalar] = None,
+        min_margin: Optional[ExactScalar] = None,
+        held_out_records: Optional[Sequence[Dict[str, Any]]] = None,
+        held_out_jsonl: Optional[str] = None,
+        strict_missing: bool = False,
+    ) -> Dict[str, Any]:
+        if isinstance(params, (str, bytes)):
+            raise TypeError("params must be a sequence of parameter names, not str or bytes")
+        req: Dict[str, Any] = {
+            "graph": _to_graph_payload(graph),
+            "params": [str(p) for p in params],
+            "output": output,
+            "positive": positive,
+            "objective": objective,
+            "fp_cost": exact(fp_cost),
+            "fn_cost": exact(fn_cost),
+        }
+        _apply_strict_missing(req, strict_missing)
+        if bounds is not None:
+            req["bounds"] = {
+                str(k): {"min": exact(lo), "max": exact(hi)} for k, (lo, hi) in bounds.items()
+            }
+        if directions_preset is not None:
+            req["directions_preset"] = str(directions_preset)
+        if directions is not None:
+            req["directions"] = [
+                {str(k): exact(v) for k, v in d.items()} for d in directions
+            ]
+        if start is not None:
+            req["start"] = {str(k): exact(v) for k, v in start.items()}
+        if seed is not None:
+            req["seed"] = _require_int("seed", seed)
+        if restarts is not None:
+            req["restarts"] = _require_int("restarts", restarts)
+        if max_iters is not None:
+            req["max_iters"] = _require_int("max_iters", max_iters)
+        if max_fpr is not None:
+            req["max_fpr"] = exact(max_fpr)
+        if min_precision is not None:
+            req["min_precision"] = exact(min_precision)
+        if min_recall is not None:
+            req["min_recall"] = exact(min_recall)
+        if min_margin is not None:
+            req["min_margin"] = exact(min_margin)
+        if held_out_jsonl is not None:
+            req["held_out_jsonl"] = held_out_jsonl
+        elif held_out_records is not None:
+            req["held_out_records"] = _norm_records(held_out_records)
+        if jsonl is not None:
+            req["jsonl"] = jsonl
+        elif records is not None:
+            req["records"] = _norm_records(records)
+        else:
+            raise ValueError("descent requires either records or jsonl")
+        return self._call("graphula_descent_json", json.dumps(req, separators=(",", ":")))
 
     def export_html(
         self,
