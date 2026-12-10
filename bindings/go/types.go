@@ -1037,3 +1037,97 @@ type TuneReport2D struct {
 	HeldOut              *EvalSummary   `json:"held_out,omitempty"`
 	KFold                *KFoldReport2D `json:"kfold,omitempty"`
 }
+
+// TuneLineReport is returned by Client.TuneLine.
+type TuneLineReport struct {
+	TuneReport
+	Origin    map[string]Scalar `json:"origin"`
+	Direction map[string]Scalar `json:"direction"`
+	BestPoint map[string]Scalar `json:"best_point"`
+}
+
+// DescentBound specifies explicit [Min, Max] box bounds for one descent parameter.
+type DescentBound struct {
+	Min Scalar `json:"min"`
+	Max Scalar `json:"max"`
+}
+
+// DescentStep records one accepted exact line-search step during Client.Descent.
+type DescentStep struct {
+	StepIndex      int               `json:"step_index"`
+	Iter           int               `json:"iter"`
+	DirectionIndex int               `json:"direction_index"`
+	Direction      map[string]Scalar `json:"direction"`
+	From           map[string]Scalar `json:"from"`
+	To             map[string]Scalar `json:"to"`
+	TLo            Scalar            `json:"t_lo"`
+	THi            Scalar            `json:"t_hi"`
+	TStar          Scalar            `json:"t_star"`
+	Interval       string            `json:"interval"`
+	Margin         Scalar            `json:"margin"`
+	Before         EvalSummary       `json:"before"`
+	After          EvalSummary       `json:"after"`
+}
+
+// DirectionCheck records the exact line-search verification for one searched direction at final_point.
+type DirectionCheck struct {
+	DirectionIndex    int               `json:"direction_index"`
+	Direction         map[string]Scalar `json:"direction"`
+	TLo               Scalar            `json:"t_lo"`
+	THi               Scalar            `json:"t_hi"`
+	IntervalsCount    int               `json:"intervals_count"`
+	BestT             *Scalar           `json:"best_t"`
+	BestMargin        *Scalar           `json:"best_margin"`
+	BestEval          *EvalSummary      `json:"best_eval"`
+	ImprovesObjective bool              `json:"improves_objective"`
+}
+
+// DescentCertificate certifies directional optimality along the fixed searched direction set.
+type DescentCertificate struct {
+	Status            string            `json:"status"`
+	Certified         bool              `json:"certified"`
+	ScopeLabel        string            `json:"scope_label"`
+	VerifiedAt        map[string]Scalar `json:"verified_at"`
+	DirectionsChecked []DirectionCheck  `json:"directions_checked"`
+}
+
+// DescentRestart holds the full trace of one seeded descent restart.
+type DescentRestart struct {
+	RestartIndex  int                `json:"restart_index"`
+	StartPoint    map[string]Scalar  `json:"start_point"`
+	StartEval     EvalSummary        `json:"start_eval"`
+	FinalPoint    map[string]Scalar  `json:"final_point"`
+	FinalEval     EvalSummary        `json:"final_eval"`
+	FinalFeasible bool               `json:"final_feasible"`
+	ItersUsed     int                `json:"iters_used"`
+	LineSearches  int                `json:"line_searches"`
+	Steps         []DescentStep      `json:"steps"`
+	Certificate   DescentCertificate `json:"certificate"`
+}
+
+// DescentReport is returned by Client.Descent.
+type DescentReport struct {
+	Schema            string                  `json:"schema"`
+	GraphID           string                  `json:"graph_id"`
+	Output            string                  `json:"output"`
+	PositiveLabel     string                  `json:"positive_label"`
+	Objective         TuneObjective           `json:"objective"`
+	FPCost            Scalar                  `json:"fp_cost"`
+	FNCost            Scalar                  `json:"fn_cost"`
+	Params            []string                `json:"params"`
+	Bounds            map[string]DescentBound `json:"bounds"`
+	Directions        []map[string]Scalar     `json:"directions"`
+	Seed              uint64                  `json:"seed"`
+	RestartsRequested int                     `json:"restarts_requested"`
+	MaxIters          int                     `json:"max_iters"`
+	TotalRecords      int                     `json:"total_records"`
+	EvaluatedRecords  int                     `json:"evaluated_records"`
+	SkippedUnlabeled  int                     `json:"skipped_unlabeled"`
+	ScopeLabel        string                  `json:"scope_label"`
+	BestRestartIndex  int                     `json:"best_restart_index"`
+	FinalPoint        map[string]Scalar       `json:"final_point"`
+	FinalEval         *EvalSummary            `json:"final_eval"`
+	Certificate       DescentCertificate      `json:"certificate"`
+	Restarts          []DescentRestart        `json:"restarts"`
+	HeldOut           *EvalSummary            `json:"held_out,omitempty"`
+}
