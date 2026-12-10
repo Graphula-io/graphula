@@ -1,0 +1,119 @@
+{
+  "schema": "graphula/v1",
+  "id": "multi-signal-scoring-v1-synthetic",
+  "title": "Clean-Room Synthetic Four-Parameter Multi-Signal Scoring (v1)",
+  "description": "Domain-agnostic synthetic four-parameter policy pack (weight_a, weight_b, weight_c, alert_threshold) whose score is jointly affine across all four tunable parameters, with 3-valued scope and missing-signal gating.",
+  "domain": "multi-signal-scoring-synthetic",
+  "params": [
+    { "name": "signal_a", "unit": "score", "min": "0", "max": "100", "default": "0" },
+    { "name": "signal_b", "unit": "score", "min": "0", "max": "100", "default": "0" },
+    { "name": "signal_c", "unit": "score", "min": "0", "max": "100", "default": "0" },
+    { "name": "signal_d", "unit": "score", "min": "0", "max": "100", "default": "0" },
+    { "name": "weight_a", "unit": "percent", "min": "0", "max": "100", "default": "25" },
+    { "name": "weight_b", "unit": "percent", "min": "0", "max": "100", "default": "25" },
+    { "name": "weight_c", "unit": "percent", "min": "0", "max": "100", "default": "25" },
+    { "name": "alert_threshold", "unit": "score", "min": "0", "max": "100", "default": "50" }
+  ],
+  "circumstances": [
+    {
+      "name": "record_scope",
+      "values": ["active", "excluded"],
+      "default": "active"
+    }
+  ],
+  "nodes": [
+    {
+      "id": "weighted_score",
+      "description": "Jointly affine four-parameter linear combination of four per-record synthetic signals",
+      "citations": ["multisig.synth/v1#weighted-score"],
+      "expr": {
+        "op": "when",
+        "label": "scope_gate",
+        "cond": { "op": "circumstance_eq", "name": "record_scope", "value": "excluded" },
+        "then": { "op": "outside_scope", "boundary": "record excluded from scoring scope" },
+        "else": {
+          "op": "when",
+          "label": "signals_present",
+          "cond": {
+            "op": "or",
+            "args": [
+              { "op": "param_missing", "name": "signal_a" },
+              { "op": "param_missing", "name": "signal_b" },
+              { "op": "param_missing", "name": "signal_c" }
+            ]
+          },
+          "then": { "op": "unresolved", "missing": "core scoring signal" },
+          "else": {
+            "op": "scale",
+            "factor": "1/100",
+            "expr": {
+              "op": "add",
+              "lhs": {
+                "op": "add",
+                "lhs": {
+                  "op": "mul",
+                  "lhs": { "op": "param", "name": "weight_a" },
+                  "rhs": { "op": "param", "name": "signal_a" }
+                },
+                "rhs": {
+                  "op": "mul",
+                  "lhs": { "op": "param", "name": "weight_b" },
+                  "rhs": { "op": "param", "name": "signal_b" }
+                }
+              },
+              "rhs": {
+                "op": "add",
+                "lhs": {
+                  "op": "mul",
+                  "lhs": { "op": "param", "name": "weight_c" },
+                  "rhs": { "op": "param", "name": "signal_c" }
+                },
+                "rhs": {
+                  "op": "scale",
+                  "factor": "10",
+                  "expr": { "op": "param", "name": "signal_d" }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    {
+      "id": "verdict",
+      "description": "Categorical alert decision gated on weighted_score against alert_threshold",
+      "citations": ["multisig.synth/v1#verdict"],
+      "expr": {
+        "op": "first_match",
+        "label": "verdict",
+        "cases": [
+          {
+            "name": "alert_cut",
+            "cond": {
+              "op": "cmp",
+              "cmp": ">=",
+              "lhs": { "op": "ref", "node": "weighted_score" },
+              "rhs": { "op": "param", "name": "alert_threshold" }
+            },
+            "then": { "op": "sym", "value": "alert" }
+          },
+          {
+            "name": "review_cut",
+            "cond": {
+              "op": "cmp",
+              "cmp": ">=",
+              "lhs": { "op": "ref", "node": "weighted_score" },
+              "rhs": {
+                "op": "scale",
+                "factor": "3/5",
+                "expr": { "op": "param", "name": "alert_threshold" }
+              }
+            },
+            "then": { "op": "sym", "value": "review" }
+          }
+        ],
+        "default": { "op": "sym", "value": "clear" }
+      }
+    }
+  ]
+}
