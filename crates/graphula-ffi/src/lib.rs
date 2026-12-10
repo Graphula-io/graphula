@@ -11,8 +11,8 @@ use graphula_core::{
 use graphula_ir::{parse_json, FormulaGraph, JsonValue, Outcome, Rational};
 
 pub use m4::{
-    dispatch_atlas2d, dispatch_batch, dispatch_calibrate, dispatch_explain, dispatch_export_html,
-    dispatch_transition, dispatch_tune, dispatch_tune2d,
+    dispatch_atlas2d, dispatch_batch, dispatch_calibrate, dispatch_descent, dispatch_explain,
+    dispatch_export_html, dispatch_transition, dispatch_tune, dispatch_tune2d, dispatch_tune_line,
 };
 
 const VERSION_CSTR: &[u8] = concat!(env!("CARGO_PKG_VERSION"), "\0").as_bytes();
@@ -782,6 +782,26 @@ pub unsafe extern "C" fn graphula_tune2d_json(request_json: *const c_char) -> *m
     c_json_call(request_json, dispatch_tune2d)
 }
 
+/// Tunes along an exact rational direction `p(t) = origin + t * direction` over a labeled corpus.
+///
+/// # Safety
+/// `request_json` must be either null or a valid, NUL-terminated C string readable for the
+/// duration of this call. Non-null return values must be freed with [`graphula_free_string`].
+#[no_mangle]
+pub unsafe extern "C" fn graphula_tune_line_json(request_json: *const c_char) -> *mut c_char {
+    c_json_call(request_json, dispatch_tune_line)
+}
+
+/// Runs deterministic multi-start descent built from exact directional line searches.
+///
+/// # Safety
+/// `request_json` must be either null or a valid, NUL-terminated C string readable for the
+/// duration of this call. Non-null return values must be freed with [`graphula_free_string`].
+#[no_mangle]
+pub unsafe extern "C" fn graphula_descent_json(request_json: *const c_char) -> *mut c_char {
+    c_json_call(request_json, dispatch_descent)
+}
+
 /// Renders a zero-CDN interactive HTML+SVG chart.
 ///
 /// # Safety
@@ -1023,6 +1043,26 @@ mod wasm_abi {
     #[no_mangle]
     pub unsafe extern "C" fn graphula_wasm_tune2d(ptr: *const u8, len: usize) -> u64 {
         wasm_json_call(ptr, len, dispatch_tune2d)
+    }
+
+    /// Runs exact 1D directional line search from a UTF-8 JSON request in linear memory.
+    ///
+    /// # Safety
+    /// If `ptr` is non-null and `len <= isize::MAX as usize`, `ptr` must be valid for reads of
+    /// `len` initialized bytes.
+    #[no_mangle]
+    pub unsafe extern "C" fn graphula_wasm_tune_line(ptr: *const u8, len: usize) -> u64 {
+        wasm_json_call(ptr, len, dispatch_tune_line)
+    }
+
+    /// Runs deterministic multi-start directional descent from a UTF-8 JSON request in linear memory.
+    ///
+    /// # Safety
+    /// If `ptr` is non-null and `len <= isize::MAX as usize`, `ptr` must be valid for reads of
+    /// `len` initialized bytes.
+    #[no_mangle]
+    pub unsafe extern "C" fn graphula_wasm_descent(ptr: *const u8, len: usize) -> u64 {
+        wasm_json_call(ptr, len, dispatch_descent)
     }
 
     /// Exports an interactive HTML+SVG chart from a UTF-8 JSON request in linear memory.
@@ -1880,6 +1920,109 @@ mod tests {
             out_bad.contains("\"ok\":false") && out_bad.contains("folds"),
             "got: {}",
             out_bad
+        );
+
+        let line_req = format!(
+            r#"{{"graph":{},"direction":{{"visual_weight":"1","impersonation_threshold":"-1"}},"origin":{{"visual_weight":"50","impersonation_threshold":"60"}},"output":"verdict","positive":"impersonation","jsonl":{},"held_out_jsonl":{}}}"#,
+            g, train_js, ho_js
+        );
+        let line_out = call_json(graphula_tune_line_json, &line_req);
+        assert!(
+            line_out.contains("\"ok\":true")
+                && line_out.contains("\"best_point\":")
+                && line_out.contains("\"held_out\":"),
+            "got: {}",
+            line_out
+        );
+
+        let desc_req = format!(
+            r#"{{"graph":{},"params":["visual_weight","impersonation_threshold"],"directions_preset":"coordinate+diagonal","seed":7,"restarts":2,"output":"verdict","positive":"impersonation","jsonl":{},"held_out_jsonl":{}}}"#,
+            g, train_js, ho_js
+        );
+        let desc_out = call_json(graphula_descent_json, &desc_req);
+        assert!(
+            desc_out.contains("\"ok\":true")
+                && desc_out.contains("\"certified\":true")
+                && desc_out.contains("optimal along the searched directions")
+                && desc_out.contains("\"held_out\":"),
+            "got: {}",
+            desc_out
+        );
+
+        // Negative FFI checks for M9 tune_line and descent (null ptr, float literals, conflicting flags, NonAffineSweep).
+        unsafe {
+            let p1 = graphula_tune_line_json(std::ptr::null());
+            let s1 = CStr::from_ptr(p1).to_str().unwrap().to_string();
+            graphula_free_string(p1);
+            assert!(s1.contains("\"ok\":false"), "got: {}", s1);
+
+            let p2 = graphula_descent_json(std::ptr::null());
+            let s2 = CStr::from_ptr(p2).to_str().unwrap().to_string();
+            graphula_free_string(p2);
+            assert!(s2.contains("\"ok\":false"), "got: {}", s2);
+        }
+
+        let float_dir = format!(
+            r#"{{"graph":{},"direction":{{"visual_weight":1.5}},"output":"verdict","positive":"impersonation","jsonl":{}}}"#,
+            g, train_js
+        );
+        let out_fdir = call_json(graphula_tune_line_json, &float_dir);
+        assert!(
+            out_fdir.contains("\"ok\":false") && out_fdir.contains("floating-point"),
+            "got: {}",
+            out_fdir
+        );
+
+        let float_orig = format!(
+            r#"{{"graph":{},"direction":{{"visual_weight":"1"}},"origin":{{"visual_weight":50.25}},"output":"verdict","positive":"impersonation","jsonl":{}}}"#,
+            g, train_js
+        );
+        let out_forig = call_json(graphula_tune_line_json, &float_orig);
+        assert!(
+            out_forig.contains("\"ok\":false") && out_forig.contains("floating-point"),
+            "got: {}",
+            out_forig
+        );
+
+        let float_bounds = format!(
+            r#"{{"graph":{},"params":["visual_weight"],"bounds":{{"visual_weight":{{"min":0.5,"max":"100"}}}},"output":"verdict","positive":"impersonation","jsonl":{}}}"#,
+            g, train_js
+        );
+        let out_fb = call_json(graphula_descent_json, &float_bounds);
+        assert!(
+            out_fb.contains("\"ok\":false") && out_fb.contains("floating-point"),
+            "got: {}",
+            out_fb
+        );
+
+        let float_start = format!(
+            r#"{{"graph":{},"params":["visual_weight"],"start":{{"visual_weight":50.5}},"output":"verdict","positive":"impersonation","jsonl":{}}}"#,
+            g, train_js
+        );
+        let out_fs = call_json(graphula_descent_json, &float_start);
+        assert!(
+            out_fs.contains("\"ok\":false") && out_fs.contains("floating-point"),
+            "got: {}",
+            out_fs
+        );
+
+        let conflict_dirs = format!(
+            r#"{{"graph":{},"params":["visual_weight"],"directions_preset":"coordinate","directions":[{{"visual_weight":"1"}}],"output":"verdict","positive":"impersonation","jsonl":{}}}"#,
+            g, train_js
+        );
+        let out_conf = call_json(graphula_descent_json, &conflict_dirs);
+        assert!(out_conf.contains("\"ok\":false"), "got: {}", out_conf);
+
+        // Bilinear product of two simultaneously swept parameters fails closed with NonAffineSweep.
+        let bilinear_req = format!(
+            r#"{{"graph":{},"direction":{{"visual_weight":"1","visual_similarity":"1"}},"origin":{{"visual_weight":"50","visual_similarity":"50"}},"min":"0","max":"10","output":"verdict","positive":"impersonation","jsonl":{}}}"#,
+            g, train_js
+        );
+        let out_bilin = call_json(graphula_tune_line_json, &bilinear_req);
+        assert!(
+            out_bilin.contains("\"ok\":false") && out_bilin.contains("non-affine"),
+            "got: {}",
+            out_bilin
         );
     }
 }
