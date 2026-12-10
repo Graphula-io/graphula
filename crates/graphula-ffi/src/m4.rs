@@ -1,13 +1,17 @@
 use std::collections::BTreeMap;
 
 use graphula_core::{
-    batch_eval, calibrate_corpus, discretize_1d, discretize_2d, eval_summary_json,
-    evaluate_held_out_1d, evaluate_held_out_2d, explain_point, flip_2d, kfold_1d_json,
-    kfold_2d_json, kfold_tune_1d, kfold_tune_2d, optimize_1d, optimize_2d, parse_batch_jsonl,
-    parse_labeled_jsonl, render_atlas_1d_html, render_atlas_2d_html, render_tune_2d_html,
-    render_tune_html, transition_1d, tune_1d, tune_2d, BatchRecord, BinaryMetrics, CellFormula2D,
-    Constraint, LabeledRecord, OptDirection, Point2D, SingleCalibration, StateInput, TuneCell2D,
-    TuneConstraints, TuneInterval, TuneObjective, DEFAULT_MAX_CELLS_2D, DEFAULT_MAX_TUNE_CELLS_2D,
+    batch_eval, box_line_bounds, build_direction_set, calibrate_corpus, descent,
+    descent_report_json, discretize_1d, discretize_2d, eval_summary_json, evaluate_held_out_1d,
+    evaluate_held_out_2d, evaluate_held_out_line, explain_point, flip_2d, kfold_1d_json,
+    kfold_2d_json, kfold_tune_1d, kfold_tune_2d, kfold_tune_line, optimize_1d, optimize_2d,
+    parse_batch_jsonl, parse_labeled_jsonl, point_map_json, render_atlas_1d_html,
+    render_atlas_2d_html, render_tune_2d_html, render_tune_html, resolve_param_bounds,
+    resolve_param_line, transition_1d, tune_1d, tune_2d, tune_line, BatchRecord, BinaryMetrics,
+    CellFormula2D, Constraint, DescentConfig, DirectionPreset, LabeledRecord, OptDirection,
+    Point2D, SingleCalibration, StateInput, TuneCell2D, TuneConstraints, TuneInterval,
+    TuneObjective, DEFAULT_DESCENT_ITERS, DEFAULT_DESCENT_RESTARTS, DEFAULT_MAX_CELLS_2D,
+    DEFAULT_MAX_TUNE_CELLS_2D,
 };
 use graphula_ir::{parse_json, FormulaGraph, JsonValue, Outcome, Rational};
 
@@ -871,6 +875,365 @@ pub fn dispatch_tune(req_json: &str) -> String {
         if let Some(kf) = kfold_val {
             out.insert("kfold".to_string(), kf);
         }
+        Ok(JsonValue::Object(out))
+    };
+    match run() {
+        Ok(v) => v.to_compact_string(),
+        Err(e) => err_json(&e),
+    }
+}
+
+fn parse_rat_val(val: &JsonValue, ctx: &str) -> Result<Rational, String> {
+    match val {
+        JsonValue::Str(s) => Rational::parse_exact(s).map_err(|e| format!("{}: {}", ctx, e)),
+        JsonValue::Int(n) => Ok(Rational::from_int(*n)),
+        JsonValue::Float(raw) => Err(format!(
+            "floating-point literal '{}' is forbidden in {}; pass exact string",
+            raw, ctx
+        )),
+        _ => Err(format!(
+            "{} must be an exact rational string or integer",
+            ctx
+        )),
+    }
+}
+
+fn parse_rat_map(
+    obj: &BTreeMap<String, JsonValue>,
+    key: &str,
+    required: bool,
+) -> Result<Option<BTreeMap<String, Rational>>, String> {
+    match obj.get(key) {
+        None | Some(JsonValue::Null) => {
+            if required {
+                Err(format!("missing required object field '{}'", key))
+            } else {
+                Ok(None)
+            }
+        }
+        Some(JsonValue::Object(map)) => {
+            let mut out = BTreeMap::new();
+            for (k, v) in map {
+                let r = parse_rat_val(v, &format!("{}.{}", key, k))?;
+                out.insert(k.clone(), r);
+            }
+            Ok(Some(out))
+        }
+        _ => Err(format!("'{}' must be a JSON object", key)),
+    }
+}
+
+fn parse_opt_u64(obj: &BTreeMap<String, JsonValue>, key: &str) -> Result<Option<u64>, String> {
+    match obj.get(key) {
+        None | Some(JsonValue::Null) => Ok(None),
+        Some(JsonValue::Int(n)) => u64::try_from(*n)
+            .map(Some)
+            .map_err(|_| format!("'{}' must be an unsigned 64-bit integer, got {}", key, n)),
+        _ => Err(format!("'{}' must be an unsigned integer", key)),
+    }
+}
+
+fn parse_opt_usize(obj: &BTreeMap<String, JsonValue>, key: &str) -> Result<Option<usize>, String> {
+    match obj.get(key) {
+        None | Some(JsonValue::Null) => Ok(None),
+        Some(JsonValue::Int(n)) => usize::try_from(*n)
+            .map(Some)
+            .map_err(|_| format!("'{}' must be a non-negative integer, got {}", key, n)),
+        _ => Err(format!("'{}' must be a non-negative integer", key)),
+    }
+}
+
+pub fn dispatch_tune_line(req_json: &str) -> String {
+    let run = || -> Result<JsonValue, String> {
+        let root = parse_json(req_json).map_err(|e| e.to_string())?;
+        let obj = match &root {
+            JsonValue::Object(m) => m,
+            _ => return Err("request must be a JSON object".to_string()),
+        };
+        let graph = parse_graph_field(obj)?;
+        let direction = parse_rat_map(obj, "direction", true)?.expect("required");
+        let origin = parse_rat_map(obj, "origin", false)?.unwrap_or_default();
+        let (resolved_origin, active_direction, _) =
+            resolve_param_line(&graph, &origin, &direction).map_err(|e| e.to_string())?;
+
+        let opt_lo = get_opt_rat(obj, "min")?;
+        let opt_hi = get_opt_rat(obj, "max")?;
+        let (t_lo, t_hi) = match (opt_lo, opt_hi) {
+            (Some(lo), Some(hi)) => (lo, hi),
+            (opt_lo, opt_hi) => {
+                let mut bounds = BTreeMap::new();
+                for name in active_direction.keys() {
+                    let def = graph.param_def(name).expect("validated");
+                    let lo = def.min.ok_or_else(|| {
+                        format!(
+                            "parameter '{}' has no declared min bound; supply min and max",
+                            name
+                        )
+                    })?;
+                    let hi = def.max.ok_or_else(|| {
+                        format!(
+                            "parameter '{}' has no declared max bound; supply min and max",
+                            name
+                        )
+                    })?;
+                    bounds.insert(name.clone(), (lo, hi));
+                }
+                let (box_lo, box_hi) =
+                    box_line_bounds(&resolved_origin, &active_direction, &bounds)
+                        .map_err(|e| e.to_string())?;
+                (opt_lo.unwrap_or(box_lo), opt_hi.unwrap_or(box_hi))
+            }
+        };
+
+        let records = parse_records_labeled(obj)?;
+        let output = get_req_str(obj, "output")?;
+        let positive = get_req_str(obj, "positive")?;
+        let (objective, fp_cost, fn_cost, constraints) = parse_tune_options(obj)?;
+        let held_out_records =
+            parse_records_labeled_keys(obj, "held_out_jsonl", "held_out_records")?;
+        let folds = parse_opt_folds(obj)?;
+
+        let line_rep = tune_line(
+            &graph,
+            &resolved_origin,
+            &active_direction,
+            t_lo,
+            t_hi,
+            &records,
+            output,
+            positive,
+            objective,
+            fp_cost,
+            fn_cost,
+            &constraints,
+        )
+        .map_err(|e| e.to_string())?;
+
+        let held_out_val = match held_out_records.as_deref() {
+            Some(ho_recs) => Some(match &line_rep.best_point {
+                Some(pt) => eval_summary_json(
+                    &evaluate_held_out_line(
+                        &graph, pt, ho_recs, output, positive, fp_cost, fn_cost,
+                    )
+                    .map_err(|e| e.to_string())?,
+                ),
+                None => JsonValue::Null,
+            }),
+            None => None,
+        };
+        let kfold_val = match folds {
+            Some(k) => Some(kfold_1d_json(
+                &kfold_tune_line(
+                    &graph,
+                    &resolved_origin,
+                    &active_direction,
+                    t_lo,
+                    t_hi,
+                    &records,
+                    output,
+                    positive,
+                    objective,
+                    fp_cost,
+                    fn_cost,
+                    &constraints,
+                    k,
+                )
+                .map_err(|e| e.to_string())?,
+            )),
+            None => None,
+        };
+
+        let mut out = BTreeMap::new();
+        out.insert("ok".to_string(), JsonValue::Bool(true));
+        out.insert(
+            "graph_id".to_string(),
+            JsonValue::Str(line_rep.report.graph_id),
+        );
+        out.insert("axis".to_string(), JsonValue::Str(line_rep.report.axis));
+        out.insert(
+            "lo".to_string(),
+            JsonValue::Str(line_rep.report.lo.to_exact_string()),
+        );
+        out.insert(
+            "hi".to_string(),
+            JsonValue::Str(line_rep.report.hi.to_exact_string()),
+        );
+        out.insert("origin".to_string(), point_map_json(&line_rep.origin));
+        out.insert("direction".to_string(), point_map_json(&line_rep.direction));
+        out.insert(
+            "best_point".to_string(),
+            match &line_rep.best_point {
+                Some(pt) => point_map_json(pt),
+                None => JsonValue::Null,
+            },
+        );
+        out.insert(
+            "evaluated_records".to_string(),
+            JsonValue::Int(line_rep.report.evaluated_records as i128),
+        );
+        out.insert(
+            "best".to_string(),
+            match &line_rep.report.best {
+                Some(b) => tune_interval_json(b),
+                None => JsonValue::Null,
+            },
+        );
+        out.insert(
+            "pareto_frontier".to_string(),
+            JsonValue::Array(
+                line_rep
+                    .report
+                    .pareto_frontier
+                    .iter()
+                    .map(tune_interval_json)
+                    .collect(),
+            ),
+        );
+        out.insert(
+            "intervals".to_string(),
+            JsonValue::Array(
+                line_rep
+                    .report
+                    .intervals
+                    .iter()
+                    .map(tune_interval_json)
+                    .collect(),
+            ),
+        );
+        if let Some(ho) = held_out_val {
+            out.insert("held_out".to_string(), ho);
+        }
+        if let Some(kf) = kfold_val {
+            out.insert("kfold".to_string(), kf);
+        }
+        Ok(JsonValue::Object(out))
+    };
+    match run() {
+        Ok(v) => v.to_compact_string(),
+        Err(e) => err_json(&e),
+    }
+}
+
+pub fn dispatch_descent(req_json: &str) -> String {
+    let run = || -> Result<JsonValue, String> {
+        let root = parse_json(req_json).map_err(|e| e.to_string())?;
+        let obj = match &root {
+            JsonValue::Object(m) => m,
+            _ => return Err("request must be a JSON object".to_string()),
+        };
+        let graph = parse_graph_field(obj)?;
+        let params = parse_string_list(obj, "params")?;
+        if params.is_empty() {
+            return Err("'params' must be a non-empty array of parameter names".to_string());
+        }
+
+        let mut bound_overrides = BTreeMap::new();
+        if let Some(bv) = obj.get("bounds") {
+            match bv {
+                JsonValue::Null => {}
+                JsonValue::Object(bmap) => {
+                    for (k, v) in bmap {
+                        let JsonValue::Object(pair) = v else {
+                            return Err(format!(
+                                "bounds.{} must be an object with 'min' and 'max'",
+                                k
+                            ));
+                        };
+                        let lo = parse_rat_val(
+                            pair.get("min")
+                                .ok_or_else(|| format!("bounds.{} missing 'min'", k))?,
+                            &format!("bounds.{}.min", k),
+                        )?;
+                        let hi = parse_rat_val(
+                            pair.get("max")
+                                .ok_or_else(|| format!("bounds.{} missing 'max'", k))?,
+                            &format!("bounds.{}.max", k),
+                        )?;
+                        bound_overrides.insert(k.clone(), (lo, hi));
+                    }
+                }
+                _ => return Err("'bounds' must be a JSON object".to_string()),
+            }
+        }
+        let bounds =
+            resolve_param_bounds(&graph, &params, &bound_overrides).map_err(|e| e.to_string())?;
+
+        let preset_opt = match obj.get("directions_preset") {
+            None | Some(JsonValue::Null) => None,
+            Some(JsonValue::Str(s)) => Some(DirectionPreset::parse(s).map_err(|e| e.to_string())?),
+            _ => return Err("'directions_preset' must be a string".to_string()),
+        };
+        let explicit_dirs = match obj.get("directions") {
+            None | Some(JsonValue::Null) => None,
+            Some(JsonValue::Array(arr)) => {
+                let mut dirs = Vec::with_capacity(arr.len());
+                for (idx, item) in arr.iter().enumerate() {
+                    let JsonValue::Object(dm) = item else {
+                        return Err(format!("directions[{}] must be a JSON object", idx));
+                    };
+                    let mut d = BTreeMap::new();
+                    for (k, v) in dm {
+                        d.insert(
+                            k.clone(),
+                            parse_rat_val(v, &format!("directions[{}].{}", idx, k))?,
+                        );
+                    }
+                    dirs.push(d);
+                }
+                Some(dirs)
+            }
+            _ => return Err("'directions' must be an array of direction objects".to_string()),
+        };
+        if preset_opt.is_some() && explicit_dirs.is_some() {
+            return Err("specify either 'directions_preset' or 'directions', not both".to_string());
+        }
+        let directions = match explicit_dirs {
+            Some(dirs) => dirs,
+            None => build_direction_set(&params, preset_opt.unwrap_or(DirectionPreset::Coordinate))
+                .map_err(|e| e.to_string())?,
+        };
+
+        let start = parse_rat_map(obj, "start", false)?;
+        let seed = parse_opt_u64(obj, "seed")?.unwrap_or(0);
+        let restarts = parse_opt_usize(obj, "restarts")?.unwrap_or(DEFAULT_DESCENT_RESTARTS);
+        let max_iters = parse_opt_usize(obj, "max_iters")?.unwrap_or(DEFAULT_DESCENT_ITERS);
+        let records = parse_records_labeled(obj)?;
+        let output = get_req_str(obj, "output")?;
+        let positive = get_req_str(obj, "positive")?;
+        let (objective, fp_cost, fn_cost, constraints) = parse_tune_options(obj)?;
+        let held_out_records =
+            parse_records_labeled_keys(obj, "held_out_jsonl", "held_out_records")?;
+
+        let cfg = DescentConfig {
+            params,
+            bounds,
+            directions,
+            seed,
+            restarts,
+            start,
+            max_iters,
+            objective,
+            fp_cost,
+            fn_cost,
+            constraints,
+        };
+        let rep = descent(&graph, &records, output, positive, &cfg).map_err(|e| e.to_string())?;
+        let held_out_eval = match held_out_records.as_deref() {
+            Some(ho_recs) => Some(match &rep.final_point {
+                Some(pt) => Some(
+                    evaluate_held_out_line(&graph, pt, ho_recs, output, positive, fp_cost, fn_cost)
+                        .map_err(|e| e.to_string())?,
+                ),
+                None => None,
+            }),
+            None => None,
+        };
+        let JsonValue::Object(mut out) =
+            descent_report_json(&rep, held_out_eval.as_ref().map(|o| o.as_ref()))
+        else {
+            unreachable!("descent_report_json returns JsonValue::Object");
+        };
+        out.insert("ok".to_string(), JsonValue::Bool(true));
         Ok(JsonValue::Object(out))
     };
     match run() {

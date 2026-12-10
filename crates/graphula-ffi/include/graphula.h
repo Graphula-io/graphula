@@ -125,6 +125,33 @@ char *graphula_tune_json(const char *request_json);
  * Caller MUST free the returned pointer with graphula_free_string(). */
 char *graphula_tune2d_json(const char *request_json);
 
+/* Tunes along an exact rational direction p(t) = origin + t * direction over a labeled corpus.
+ * request_json: {"graph": {...}, "direction": {"p1": "1", "p2": "-2"},
+ *                "origin": {"p1": "50", "p2": "60"}, "min": "...", "max": "...",
+ *                "records": [...] | "jsonl": "...", "output": "...", "positive": "...",
+ *                "objective": "f1"|"cost"|"recall"|"precision"|"accuracy",
+ *                "fp_cost": "1", "fn_cost": "1", "max_fpr": "...", "min_precision": "...",
+ *                "min_recall": "...", "min_margin": "...",
+ *                "held_out_records": [...] | "held_out_jsonl": "...", "folds": 5}
+ * Fails closed with NonAffineSweep when two parameters with non-zero direction are multiplied.
+ * Caller MUST free the returned pointer with graphula_free_string(). */
+char *graphula_tune_line_json(const char *request_json);
+
+/* Runs deterministic multi-start descent built from exact directional line searches.
+ * request_json: {"graph": {...}, "params": ["p1", "p2", "p3", "p4"],
+ *                "bounds": {"p1": {"min": "0", "max": "100"}},
+ *                "directions_preset": "coordinate"|"coordinate+diagonal" | "directions": [{...}],
+ *                "start": {"p1": "50", ...}, "seed": 0, "restarts": 3, "max_iters": 50,
+ *                "records": [...] | "jsonl": "...", "output": "...", "positive": "...",
+ *                "objective": "f1"|"cost"|"recall"|"precision"|"accuracy",
+ *                "fp_cost": "1", "fn_cost": "1", "max_fpr": "...", "min_precision": "...",
+ *                "min_recall": "...", "min_margin": "...",
+ *                "held_out_records": [...] | "held_out_jsonl": "..."}
+ * Reports scope_label ("optimal along the searched directions (not a global optimum over >2 parameters)")
+ * and a directional optimality certificate verified at final_point.
+ * Caller MUST free the returned pointer with graphula_free_string(). */
+char *graphula_descent_json(const char *request_json);
+
 /* Renders a zero-CDN interactive HTML+SVG chart (mode: "atlas1d", "atlas2d", "tune", or "tune2d").
  * "max_cells" applies to "atlas2d" (default 2048, at most 1000000) and "tune2d" (default 1048576,
  * at most 16777216), as for graphula_atlas2d_json and graphula_tune2d_json.
