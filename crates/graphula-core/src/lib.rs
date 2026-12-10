@@ -1,5 +1,6 @@
 pub mod analysis;
 pub mod calibrate;
+pub mod descent;
 pub mod engine;
 pub mod html;
 pub mod margin;
@@ -23,6 +24,12 @@ pub use calibrate::{
     CalibrateReport, ErrorForensic, ErrorKind, ExpectedValue, ExplainReport, LabeledRecord,
     MarginClass, SingleCalibration, StabilityLevel, TuneConstraints, TuneInterval, TuneLineReport,
     TuneObjective, TuneReport,
+};
+pub use descent::{
+    build_direction_set, compare_objective_eval, descent, descent_report_json, point_map_json,
+    resolve_param_bounds, DescentCertificate, DescentConfig, DescentReport, DescentRestart,
+    DescentStatus, DescentStep, DirectionCheck, DirectionPreset, DEFAULT_DESCENT_ITERS,
+    DEFAULT_DESCENT_RESTARTS, DESCENT_SCOPE_LABEL, MAX_DESCENT_ITERS, MAX_DESCENT_RESTARTS,
 };
 pub use engine::{
     analyze_cliffs, diff_scenarios, discretize_1d, discretize_line, eval_point, format_line_axis,
