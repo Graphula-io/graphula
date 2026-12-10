@@ -1681,3 +1681,240 @@ pub fn generate_fine_arrangement(seed: u64, lines: usize) -> TuneCase2D {
     case.fn_cost = Rational::ZERO;
     case
 }
+
+/// A generated multi-parameter directional line-search case (`p(t) = origin + t * direction`).
+pub struct TuneLineCase {
+    pub seed: u64,
+    pub json: String,
+    pub graph: FormulaGraph,
+    pub origin: BTreeMap<String, Rational>,
+    pub direction: BTreeMap<String, Rational>,
+    pub t_lo: Rational,
+    pub t_hi: Rational,
+    pub records: Vec<LabeledRecord>,
+    pub output: String,
+    pub positive: String,
+    pub objective: TuneObjective,
+    pub fp_cost: Rational,
+    pub fn_cost: Rational,
+    pub constraints: TuneConstraints,
+    /// Optional non-affine variant multiplying two parameters that both have non-zero direction.
+    pub non_affine: Option<(String, FormulaGraph)>,
+}
+
+/// Generates a jointly affine 2D–4D formula graph, a rational origin `p0`, a non-zero rational
+/// direction `d` (with at least two non-zero components when `dim >= 2`), a scalar sweep window
+/// `[t_lo, t_hi]`, and a labeled corpus. Also generates a bilinear `non_affine` variant
+/// multiplying two simultaneously swept parameters so tests can assert `NonAffineSweep`.
+pub fn generate_tune_line(seed: u64) -> TuneLineCase {
+    let mut rng = Rng::new(seed ^ 0x4C49_4E45);
+
+    let dim = rng.range(2, 4) as usize;
+    let extra_params = rng.range(1, 2) as usize;
+    let circ_count = rng.range(0, 1) as usize;
+    let node_count = rng.range(0, 3) as usize;
+
+    let range_lo = rng.range(0, 50);
+    let range_hi = range_lo + rng.range(10, 40);
+
+    let swept: Vec<String> = (0..dim).map(|i| format!("x{}", i)).collect();
+    let mut params = swept.clone();
+    params.extend((1..=extra_params).map(|i| format!("p{}", i)));
+    let circumstances: Vec<String> = (1..=circ_count).map(|i| format!("c{}", i)).collect();
+
+    let mut b = Builder {
+        rng: &mut rng,
+        swept: swept.clone(),
+        params: params.clone(),
+        circumstances: circumstances.clone(),
+        nodes: Vec::new(),
+        ops: BTreeMap::new(),
+        labels: 0,
+        threshold_range: Some((range_lo, range_hi)),
+        positive_hint: None,
+    };
+
+    let mut node_json = Vec::new();
+    for i in 1..=node_count {
+        let ty = match b.rng.below(4) {
+            0 | 1 => Ty::Num,
+            2 => Ty::Sym,
+            _ => Ty::Set,
+        };
+        let depth = b.rng.range(1, 2) as u32;
+        let piece = b.typed(ty, depth);
+        let id = format!("n{}", i);
+        node_json.push(format!("{{\"id\":{},\"expr\":{}}}", q(&id), piece.json));
+        b.nodes.push((id, ty, piece.dep));
+    }
+
+    let verdict_is_set = b.rng.chance(1, 4);
+    let positive = if verdict_is_set {
+        b.rng.pick(&TAGS).to_string()
+    } else {
+        b.rng.pick(&SYMS).to_string()
+    };
+    b.positive_hint = Some(positive.clone());
+    let verdict = if b.rng.chance(4, 5) {
+        b.tuned_verdict(verdict_is_set)
+    } else if verdict_is_set {
+        b.set(2)
+    } else {
+        b.sym(2)
+    };
+    node_json.push(format!("{{\"id\":\"verdict\",\"expr\":{}}}", verdict.json));
+
+    let record_count = b.rng.range(3, 14);
+    let mut records = Vec::new();
+    for i in 0..record_count {
+        let mut state = StateInput::default();
+        for p in params.iter().skip(dim) {
+            let value = if b.rng.chance(1, 8) {
+                None
+            } else {
+                Some(b.rational(range_lo, range_hi))
+            };
+            state.params.insert(p.clone(), value);
+        }
+        for c in &circumstances {
+            state
+                .circumstances
+                .insert(c.clone(), b.rng.pick(&CIRC_VALUES).to_string());
+        }
+        let mut expected = BTreeMap::new();
+        if !b.rng.chance(1, 12) {
+            let value = if verdict_is_set {
+                let tags: std::collections::BTreeSet<String> = TAGS
+                    .iter()
+                    .filter(|_| b.rng.chance(1, 2))
+                    .map(|s| s.to_string())
+                    .collect();
+                ExpectedValue::Set(tags)
+            } else {
+                ExpectedValue::Sym(b.rng.pick(&SYMS).to_string())
+            };
+            expected.insert("verdict".to_string(), value);
+        }
+        records.push(LabeledRecord {
+            id: format!("r{}", i + 1),
+            state,
+            expected,
+        });
+    }
+
+    let mut origin = BTreeMap::new();
+    let mut direction = BTreeMap::new();
+    let dir_nums: [i128; 8] = [-3, -2, -1, 1, 2, 3, -5, 5];
+    let dir_dens: [i128; 3] = [1, 2, 4];
+    for (idx, name) in swept.iter().enumerate() {
+        origin.insert(name.clone(), b.rational(range_lo, range_hi));
+        // Ensure at least x0 and x1 are active (non-zero), while higher coordinates may be 0 or non-zero.
+        let coeff = if idx < 2 || b.rng.chance(2, 3) {
+            let n = *b.rng.pick(&dir_nums);
+            let d = *b.rng.pick(&dir_dens);
+            Rational::new(n, d).expect("non-zero denominator")
+        } else {
+            Rational::ZERO
+        };
+        direction.insert(name.clone(), coeff);
+    }
+
+    let t_lo_i = b.rng.range(-25, 5);
+    let t_hi_i = t_lo_i + b.rng.range(5, 35);
+    let t_lo = Rational::from_int(t_lo_i as i128);
+    let t_hi = Rational::from_int(t_hi_i as i128);
+
+    let objective = *b.rng.pick(&[
+        TuneObjective::F1,
+        TuneObjective::Cost,
+        TuneObjective::Recall,
+        TuneObjective::Precision,
+        TuneObjective::Accuracy,
+    ]);
+    let fp_cost = Rational::from_int(b.rng.range(0, 5) as i128);
+    let fn_cost = Rational::from_int(b.rng.range(0, 5) as i128);
+    let fraction = |b: &mut Builder| -> Option<Rational> {
+        if b.rng.chance(1, 8) {
+            Some(Rational::new(b.rng.range(0, 10) as i128, 10).expect("fraction"))
+        } else {
+            None
+        }
+    };
+    #[allow(clippy::field_reassign_with_default)]
+    let constraints = {
+        let mut c = TuneConstraints::default();
+        c.max_fpr = fraction(&mut b);
+        c.min_precision = fraction(&mut b);
+        c.min_recall = fraction(&mut b);
+        c
+    };
+
+    let param_json: Vec<String> = params
+        .iter()
+        .map(|p| {
+            format!(
+                "{{\"name\":{},\"min\":\"0\",\"max\":\"100\",\"default\":\"0\"}}",
+                q(p)
+            )
+        })
+        .collect();
+    let circ_json: Vec<String> = circumstances
+        .iter()
+        .map(|c| {
+            format!(
+                "{{\"name\":{},\"values\":[\"a\",\"b\",\"c\"],\"default\":\"a\"}}",
+                q(c)
+            )
+        })
+        .collect();
+    let build_json = |nodes: &[String]| {
+        format!(
+            "{{\"schema\":\"graphula/v1\",\"id\":\"gen-line-{}\",\"title\":\"Generated line {}\",\"params\":{},\"circumstances\":{},\"nodes\":{}}}",
+            seed,
+            seed,
+            list(&param_json),
+            list(&circ_json),
+            list(nodes)
+        )
+    };
+    let json = build_json(&node_json);
+    let graph = FormulaGraph::from_json_str(&json).unwrap_or_else(|e| {
+        panic!(
+            "generated invalid line graph for seed {}: {}\n{}",
+            seed, e, json
+        )
+    });
+
+    // In 1/3 of cases, also build a bilinear variant multiplying x0 * x1 (both active on the line).
+    let non_affine = if b.rng.chance(1, 3) {
+        let mut bad_nodes = node_json;
+        bad_nodes.push(
+            "{\"id\":\"bilinear_dead\",\"expr\":{\"op\":\"mul\",\"lhs\":{\"op\":\"param\",\"name\":\"x0\"},\"rhs\":{\"op\":\"param\",\"name\":\"x1\"}}}"
+                .to_string(),
+        );
+        let bad_json = build_json(&bad_nodes);
+        let bad_graph = FormulaGraph::from_json_str(&bad_json)
+            .unwrap_or_else(|e| panic!("invalid non-affine line graph for seed {}: {}", seed, e));
+        Some((bad_json, bad_graph))
+    } else {
+        None
+    };
+
+    TuneLineCase {
+        seed,
+        json,
+        graph,
+        origin,
+        direction,
+        t_lo,
+        t_hi,
+        records,
+        output: "verdict".to_string(),
+        positive,
+        objective,
+        fp_cost,
+        fn_cost,
+        constraints,
+        non_affine,
+    }
+}
