@@ -597,6 +597,50 @@ type TuneOptions struct {
 	HTMLOut       string
 }
 
+// TuneLineOptions configures Client.TuneLine (exact 1D sweep along p(t) = origin + t * direction).
+type TuneLineOptions struct {
+	Direction     map[string]Scalar
+	Origin        map[string]Scalar
+	Min           *Scalar
+	Max           *Scalar
+	Output        string
+	Positive      string
+	Objective     TuneObjective
+	FPCost        *Scalar
+	FNCost        *Scalar
+	MaxFPR        *Scalar
+	MinPrecision  *Scalar
+	MinRecall     *Scalar
+	MinMargin     *Scalar
+	HeldOut       RecordSource
+	Folds         int
+	StrictMissing bool
+	HTMLOut       string
+}
+
+// DescentOptions configures Client.Descent (deterministic multi-start descent over exact line searches).
+type DescentOptions struct {
+	Params           []string
+	Bounds           map[string]DescentBound
+	DirectionsPreset string
+	Directions       []map[string]Scalar
+	Start            map[string]Scalar
+	Seed             uint64
+	Restarts         int
+	MaxIters         int
+	Output           string
+	Positive         string
+	Objective        TuneObjective
+	FPCost           *Scalar
+	FNCost           *Scalar
+	MaxFPR           *Scalar
+	MinPrecision     *Scalar
+	MinRecall        *Scalar
+	MinMargin        *Scalar
+	HeldOut          RecordSource
+	StrictMissing    bool
+}
+
 // Tune2DOptions configures Client.Tune2D.
 type Tune2DOptions struct {
 	ParamX        string
@@ -1513,6 +1557,263 @@ func (c *Client) Tune2D(ctx context.Context, graph GraphSource, records RecordSo
 
 	var out TuneReport2D
 	if err := c.runJSON(ctx, "tune2d", args, stdin, true, false, &out); err != nil {
+		return nil, err
+	}
+	return &out, nil
+}
+
+func validateLineParamKey(field, k string) error {
+	if strings.TrimSpace(k) == "" || strings.ContainsAny(k, "=,:") {
+		return fmt.Errorf("graphula: invalid %s parameter key %q", field, k)
+	}
+	return nil
+}
+
+func formatScalarMapArg(field string, m map[string]Scalar) (string, error) {
+	if len(m) == 0 {
+		return "", nil
+	}
+	keys := make([]string, 0, len(m))
+	for k := range m {
+		if err := validateLineParamKey(field, k); err != nil {
+			return "", err
+		}
+		keys = append(keys, k)
+	}
+	sort.Strings(keys)
+	parts := make([]string, 0, len(keys))
+	for _, k := range keys {
+		if err := m[k].Validate(); err != nil {
+			return "", fmt.Errorf("graphula: invalid scalar for %s[%q]: %w", field, k, err)
+		}
+		parts = append(parts, k+"="+string(m[k]))
+	}
+	return strings.Join(parts, ","), nil
+}
+
+// TuneLine performs an exact 1D directional line search along p(t) = origin + t * direction.
+func (c *Client) TuneLine(ctx context.Context, graph GraphSource, records RecordSource, opts TuneLineOptions) (*TuneLineReport, error) {
+	if records == nil || len(opts.Direction) == 0 || opts.Output == "" || opts.Positive == "" {
+		return nil, fmt.Errorf("graphula: TuneLine requires records, Direction, Output, and Positive")
+	}
+	dirArg, err := formatScalarMapArg("Direction", opts.Direction)
+	if err != nil {
+		return nil, err
+	}
+	var origArg string
+	if len(opts.Origin) > 0 {
+		origArg, err = formatScalarMapArg("Origin", opts.Origin)
+		if err != nil {
+			return nil, err
+		}
+	}
+	if opts.Folds < 0 || opts.Folds == 1 {
+		return nil, fmt.Errorf("graphula: Folds must be >= 2 when set, got %d", opts.Folds)
+	}
+	path, cleanup, err := materializeRequiredGraph(graph)
+	if err != nil {
+		return nil, err
+	}
+	defer cleanup()
+	inputFlag, stdin, err := records.bindInput()
+	if err != nil {
+		return nil, err
+	}
+	args := []string{
+		"tune", path,
+		"--input", inputFlag,
+		"--direction", dirArg,
+		"--output", opts.Output,
+		"--positive", opts.Positive,
+	}
+	if origArg != "" {
+		args = append(args, "--origin", origArg)
+	}
+	if err := appendOptScalar(&args, "--min", opts.Min); err != nil {
+		return nil, err
+	}
+	if err := appendOptScalar(&args, "--max", opts.Max); err != nil {
+		return nil, err
+	}
+	if opts.Objective != "" {
+		args = append(args, "--objective", string(opts.Objective))
+	}
+	if err := appendOptScalar(&args, "--fp-cost", opts.FPCost); err != nil {
+		return nil, err
+	}
+	if err := appendOptScalar(&args, "--fn-cost", opts.FNCost); err != nil {
+		return nil, err
+	}
+	if err := appendOptScalar(&args, "--max-fpr", opts.MaxFPR); err != nil {
+		return nil, err
+	}
+	if err := appendOptScalar(&args, "--min-precision", opts.MinPrecision); err != nil {
+		return nil, err
+	}
+	if err := appendOptScalar(&args, "--min-recall", opts.MinRecall); err != nil {
+		return nil, err
+	}
+	if err := appendOptScalar(&args, "--min-margin", opts.MinMargin); err != nil {
+		return nil, err
+	}
+	if opts.HeldOut != nil {
+		hoPath, hoCleanup, err := materializeRecordFile(opts.HeldOut)
+		if err != nil {
+			return nil, err
+		}
+		defer hoCleanup()
+		args = append(args, "--held-out", hoPath)
+	}
+	if opts.Folds >= 2 {
+		args = append(args, "--folds", strconv.Itoa(opts.Folds))
+	}
+	if opts.StrictMissing {
+		args = append(args, "--strict-missing")
+	}
+	if opts.HTMLOut != "" {
+		args = append(args, "--html", opts.HTMLOut)
+	}
+	args = append(args, "--json")
+
+	var out TuneLineReport
+	if err := c.runJSON(ctx, "tune", args, stdin, true, false, &out); err != nil {
+		return nil, err
+	}
+	return &out, nil
+}
+
+// Descent runs deterministic multi-start descent built strictly from exact 1D line searches.
+func (c *Client) Descent(ctx context.Context, graph GraphSource, records RecordSource, opts DescentOptions) (*DescentReport, error) {
+	if records == nil || len(opts.Params) == 0 || opts.Output == "" || opts.Positive == "" {
+		return nil, fmt.Errorf("graphula: Descent requires records, Params, Output, and Positive")
+	}
+	if opts.DirectionsPreset != "" && len(opts.Directions) > 0 {
+		return nil, fmt.Errorf("graphula: Descent accepts either DirectionsPreset or Directions, not both")
+	}
+	for _, p := range opts.Params {
+		if err := validateLineParamKey("Params", p); err != nil {
+			return nil, err
+		}
+	}
+	var boundsArg string
+	if len(opts.Bounds) > 0 {
+		keys := make([]string, 0, len(opts.Bounds))
+		for k := range opts.Bounds {
+			if err := validateLineParamKey("Bounds", k); err != nil {
+				return nil, err
+			}
+			keys = append(keys, k)
+		}
+		sort.Strings(keys)
+		parts := make([]string, 0, len(keys))
+		for _, k := range keys {
+			b := opts.Bounds[k]
+			if err := b.Min.Validate(); err != nil {
+				return nil, fmt.Errorf("graphula: invalid Bounds[%q].Min: %w", k, err)
+			}
+			if err := b.Max.Validate(); err != nil {
+				return nil, fmt.Errorf("graphula: invalid Bounds[%q].Max: %w", k, err)
+			}
+			parts = append(parts, k+"="+string(b.Min)+":"+string(b.Max))
+		}
+		boundsArg = strings.Join(parts, ",")
+	}
+	dirArgs := make([]string, 0, len(opts.Directions))
+	for i, dir := range opts.Directions {
+		if len(dir) == 0 {
+			return nil, fmt.Errorf("graphula: Directions[%d] must not be empty", i)
+		}
+		dArg, err := formatScalarMapArg("Directions", dir)
+		if err != nil {
+			return nil, err
+		}
+		dirArgs = append(dirArgs, dArg)
+	}
+	var startArg string
+	if len(opts.Start) > 0 {
+		var err error
+		startArg, err = formatScalarMapArg("Start", opts.Start)
+		if err != nil {
+			return nil, err
+		}
+	}
+	if opts.Restarts < 0 {
+		return nil, fmt.Errorf("graphula: Restarts must be >= 0, got %d", opts.Restarts)
+	}
+	if opts.MaxIters < 0 {
+		return nil, fmt.Errorf("graphula: MaxIters must be >= 0, got %d", opts.MaxIters)
+	}
+	path, cleanup, err := materializeRequiredGraph(graph)
+	if err != nil {
+		return nil, err
+	}
+	defer cleanup()
+	inputFlag, stdin, err := records.bindInput()
+	if err != nil {
+		return nil, err
+	}
+	args := []string{
+		"descent", path,
+		"--input", inputFlag,
+		"--params", strings.Join(opts.Params, ","),
+		"--output", opts.Output,
+		"--positive", opts.Positive,
+		"--seed", strconv.FormatUint(opts.Seed, 10),
+	}
+	if boundsArg != "" {
+		args = append(args, "--bounds", boundsArg)
+	}
+	if opts.DirectionsPreset != "" {
+		args = append(args, "--directions", opts.DirectionsPreset)
+	}
+	for _, dArg := range dirArgs {
+		args = append(args, "--direction", dArg)
+	}
+	if startArg != "" {
+		args = append(args, "--start", startArg)
+	}
+	if opts.Restarts > 0 {
+		args = append(args, "--restarts", strconv.Itoa(opts.Restarts))
+	}
+	if opts.MaxIters > 0 {
+		args = append(args, "--max-iters", strconv.Itoa(opts.MaxIters))
+	}
+	if opts.Objective != "" {
+		args = append(args, "--objective", string(opts.Objective))
+	}
+	if err := appendOptScalar(&args, "--fp-cost", opts.FPCost); err != nil {
+		return nil, err
+	}
+	if err := appendOptScalar(&args, "--fn-cost", opts.FNCost); err != nil {
+		return nil, err
+	}
+	if err := appendOptScalar(&args, "--max-fpr", opts.MaxFPR); err != nil {
+		return nil, err
+	}
+	if err := appendOptScalar(&args, "--min-precision", opts.MinPrecision); err != nil {
+		return nil, err
+	}
+	if err := appendOptScalar(&args, "--min-recall", opts.MinRecall); err != nil {
+		return nil, err
+	}
+	if err := appendOptScalar(&args, "--min-margin", opts.MinMargin); err != nil {
+		return nil, err
+	}
+	if opts.HeldOut != nil {
+		hoPath, hoCleanup, err := materializeRecordFile(opts.HeldOut)
+		if err != nil {
+			return nil, err
+		}
+		defer hoCleanup()
+		args = append(args, "--held-out", hoPath)
+	}
+	if opts.StrictMissing {
+		args = append(args, "--strict-missing")
+	}
+	args = append(args, "--json")
+
+	var out DescentReport
+	if err := c.runJSON(ctx, "descent", args, stdin, true, false, &out); err != nil {
 		return nil, err
 	}
 	return &out, nil

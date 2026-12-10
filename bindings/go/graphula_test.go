@@ -1353,3 +1353,146 @@ func TestTuneM8MarginHeldOutAndFolds(t *testing.T) {
 		t.Fatalf("expected nil Best and BestRegion for min-margin 3/5, got best=%+v reg=%+v", infeas.Best, infeas.BestRegion)
 	}
 }
+
+func TestM9TuneLineAndDescent(t *testing.T) {
+	client := testClient(t)
+	root := repoRoot(t)
+	graph := graphula.GraphFile(filepath.Join(root, "fixtures", "brand-impersonation.json"))
+	corpusPath := filepath.Join(root, "fixtures", "brand-impersonation-labeled.jsonl")
+
+	// 1. TuneLine along a diagonal direction
+	lineRep, err := client.TuneLine(
+		context.Background(),
+		graph,
+		graphula.JSONLFile(corpusPath),
+		graphula.TuneLineOptions{
+			Direction: map[string]graphula.Scalar{
+				"visual_weight":           graphula.Int(1),
+				"impersonation_threshold": graphula.Int(-1),
+			},
+			Origin: map[string]graphula.Scalar{
+				"visual_weight":           graphula.Int(50),
+				"impersonation_threshold": graphula.Int(60),
+			},
+			Output:   "verdict",
+			Positive: "impersonation",
+		},
+	)
+	if err != nil {
+		t.Fatalf("TuneLine failed: %v", err)
+	}
+	if lineRep.Best == nil || len(lineRep.BestPoint) != 2 {
+		t.Fatalf("expected feasible TuneLine with 2-coord BestPoint, got best=%+v pt=%+v", lineRep.Best, lineRep.BestPoint)
+	}
+
+	// 2. Deterministic Descent with coordinate+diagonal directions and certificate
+	opts := graphula.DescentOptions{
+		Params:           []string{"visual_weight", "impersonation_threshold"},
+		DirectionsPreset: "coordinate+diagonal",
+		Seed:             42,
+		Restarts:         2,
+		Output:           "verdict",
+		Positive:         "impersonation",
+	}
+	d1, err := client.Descent(context.Background(), graph, graphula.JSONLFile(corpusPath), opts)
+	if err != nil {
+		t.Fatalf("Descent failed: %v", err)
+	}
+	d2, err := client.Descent(context.Background(), graph, graphula.JSONLFile(corpusPath), opts)
+	if err != nil {
+		t.Fatalf("Descent repeat failed: %v", err)
+	}
+	if !d1.Certificate.Certified || d1.Certificate.Status != "certified_directional_optimum" {
+		t.Fatalf("expected certified directional optimum, got %+v", d1.Certificate)
+	}
+	if !strings.Contains(d1.ScopeLabel, "optimal along the searched directions") {
+		t.Fatalf("missing scope label in DescentReport: %q", d1.ScopeLabel)
+	}
+	if len(d1.Certificate.DirectionsChecked) != 4 {
+		t.Fatalf("expected 4 directions checked, got %d", len(d1.Certificate.DirectionsChecked))
+	}
+	if d1.FinalPoint["visual_weight"] != d2.FinalPoint["visual_weight"] ||
+		d1.FinalPoint["impersonation_threshold"] != d2.FinalPoint["impersonation_threshold"] {
+		t.Fatalf("same seed diverged: %+v vs %+v", d1.FinalPoint, d2.FinalPoint)
+	}
+
+	// 3. Impossible min-margin exits 2 cleanly (FinalPoint == nil)
+	tooLarge := graphula.Frac(3, 5)
+	infeas, err := client.Descent(
+		context.Background(),
+		graph,
+		graphula.JSONLFile(corpusPath),
+		graphula.DescentOptions{
+			Params:    []string{"visual_weight", "impersonation_threshold"},
+			Seed:      1,
+			Restarts:  1,
+			Output:    "verdict",
+			Positive:  "impersonation",
+			MinMargin: &tooLarge,
+		},
+	)
+	if err != nil {
+		t.Fatalf("infeasible Descent should not return error: %v", err)
+	}
+	if infeas.FinalPoint != nil || infeas.Certificate.Certified || infeas.Certificate.Status != "infeasible" {
+		t.Fatalf("expected infeasible DescentReport, got %+v", infeas)
+	}
+
+	// 4. Pre-flight delimiter smuggling rejection on Direction, Origin, Params, Bounds, Start, Directions
+	if _, err := client.TuneLine(context.Background(), graph, graphula.JSONLFile(corpusPath), graphula.TuneLineOptions{
+		Direction: map[string]graphula.Scalar{"visual_weight=1,impersonation_threshold": graphula.Int(-1)},
+		Output:    "verdict",
+		Positive:  "impersonation",
+	}); err == nil {
+		t.Fatalf("TuneLine accepted smuggled Direction key containing '=' and ','")
+	}
+	if _, err := client.TuneLine(context.Background(), graph, graphula.JSONLFile(corpusPath), graphula.TuneLineOptions{
+		Direction: map[string]graphula.Scalar{"visual_weight": graphula.Int(1)},
+		Origin:    map[string]graphula.Scalar{"visual_weight=50,impersonation_threshold": graphula.Int(60)},
+		Output:    "verdict",
+		Positive:  "impersonation",
+	}); err == nil {
+		t.Fatalf("TuneLine accepted smuggled Origin key containing '=' and ','")
+	}
+	if _, err := client.Descent(context.Background(), graph, graphula.JSONLFile(corpusPath), graphula.DescentOptions{
+		Params:   []string{"visual_weight,impersonation_threshold"},
+		Seed:     1,
+		Restarts: 1,
+		Output:   "verdict",
+		Positive: "impersonation",
+	}); err == nil {
+		t.Fatalf("Descent accepted smuggled Params entry containing ','")
+	}
+	if _, err := client.Descent(context.Background(), graph, graphula.JSONLFile(corpusPath), graphula.DescentOptions{
+		Params: []string{"visual_weight", "impersonation_threshold"},
+		Bounds: map[string]graphula.DescentBound{
+			"visual_weight=0:100,impersonation_threshold": {Min: graphula.Int(0), Max: graphula.Int(100)},
+		},
+		Seed:     1,
+		Restarts: 1,
+		Output:   "verdict",
+		Positive: "impersonation",
+	}); err == nil {
+		t.Fatalf("Descent accepted smuggled Bounds key containing '=', ':', ','")
+	}
+	if _, err := client.Descent(context.Background(), graph, graphula.JSONLFile(corpusPath), graphula.DescentOptions{
+		Params:     []string{"visual_weight"},
+		Directions: []map[string]graphula.Scalar{{}},
+		Seed:       1,
+		Restarts:   1,
+		Output:     "verdict",
+		Positive:   "impersonation",
+	}); err == nil {
+		t.Fatalf("Descent accepted empty map in Directions")
+	}
+	if _, err := client.Descent(context.Background(), graph, graphula.JSONLFile(corpusPath), graphula.DescentOptions{
+		Params:   []string{"visual_weight", "impersonation_threshold"},
+		Start:    map[string]graphula.Scalar{"visual_weight=50,impersonation_threshold": graphula.Int(60)},
+		Seed:     1,
+		Restarts: 1,
+		Output:   "verdict",
+		Positive: "impersonation",
+	}); err == nil {
+		t.Fatalf("Descent accepted smuggled Start key containing '=' and ','")
+	}
+}
