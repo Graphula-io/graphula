@@ -295,8 +295,13 @@ pub struct ScenarioDiff {
     pub removed_citations: BTreeSet<String>,
 }
 
+enum SweepBinding<'a> {
+    SingleAxis(&'a str),
+    Line(&'a BTreeMap<String, Affine>),
+}
+
 struct EvalCtx<'a> {
-    axis: &'a str,
+    binding: SweepBinding<'a>,
     lo: Rational,
     hi: Rational,
     circumstances: &'a BTreeMap<String, Option<String>>,
@@ -363,7 +368,11 @@ impl<'a> EvalCtx<'a> {
                 Pwa::constant_over(self.lo, self.hi, CellVal::new(outcome))
             }
             Condition::ParamMissing(name) => {
-                let missing = if name == self.axis {
+                let is_bound = match self.binding {
+                    SweepBinding::SingleAxis(axis) => name == axis,
+                    SweepBinding::Line(line) => line.contains_key(name),
+                };
+                let missing = if is_bound {
                     false
                 } else {
                     self.fixed_params.get(name).copied().flatten().is_none()
@@ -434,11 +443,16 @@ impl<'a> EvalCtx<'a> {
                 CellVal::new(Outcome::Determined(CellFormula::Set(set.clone()))),
             ),
             Expr::Param(name) => {
-                if name == self.axis {
+                let bound_affine = match self.binding {
+                    SweepBinding::SingleAxis(axis) if name == axis => Some(Affine::identity()),
+                    SweepBinding::Line(line) => line.get(name).copied(),
+                    _ => None,
+                };
+                if let Some(aff) = bound_affine {
                     Pwa::constant_over(
                         self.lo,
                         self.hi,
-                        CellVal::new(Outcome::Determined(CellFormula::Num(Affine::identity()))),
+                        CellVal::new(Outcome::Determined(CellFormula::Num(aff))),
                     )
                 } else {
                     match self.fixed_params.get(name).copied().flatten() {
@@ -672,6 +686,130 @@ pub fn select_outputs(
     Ok(requested.to_vec())
 }
 
+/// Validates and resolves an affine 1D line `p(t) = origin + t * direction` against `graph`.
+///
+/// Returns `(resolved_origin, active_direction, line_affines)`:
+/// - `resolved_origin` maps every pinned or active parameter to its exact `p_0` coordinate
+///   (defaulting omitted active parameters from `graph.param_def(k).default`).
+/// - `active_direction` holds the non-zero direction components (`d_j != 0`).
+/// - `line_affines` maps every parameter in `resolved_origin` to `d_j * t + p_{0,j}`.
+#[allow(clippy::type_complexity)]
+pub fn resolve_param_line(
+    graph: &FormulaGraph,
+    origin: &BTreeMap<String, Rational>,
+    direction: &BTreeMap<String, Rational>,
+) -> Result<
+    (
+        BTreeMap<String, Rational>,
+        BTreeMap<String, Rational>,
+        BTreeMap<String, Affine>,
+    ),
+    CoreError,
+> {
+    for name in origin.keys() {
+        if graph.param_def(name).is_none() {
+            return Err(CoreError::InvalidInput(format!(
+                "unknown line origin parameter '{}'",
+                name
+            )));
+        }
+    }
+    let mut active_direction = BTreeMap::new();
+    for (name, &d) in direction {
+        if graph.param_def(name).is_none() {
+            return Err(CoreError::InvalidInput(format!(
+                "unknown direction parameter '{}'",
+                name
+            )));
+        }
+        if !d.is_zero() {
+            active_direction.insert(name.clone(), d);
+        }
+    }
+    if active_direction.is_empty() {
+        return Err(CoreError::InvalidInput(
+            "line direction must have at least one non-zero component".to_string(),
+        ));
+    }
+
+    let mut resolved_origin = origin.clone();
+    for name in active_direction.keys() {
+        if !resolved_origin.contains_key(name) {
+            let def = graph
+                .param_def(name)
+                .and_then(|p| p.default)
+                .ok_or_else(|| {
+                    CoreError::InvalidInput(format!(
+                        "missing origin value for direction parameter '{}' (no default declared)",
+                        name
+                    ))
+                })?;
+            resolved_origin.insert(name.clone(), def);
+        }
+    }
+
+    let mut line_affines = BTreeMap::new();
+    for (name, &p0) in &resolved_origin {
+        let slope = active_direction
+            .get(name)
+            .copied()
+            .unwrap_or(Rational::ZERO);
+        line_affines.insert(
+            name.clone(),
+            Affine {
+                slope,
+                intercept: p0,
+            },
+        );
+    }
+
+    Ok((resolved_origin, active_direction, line_affines))
+}
+
+/// Formats an active rational direction vector into a deterministic canonical label.
+pub fn format_line_axis(direction: &BTreeMap<String, Rational>) -> String {
+    direction
+        .iter()
+        .map(|(k, v)| format!("{}={}", k, v.to_exact_string()))
+        .collect::<Vec<_>>()
+        .join(",")
+}
+
+/// Discretizes `graph` along an exact affine rational line `p(t) = origin + t * direction`
+/// over scalar parameter `t in [t_lo, t_hi]`.
+///
+/// Fails closed with `CoreError::NonAffineSweep` if any node multiplies two expressions that
+/// both vary non-trivially along `t` (for example two simultaneously swept parameters).
+pub fn discretize_line(
+    graph: &FormulaGraph,
+    origin: &BTreeMap<String, Rational>,
+    direction: &BTreeMap<String, Rational>,
+    t_lo: Rational,
+    t_hi: Rational,
+    state: &StateInput,
+    requested_outputs: &[String],
+) -> Result<Atlas, CoreError> {
+    if t_lo > t_hi {
+        return Err(CoreError::InvalidRange(format!(
+            "sweep min ({}) exceeds max ({})",
+            t_lo, t_hi
+        )));
+    }
+    let (_, active_direction, line_affines) = resolve_param_line(graph, origin, direction)?;
+    let axis_label = format_line_axis(&active_direction);
+    let excluded: Vec<&str> = line_affines.keys().map(String::as_str).collect();
+    discretize_with_binding(
+        graph,
+        &axis_label,
+        SweepBinding::Line(&line_affines),
+        t_lo,
+        t_hi,
+        state,
+        requested_outputs,
+        &excluded,
+    )
+}
+
 pub fn discretize_1d(
     graph: &FormulaGraph,
     axis: &str,
@@ -692,11 +830,34 @@ pub fn discretize_1d(
             lo, hi
         )));
     }
-    let resolved = state.resolve_inputs(graph, &[axis])?;
+    discretize_with_binding(
+        graph,
+        axis,
+        SweepBinding::SingleAxis(axis),
+        lo,
+        hi,
+        state,
+        requested_outputs,
+        &[axis],
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+fn discretize_with_binding(
+    graph: &FormulaGraph,
+    axis: &str,
+    binding: SweepBinding<'_>,
+    lo: Rational,
+    hi: Rational,
+    state: &StateInput,
+    requested_outputs: &[String],
+    excluded_params: &[&str],
+) -> Result<Atlas, CoreError> {
+    let resolved = state.resolve_inputs(graph, excluded_params)?;
     let output_ids = select_outputs(graph, requested_outputs)?;
 
     let mut ctx = EvalCtx {
-        axis,
+        binding,
         lo,
         hi,
         circumstances: &resolved.circumstances,

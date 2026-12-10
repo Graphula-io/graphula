@@ -10,8 +10,8 @@ use std::collections::BTreeMap;
 use graphula_ir::{FormulaGraph, JsonValue, Outcome, Rational, WideRational, WideSum};
 
 use crate::calibrate::{
-    compare_objective_1d, ensure_categorical_output, exact_ratio, tune_1d, LabeledRecord,
-    TuneConstraints, TuneObjective,
+    compare_objective_1d, ensure_categorical_output, exact_ratio, tune_1d, tune_line,
+    LabeledRecord, TuneConstraints, TuneObjective,
 };
 use crate::engine::eval_point;
 use crate::margin::{
@@ -173,6 +173,28 @@ pub fn evaluate_held_out_1d(
     evaluate_witness_on_records(
         graph,
         &[(axis, witness)],
+        held_out,
+        output,
+        positive_label,
+        fp_cost,
+        fn_cost,
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+pub fn evaluate_held_out_line(
+    graph: &FormulaGraph,
+    point: &BTreeMap<String, Rational>,
+    held_out: &[LabeledRecord],
+    output: &str,
+    positive_label: &str,
+    fp_cost: Rational,
+    fn_cost: Rational,
+) -> Result<EvalSummary, CoreError> {
+    let overrides: Vec<(&str, Rational)> = point.iter().map(|(k, &v)| (k.as_str(), v)).collect();
+    evaluate_witness_on_records(
+        graph,
+        &overrides,
         held_out,
         output,
         positive_label,
@@ -412,6 +434,168 @@ pub fn kfold_tune_1d(
     };
     let (witness, margin) = match best_iv {
         Some((_, iv)) => (Some(iv.midpoint()?), Some(interval_margin(iv, lo, hi)?)),
+        None => (None, None),
+    };
+    let aggregate_val = EvalSummary::from_counts(
+        agg_tp, agg_fp, agg_tn, agg_fn, agg_unr, agg_oos, fp_cost, fn_cost,
+    )?;
+
+    Ok(KFoldReport1D {
+        k,
+        folds,
+        evaluated_folds,
+        aggregate_val,
+        consensus: Consensus1D {
+            empty: consensus_ivs.is_empty(),
+            intervals: consensus_ivs,
+            total_width,
+            width_fraction,
+            witness,
+            margin,
+        },
+    })
+}
+
+/// Deterministic round-robin k-fold evaluation and exact 1D consensus intersection along a
+/// rational line `p(t) = origin + t * direction` over `t in [t_lo, t_hi]`.
+#[allow(clippy::too_many_arguments)]
+pub fn kfold_tune_line(
+    graph: &FormulaGraph,
+    origin: &BTreeMap<String, Rational>,
+    direction: &BTreeMap<String, Rational>,
+    t_lo: Rational,
+    t_hi: Rational,
+    records: &[LabeledRecord],
+    output: &str,
+    positive_label: &str,
+    objective: TuneObjective,
+    fp_cost: Rational,
+    fn_cost: Rational,
+    constraints: &TuneConstraints,
+    k: usize,
+) -> Result<KFoldReport1D, CoreError> {
+    let splits = split_kfold_labeled(records, output, k)?;
+    let mut folds = Vec::with_capacity(k);
+    let mut per_fold_optimal: Vec<Vec<Interval>> = Vec::with_capacity(k);
+    let mut all_feasible = true;
+    let mut evaluated_folds = 0usize;
+    let (mut agg_tp, mut agg_fp, mut agg_tn, mut agg_fn, mut agg_unr, mut agg_oos) =
+        (0, 0, 0, 0, 0, 0);
+
+    for (fold_idx, (train_recs, val_recs)) in splits.into_iter().enumerate() {
+        let line_rep = tune_line(
+            graph,
+            origin,
+            direction,
+            t_lo,
+            t_hi,
+            &train_recs,
+            output,
+            positive_label,
+            objective,
+            fp_cost,
+            fn_cost,
+            constraints,
+        )?;
+        match (&line_rep.report.best, &line_rep.best_point) {
+            (Some(best), Some(best_pt)) => {
+                let opt_ivs: Vec<Interval> = coalesce_intervals(
+                    line_rep
+                        .report
+                        .intervals
+                        .iter()
+                        .filter(|iv| {
+                            iv.feasible
+                                && compare_objective_1d(iv, best, objective) == Ordering::Equal
+                        })
+                        .map(|iv| iv.interval)
+                        .collect(),
+                );
+                let train_sum = EvalSummary::from_counts(
+                    best.tp,
+                    best.fp,
+                    best.tn,
+                    best.fn_count,
+                    best.unresolved,
+                    best.outside_scope,
+                    fp_cost,
+                    fn_cost,
+                )?;
+                let val_sum = evaluate_held_out_line(
+                    graph,
+                    best_pt,
+                    &val_recs,
+                    output,
+                    positive_label,
+                    fp_cost,
+                    fn_cost,
+                )?;
+                evaluated_folds += 1;
+                agg_tp += val_sum.tp;
+                agg_fp += val_sum.fp;
+                agg_tn += val_sum.tn;
+                agg_fn += val_sum.fn_count;
+                agg_unr += val_sum.unresolved;
+                agg_oos += val_sum.outside_scope;
+                per_fold_optimal.push(opt_ivs.clone());
+                folds.push(FoldResult1D {
+                    fold: fold_idx,
+                    train_records: train_recs.len(),
+                    val_records: val_recs.len(),
+                    best_witness: Some(best.witness),
+                    best_margin: Some(best.margin),
+                    train: Some(train_sum),
+                    val: Some(val_sum),
+                    optimal_intervals: opt_ivs,
+                });
+            }
+            _ => {
+                all_feasible = false;
+                per_fold_optimal.push(Vec::new());
+                folds.push(FoldResult1D {
+                    fold: fold_idx,
+                    train_records: train_recs.len(),
+                    val_records: val_recs.len(),
+                    best_witness: None,
+                    best_margin: None,
+                    train: None,
+                    val: None,
+                    optimal_intervals: Vec::new(),
+                });
+            }
+        }
+    }
+
+    let consensus_ivs = if all_feasible {
+        intersect_interval_sets(&per_fold_optimal)
+    } else {
+        Vec::new()
+    };
+    let mut total_width_wide = WideSum::new();
+    let mut best_iv: Option<(Rational, Interval)> = None;
+    for &iv in &consensus_ivs {
+        let w = iv.hi.checked_sub(iv.lo)?;
+        total_width_wide.add(w);
+        let take = match best_iv {
+            None => true,
+            Some((bw, bi)) => w > bw || (w == bw && iv.lo < bi.lo),
+        };
+        if take {
+            best_iv = Some((w, iv));
+        }
+    }
+    let total_width = total_width_wide
+        .total()
+        .to_rational()
+        .ok_or(CoreError::Rational(graphula_ir::RationalError::Overflow))?;
+    let span = t_hi.checked_sub(t_lo)?;
+    let width_fraction = if span.is_positive() {
+        total_width.checked_div(span)?
+    } else {
+        Rational::ZERO
+    };
+    let (witness, margin) = match best_iv {
+        Some((_, iv)) => (Some(iv.midpoint()?), Some(interval_margin(iv, t_lo, t_hi)?)),
         None => (None, None),
     };
     let aggregate_val = EvalSummary::from_counts(

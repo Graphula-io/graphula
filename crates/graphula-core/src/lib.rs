@@ -17,16 +17,17 @@ pub use analysis::{
     BatchReport, BoundaryJumpInfo, RankAxesReport,
 };
 pub use calibrate::{
-    calibrate_corpus, compare_objective_1d, explain_point, format_pct, format_pct_wide,
-    parse_labeled_jsonl, tune_1d, ActionableRecommendation, ActiveRuleNote, BinaryMetrics,
-    BranchBlame, CalibrateComparison, CalibrateReport, ErrorForensic, ErrorKind, ExpectedValue,
-    ExplainReport, LabeledRecord, MarginClass, SingleCalibration, StabilityLevel, TuneConstraints,
-    TuneInterval, TuneObjective, TuneReport,
+    box_line_bounds, calibrate_corpus, compare_objective_1d, explain_point, format_pct,
+    format_pct_wide, line_point_at, parse_labeled_jsonl, tune_1d, tune_line,
+    ActionableRecommendation, ActiveRuleNote, BinaryMetrics, BranchBlame, CalibrateComparison,
+    CalibrateReport, ErrorForensic, ErrorKind, ExpectedValue, ExplainReport, LabeledRecord,
+    MarginClass, SingleCalibration, StabilityLevel, TuneConstraints, TuneInterval, TuneLineReport,
+    TuneObjective, TuneReport,
 };
 pub use engine::{
-    analyze_cliffs, diff_scenarios, discretize_1d, eval_point, select_outputs, Atlas, Boundary,
-    BoundaryKind, CliffProximity, CliffReport, PointEval, Regime, RegimeOutput, ScenarioDiff,
-    StateInput,
+    analyze_cliffs, diff_scenarios, discretize_1d, discretize_line, eval_point, format_line_axis,
+    resolve_param_line, select_outputs, Atlas, Boundary, BoundaryKind, CliffProximity, CliffReport,
+    PointEval, Regime, RegimeOutput, ScenarioDiff, StateInput,
 };
 pub use html::{
     format_human_rational, render_atlas_1d_html, render_atlas_2d_html, render_tune_2d_html,
@@ -62,9 +63,10 @@ pub use tune2d::{
     MAX_LISTED_TUNE_CELLS_2D, MAX_TUNE_CELLS_CEILING,
 };
 pub use validation::{
-    eval_summary_json, evaluate_held_out_1d, evaluate_held_out_2d, evaluate_witness_on_records,
-    kfold_1d_json, kfold_2d_json, kfold_tune_1d, kfold_tune_2d, Consensus1D, Consensus2D,
-    EvalSummary, FoldResult1D, FoldResult2D, KFoldReport1D, KFoldReport2D,
+    eval_summary_json, evaluate_held_out_1d, evaluate_held_out_2d, evaluate_held_out_line,
+    evaluate_witness_on_records, kfold_1d_json, kfold_2d_json, kfold_tune_1d, kfold_tune_2d,
+    kfold_tune_line, Consensus1D, Consensus2D, EvalSummary, FoldResult1D, FoldResult2D,
+    KFoldReport1D, KFoldReport2D,
 };
 
 #[cfg(test)]
