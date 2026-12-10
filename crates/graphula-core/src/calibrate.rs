@@ -7,7 +7,10 @@ use graphula_ir::{
 use crate::analysis::{
     duplicate_id_error, parse_record_state, rank_axes, record_context, RankAxesReport,
 };
-use crate::engine::{discretize_1d, eval_point, select_outputs, StateInput};
+use crate::engine::{
+    discretize_1d, discretize_line, eval_point, format_line_axis, resolve_param_line,
+    select_outputs, Atlas, StateInput,
+};
 use crate::html::format_human_rational;
 use crate::margin::interval_margin;
 use crate::optimize::{flip_1d, Constraint};
@@ -901,10 +904,124 @@ fn compare_tune_candidates(
         .then_with(|| a.interval.lo.cmp(&b.interval.lo))
 }
 
+/// Exact report for a 1D directional line search `p(t) = origin + t * direction`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct TuneLineReport {
+    /// Resolved origin coordinates for every pinned or swept parameter.
+    pub origin: BTreeMap<String, Rational>,
+    /// Active non-zero rational direction components (`d_j != 0`).
+    pub direction: BTreeMap<String, Rational>,
+    /// Exact 1D tuning report over scalar step `t in [t_lo, t_hi]`.
+    pub report: TuneReport,
+    /// Exact parameter vector `origin + best.witness * direction` when `report.best` is `Some`.
+    pub best_point: Option<BTreeMap<String, Rational>>,
+}
+
+/// Evaluates `p(t) = origin + t * direction` at exact scalar `t`.
+///
+/// Fails closed if any active (non-zero) key in `direction` is missing from `origin`
+/// or if checked rational arithmetic overflows.
+pub fn line_point_at(
+    origin: &BTreeMap<String, Rational>,
+    direction: &BTreeMap<String, Rational>,
+    t: Rational,
+) -> Result<BTreeMap<String, Rational>, CoreError> {
+    for (k, &d) in direction {
+        if !d.is_zero() && !origin.contains_key(k) {
+            return Err(CoreError::InvalidInput(format!(
+                "missing origin coordinate for parameter '{}'",
+                k
+            )));
+        }
+    }
+    let mut point = BTreeMap::new();
+    for (k, &p0) in origin {
+        let d = direction.get(k).copied().unwrap_or(Rational::ZERO);
+        let coord = p0.checked_add(t.checked_mul(d)?)?;
+        point.insert(k.clone(), coord);
+    }
+    Ok(point)
+}
+
+/// Computes the exact scalar interval `[t_lo, t_hi]` where `p(t) = origin + t * direction`
+/// remains inside the parameter box `bounds`.
+///
+/// Fails closed if `direction` has no non-zero component, if any active parameter is missing
+/// from `origin` or `bounds`, if a pinned origin coordinate lies outside its box bound, or if
+/// the line misses the box (`t_lo > t_hi`).
+pub fn box_line_bounds(
+    origin: &BTreeMap<String, Rational>,
+    direction: &BTreeMap<String, Rational>,
+    bounds: &BTreeMap<String, (Rational, Rational)>,
+) -> Result<(Rational, Rational), CoreError> {
+    let mut t_lo: Option<Rational> = None;
+    let mut t_hi: Option<Rational> = None;
+    let mut any_active = false;
+
+    for (k, &d) in direction {
+        if d.is_zero() {
+            continue;
+        }
+        any_active = true;
+        let &p0 = origin.get(k).ok_or_else(|| {
+            CoreError::InvalidInput(format!("missing origin coordinate for parameter '{}'", k))
+        })?;
+        let &(lo_k, hi_k) = bounds.get(k).ok_or_else(|| {
+            CoreError::InvalidInput(format!("missing box bounds for parameter '{}'", k))
+        })?;
+        if lo_k > hi_k {
+            return Err(CoreError::InvalidRange(format!(
+                "parameter '{}' min ({}) exceeds max ({})",
+                k, lo_k, hi_k
+            )));
+        }
+        let a = lo_k.checked_sub(p0)?.checked_div(d)?;
+        let b = hi_k.checked_sub(p0)?.checked_div(d)?;
+        let (k_lo, k_hi) = if d.is_positive() { (a, b) } else { (b, a) };
+        t_lo = Some(t_lo.map_or(k_lo, |cur| cur.max(k_lo)));
+        t_hi = Some(t_hi.map_or(k_hi, |cur| cur.min(k_hi)));
+    }
+    if !any_active {
+        return Err(CoreError::InvalidInput(
+            "line direction must have at least one non-zero component".to_string(),
+        ));
+    }
+
+    for (k, &p0) in origin {
+        let active = direction.get(k).is_some_and(|d| !d.is_zero());
+        if !active {
+            if let Some(&(lo_k, hi_k)) = bounds.get(k) {
+                if lo_k > hi_k {
+                    return Err(CoreError::InvalidRange(format!(
+                        "parameter '{}' min ({}) exceeds max ({})",
+                        k, lo_k, hi_k
+                    )));
+                }
+                if p0 < lo_k || p0 > hi_k {
+                    return Err(CoreError::InvalidRange(format!(
+                        "pinned origin '{}' = {} lies outside [{}, {}]",
+                        k, p0, lo_k, hi_k
+                    )));
+                }
+            }
+        }
+    }
+
+    let lo = t_lo.expect("at least one active direction component");
+    let hi = t_hi.expect("at least one active direction component");
+    if lo > hi {
+        return Err(CoreError::InvalidRange(format!(
+            "line does not intersect parameter bounds (t_lo={} > t_hi={})",
+            lo, hi
+        )));
+    }
+    Ok((lo, hi))
+}
+
 #[allow(clippy::too_many_arguments)]
-pub fn tune_1d(
+fn tune_with_discretizer<F>(
     graph: &FormulaGraph,
-    axis: &str,
+    axis_label: &str,
     lo: Rational,
     hi: Rational,
     records: &[LabeledRecord],
@@ -914,13 +1031,11 @@ pub fn tune_1d(
     fp_cost: Rational,
     fn_cost: Rational,
     constraints: &TuneConstraints,
-) -> Result<TuneReport, CoreError> {
-    if graph.param_def(axis).is_none() {
-        return Err(CoreError::InvalidInput(format!(
-            "unknown tune parameter '{}'",
-            axis
-        )));
-    }
+    mut discretize_record: F,
+) -> Result<TuneReport, CoreError>
+where
+    F: FnMut(&LabeledRecord, &[String]) -> Result<Atlas, CoreError>,
+{
     if lo > hi {
         return Err(CoreError::InvalidRange(format!(
             "tune min ({}) exceeds max ({})",
@@ -960,9 +1075,7 @@ pub fn tune_1d(
             skipped_unlabeled += 1;
             continue;
         };
-        let mut sweep_state = rec.state.clone();
-        sweep_state.params.remove(axis);
-        let atlas = discretize_1d(graph, axis, lo, hi, &sweep_state, &out_list)?;
+        let atlas = discretize_record(rec, &out_list)?;
         let mut segs = Vec::with_capacity(atlas.regimes.len());
         for reg in &atlas.regimes {
             let ro = reg.outputs.get(output).ok_or_else(|| {
@@ -1218,7 +1331,7 @@ pub fn tune_1d(
 
     Ok(TuneReport {
         graph_id: graph.id.clone(),
-        axis: axis.to_string(),
+        axis: axis_label.to_string(),
         lo,
         hi,
         output: output.to_string(),
@@ -1233,6 +1346,109 @@ pub fn tune_1d(
         intervals,
         best,
         pareto_frontier,
+    })
+}
+
+#[allow(clippy::too_many_arguments)]
+pub fn tune_1d(
+    graph: &FormulaGraph,
+    axis: &str,
+    lo: Rational,
+    hi: Rational,
+    records: &[LabeledRecord],
+    output: &str,
+    positive_label: &str,
+    objective: TuneObjective,
+    fp_cost: Rational,
+    fn_cost: Rational,
+    constraints: &TuneConstraints,
+) -> Result<TuneReport, CoreError> {
+    if graph.param_def(axis).is_none() {
+        return Err(CoreError::InvalidInput(format!(
+            "unknown tune parameter '{}'",
+            axis
+        )));
+    }
+    tune_with_discretizer(
+        graph,
+        axis,
+        lo,
+        hi,
+        records,
+        output,
+        positive_label,
+        objective,
+        fp_cost,
+        fn_cost,
+        constraints,
+        |rec, out_list| {
+            let mut sweep_state = rec.state.clone();
+            sweep_state.params.remove(axis);
+            discretize_1d(graph, axis, lo, hi, &sweep_state, out_list)
+        },
+    )
+}
+
+/// Exact 1D tuning along a rational line `p(t) = origin + t * direction` over `t in [t_lo, t_hi]`.
+///
+/// Every parameter with non-zero direction becomes affine in `t`, every parameter in `origin`
+/// with zero (or absent) direction stays pinned to its origin coordinate, and all other parameters
+/// retain their per-record values. Fails closed with `CoreError::NonAffineSweep` whenever two
+/// expressions that both vary along `t` are multiplied.
+#[allow(clippy::too_many_arguments)]
+pub fn tune_line(
+    graph: &FormulaGraph,
+    origin: &BTreeMap<String, Rational>,
+    direction: &BTreeMap<String, Rational>,
+    t_lo: Rational,
+    t_hi: Rational,
+    records: &[LabeledRecord],
+    output: &str,
+    positive_label: &str,
+    objective: TuneObjective,
+    fp_cost: Rational,
+    fn_cost: Rational,
+    constraints: &TuneConstraints,
+) -> Result<TuneLineReport, CoreError> {
+    let (resolved_origin, active_direction, _) = resolve_param_line(graph, origin, direction)?;
+    let axis_label = format_line_axis(&active_direction);
+    let report = tune_with_discretizer(
+        graph,
+        &axis_label,
+        t_lo,
+        t_hi,
+        records,
+        output,
+        positive_label,
+        objective,
+        fp_cost,
+        fn_cost,
+        constraints,
+        |rec, out_list| {
+            discretize_line(
+                graph,
+                &resolved_origin,
+                &active_direction,
+                t_lo,
+                t_hi,
+                &rec.state,
+                out_list,
+            )
+        },
+    )?;
+    let best_point = match &report.best {
+        Some(best) => Some(line_point_at(
+            &resolved_origin,
+            &active_direction,
+            best.witness,
+        )?),
+        None => None,
+    };
+    Ok(TuneLineReport {
+        origin: resolved_origin,
+        direction: active_direction,
+        report,
+        best_point,
     })
 }
 
@@ -1917,5 +2133,224 @@ mod tests {
         assert_eq!((crep.intervals[1].tp, crep.intervals[1].fn_count), (1, 2));
         assert_eq!(crep.intervals[1].left_flip_ids, vec!["late"]);
         assert!(crep.intervals[1].right_flip_ids.is_empty());
+    }
+
+    #[test]
+    fn line_point_at_and_box_line_bounds_validate_and_handle_signs() {
+        let origin = BTreeMap::from([
+            ("a".to_string(), Rational::from_int(20)),
+            ("b".to_string(), Rational::from_int(30)),
+        ]);
+        let missing_dir = BTreeMap::from([
+            ("a".to_string(), Rational::ONE),
+            ("c".to_string(), Rational::from_int(-2)),
+        ]);
+        let err = line_point_at(&origin, &missing_dir, Rational::ONE).unwrap_err();
+        assert!(matches!(err, CoreError::InvalidInput(_)), "got {:?}", err);
+
+        // Zero component absent from origin is ignored; overflow traps cleanly.
+        let zero_extra = BTreeMap::from([
+            ("a".to_string(), Rational::from_int(2)),
+            ("unused".to_string(), Rational::ZERO),
+        ]);
+        let pt = line_point_at(&origin, &zero_extra, Rational::from_int(5)).unwrap();
+        assert_eq!(pt["a"], Rational::from_int(30));
+        assert_eq!(pt["b"], Rational::from_int(30));
+        let ovf_dir = BTreeMap::from([("a".to_string(), Rational::from_int(i128::MAX / 2))]);
+        let ovf = line_point_at(&origin, &ovf_dir, Rational::from_int(4)).unwrap_err();
+        assert!(matches!(ovf, CoreError::Rational(_)), "got {:?}", ovf);
+
+        // box_line_bounds with opposite-sign slopes: a in [0, 100], b in [0, 100],
+        // a(t) = 20 + 2t => t in [-10, 40]; b(t) = 30 - 3t => t in [-70/3, 10].
+        // Intersection is [-10, 10].
+        let bounds = BTreeMap::from([
+            ("a".to_string(), (Rational::ZERO, Rational::from_int(100))),
+            ("b".to_string(), (Rational::ZERO, Rational::from_int(100))),
+        ]);
+        let dir = BTreeMap::from([
+            ("a".to_string(), Rational::from_int(2)),
+            ("b".to_string(), Rational::from_int(-3)),
+        ]);
+        let (lo, hi) = box_line_bounds(&origin, &dir, &bounds).unwrap();
+        assert_eq!((lo, hi), (Rational::from_int(-10), Rational::from_int(10)));
+
+        // Pinned origin outside box fails closed.
+        let out_origin = BTreeMap::from([
+            ("a".to_string(), Rational::from_int(20)),
+            ("b".to_string(), Rational::from_int(120)),
+        ]);
+        let dir_a = BTreeMap::from([("a".to_string(), Rational::ONE)]);
+        assert!(matches!(
+            box_line_bounds(&out_origin, &dir_a, &bounds),
+            Err(CoreError::InvalidRange(_))
+        ));
+
+        // Line missing box (t_lo > t_hi) fails closed:
+        // a(t) = 150 + t in [0, 100] => [-150, -50]; b(t) = -50 + t in [0, 100] => [50, 150].
+        let miss_origin = BTreeMap::from([
+            ("a".to_string(), Rational::from_int(150)),
+            ("b".to_string(), Rational::from_int(-50)),
+        ]);
+        let dir_diag = BTreeMap::from([
+            ("a".to_string(), Rational::ONE),
+            ("b".to_string(), Rational::ONE),
+        ]);
+        assert!(matches!(
+            box_line_bounds(&miss_origin, &dir_diag, &bounds),
+            Err(CoreError::InvalidRange(_))
+        ));
+
+        // All-zero direction fails closed.
+        let zero_dir = BTreeMap::from([("a".to_string(), Rational::ZERO)]);
+        assert!(matches!(
+            box_line_bounds(&origin, &zero_dir, &bounds),
+            Err(CoreError::InvalidInput(_))
+        ));
+    }
+
+    #[test]
+    fn discretize_line_errors_and_kfold_tune_line_parity() {
+        let g = FormulaGraph::from_json_str(
+            r#"{
+                "schema": "graphula/v1",
+                "id": "line-err-test",
+                "title": "Line Error Test",
+                "params": [
+                    {"name": "x", "min": "0", "max": "100", "default": "50"},
+                    {"name": "y", "min": "0", "max": "100"},
+                    {"name": "s", "default": "50"}
+                ],
+                "circumstances": [],
+                "nodes": [
+                    {
+                        "id": "verdict",
+                        "expr": {
+                            "op": "when",
+                            "cond": {
+                                "op": "cmp",
+                                "cmp": ">=",
+                                "lhs": {"op": "add", "lhs": {"op": "param", "name": "x"}, "rhs": {"op": "param", "name": "s"}},
+                                "rhs": {"op": "param", "name": "y"}
+                            },
+                            "then": {"op": "sym", "value": "pos"},
+                            "else": {"op": "sym", "value": "neg"}
+                        }
+                    }
+                ]
+            }"#,
+        )
+        .unwrap();
+        let st = StateInput::default();
+        // Unknown parameter in direction / origin.
+        assert!(matches!(
+            crate::discretize_line(
+                &g,
+                &BTreeMap::new(),
+                &BTreeMap::from([("ghost".to_string(), Rational::ONE)]),
+                Rational::ZERO,
+                Rational::ONE,
+                &st,
+                &["verdict".to_string()]
+            ),
+            Err(CoreError::InvalidInput(_))
+        ));
+        assert!(matches!(
+            crate::discretize_line(
+                &g,
+                &BTreeMap::from([("ghost".to_string(), Rational::ZERO)]),
+                &BTreeMap::from([("x".to_string(), Rational::ONE)]),
+                Rational::ZERO,
+                Rational::ONE,
+                &st,
+                &["verdict".to_string()]
+            ),
+            Err(CoreError::InvalidInput(_))
+        ));
+        // Active parameter y has no default and is omitted from origin.
+        assert!(matches!(
+            crate::discretize_line(
+                &g,
+                &BTreeMap::from([("x".to_string(), Rational::from_int(10))]),
+                &BTreeMap::from([("y".to_string(), Rational::ONE)]),
+                Rational::ZERO,
+                Rational::from_int(10),
+                &st,
+                &["verdict".to_string()]
+            ),
+            Err(CoreError::InvalidInput(_))
+        ));
+        // All-zero direction fails closed.
+        assert!(matches!(
+            crate::discretize_line(
+                &g,
+                &BTreeMap::from([("x".to_string(), Rational::from_int(10))]),
+                &BTreeMap::from([("x".to_string(), Rational::ZERO)]),
+                Rational::ZERO,
+                Rational::from_int(10),
+                &st,
+                &["verdict".to_string()]
+            ),
+            Err(CoreError::InvalidInput(_))
+        ));
+
+        // kfold_tune_line matches kfold_tune_1d along a coordinate direction.
+        let mk = |id: &str, s: i128, label: &str| {
+            let mut state = StateInput::default();
+            state
+                .params
+                .insert("s".to_string(), Some(Rational::from_int(s)));
+            state
+                .params
+                .insert("y".to_string(), Some(Rational::from_int(100)));
+            let mut expected = BTreeMap::new();
+            expected.insert("verdict".to_string(), ExpectedValue::Sym(label.to_string()));
+            LabeledRecord {
+                id: id.to_string(),
+                state,
+                expected,
+            }
+        };
+        let recs = vec![
+            mk("r1", 20, "neg"),
+            mk("r2", 30, "neg"),
+            mk("r3", 70, "pos"),
+            mk("r4", 80, "pos"),
+        ];
+        let origin = BTreeMap::from([("x".to_string(), Rational::ZERO)]);
+        let dir = BTreeMap::from([("x".to_string(), Rational::ONE)]);
+        let kf_line = crate::kfold_tune_line(
+            &g,
+            &origin,
+            &dir,
+            Rational::ZERO,
+            Rational::from_int(100),
+            &recs,
+            "verdict",
+            "pos",
+            TuneObjective::F1,
+            Rational::ONE,
+            Rational::ONE,
+            &TuneConstraints::default(),
+            2,
+        )
+        .unwrap();
+        let kf_1d = crate::kfold_tune_1d(
+            &g,
+            "x",
+            Rational::ZERO,
+            Rational::from_int(100),
+            &recs,
+            "verdict",
+            "pos",
+            TuneObjective::F1,
+            Rational::ONE,
+            Rational::ONE,
+            &TuneConstraints::default(),
+            2,
+        )
+        .unwrap();
+        assert_eq!(kf_line.folds.len(), 2);
+        assert_eq!(kf_line.consensus.intervals, kf_1d.consensus.intervals);
+        assert_eq!(kf_line.consensus.witness, kf_1d.consensus.witness);
     }
 }
