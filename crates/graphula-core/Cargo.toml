@@ -4,5 +4,9 @@ version.workspace = true
 edition.workspace = true
 license.workspace = true
 
+[features]
+default = ["line-search"]
+line-search = []
+
 [dependencies]
 graphula-ir = { path = "../graphula-ir" }
