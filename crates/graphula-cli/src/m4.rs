@@ -2,14 +2,16 @@ use std::collections::BTreeMap;
 use std::fs;
 
 use graphula_core::{
-    calibrate_corpus, eval_summary_json, evaluate_held_out_1d, explain_point,
-    format_human_rational, format_pct, kfold_1d_json, kfold_tune_1d, parse_labeled_jsonl,
-    render_tune_html, tune_1d, BinaryMetrics, CalibrateReport, Constraint, EvalSummary,
-    ExplainReport, KFoldReport1D, SingleCalibration, StateInput, TuneConstraints, TuneInterval,
-    TuneObjective, TuneReport,
+    box_line_bounds, calibrate_corpus, eval_summary_json, evaluate_held_out_1d,
+    evaluate_held_out_line, explain_point, format_human_rational, format_pct, kfold_1d_json,
+    kfold_tune_1d, kfold_tune_line, parse_labeled_jsonl, point_map_json, render_tune_html,
+    resolve_param_line, tune_1d, tune_line, BinaryMetrics, CalibrateReport, Constraint,
+    EvalSummary, ExplainReport, KFoldReport1D, SingleCalibration, StateInput, TuneConstraints,
+    TuneInterval, TuneLineReport, TuneObjective, TuneReport,
 };
 use graphula_ir::{JsonValue, Rational, SCHEMA_V1};
 
+use crate::m9::insert_rational_entries;
 use crate::{
     apply_circumstance_args, fmt_opt_pct, load_graph, next_arg, opt_rat_json,
     outcome_scalar_to_json, parse_kv, parse_param_val, read_jsonl_input, resolve_axis_bounds,
@@ -142,6 +144,8 @@ pub fn cmd_tune(args: &[String]) -> Result<i32, String> {
     let mut path: Option<String> = None;
     let mut input_path: Option<String> = None;
     let mut axis: Option<String> = None;
+    let mut direction: BTreeMap<String, Rational> = BTreeMap::new();
+    let mut origin: BTreeMap<String, Rational> = BTreeMap::new();
     let mut min_val: Option<Rational> = None;
     let mut max_val: Option<Rational> = None;
     let mut output: Option<String> = None;
@@ -162,6 +166,14 @@ pub fn cmd_tune(args: &[String]) -> Result<i32, String> {
             "--input" | "-i" => input_path = Some(next_arg(args, &mut i, "--input")?.to_string()),
             "--param" | "--axis" | "-p" => {
                 axis = Some(next_arg(args, &mut i, "--param")?.to_string())
+            }
+            "--direction" => {
+                let raw = next_arg(args, &mut i, "--direction")?;
+                insert_rational_entries(&mut direction, raw, "--direction")?;
+            }
+            "--origin" => {
+                let raw = next_arg(args, &mut i, "--origin")?;
+                insert_rational_entries(&mut origin, raw, "--origin")?;
             }
             "--min" => {
                 min_val = Some(
@@ -244,7 +256,18 @@ pub fn cmd_tune(args: &[String]) -> Result<i32, String> {
     let path = path.ok_or_else(|| "tune requires <graph.json>".to_string())?;
     let input_path =
         input_path.ok_or_else(|| "tune requires --input <file.jsonl|->".to_string())?;
-    let axis = axis.ok_or_else(|| "tune requires --param <axis>".to_string())?;
+    let has_dir = !direction.is_empty();
+    if axis.is_some() && has_dir {
+        return Err(
+            "tune accepts either --param <axis> or --direction <p=d,...>, not both".to_string(),
+        );
+    }
+    if axis.is_none() && !has_dir {
+        return Err("tune requires --param <axis> or --direction <p=d,...>".to_string());
+    }
+    if !has_dir && !origin.is_empty() {
+        return Err("--origin is only valid together with --direction".to_string());
+    }
     let output = output.ok_or_else(|| "tune requires --output <node>".to_string())?;
     let positive = positive.ok_or_else(|| "tune requires --positive <label>".to_string())?;
 
@@ -252,7 +275,6 @@ pub fn cmd_tune(args: &[String]) -> Result<i32, String> {
         return Err("--input and --held-out cannot both read from stdin ('-')".to_string());
     }
     let graph = load_graph(&path)?;
-    let (lo, hi) = resolve_axis_bounds(&graph, &axis, min_val, max_val)?;
     let raw = read_jsonl_input(&input_path)?;
     let mut records = parse_labeled_jsonl(&raw).map_err(|e| e.to_string())?;
     if strict_missing {
@@ -273,6 +295,145 @@ pub fn cmd_tune(args: &[String]) -> Result<i32, String> {
         }
         None => None,
     };
+
+    if has_dir {
+        let (resolved_origin, active_direction, _) =
+            resolve_param_line(&graph, &origin, &direction).map_err(|e| e.to_string())?;
+        let (t_lo, t_hi) = match (min_val, max_val) {
+            (Some(lo), Some(hi)) => (lo, hi),
+            (opt_lo, opt_hi) => {
+                let mut bounds = BTreeMap::new();
+                for name in active_direction.keys() {
+                    let def = graph
+                        .param_def(name)
+                        .expect("validated by resolve_param_line");
+                    let lo = def.min.ok_or_else(|| {
+                        format!(
+                            "parameter '{}' has no declared min bound; supply --min and --max",
+                            name
+                        )
+                    })?;
+                    let hi = def.max.ok_or_else(|| {
+                        format!(
+                            "parameter '{}' has no declared max bound; supply --min and --max",
+                            name
+                        )
+                    })?;
+                    bounds.insert(name.clone(), (lo, hi));
+                }
+                let (box_lo, box_hi) =
+                    box_line_bounds(&resolved_origin, &active_direction, &bounds)
+                        .map_err(|e| e.to_string())?;
+                (opt_lo.unwrap_or(box_lo), opt_hi.unwrap_or(box_hi))
+            }
+        };
+
+        let line_report = tune_line(
+            &graph,
+            &resolved_origin,
+            &active_direction,
+            t_lo,
+            t_hi,
+            &records,
+            &output,
+            &positive,
+            objective,
+            fp_cost,
+            fn_cost,
+            &constraints,
+        )
+        .map_err(|e| e.to_string())?;
+
+        let held_out_eval: Option<Option<EvalSummary>> = match held_out_records.as_deref() {
+            Some(ho_recs) => match &line_report.best_point {
+                Some(pt) => Some(Some(
+                    evaluate_held_out_line(
+                        &graph, pt, ho_recs, &output, &positive, fp_cost, fn_cost,
+                    )
+                    .map_err(|e| e.to_string())?,
+                )),
+                None => Some(None),
+            },
+            None => None,
+        };
+
+        let kfold_report: Option<KFoldReport1D> = match folds {
+            Some(k) => Some(
+                kfold_tune_line(
+                    &graph,
+                    &resolved_origin,
+                    &active_direction,
+                    t_lo,
+                    t_hi,
+                    &records,
+                    &output,
+                    &positive,
+                    objective,
+                    fp_cost,
+                    fn_cost,
+                    &constraints,
+                    k,
+                )
+                .map_err(|e| e.to_string())?,
+            ),
+            None => None,
+        };
+
+        if let Some(html_path) = &html_out {
+            let html = render_tune_html(&line_report.report);
+            fs::write(html_path, html)
+                .map_err(|e| format!("failed to write '{}': {}", html_path, e))?;
+            if !json {
+                outln!("Wrote interactive tuning chart to {}", html_path);
+            }
+        }
+
+        if json {
+            outln!(
+                "{}",
+                tune_line_to_json(
+                    &line_report,
+                    held_out_eval.as_ref().map(|o| o.as_ref()),
+                    kfold_report.as_ref(),
+                )
+                .to_pretty_string()
+            );
+        } else {
+            let orig_s: Vec<String> = line_report
+                .origin
+                .iter()
+                .map(|(k, v)| format!("{}={}", k, format_human_rational(*v)))
+                .collect();
+            let dir_s: Vec<String> = line_report
+                .direction
+                .iter()
+                .map(|(k, v)| format!("{}={}", k, format_human_rational(*v)))
+                .collect();
+            outln!("Line origin:    {}", orig_s.join(", "));
+            outln!("Line direction: {}", dir_s.join(", "));
+            if let Some(pt) = &line_report.best_point {
+                let pt_s: Vec<String> = pt
+                    .iter()
+                    .map(|(k, v)| format!("{}={}", k, format_human_rational(*v)))
+                    .collect();
+                outln!("Best point:     {}", pt_s.join(", "));
+            }
+            print_tune(
+                &line_report.report,
+                held_out_eval.as_ref().and_then(|o| o.as_ref()),
+                kfold_report.as_ref(),
+            );
+        }
+
+        return if line_report.report.best.is_some() {
+            Ok(0)
+        } else {
+            Ok(2)
+        };
+    }
+
+    let axis = axis.expect("checked above");
+    let (lo, hi) = resolve_axis_bounds(&graph, &axis, min_val, max_val)?;
 
     let report = tune_1d(
         &graph,
@@ -720,6 +881,26 @@ fn tune_to_json(
     if let Some(kf) = kfold {
         m.insert("kfold".to_string(), kfold_1d_json(kf));
     }
+    JsonValue::Object(m)
+}
+
+fn tune_line_to_json(
+    r: &TuneLineReport,
+    held_out: Option<Option<&EvalSummary>>,
+    kfold: Option<&KFoldReport1D>,
+) -> JsonValue {
+    let JsonValue::Object(mut m) = tune_to_json(&r.report, held_out, kfold) else {
+        unreachable!("tune_to_json returns JsonValue::Object");
+    };
+    m.insert("origin".to_string(), point_map_json(&r.origin));
+    m.insert("direction".to_string(), point_map_json(&r.direction));
+    m.insert(
+        "best_point".to_string(),
+        match &r.best_point {
+            Some(pt) => point_map_json(pt),
+            None => JsonValue::Null,
+        },
+    );
     JsonValue::Object(m)
 }
 
