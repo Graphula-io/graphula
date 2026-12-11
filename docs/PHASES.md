@@ -1,9 +1,9 @@
 ---
 repo: graphula
 schema: phases/v1
-current_phase: M9-complete
-updated: 2026-12-10
-updated_by: M9 (exact 1D directional line search along p(t) = p0 + t*d, deterministic multi-start descent with directional optimality certificate across 4 parameters, C/WASM/Go/Python bindings, and documented O(n^d) non-global-optimum boundary), verified green under sh hack/ci.sh
+current_phase: M11-in-progress
+updated: 2026-12-11
+updated_by: M11 automated deliverables (lineage page, plain opening sentence, refreshed limitations, acceptance gate, workspace 0.2.0 and changelog section). The v0.2.0 tag, hosted-runner check, and maintainer signoffs are still open.
 
 phases:
   - id: M0
@@ -522,7 +522,7 @@ phases:
 
   - id: M11
     title: Lineage and the v0.2.0 release
-    status: open
+    status: active
     depends_on:
       - M8
       - M9
@@ -530,11 +530,11 @@ phases:
     subphases:
       - id: M11.1
         title: Lineage page separating established technique from what Graphula adds
-        status: open
+        status: active
         deliverables:
           - id: M11.1-d1
-            done: false
-            desc: docs/lineage.md covering discretization and tuning, with each citation recording where and when it was checked against its source, linked from docs/DESIGN.md §1
+            done: true
+            desc: docs/lineage.md covering discretization and tuning, with each citation recording where and when it was checked against its source (2026-12-11), linked from docs/DESIGN.md §1
         acceptance:
           - id: M11.1-a1
             met: false
@@ -542,14 +542,14 @@ phases:
             method: manual
       - id: M11.2
         title: One plain sentence saying what the tool does, and refreshed limitations
-        status: open
+        status: active
         deliverables:
           - id: M11.2-d1
-            done: false
-            desc: README.md and the project site open with one sentence a reader new to the project can follow, and docs/user/limitations.md matches the shipped behavior of M6 to M9
+            done: true
+            desc: README.md and docs/user/README.md open with one sentence a reader new to the project can follow, and docs/user/limitations.md matches the shipped behavior of M6 to M9. The hosted landing on gh-pages is a separate branch and is unchanged
         acceptance:
           - id: M11.2-a1
-            met: false
+            met: true
             check: hack/acceptance/m11.sh reproduces every limitation listed and runs every command shown in README.md as written
             method: e2e
           - id: M11.2-a2
@@ -562,7 +562,7 @@ phases:
         deliverables:
           - id: M11.3-d1
             done: false
-            desc: workspace version 0.2.0, CHANGELOG.md, and the tag
+            desc: workspace version 0.2.0 and the CHANGELOG.md [0.2.0] section are prepared; the git tag is not cut
         acceptance:
           - id: M11.3-a1
             met: false
@@ -576,7 +576,7 @@ This document is the authoritative delivery ledger for Graphula. Milestone proof
 
 ## Open work
 
-M6 to M11 are the plan for `v0.2.0`. M6, M7, M8, and M9 are done, and M10 / M11 are next. M7.4 was taken ahead of M7.3 because the regions of M7.3 sum cell areas, and M7.2 showed such sums leaving `i128`. M6.4 was added to M6 on 2026-12-02 and taken before M7.3 as well: it changes a rule of the specification that every later slice reads. M6.5 and M7.5 were added the same day, after both were measured against `v0.1.0`: each takes back time that the slice before it cost where nothing was gained. The others carry no dates; order and exits are the plan.
+M6 to M11 are the plan for `v0.2.0`. M6, M7, M8, and M9 are done. M11's lineage page, the in-repo plain opening sentence, the refreshed limitations, the acceptance gate, the workspace version `0.2.0`, and the changelog section are in tree. Still open: the maintainer read of the lineage sources (M11.1-a1), a new-reader signoff of the plain sentence (M11.2-a2), the `v0.2.0` tag and the hosted-runner check at that tag (M11.3-a1), the hosted site landing on `gh-pages`, and all of M10. M7.4 was taken ahead of M7.3 because the regions of M7.3 sum cell areas, and M7.2 showed such sums leaving `i128`. M6.4 was added to M6 on 2026-12-02 and taken before M7.3 as well: it changes a rule of the specification that every later slice reads. M6.5 and M7.5 were added the same day, after both were measured against `v0.1.0`: each takes back time that the slice before it cost where nothing was gained. The others carry no dates; order and exits are the plan.
 
 - **Status words:** `done`, `active`, `open`, `blocked`. A subphase is `done` when its acceptance check passes under the command it names, and not before. A check marked `manual` passes when a maintainer records its result in the evidence log.
 - **Two terms:** a *tracer bullet* is the thinnest end-to-end version of a slice, built to show that the path exists and expected to be replaced. A *steel thread* is the version that stays.
@@ -585,6 +585,12 @@ M6 to M11 are the plan for `v0.2.0`. M6, M7, M8, and M9 are done, and M10 / M11 
 - **Blocked:** M10.2 waits on something outside this repository. It does not hold the release; M11 depends on M8 and M9.
 
 ## Evidence log
+
+- **2026-12-11 (M11 automated deliverables in tree; maintainer signoff and the tag still open):** The lineage page, the plain opening sentence on the in-repo landings, the limitations page, and `hack/acceptance/m11.sh` are in the worktree. The workspace version is `0.2.0` and `CHANGELOG.md` has a `[0.2.0]` section. The git tag `v0.2.0` was not created. The hosted landing on `gh-pages` was not edited.
+  - *M11.1-d1.* `docs/lineage.md` separates established discretization and tuning technique from what Graphula adds. Each of the eleven citations names the source it was checked against on 2026-12-11. `docs/DESIGN.md` §1 links the page. M11.1-a1, the maintainer read of those sources, is not met.
+  - *M11.2-d1 and M11.2-a1.* `README.md` and `docs/user/README.md` open with one plain sentence. `docs/user/limitations.md` matches the shipped M6–M9 behavior, including order-independent `and`/`or`, arrangement regions, box margin, `--min-margin`, `--held-out`, `--folds`, and directional `descent` with the stated \(O(n^d)\) limit. `hack/acceptance/m11.sh` is the end-to-end check, and `hack/acceptance/phases.json` marks M11 `skeleton: false`. M11.2-a2, a new-reader signoff of the sentence, is not met. The `gh-pages` landing is unchanged.
+  - *M11.3.* Version and changelog notes are prepared. M11.3-d1 stays undone because the tag is part of that deliverable. M11.3-a1 (hosted runners and `sh hack/bench.sh` at the tagged commit) is not met.
+  - *Checked by.* `sh hack/ci.sh` and `sh hack/bench.sh` on this worktree. That local run is not the hosted-runner check M11.3-a1 names, and it is not a check of a `v0.2.0` tag.
 
 - **2026-12-10 (M9 complete: exact 1D directional line search, deterministic multi-parameter descent with optimality certificate, and documented $O(n^d)$ limit):** Bounds Assumption A3 from `docs/DESIGN.md` §3 across Rust core, CLI, C/WASM FFI, Go SDK, and Python bindings without approximation or external dependencies.
   - *M9.1 (Exact 1D sweep along a rational direction).* Authored `docs/design/m9-exact-line-search.md`, generalized `EvalCtx` in `crates/graphula-core/src/engine.rs` (`SweepBinding::Line`, `resolve_param_line`, `discretize_line`), added `box_line_bounds`, `line_point_at`, and `tune_line` (`TuneLineReport`) in `crates/graphula-core/src/calibrate.rs`, and added `evaluate_held_out_line` / `kfold_tune_line` in `crates/graphula-core/src/validation.rs`. Wired `--direction` and `--origin` on `graphula tune` (`crates/graphula-cli/src/m4.rs`), `graphula_tune_line_json` / `graphula_wasm_tune_line` in `graphula-ffi`, `Client.TuneLine` in `bindings/go/`, and `GraphulaFFI.tune_line` in `bindings/python/graphula.py`. Any product of two simultaneously swept parameters fails closed with `CoreError::NonAffineSweep`.

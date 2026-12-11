@@ -26,6 +26,8 @@
 
 ---
 
+Graphula reads a set of if-then rules and shows the exact ranges of inputs where the answer stays the same, and which settings make those rules agree with examples you have already labeled.
+
 **Graphula** reads the rules inside tax engines, policy classifiers, and risk scorers and gives you **exact answers** — where every cliff sits, which rule branch caused a false alarm, what input change flips a verdict, and what exact threshold or signal weight maximizes accuracy — **without guessing on a grid or losing precision to floating-point rounding.**
 
 Most calculators and rule engines are black boxes that only score one row at a time. Graphula parses your piecewise formula graph directly and carves continuous and categorical input spaces into **exact 1D intervals and 2D convex polygons** using checked `i128` rational math — written in **zero-dependency Rust** with a first-class stdlib **Go SDK (`CGO_ENABLED=0`)**, a C/WebAssembly ABI, and optional Python bindings.
@@ -91,7 +93,7 @@ cargo run --release -p graphula-cli -- tune fixtures/brand-impersonation.json \
 Exact 1D Parameter Tune: brand-impersonation-v1-synthetic | visual_weight ∈ [0, 100] | verdict == "impersonation" | objective=f1
 Evaluated 20 labeled records (0 skipped) -> 4 exact constant-confusion intervals
 
-OPTIMAL INTERVAL: visual_weight ∈ (16300/231, 100]  (width 29.44 (exact: 6800/231), witness 85.28 (exact: 19700/231))
+OPTIMAL INTERVAL: visual_weight ∈ (16300/231, 100]  (width 29.44 (exact: 6800/231), margin 14.72% (34/231), witness 85.28 (exact: 19700/231))
   Counts: TP=8 FP=0 TN=10 FN=0 (unresolved=1, outsideScope=1)
   Metrics: Precision=100.00% (1) | Recall=100.00% (1) | FPR=0.00% (0) | F1=100.00% (1) | Cost=0
   Boundary records: left=[cand-09] | right=[]
@@ -99,7 +101,7 @@ OPTIMAL INTERVAL: visual_weight ∈ (16300/231, 100]  (width 29.44 (exact: 6800/
 
 ### 3. Author & tune directly from Go (zero dependencies, `CGO_ENABLED=0`)
 
-Build the standalone CLI once (`cargo build --release -p graphula-cli`), then drive Graphula from pure stdlib Go ([`bindings/go/`](bindings/go/README.md)):
+Build the standalone CLI once (`cargo build --release -p graphula-cli`), then drive Graphula from pure stdlib Go ([`bindings/go/`](bindings/go/README.md)) (`WithWorkspaceDiscovery()` discovers `target/release/graphula` in a local checkout; production callers install `graphula` on `PATH` or set `GRAPHULA_BIN`):
 
 ```go
 g := graphula.NewGraph("brand-rules", "Brand Lookalike Rules")
@@ -115,7 +117,7 @@ g.Node("verdict", graphula.FirstMatch([]graphula.MatchCase{
     graphula.Case("alert", blend.Ge(cut), graphula.Sym("impersonation")),
 }, graphula.Sym("benign"), "verdict"))
 
-client, _ := graphula.NewClient()
+client, _ := graphula.NewClient(graphula.WithWorkspaceDiscovery())
 tuned, _ := client.Tune(ctx, g, rows, graphula.TuneOptions{
     Param: "visual_weight", Output: "verdict", Positive: "impersonation",
 })
@@ -212,6 +214,7 @@ Three clean-room synthetic domain packs ship in [`fixtures/`](fixtures/) to demo
 | `graphula calibrate <graph.json> --input ...` | Ground-truth JSONL confusion matrix, branch FP/FN blame, error-margin forensics, and `--compare` diff |
 | `graphula tune <graph.json> --input ...` | Exact continuous 1D sweep over any threshold or weight for optimal safe intervals, Pareto frontier & `--html` |
 | `graphula tune2d <graph.json> --input ...` | Exact 2D joint parameter arrangement (e.g. threshold × weight) with optimal safe polygons, the regions they form and the records that change class at each border, Pareto frontier & `--html` heatmap |
+| `graphula descent <graph.json> --input ...` | Exact line searches over a fixed set of directions through more than two parameters, ending with a certificate that the final point is optimal along those directions only |
 
 </details>
 
@@ -235,17 +238,17 @@ Three clean-room synthetic domain packs ship in [`fixtures/`](fixtures/) to demo
 | [`spec/graphula-witness-v1.md`](spec/graphula-witness-v1.md) | Decoupled JSONL differential witness & oracle protocol |
 | `crates/graphula-ir/` | Zero-dependency exact `i128` rational arithmetic, exact sums of any size (`WideSum`), 3-valued `Outcome`, IR types, validator, JSON codec |
 | `crates/graphula-core/` | 1D & 2D piecewise-affine discretizer, optimizer, counterfactuals, transitions, calibration, tuning, oracle client, HTML export |
-| `crates/graphula-cli/` | `graphula` CLI binary (21 commands, human decimal+exact formatting, canonical `--json`) |
-| [`bindings/go/`](bindings/go/README.md) | **Primary SDK:** zero-dependency, `CGO_ENABLED=0` Go `GraphBuilder` DSL + CLI client across all 21 commands |
-| `crates/graphula-ffi/` | Zero-dependency C ABI (`include/graphula.h`) and `wasm32` linear-memory exports across 14 JSON endpoints |
+| `crates/graphula-cli/` | `graphula` CLI binary (22 commands, human decimal+exact formatting, canonical `--json`) |
+| [`bindings/go/`](bindings/go/README.md) | **Primary SDK:** zero-dependency, `CGO_ENABLED=0` Go `GraphBuilder` DSL + CLI client across all 22 commands |
+| `crates/graphula-ffi/` | Zero-dependency C ABI (`include/graphula.h`) and `wasm32` linear-memory exports across 16 JSON endpoints |
 | `bindings/python/` | Secondary/optional stdlib Python 3 `GraphBuilder` DSL + `ctypes` FFI wrapper (`graphula.py`) |
 | `fixtures/` | Synthetic reference domain packs (taxes/CraneQ parity, 8-signal web categorization, brand impersonation) |
-| [`docs/`](docs/user/README.md) | [Pareto-Wall Case Study](docs/case-study-pareto-wall.md), user guides ([quickstart](docs/user/quickstart.md), [concepts](docs/user/concepts.md), [limitations](docs/user/limitations.md)), [DESIGN.md](docs/DESIGN.md), and [PHASES.md](docs/PHASES.md) |
-| [`hack/ci.sh`](hack/ci.sh) | Single commit gate (`cargo fmt`, `cargo clippy`, `cargo test`, `wasm32`, `bindings/go` `gofmt`/`go vet`/`CGO_ENABLED=0 go test`, `M0`–`M8` acceptance gates, DCO) mirrored by [`.github/workflows/ci.yml`](.github/workflows/ci.yml), plus [`hack/bench.sh`](hack/bench.sh) release benchmarks |
+| [`docs/`](docs/user/README.md) | [Pareto-Wall Case Study](docs/case-study-pareto-wall.md), user guides ([quickstart](docs/user/quickstart.md), [concepts](docs/user/concepts.md), [limitations](docs/user/limitations.md)), [lineage](docs/lineage.md), [DESIGN.md](docs/DESIGN.md), and [PHASES.md](docs/PHASES.md) |
+| [`hack/ci.sh`](hack/ci.sh) | Single commit gate (`cargo fmt`, `cargo clippy`, `cargo test`, `wasm32`, `bindings/go` `gofmt`/`go vet`/`CGO_ENABLED=0 go test`, `M0`–`M9` and `M11` acceptance gates, `M10` still a skeleton, DCO) mirrored by [`.github/workflows/ci.yml`](.github/workflows/ci.yml), plus [`hack/bench.sh`](hack/bench.sh) release benchmarks |
 
 ## Maturity & boundaries
 
-Graphula **[v0.1.0](https://github.com/Graphula-io/graphula/releases/tag/v0.1.0)** ships milestones `M0`–`M5`; milestones `M6`–`M8` and the primary Go SDK (`bindings/go`) are verified on `main` ahead of `v0.2.0` (verified locally via `sh hack/ci.sh` and in GitHub Actions across Linux, macOS, and `wasm32`). No prebuilt binary installer, PyPI wheel, or crates.io package is published yet — build directly offline from source or explore the [live demos](https://graphula-io.github.io/graphula/). See [ROADMAP.md](ROADMAP.md) for milestone history, [docs/PHASES.md](docs/PHASES.md) for verified acceptance evidence, and [docs/user/limitations.md](docs/user/limitations.md) for current fail-closed boundaries.
+The last published tag is **[v0.1.0](https://github.com/Graphula-io/graphula/releases/tag/v0.1.0)** (`M0`–`M5`). This tree's workspace version is `0.2.0`: `M6`–`M9` are done, and the M11 lineage page, opening sentence, and acceptance gate are in tree. The git tag `v0.2.0` is not cut, and the hosted demo site is still the `v0.1.0` gallery. No prebuilt binary installer, PyPI wheel, or crates.io package is published yet — build directly offline from source or explore the [live demos](https://graphula-io.github.io/graphula/). See [ROADMAP.md](ROADMAP.md) for milestone history, [docs/PHASES.md](docs/PHASES.md) for verified acceptance evidence, [docs/lineage.md](docs/lineage.md) for what is established and what Graphula adds, and [docs/user/limitations.md](docs/user/limitations.md) for current fail-closed boundaries.
 
 ## Contributing & license
 

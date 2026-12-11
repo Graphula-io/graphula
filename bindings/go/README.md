@@ -4,7 +4,7 @@ Zero-dependency, `CGO_ENABLED=0` Go SDK for the Graphula exact-rational discreti
 
 - **Exact scalars at compile time:** `Scalar` only accepts `Int`, `Uint`, `Frac`, `Rat(*big.Rat)`, or validated decimal/rational strings (`Dec`). Raw `float32`/`float64` values have no constructor, keeping IEEE-754 drift out of graphs and queries.
 - **Fluent `GraphBuilder` DSL:** Author complete `graphula/v1` graphs in pure Go (`NewGraph`, `Param`, `Circumstance`, `Node`, `FirstMatch`, `When`, `Brackets`, `LinearPhaseout`, `TagIf`, `SetUnion`, `SetDiff`).
-- **Zero-CGo CLI transport:** `Client` invokes the standalone Rust `graphula` binary over canonical `--json` and stdin JSONL (`--input -`) with `context.Context` support across all 21 CLI subcommands. Works across OS/architectures and scratch/distroless containers without a C toolchain.
+- **Zero-CGo CLI transport:** `Client` invokes the standalone Rust `graphula` binary over canonical `--json` and stdin JSONL (`--input -`) with `context.Context` support across all 22 CLI subcommands. Works across OS/architectures and scratch/distroless containers without a C toolchain.
 
 ## Quick start
 
@@ -41,7 +41,8 @@ func main() {
 		graphula.Case("alert", blend.Ge(cut), graphula.Sym("impersonation")),
 	}, graphula.Sym("benign"), "verdict"))
 
-	client, err := graphula.NewClient()
+	// Opt in to discovering local target/{release,debug}/graphula; production callers put graphula on PATH or set GRAPHULA_BIN.
+	client, err := graphula.NewClient(graphula.WithWorkspaceDiscovery())
 	if err != nil {
 		log.Fatal(err)
 	}
