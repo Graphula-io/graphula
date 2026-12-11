@@ -82,6 +82,6 @@
     "tier": "e2e",
     "requires": ["rust-toolchain", "python3"],
     "manual": false,
-    "skeleton": true
+    "skeleton": false
   }
 }

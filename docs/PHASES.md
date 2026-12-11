@@ -1,9 +1,9 @@
 ---
 repo: graphula
 schema: phases/v1
-current_phase: M10.3-complete
+current_phase: M11-in-progress
 updated: 2026-12-12
-updated_by: M10.1 + M10.3 complete (hybrid JSON formatting on fixtures/cited-reference-pack.json; hack/acceptance/m10_grid_miss.py wired into hack/acceptance/m10.sh with M10.skeleton=false; M10.2 remains blocked on an external graphula.witness/v1 runner). Verified green under sh hack/ci.sh.
+updated_by: M10.1 + M10.3 complete (M10.2 blocked) and M11 automated deliverables in tree (lineage page, plain opening sentence, refreshed limitations, acceptance gate, workspace 0.2.0 and changelog section). The v0.2.0 tag, hosted-runner check, and maintainer signoffs remain open.
 
 phases:
   - id: M0
@@ -522,7 +522,7 @@ phases:
 
   - id: M11
     title: Lineage and the v0.2.0 release
-    status: open
+    status: active
     depends_on:
       - M8
       - M9
@@ -530,11 +530,11 @@ phases:
     subphases:
       - id: M11.1
         title: Lineage page separating established technique from what Graphula adds
-        status: open
+        status: active
         deliverables:
           - id: M11.1-d1
-            done: false
-            desc: docs/lineage.md covering discretization and tuning, with each citation recording where and when it was checked against its source, linked from docs/DESIGN.md §1
+            done: true
+            desc: docs/lineage.md covering discretization and tuning, with each citation recording where and when it was checked against its source (2026-12-11), linked from docs/DESIGN.md §1
         acceptance:
           - id: M11.1-a1
             met: false
@@ -542,14 +542,14 @@ phases:
             method: manual
       - id: M11.2
         title: One plain sentence saying what the tool does, and refreshed limitations
-        status: open
+        status: active
         deliverables:
           - id: M11.2-d1
-            done: false
-            desc: README.md and the project site open with one sentence a reader new to the project can follow, and docs/user/limitations.md matches the shipped behavior of M6 to M9
+            done: true
+            desc: README.md and docs/user/README.md open with one sentence a reader new to the project can follow, and docs/user/limitations.md matches the shipped behavior of M6 to M9. The hosted landing on gh-pages is a separate branch and is unchanged
         acceptance:
           - id: M11.2-a1
-            met: false
+            met: true
             check: hack/acceptance/m11.sh reproduces every limitation listed and runs every command shown in README.md as written
             method: e2e
           - id: M11.2-a2
@@ -562,7 +562,7 @@ phases:
         deliverables:
           - id: M11.3-d1
             done: false
-            desc: workspace version 0.2.0, CHANGELOG.md, and the tag
+            desc: workspace version 0.2.0 and the CHANGELOG.md [0.2.0] section are prepared; the git tag is not cut
         acceptance:
           - id: M11.3-a1
             met: false
@@ -576,7 +576,7 @@ This document is the authoritative delivery ledger for Graphula. Milestone proof
 
 ## Open work
 
-M6 to M11 are the plan for `v0.2.0`. M6, M7, M8, M9, M10.1, and M10.3 are done. M10.2 is blocked on an external `graphula.witness/v1` runner, and M11 is next. M7.4 was taken ahead of M7.3 because the regions of M7.3 sum cell areas, and M7.2 showed such sums leaving `i128`. M6.4 was added to M6 on 2026-12-02 and taken before M7.3 as well: it changes a rule of the specification that every later slice reads. M6.5 and M7.5 were added the same day, after both were measured against `v0.1.0`: each takes back time that the slice before it cost where nothing was gained. The others carry no dates; order and exits are the plan.
+M6 to M11 are the plan for `v0.2.0`. M6, M7, M8, M9, M10.1, and M10.3 are done; M10.2 is blocked on an external `graphula.witness/v1` runner. M11's lineage page, the in-repo plain opening sentence, the refreshed limitations, the acceptance gate, the workspace version `0.2.0`, and the changelog section are in tree. Still open: the maintainer read of the lineage sources (M11.1-a1), a new-reader signoff of the plain sentence (M11.2-a2), the `v0.2.0` tag and the hosted-runner check at that tag (M11.3-a1), and the hosted site landing on `gh-pages`. M7.4 was taken ahead of M7.3 because the regions of M7.3 sum cell areas, and M7.2 showed such sums leaving `i128`. M6.4 was added to M6 on 2026-12-02 and taken before M7.3 as well: it changes a rule of the specification that every later slice reads. M6.5 and M7.5 were added the same day, after both were measured against `v0.1.0`: each takes back time that the slice before it cost where nothing was gained. The others carry no dates; order and exits are the plan.
 
 - **Status words:** `done`, `active`, `open`, `blocked`. A subphase is `done` when its acceptance check passes under the command it names, and not before. A check marked `manual` passes when a maintainer records its result in the evidence log.
 - **Two terms:** a *tracer bullet* is the thinnest end-to-end version of a slice, built to show that the path exists and expected to be replaced. A *steel thread* is the version that stays.
@@ -590,13 +590,19 @@ M6 to M11 are the plan for `v0.2.0`. M6, M7, M8, M9, M10.1, and M10.3 are done. 
   - *M10.3 proofs verified in `hack/acceptance/m10.sh`.* (1) Saver's credit `--mode skipped-regime` on `[0, 40000]` `--delta 10000` proves `(20000, 30000)` skips `($23,000, $25,000]` (`$400`/`twenty_percent` at `$24,000`); (2) Roth IRA `--mode skipped-regime` on `[160000, 161000]` `--delta 1000` proves `(160000, 161000)` skips interior `$10` regimes (`[1120100/7, 1120250/7)` at `$460`); (3) Roth IRA `--mode subgrid-boundary` on `[160570, 160573]` `--delta 1` proves `1124000/7` lies strictly inside `($160,571, $160,572)` confirmed by `2247997/14 -> $210` and `1124002/7 -> $200`; (4) Negative control on Saver's `[20000, 30000]` `--delta 1000` exits non-zero because `$24,000` hits `($23,000, $25,000]`.
   - *Checked by.* `sh hack/acceptance/m10.sh` (`[m10] PASS`, exit `0`) and full `sh hack/ci.sh` (`[M10] PASS`, `==> [ci] GREEN`). M10 remains `status: blocked` overall because `M10.2` stays blocked on an external `graphula.witness/v1` runner.
 
+- **2026-12-11 (M11 automated deliverables in tree; maintainer signoff and the tag still open):** The lineage page, the plain opening sentence on the in-repo landings, the limitations page, and `hack/acceptance/m11.sh` are in the worktree. The workspace version is `0.2.0` and `CHANGELOG.md` has a `[0.2.0]` section. The git tag `v0.2.0` was not created. The hosted landing on `gh-pages` was not edited.
+  - *M11.1-d1.* `docs/lineage.md` separates established discretization and tuning technique from what Graphula adds. Each of the eleven citations names the source it was checked against on 2026-12-11. `docs/DESIGN.md` §1 links the page. M11.1-a1, the maintainer read of those sources, is not met.
+  - *M11.2-d1 and M11.2-a1.* `README.md` and `docs/user/README.md` open with one plain sentence. `docs/user/limitations.md` matches the shipped M6–M9 behavior, including order-independent `and`/`or`, arrangement regions, box margin, `--min-margin`, `--held-out`, `--folds`, and directional `descent` with the stated \(O(n^d)\) limit. `hack/acceptance/m11.sh` is the end-to-end check, and `hack/acceptance/phases.json` marks M11 `skeleton: false`. M11.2-a2, a new-reader signoff of the sentence, is not met. The `gh-pages` landing is unchanged.
+  - *M11.3.* Version and changelog notes are prepared. M11.3-d1 stays undone because the tag is part of that deliverable. M11.3-a1 (hosted runners and `sh hack/bench.sh` at the tagged commit) is not met.
+  - *Checked by.* `sh hack/ci.sh` and `sh hack/bench.sh` on this worktree. That local run is not the hosted-runner check M11.3-a1 names, and it is not a check of a `v0.2.0` tag.
+
 - **2026-12-11 (M10.1 complete: a 2024 statutory pack in which every figure cites its published source):** `fixtures/cited-reference-pack.json` (873 nodes) cites Rev. Proc. 2023-34 §3.01 Tables 1–4 and §3.15(1), Notice 2023-75, and the structural rules of 26 USC 1(j), 63(c)(2), 25B(a)–(b), 219(b)(5), 219(g)(2)(B)–(C), 219(g)(4), and 408A(c)(3). No crate changed. Scenarios in `fixtures/cited-reference-pack-witnesses.json` (68 witnesses) are synthetic. M10.2 stays blocked.
   - *Sweeps.* `magi` on `[0, 250000]` and `taxable_income` on `[0, 800000]`.
   - *Narrow boundaries.* Unmarried, under age 50, the Roth $200 floor starts at modified AGI `1124000/7` (between $160,571 and $160,572). The previous piece is $210 on `[$160,550, 1124000/7)`, and $0 begins at $161,000. The first $10 cut is `1022150/7`. Joint, under age 50, the floor starts at `1678000/7`. Married filing separately and not living apart, the full $7,000 lasts only below `100/7` and the floor starts at `68000/7`. The saver's-credit 20% band for all other filers is `($23,000, $25,000]`.
   - *Regime counts from `graphula atlas --json`.* Roth on `magi` `[0, 250000]`: 682 regimes unmarried under 50, 782 unmarried age 50, 682 joint under 50, 682 married filing separately under 50. Saver's credit: 4 regimes for unmarried, joint, and head of household. Ordinary income tax on `taxable_income` `[0, 800000]`: 7 regimes for each of the four tables. Basic standard deduction, unmarried, on `magi`: 1 regime.
   - *Checked by.* `python3 -I -B hack/acceptance/m10_1_check.py` (citation coverage, `graphula validate`, 68 witnesses via `eval --json` and `atlas --json`, and an independent recomputation of every regime midpoint on the sweeps above).
 
-- **2026-12-10 (M9 complete:** exact 1D directional line search, deterministic multi-parameter descent with optimality certificate, and documented $O(n^d)$ limit):** Bounds Assumption A3 from `docs/DESIGN.md` §3 across Rust core, CLI, C/WASM FFI, Go SDK, and Python bindings without approximation or external dependencies.
+- **2026-12-10 (M9 complete: exact 1D directional line search, deterministic multi-parameter descent with optimality certificate, and documented $O(n^d)$ limit):** Bounds Assumption A3 from `docs/DESIGN.md` §3 across Rust core, CLI, C/WASM FFI, Go SDK, and Python bindings without approximation or external dependencies.
   - *M9.1 (Exact 1D sweep along a rational direction).* Authored `docs/design/m9-exact-line-search.md`, generalized `EvalCtx` in `crates/graphula-core/src/engine.rs` (`SweepBinding::Line`, `resolve_param_line`, `discretize_line`), added `box_line_bounds`, `line_point_at`, and `tune_line` (`TuneLineReport`) in `crates/graphula-core/src/calibrate.rs`, and added `evaluate_held_out_line` / `kfold_tune_line` in `crates/graphula-core/src/validation.rs`. Wired `--direction` and `--origin` on `graphula tune` (`crates/graphula-cli/src/m4.rs`), `graphula_tune_line_json` / `graphula_wasm_tune_line` in `graphula-ffi`, `Client.TuneLine` in `bindings/go/`, and `GraphulaFFI.tune_line` in `bindings/python/graphula.py`. Any product of two simultaneously swept parameters fails closed with `CoreError::NonAffineSweep`.
   - *M9.2 (Deterministic descent and certificate).* Implemented `crates/graphula-core/src/descent.rs` (`descent`, `DirectionPreset::Coordinate` / `CoordinateAndDiagonal`, pure integer `SplitMix64` multi-start seeding, exact standalone `tune_line` steps accepting strictly improving exact objective transitions only, and a directional optimality certificate checking every searched direction freshly at `final_point`, plus honest `max_iters_reached` and `infeasible` exit-2 states). Added `graphula descent` (`crates/graphula-cli/src/m9.rs`), `graphula_descent_json` / `graphula_wasm_descent`, `Client.Descent`, `GraphulaFFI.descent`, and clean-room 4-parameter synthetic fixture `fixtures/multi-signal-scoring.json` + `fixtures/multi-signal-scoring-labeled.jsonl`.
   - *M9.3 (Documented limit).* Embedded `DESCENT_SCOPE_LABEL` (`"optimal along the searched directions (not a global optimum over >2 parameters)"`) in every descent JSON and text report, and updated `docs/user/limitations.md` and `docs/user/concepts.md` to state that each 1D line and 2D slice is exact while global optimality over $>2$ parameters is not claimed due to $O(n^d)$ arrangement scaling.
