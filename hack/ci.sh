@@ -123,4 +123,7 @@ else
   echo "  no commits yet; skipping commit-history DCO check"
 fi
 
+echo "==> [ci] 7. optional bil reference model (skipped without a bil binary)"
+sh hack/bil.sh
+
 echo "==> [ci] GREEN"
