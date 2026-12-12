@@ -1,0 +1,1860 @@
+{
+  "schema": "graphula.cited-witnesses/v1",
+  "pack": "fixtures/cited-reference-pack.json",
+  "note": "Every params object is a synthetic scenario. Published figures live in the pack and are not personal records.",
+  "witnesses": [
+    {
+      "id": "roth-unmarried-u50-zero-magi",
+      "circumstances": {
+        "filing_status": "unmarried",
+        "age_50": "no",
+        "lived_apart_all_year": "no"
+      },
+      "params": {
+        "magi": "0",
+        "taxable_income": "0",
+        "qualified_savings_contributions": "2000"
+      },
+      "output": "roth_ira_contribution_limit",
+      "expected": {
+        "status": "determined",
+        "value": "7000"
+      },
+      "sources": [
+        "Notice 2023-75 (2024 section 219(b)(5)(A) deductible amount $7,000)",
+        "26 USC 408A(c)(3)(A)",
+        "Notice 2023-75, 2023-47 I.R.B. 1256"
+      ],
+      "atlas": {
+        "axis": "magi",
+        "min": "0",
+        "max": "250000"
+      }
+    },
+    {
+      "id": "roth-unmarried-u50-below",
+      "circumstances": {
+        "filing_status": "unmarried",
+        "age_50": "no",
+        "lived_apart_all_year": "no"
+      },
+      "params": {
+        "magi": "140000",
+        "taxable_income": "0",
+        "qualified_savings_contributions": "2000"
+      },
+      "output": "roth_ira_contribution_limit",
+      "expected": {
+        "status": "determined",
+        "value": "7000"
+      },
+      "sources": [
+        "Notice 2023-75 (2024 section 219(b)(5)(A) deductible amount $7,000)",
+        "26 USC 408A(c)(3)(A)",
+        "Notice 2023-75, 2023-47 I.R.B. 1256"
+      ],
+      "atlas": {
+        "axis": "magi",
+        "min": "0",
+        "max": "250000"
+      }
+    },
+    {
+      "id": "roth-unmarried-u50-at-applicable",
+      "circumstances": {
+        "filing_status": "unmarried",
+        "age_50": "no",
+        "lived_apart_all_year": "no"
+      },
+      "params": {
+        "magi": "146000",
+        "taxable_income": "0",
+        "qualified_savings_contributions": "2000"
+      },
+      "output": "roth_ira_contribution_limit",
+      "expected": {
+        "status": "determined",
+        "value": "7000"
+      },
+      "sources": [
+        "Notice 2023-75 (2024 section 219(b)(5)(A) deductible amount $7,000)",
+        "26 USC 408A(c)(3)(A)",
+        "Notice 2023-75, 2023-47 I.R.B. 1256"
+      ],
+      "atlas": {
+        "axis": "magi",
+        "min": "0",
+        "max": "250000"
+      }
+    },
+    {
+      "id": "roth-unmarried-u50-just-below-first-cut",
+      "circumstances": {
+        "filing_status": "unmarried",
+        "age_50": "no",
+        "lived_apart_all_year": "no"
+      },
+      "params": {
+        "magi": "1022149/7",
+        "taxable_income": "0",
+        "qualified_savings_contributions": "2000"
+      },
+      "output": "roth_ira_contribution_limit",
+      "expected": {
+        "status": "determined",
+        "value": "7000"
+      },
+      "sources": [
+        "Notice 2023-75 (2024 section 219(b)(5)(A) deductible amount $7,000)",
+        "26 USC 408A(c)(3)(A)",
+        "Notice 2023-75, 2023-47 I.R.B. 1256"
+      ],
+      "atlas": {
+        "axis": "magi",
+        "min": "0",
+        "max": "250000"
+      }
+    },
+    {
+      "id": "roth-unmarried-u50-first-cut",
+      "circumstances": {
+        "filing_status": "unmarried",
+        "age_50": "no",
+        "lived_apart_all_year": "no"
+      },
+      "params": {
+        "magi": "1022150/7",
+        "taxable_income": "0",
+        "qualified_savings_contributions": "2000"
+      },
+      "output": "roth_ira_contribution_limit",
+      "expected": {
+        "status": "determined",
+        "value": "6990"
+      },
+      "sources": [
+        "26 USC 219(g)(2)(C) (round down to the next lowest multiple of $10)",
+        "26 USC 408A(c)(3)(A)"
+      ],
+      "atlas": {
+        "axis": "magi",
+        "min": "0",
+        "max": "250000"
+      }
+    },
+    {
+      "id": "roth-unmarried-u50-pub590-example",
+      "circumstances": {
+        "filing_status": "unmarried",
+        "age_50": "no",
+        "lived_apart_all_year": "no"
+      },
+      "params": {
+        "magi": "147000",
+        "taxable_income": "0",
+        "qualified_savings_contributions": "2000"
+      },
+      "output": "roth_ira_contribution_limit",
+      "expected": {
+        "status": "determined",
+        "value": "6540"
+      },
+      "sources": [
+        "26 USC 219(g)(2)(C) (round down to the next lowest multiple of $10)",
+        "26 USC 408A(c)(3)(A)"
+      ],
+      "atlas": {
+        "axis": "magi",
+        "min": "0",
+        "max": "250000"
+      }
+    },
+    {
+      "id": "roth-unmarried-u50-start-of-210",
+      "circumstances": {
+        "filing_status": "unmarried",
+        "age_50": "no",
+        "lived_apart_all_year": "no"
+      },
+      "params": {
+        "magi": "160550",
+        "taxable_income": "0",
+        "qualified_savings_contributions": "2000"
+      },
+      "output": "roth_ira_contribution_limit",
+      "expected": {
+        "status": "determined",
+        "value": "210"
+      },
+      "sources": [
+        "26 USC 219(g)(2)(C) (round down to the next lowest multiple of $10)",
+        "26 USC 408A(c)(3)(A)"
+      ],
+      "atlas": {
+        "axis": "magi",
+        "min": "0",
+        "max": "250000"
+      }
+    },
+    {
+      "id": "roth-unmarried-u50-just-below-floor",
+      "circumstances": {
+        "filing_status": "unmarried",
+        "age_50": "no",
+        "lived_apart_all_year": "no"
+      },
+      "params": {
+        "magi": "1123999/7",
+        "taxable_income": "0",
+        "qualified_savings_contributions": "2000"
+      },
+      "output": "roth_ira_contribution_limit",
+      "expected": {
+        "status": "determined",
+        "value": "210"
+      },
+      "sources": [
+        "26 USC 219(g)(2)(C) (round down to the next lowest multiple of $10)",
+        "26 USC 408A(c)(3)(A)"
+      ],
+      "atlas": {
+        "axis": "magi",
+        "min": "0",
+        "max": "250000"
+      }
+    },
+    {
+      "id": "roth-unmarried-u50-floor-entry",
+      "circumstances": {
+        "filing_status": "unmarried",
+        "age_50": "no",
+        "lived_apart_all_year": "no"
+      },
+      "params": {
+        "magi": "1124000/7",
+        "taxable_income": "0",
+        "qualified_savings_contributions": "2000"
+      },
+      "output": "roth_ira_contribution_limit",
+      "expected": {
+        "status": "determined",
+        "value": "200"
+      },
+      "sources": [
+        "26 USC 219(g)(2)(B) (dollar limitation not reduced below $200 unless reduced to zero)",
+        "26 USC 219(g)(2)(C) (round down to the next lowest multiple of $10)",
+        "26 USC 408A(c)(3)(A)"
+      ],
+      "atlas": {
+        "axis": "magi",
+        "min": "0",
+        "max": "250000"
+      }
+    },
+    {
+      "id": "roth-unmarried-u50-integer-inside-floor",
+      "circumstances": {
+        "filing_status": "unmarried",
+        "age_50": "no",
+        "lived_apart_all_year": "no"
+      },
+      "params": {
+        "magi": "160572",
+        "taxable_income": "0",
+        "qualified_savings_contributions": "2000"
+      },
+      "output": "roth_ira_contribution_limit",
+      "expected": {
+        "status": "determined",
+        "value": "200"
+      },
+      "sources": [
+        "26 USC 219(g)(2)(B) (dollar limitation not reduced below $200 unless reduced to zero)",
+        "26 USC 219(g)(2)(C) (round down to the next lowest multiple of $10)",
+        "26 USC 408A(c)(3)(A)"
+      ],
+      "atlas": {
+        "axis": "magi",
+        "min": "0",
+        "max": "250000"
+      }
+    },
+    {
+      "id": "roth-unmarried-u50-just-below-end",
+      "circumstances": {
+        "filing_status": "unmarried",
+        "age_50": "no",
+        "lived_apart_all_year": "no"
+      },
+      "params": {
+        "magi": "160999",
+        "taxable_income": "0",
+        "qualified_savings_contributions": "2000"
+      },
+      "output": "roth_ira_contribution_limit",
+      "expected": {
+        "status": "determined",
+        "value": "200"
+      },
+      "sources": [
+        "26 USC 219(g)(2)(B) (dollar limitation not reduced below $200 unless reduced to zero)",
+        "26 USC 219(g)(2)(C) (round down to the next lowest multiple of $10)",
+        "26 USC 408A(c)(3)(A)"
+      ],
+      "atlas": {
+        "axis": "magi",
+        "min": "0",
+        "max": "250000"
+      }
+    },
+    {
+      "id": "roth-unmarried-u50-at-end",
+      "circumstances": {
+        "filing_status": "unmarried",
+        "age_50": "no",
+        "lived_apart_all_year": "no"
+      },
+      "params": {
+        "magi": "161000",
+        "taxable_income": "0",
+        "qualified_savings_contributions": "2000"
+      },
+      "output": "roth_ira_contribution_limit",
+      "expected": {
+        "status": "determined",
+        "value": "0"
+      },
+      "sources": [
+        "26 USC 408A(c)(3)(A) (no contribution once modified AGI reaches the phase-out end)",
+        "26 USC 408A(c)(3)(A)"
+      ],
+      "atlas": {
+        "axis": "magi",
+        "min": "0",
+        "max": "250000"
+      }
+    },
+    {
+      "id": "roth-unmarried-u50-above-end",
+      "circumstances": {
+        "filing_status": "unmarried",
+        "age_50": "no",
+        "lived_apart_all_year": "no"
+      },
+      "params": {
+        "magi": "200000",
+        "taxable_income": "0",
+        "qualified_savings_contributions": "2000"
+      },
+      "output": "roth_ira_contribution_limit",
+      "expected": {
+        "status": "determined",
+        "value": "0"
+      },
+      "sources": [
+        "26 USC 408A(c)(3)(A) (no contribution once modified AGI reaches the phase-out end)",
+        "26 USC 408A(c)(3)(A)"
+      ],
+      "atlas": {
+        "axis": "magi",
+        "min": "0",
+        "max": "250000"
+      }
+    },
+    {
+      "id": "roth-unmarried-a50-below",
+      "circumstances": {
+        "filing_status": "unmarried",
+        "age_50": "yes",
+        "lived_apart_all_year": "no"
+      },
+      "params": {
+        "magi": "100000",
+        "taxable_income": "0",
+        "qualified_savings_contributions": "2000"
+      },
+      "output": "roth_ira_contribution_limit",
+      "expected": {
+        "status": "determined",
+        "value": "8000"
+      },
+      "sources": [
+        "IRS Publication 590-A (2024) (Roth contribution limit $8,000 if age 50 or older)",
+        "Notice 2023-75 (2024 section 219(b)(5)(B)(ii) catch-up remains $1,000)",
+        "Notice 2023-75 (2024 section 219(b)(5)(A) deductible amount $7,000)"
+      ],
+      "atlas": {
+        "axis": "magi",
+        "min": "0",
+        "max": "250000"
+      }
+    },
+    {
+      "id": "roth-unmarried-a50-just-below-floor",
+      "circumstances": {
+        "filing_status": "unmarried",
+        "age_50": "yes",
+        "lived_apart_all_year": "no"
+      },
+      "params": {
+        "magi": "160624",
+        "taxable_income": "0",
+        "qualified_savings_contributions": "2000"
+      },
+      "output": "roth_ira_contribution_limit",
+      "expected": {
+        "status": "determined",
+        "value": "210"
+      },
+      "sources": [
+        "26 USC 219(g)(2)(C) (round down to the next lowest multiple of $10)",
+        "26 USC 408A(c)(3)(A)"
+      ],
+      "atlas": {
+        "axis": "magi",
+        "min": "0",
+        "max": "250000"
+      }
+    },
+    {
+      "id": "roth-unmarried-a50-floor-entry",
+      "circumstances": {
+        "filing_status": "unmarried",
+        "age_50": "yes",
+        "lived_apart_all_year": "no"
+      },
+      "params": {
+        "magi": "160625",
+        "taxable_income": "0",
+        "qualified_savings_contributions": "2000"
+      },
+      "output": "roth_ira_contribution_limit",
+      "expected": {
+        "status": "determined",
+        "value": "200"
+      },
+      "sources": [
+        "26 USC 219(g)(2)(B) (dollar limitation not reduced below $200 unless reduced to zero)",
+        "26 USC 219(g)(2)(C) (round down to the next lowest multiple of $10)",
+        "26 USC 408A(c)(3)(A)"
+      ],
+      "atlas": {
+        "axis": "magi",
+        "min": "0",
+        "max": "250000"
+      }
+    },
+    {
+      "id": "roth-unmarried-a50-at-end",
+      "circumstances": {
+        "filing_status": "unmarried",
+        "age_50": "yes",
+        "lived_apart_all_year": "no"
+      },
+      "params": {
+        "magi": "161000",
+        "taxable_income": "0",
+        "qualified_savings_contributions": "2000"
+      },
+      "output": "roth_ira_contribution_limit",
+      "expected": {
+        "status": "determined",
+        "value": "0"
+      },
+      "sources": [
+        "26 USC 408A(c)(3)(A) (no contribution once modified AGI reaches the phase-out end)",
+        "26 USC 408A(c)(3)(A)"
+      ],
+      "atlas": {
+        "axis": "magi",
+        "min": "0",
+        "max": "250000"
+      }
+    },
+    {
+      "id": "roth-joint-u50-at-applicable",
+      "circumstances": {
+        "filing_status": "joint",
+        "age_50": "no",
+        "lived_apart_all_year": "no"
+      },
+      "params": {
+        "magi": "230000",
+        "taxable_income": "0",
+        "qualified_savings_contributions": "2000"
+      },
+      "output": "roth_ira_contribution_limit",
+      "expected": {
+        "status": "determined",
+        "value": "7000"
+      },
+      "sources": [
+        "Notice 2023-75 (2024 section 219(b)(5)(A) deductible amount $7,000)",
+        "26 USC 408A(c)(3)(A)",
+        "Notice 2023-75, 2023-47 I.R.B. 1256"
+      ],
+      "atlas": {
+        "axis": "magi",
+        "min": "0",
+        "max": "250000"
+      }
+    },
+    {
+      "id": "roth-joint-u50-floor-entry",
+      "circumstances": {
+        "filing_status": "joint",
+        "age_50": "no",
+        "lived_apart_all_year": "no"
+      },
+      "params": {
+        "magi": "1678000/7",
+        "taxable_income": "0",
+        "qualified_savings_contributions": "2000"
+      },
+      "output": "roth_ira_contribution_limit",
+      "expected": {
+        "status": "determined",
+        "value": "200"
+      },
+      "sources": [
+        "26 USC 219(g)(2)(B) (dollar limitation not reduced below $200 unless reduced to zero)",
+        "26 USC 219(g)(2)(C) (round down to the next lowest multiple of $10)",
+        "26 USC 408A(c)(3)(A)"
+      ],
+      "atlas": {
+        "axis": "magi",
+        "min": "0",
+        "max": "250000"
+      }
+    },
+    {
+      "id": "roth-joint-u50-at-end",
+      "circumstances": {
+        "filing_status": "joint",
+        "age_50": "no",
+        "lived_apart_all_year": "no"
+      },
+      "params": {
+        "magi": "240000",
+        "taxable_income": "0",
+        "qualified_savings_contributions": "2000"
+      },
+      "output": "roth_ira_contribution_limit",
+      "expected": {
+        "status": "determined",
+        "value": "0"
+      },
+      "sources": [
+        "26 USC 408A(c)(3)(A) (no contribution once modified AGI reaches the phase-out end)",
+        "26 USC 408A(c)(3)(A)"
+      ],
+      "atlas": {
+        "axis": "magi",
+        "min": "0",
+        "max": "250000"
+      }
+    },
+    {
+      "id": "roth-mfs-together-above-end",
+      "circumstances": {
+        "filing_status": "married_separate",
+        "age_50": "no",
+        "lived_apart_all_year": "no"
+      },
+      "params": {
+        "magi": "100000",
+        "taxable_income": "0",
+        "qualified_savings_contributions": "2000"
+      },
+      "output": "roth_ira_contribution_limit",
+      "expected": {
+        "status": "determined",
+        "value": "0"
+      },
+      "sources": [
+        "26 USC 408A(c)(3)(A) (no contribution once modified AGI reaches the phase-out end)",
+        "26 USC 408A(c)(3)(A)"
+      ],
+      "atlas": {
+        "axis": "magi",
+        "min": "0",
+        "max": "250000"
+      }
+    },
+    {
+      "id": "roth-mfs-together-at-zero",
+      "circumstances": {
+        "filing_status": "married_separate",
+        "age_50": "no",
+        "lived_apart_all_year": "no"
+      },
+      "params": {
+        "magi": "0",
+        "taxable_income": "0",
+        "qualified_savings_contributions": "2000"
+      },
+      "output": "roth_ira_contribution_limit",
+      "expected": {
+        "status": "determined",
+        "value": "7000"
+      },
+      "sources": [
+        "Notice 2023-75 (2024 section 219(b)(5)(A) deductible amount $7,000)",
+        "26 USC 408A(c)(3)(A)",
+        "Notice 2023-75, 2023-47 I.R.B. 1256"
+      ],
+      "atlas": {
+        "axis": "magi",
+        "min": "0",
+        "max": "250000"
+      }
+    },
+    {
+      "id": "roth-mfs-together-first-cut",
+      "circumstances": {
+        "filing_status": "married_separate",
+        "age_50": "no",
+        "lived_apart_all_year": "no"
+      },
+      "params": {
+        "magi": "100/7",
+        "taxable_income": "0",
+        "qualified_savings_contributions": "2000"
+      },
+      "output": "roth_ira_contribution_limit",
+      "expected": {
+        "status": "determined",
+        "value": "6990"
+      },
+      "sources": [
+        "26 USC 219(g)(2)(C) (round down to the next lowest multiple of $10)",
+        "26 USC 408A(c)(3)(A)"
+      ],
+      "atlas": {
+        "axis": "magi",
+        "min": "0",
+        "max": "250000"
+      }
+    },
+    {
+      "id": "roth-mfs-together-floor",
+      "circumstances": {
+        "filing_status": "married_separate",
+        "age_50": "no",
+        "lived_apart_all_year": "no"
+      },
+      "params": {
+        "magi": "68000/7",
+        "taxable_income": "0",
+        "qualified_savings_contributions": "2000"
+      },
+      "output": "roth_ira_contribution_limit",
+      "expected": {
+        "status": "determined",
+        "value": "200"
+      },
+      "sources": [
+        "26 USC 219(g)(2)(B) (dollar limitation not reduced below $200 unless reduced to zero)",
+        "26 USC 219(g)(2)(C) (round down to the next lowest multiple of $10)",
+        "26 USC 408A(c)(3)(A)"
+      ],
+      "atlas": {
+        "axis": "magi",
+        "min": "0",
+        "max": "250000"
+      }
+    },
+    {
+      "id": "roth-mfs-together-at-end",
+      "circumstances": {
+        "filing_status": "married_separate",
+        "age_50": "no",
+        "lived_apart_all_year": "no"
+      },
+      "params": {
+        "magi": "10000",
+        "taxable_income": "0",
+        "qualified_savings_contributions": "2000"
+      },
+      "output": "roth_ira_contribution_limit",
+      "expected": {
+        "status": "determined",
+        "value": "0"
+      },
+      "sources": [
+        "26 USC 408A(c)(3)(A) (no contribution once modified AGI reaches the phase-out end)",
+        "26 USC 408A(c)(3)(A)"
+      ],
+      "atlas": {
+        "axis": "magi",
+        "min": "0",
+        "max": "250000"
+      }
+    },
+    {
+      "id": "roth-mfs-apart-below",
+      "circumstances": {
+        "filing_status": "married_separate",
+        "age_50": "no",
+        "lived_apart_all_year": "yes"
+      },
+      "params": {
+        "magi": "100000",
+        "taxable_income": "0",
+        "qualified_savings_contributions": "2000"
+      },
+      "output": "roth_ira_contribution_limit",
+      "expected": {
+        "status": "determined",
+        "value": "7000"
+      },
+      "sources": [
+        "Notice 2023-75 (2024 section 219(b)(5)(A) deductible amount $7,000)",
+        "26 USC 408A(c)(3)(A)",
+        "Notice 2023-75, 2023-47 I.R.B. 1256",
+        "26 USC 219(g)(4) (married filing separately and living apart all year is not treated as married)"
+      ],
+      "atlas": {
+        "axis": "magi",
+        "min": "0",
+        "max": "250000"
+      }
+    },
+    {
+      "id": "roth-qss-below",
+      "circumstances": {
+        "filing_status": "qualifying_surviving_spouse",
+        "age_50": "no",
+        "lived_apart_all_year": "no"
+      },
+      "params": {
+        "magi": "200000",
+        "taxable_income": "0",
+        "qualified_savings_contributions": "2000"
+      },
+      "output": "roth_ira_contribution_limit",
+      "expected": {
+        "status": "determined",
+        "value": "7000"
+      },
+      "sources": [
+        "Notice 2023-75 (2024 section 219(b)(5)(A) deductible amount $7,000)",
+        "26 USC 408A(c)(3)(A)",
+        "Notice 2023-75, 2023-47 I.R.B. 1256",
+        "IRS Publication 590-A (2024) Table 2-1 (qualifying surviving spouse shares the joint $230,000 to $240,000 Roth range)"
+      ],
+      "atlas": {
+        "axis": "magi",
+        "min": "0",
+        "max": "250000"
+      }
+    },
+    {
+      "id": "savers-other-50-at-23000",
+      "circumstances": {
+        "filing_status": "unmarried",
+        "age_50": "no",
+        "lived_apart_all_year": "no"
+      },
+      "params": {
+        "magi": "23000",
+        "taxable_income": "0",
+        "qualified_savings_contributions": "2000"
+      },
+      "output": "savers_credit",
+      "expected": {
+        "status": "determined",
+        "value": "1000"
+      },
+      "sources": [
+        "26 USC 25B(b)(1) (applicable percentage 50%)",
+        "Notice 2023-75 (2024 section 25B(b)(1) all other taxpayers, (A) not over $23,000)"
+      ],
+      "atlas": {
+        "axis": "magi",
+        "min": "0",
+        "max": "250000"
+      }
+    },
+    {
+      "id": "savers-other-50-at-23000-tier",
+      "circumstances": {
+        "filing_status": "unmarried",
+        "age_50": "no",
+        "lived_apart_all_year": "no"
+      },
+      "params": {
+        "magi": "23000",
+        "taxable_income": "0",
+        "qualified_savings_contributions": "2000"
+      },
+      "output": "savers_credit_tier",
+      "expected": {
+        "status": "determined",
+        "sym": "fifty_percent"
+      },
+      "sources": [
+        "26 USC 25B(b)(1) (applicable percentage 50%)",
+        "Notice 2023-75 (2024 section 25B(b)(1) all other taxpayers, (A) not over $23,000)"
+      ],
+      "atlas": {
+        "axis": "magi",
+        "min": "0",
+        "max": "250000"
+      }
+    },
+    {
+      "id": "savers-other-20-just-over",
+      "circumstances": {
+        "filing_status": "unmarried",
+        "age_50": "no",
+        "lived_apart_all_year": "no"
+      },
+      "params": {
+        "magi": "46001/2",
+        "taxable_income": "0",
+        "qualified_savings_contributions": "2000"
+      },
+      "output": "savers_credit",
+      "expected": {
+        "status": "determined",
+        "value": "400"
+      },
+      "sources": [
+        "26 USC 25B(b)(1) (applicable percentage 20%)",
+        "Notice 2023-75 (2024 section 25B(b)(1) all other taxpayers, (B) not over $25,000)"
+      ],
+      "atlas": {
+        "axis": "magi",
+        "min": "0",
+        "max": "250000"
+      }
+    },
+    {
+      "id": "savers-other-20-just-over-tier",
+      "circumstances": {
+        "filing_status": "unmarried",
+        "age_50": "no",
+        "lived_apart_all_year": "no"
+      },
+      "params": {
+        "magi": "46001/2",
+        "taxable_income": "0",
+        "qualified_savings_contributions": "2000"
+      },
+      "output": "savers_credit_tier",
+      "expected": {
+        "status": "determined",
+        "sym": "twenty_percent"
+      },
+      "sources": [
+        "26 USC 25B(b)(1) (applicable percentage 20%)",
+        "Notice 2023-75 (2024 section 25B(b)(1) all other taxpayers, (B) not over $25,000)"
+      ],
+      "atlas": {
+        "axis": "magi",
+        "min": "0",
+        "max": "250000"
+      }
+    },
+    {
+      "id": "savers-other-20-mid",
+      "circumstances": {
+        "filing_status": "unmarried",
+        "age_50": "no",
+        "lived_apart_all_year": "no"
+      },
+      "params": {
+        "magi": "24000",
+        "taxable_income": "0",
+        "qualified_savings_contributions": "2000"
+      },
+      "output": "savers_credit",
+      "expected": {
+        "status": "determined",
+        "value": "400"
+      },
+      "sources": [
+        "26 USC 25B(b)(1) (applicable percentage 20%)",
+        "Notice 2023-75 (2024 section 25B(b)(1) all other taxpayers, (B) not over $25,000)"
+      ],
+      "atlas": {
+        "axis": "magi",
+        "min": "0",
+        "max": "250000"
+      }
+    },
+    {
+      "id": "savers-other-20-mid-tier",
+      "circumstances": {
+        "filing_status": "unmarried",
+        "age_50": "no",
+        "lived_apart_all_year": "no"
+      },
+      "params": {
+        "magi": "24000",
+        "taxable_income": "0",
+        "qualified_savings_contributions": "2000"
+      },
+      "output": "savers_credit_tier",
+      "expected": {
+        "status": "determined",
+        "sym": "twenty_percent"
+      },
+      "sources": [
+        "26 USC 25B(b)(1) (applicable percentage 20%)",
+        "Notice 2023-75 (2024 section 25B(b)(1) all other taxpayers, (B) not over $25,000)"
+      ],
+      "atlas": {
+        "axis": "magi",
+        "min": "0",
+        "max": "250000"
+      }
+    },
+    {
+      "id": "savers-other-20-at-25000",
+      "circumstances": {
+        "filing_status": "unmarried",
+        "age_50": "no",
+        "lived_apart_all_year": "no"
+      },
+      "params": {
+        "magi": "25000",
+        "taxable_income": "0",
+        "qualified_savings_contributions": "2000"
+      },
+      "output": "savers_credit",
+      "expected": {
+        "status": "determined",
+        "value": "400"
+      },
+      "sources": [
+        "26 USC 25B(b)(1) (applicable percentage 20%)",
+        "Notice 2023-75 (2024 section 25B(b)(1) all other taxpayers, (B) not over $25,000)"
+      ],
+      "atlas": {
+        "axis": "magi",
+        "min": "0",
+        "max": "250000"
+      }
+    },
+    {
+      "id": "savers-other-20-at-25000-tier",
+      "circumstances": {
+        "filing_status": "unmarried",
+        "age_50": "no",
+        "lived_apart_all_year": "no"
+      },
+      "params": {
+        "magi": "25000",
+        "taxable_income": "0",
+        "qualified_savings_contributions": "2000"
+      },
+      "output": "savers_credit_tier",
+      "expected": {
+        "status": "determined",
+        "sym": "twenty_percent"
+      },
+      "sources": [
+        "26 USC 25B(b)(1) (applicable percentage 20%)",
+        "Notice 2023-75 (2024 section 25B(b)(1) all other taxpayers, (B) not over $25,000)"
+      ],
+      "atlas": {
+        "axis": "magi",
+        "min": "0",
+        "max": "250000"
+      }
+    },
+    {
+      "id": "savers-other-10-just-over",
+      "circumstances": {
+        "filing_status": "unmarried",
+        "age_50": "no",
+        "lived_apart_all_year": "no"
+      },
+      "params": {
+        "magi": "25001",
+        "taxable_income": "0",
+        "qualified_savings_contributions": "2000"
+      },
+      "output": "savers_credit",
+      "expected": {
+        "status": "determined",
+        "value": "200"
+      },
+      "sources": [
+        "26 USC 25B(b)(1) (applicable percentage 10%)",
+        "Notice 2023-75 (2024 section 25B(b)(1) all other taxpayers, (C) and (D) not over $38,250)"
+      ],
+      "atlas": {
+        "axis": "magi",
+        "min": "0",
+        "max": "250000"
+      }
+    },
+    {
+      "id": "savers-other-10-just-over-tier",
+      "circumstances": {
+        "filing_status": "unmarried",
+        "age_50": "no",
+        "lived_apart_all_year": "no"
+      },
+      "params": {
+        "magi": "25001",
+        "taxable_income": "0",
+        "qualified_savings_contributions": "2000"
+      },
+      "output": "savers_credit_tier",
+      "expected": {
+        "status": "determined",
+        "sym": "ten_percent"
+      },
+      "sources": [
+        "26 USC 25B(b)(1) (applicable percentage 10%)",
+        "Notice 2023-75 (2024 section 25B(b)(1) all other taxpayers, (C) and (D) not over $38,250)"
+      ],
+      "atlas": {
+        "axis": "magi",
+        "min": "0",
+        "max": "250000"
+      }
+    },
+    {
+      "id": "savers-other-10-at-38250",
+      "circumstances": {
+        "filing_status": "unmarried",
+        "age_50": "no",
+        "lived_apart_all_year": "no"
+      },
+      "params": {
+        "magi": "38250",
+        "taxable_income": "0",
+        "qualified_savings_contributions": "2000"
+      },
+      "output": "savers_credit",
+      "expected": {
+        "status": "determined",
+        "value": "200"
+      },
+      "sources": [
+        "26 USC 25B(b)(1) (applicable percentage 10%)",
+        "Notice 2023-75 (2024 section 25B(b)(1) all other taxpayers, (C) and (D) not over $38,250)"
+      ],
+      "atlas": {
+        "axis": "magi",
+        "min": "0",
+        "max": "250000"
+      }
+    },
+    {
+      "id": "savers-other-10-at-38250-tier",
+      "circumstances": {
+        "filing_status": "unmarried",
+        "age_50": "no",
+        "lived_apart_all_year": "no"
+      },
+      "params": {
+        "magi": "38250",
+        "taxable_income": "0",
+        "qualified_savings_contributions": "2000"
+      },
+      "output": "savers_credit_tier",
+      "expected": {
+        "status": "determined",
+        "sym": "ten_percent"
+      },
+      "sources": [
+        "26 USC 25B(b)(1) (applicable percentage 10%)",
+        "Notice 2023-75 (2024 section 25B(b)(1) all other taxpayers, (C) and (D) not over $38,250)"
+      ],
+      "atlas": {
+        "axis": "magi",
+        "min": "0",
+        "max": "250000"
+      }
+    },
+    {
+      "id": "savers-other-0-just-over",
+      "circumstances": {
+        "filing_status": "unmarried",
+        "age_50": "no",
+        "lived_apart_all_year": "no"
+      },
+      "params": {
+        "magi": "38251",
+        "taxable_income": "0",
+        "qualified_savings_contributions": "2000"
+      },
+      "output": "savers_credit",
+      "expected": {
+        "status": "determined",
+        "value": "0"
+      },
+      "sources": [
+        "26 USC 25B(b)(1) (applicable percentage 0%)",
+        "Notice 2023-75 (2024 section 25B(b)(1) all other taxpayers, (C) and (D) not over $38,250)"
+      ],
+      "atlas": {
+        "axis": "magi",
+        "min": "0",
+        "max": "250000"
+      }
+    },
+    {
+      "id": "savers-other-0-just-over-tier",
+      "circumstances": {
+        "filing_status": "unmarried",
+        "age_50": "no",
+        "lived_apart_all_year": "no"
+      },
+      "params": {
+        "magi": "38251",
+        "taxable_income": "0",
+        "qualified_savings_contributions": "2000"
+      },
+      "output": "savers_credit_tier",
+      "expected": {
+        "status": "determined",
+        "sym": "zero_percent"
+      },
+      "sources": [
+        "26 USC 25B(b)(1) (applicable percentage 0%)",
+        "Notice 2023-75 (2024 section 25B(b)(1) all other taxpayers, (C) and (D) not over $38,250)"
+      ],
+      "atlas": {
+        "axis": "magi",
+        "min": "0",
+        "max": "250000"
+      }
+    },
+    {
+      "id": "savers-other-50-capped-contribution",
+      "circumstances": {
+        "filing_status": "unmarried",
+        "age_50": "no",
+        "lived_apart_all_year": "no"
+      },
+      "params": {
+        "magi": "20000",
+        "taxable_income": "0",
+        "qualified_savings_contributions": "5000"
+      },
+      "output": "savers_credit",
+      "expected": {
+        "status": "determined",
+        "value": "1000"
+      },
+      "sources": [
+        "26 USC 25B(b)(1) (applicable percentage 50%)",
+        "Notice 2023-75 (2024 section 25B(b)(1) all other taxpayers, (A) not over $23,000)"
+      ],
+      "atlas": {
+        "axis": "magi",
+        "min": "0",
+        "max": "250000"
+      }
+    },
+    {
+      "id": "savers-other-50-capped-contribution-tier",
+      "circumstances": {
+        "filing_status": "unmarried",
+        "age_50": "no",
+        "lived_apart_all_year": "no"
+      },
+      "params": {
+        "magi": "20000",
+        "taxable_income": "0",
+        "qualified_savings_contributions": "5000"
+      },
+      "output": "savers_credit_tier",
+      "expected": {
+        "status": "determined",
+        "sym": "fifty_percent"
+      },
+      "sources": [
+        "26 USC 25B(b)(1) (applicable percentage 50%)",
+        "Notice 2023-75 (2024 section 25B(b)(1) all other taxpayers, (A) not over $23,000)"
+      ],
+      "atlas": {
+        "axis": "magi",
+        "min": "0",
+        "max": "250000"
+      }
+    },
+    {
+      "id": "savers-other-50-zero-contribution",
+      "circumstances": {
+        "filing_status": "unmarried",
+        "age_50": "no",
+        "lived_apart_all_year": "no"
+      },
+      "params": {
+        "magi": "20000",
+        "taxable_income": "0",
+        "qualified_savings_contributions": "0"
+      },
+      "output": "savers_credit",
+      "expected": {
+        "status": "determined",
+        "value": "0"
+      },
+      "sources": [
+        "26 USC 25B(b)(1) (applicable percentage 50%)",
+        "Notice 2023-75 (2024 section 25B(b)(1) all other taxpayers, (A) not over $23,000)"
+      ],
+      "atlas": {
+        "axis": "magi",
+        "min": "0",
+        "max": "250000"
+      }
+    },
+    {
+      "id": "savers-other-50-zero-contribution-tier",
+      "circumstances": {
+        "filing_status": "unmarried",
+        "age_50": "no",
+        "lived_apart_all_year": "no"
+      },
+      "params": {
+        "magi": "20000",
+        "taxable_income": "0",
+        "qualified_savings_contributions": "0"
+      },
+      "output": "savers_credit_tier",
+      "expected": {
+        "status": "determined",
+        "sym": "fifty_percent"
+      },
+      "sources": [
+        "26 USC 25B(b)(1) (applicable percentage 50%)",
+        "Notice 2023-75 (2024 section 25B(b)(1) all other taxpayers, (A) not over $23,000)"
+      ],
+      "atlas": {
+        "axis": "magi",
+        "min": "0",
+        "max": "250000"
+      }
+    },
+    {
+      "id": "savers-joint-50-at-24000",
+      "circumstances": {
+        "filing_status": "joint",
+        "age_50": "no",
+        "lived_apart_all_year": "no"
+      },
+      "params": {
+        "magi": "24000",
+        "taxable_income": "0",
+        "qualified_savings_contributions": "2000"
+      },
+      "output": "savers_credit",
+      "expected": {
+        "status": "determined",
+        "value": "1000"
+      },
+      "sources": [
+        "26 USC 25B(b)(1) (applicable percentage 50%)",
+        "Notice 2023-75 (2024 section 25B(b)(1) joint return, (A) not over $46,000)"
+      ],
+      "atlas": {
+        "axis": "magi",
+        "min": "0",
+        "max": "250000"
+      }
+    },
+    {
+      "id": "savers-joint-50-at-24000-tier",
+      "circumstances": {
+        "filing_status": "joint",
+        "age_50": "no",
+        "lived_apart_all_year": "no"
+      },
+      "params": {
+        "magi": "24000",
+        "taxable_income": "0",
+        "qualified_savings_contributions": "2000"
+      },
+      "output": "savers_credit_tier",
+      "expected": {
+        "status": "determined",
+        "sym": "fifty_percent"
+      },
+      "sources": [
+        "26 USC 25B(b)(1) (applicable percentage 50%)",
+        "Notice 2023-75 (2024 section 25B(b)(1) joint return, (A) not over $46,000)"
+      ],
+      "atlas": {
+        "axis": "magi",
+        "min": "0",
+        "max": "250000"
+      }
+    },
+    {
+      "id": "savers-hoh-50-at-34500",
+      "circumstances": {
+        "filing_status": "head_of_household",
+        "age_50": "no",
+        "lived_apart_all_year": "no"
+      },
+      "params": {
+        "magi": "34500",
+        "taxable_income": "0",
+        "qualified_savings_contributions": "2000"
+      },
+      "output": "savers_credit",
+      "expected": {
+        "status": "determined",
+        "value": "1000"
+      },
+      "sources": [
+        "26 USC 25B(b)(1) (applicable percentage 50%)",
+        "Notice 2023-75 (2024 section 25B(b)(1) head of household, (A) not over $34,500)"
+      ],
+      "atlas": {
+        "axis": "magi",
+        "min": "0",
+        "max": "250000"
+      }
+    },
+    {
+      "id": "savers-hoh-50-at-34500-tier",
+      "circumstances": {
+        "filing_status": "head_of_household",
+        "age_50": "no",
+        "lived_apart_all_year": "no"
+      },
+      "params": {
+        "magi": "34500",
+        "taxable_income": "0",
+        "qualified_savings_contributions": "2000"
+      },
+      "output": "savers_credit_tier",
+      "expected": {
+        "status": "determined",
+        "sym": "fifty_percent"
+      },
+      "sources": [
+        "26 USC 25B(b)(1) (applicable percentage 50%)",
+        "Notice 2023-75 (2024 section 25B(b)(1) head of household, (A) not over $34,500)"
+      ],
+      "atlas": {
+        "axis": "magi",
+        "min": "0",
+        "max": "250000"
+      }
+    },
+    {
+      "id": "savers-hoh-20-at-35000",
+      "circumstances": {
+        "filing_status": "head_of_household",
+        "age_50": "no",
+        "lived_apart_all_year": "no"
+      },
+      "params": {
+        "magi": "35000",
+        "taxable_income": "0",
+        "qualified_savings_contributions": "2000"
+      },
+      "output": "savers_credit",
+      "expected": {
+        "status": "determined",
+        "value": "400"
+      },
+      "sources": [
+        "26 USC 25B(b)(1) (applicable percentage 20%)",
+        "Notice 2023-75 (2024 section 25B(b)(1) head of household, (B) not over $37,500)"
+      ],
+      "atlas": {
+        "axis": "magi",
+        "min": "0",
+        "max": "250000"
+      }
+    },
+    {
+      "id": "savers-hoh-20-at-35000-tier",
+      "circumstances": {
+        "filing_status": "head_of_household",
+        "age_50": "no",
+        "lived_apart_all_year": "no"
+      },
+      "params": {
+        "magi": "35000",
+        "taxable_income": "0",
+        "qualified_savings_contributions": "2000"
+      },
+      "output": "savers_credit_tier",
+      "expected": {
+        "status": "determined",
+        "sym": "twenty_percent"
+      },
+      "sources": [
+        "26 USC 25B(b)(1) (applicable percentage 20%)",
+        "Notice 2023-75 (2024 section 25B(b)(1) head of household, (B) not over $37,500)"
+      ],
+      "atlas": {
+        "axis": "magi",
+        "min": "0",
+        "max": "250000"
+      }
+    },
+    {
+      "id": "savers-qss-20-at-24000",
+      "circumstances": {
+        "filing_status": "qualifying_surviving_spouse",
+        "age_50": "no",
+        "lived_apart_all_year": "no"
+      },
+      "params": {
+        "magi": "24000",
+        "taxable_income": "0",
+        "qualified_savings_contributions": "2000"
+      },
+      "output": "savers_credit",
+      "expected": {
+        "status": "determined",
+        "value": "400"
+      },
+      "sources": [
+        "26 USC 25B(b)(1) (applicable percentage 20%)",
+        "Notice 2023-75 (2024 section 25B(b)(1) all other taxpayers, (B) not over $25,000)"
+      ],
+      "atlas": {
+        "axis": "magi",
+        "min": "0",
+        "max": "250000"
+      }
+    },
+    {
+      "id": "savers-qss-20-at-24000-tier",
+      "circumstances": {
+        "filing_status": "qualifying_surviving_spouse",
+        "age_50": "no",
+        "lived_apart_all_year": "no"
+      },
+      "params": {
+        "magi": "24000",
+        "taxable_income": "0",
+        "qualified_savings_contributions": "2000"
+      },
+      "output": "savers_credit_tier",
+      "expected": {
+        "status": "determined",
+        "sym": "twenty_percent"
+      },
+      "sources": [
+        "26 USC 25B(b)(1) (applicable percentage 20%)",
+        "Notice 2023-75 (2024 section 25B(b)(1) all other taxpayers, (B) not over $25,000)"
+      ],
+      "atlas": {
+        "axis": "magi",
+        "min": "0",
+        "max": "250000"
+      }
+    },
+    {
+      "id": "tax-unmarried-zero",
+      "circumstances": {
+        "filing_status": "unmarried",
+        "age_50": "no",
+        "lived_apart_all_year": "no"
+      },
+      "params": {
+        "magi": "0",
+        "taxable_income": "0",
+        "qualified_savings_contributions": "2000"
+      },
+      "output": "ordinary_income_tax",
+      "expected": {
+        "status": "determined",
+        "value": "0"
+      },
+      "sources": [
+        "Rev. Proc. 2023-34, 2023-48 I.R.B. 1287 section 3.01 Table 3",
+        "26 USC 1(j)(2)(C)"
+      ],
+      "atlas": {
+        "axis": "taxable_income",
+        "min": "0",
+        "max": "800000"
+      }
+    },
+    {
+      "id": "tax-unmarried-at-47150",
+      "circumstances": {
+        "filing_status": "unmarried",
+        "age_50": "no",
+        "lived_apart_all_year": "no"
+      },
+      "params": {
+        "magi": "0",
+        "taxable_income": "47150",
+        "qualified_savings_contributions": "2000"
+      },
+      "output": "ordinary_income_tax",
+      "expected": {
+        "status": "determined",
+        "value": "5426"
+      },
+      "sources": [
+        "Rev. Proc. 2023-34, 2023-48 I.R.B. 1287 section 3.01 Table 3",
+        "26 USC 1(j)(2)(C)"
+      ],
+      "atlas": {
+        "axis": "taxable_income",
+        "min": "0",
+        "max": "800000"
+      }
+    },
+    {
+      "id": "tax-unmarried-50000",
+      "circumstances": {
+        "filing_status": "unmarried",
+        "age_50": "no",
+        "lived_apart_all_year": "no"
+      },
+      "params": {
+        "magi": "0",
+        "taxable_income": "50000",
+        "qualified_savings_contributions": "2000"
+      },
+      "output": "ordinary_income_tax",
+      "expected": {
+        "status": "determined",
+        "value": "6053"
+      },
+      "sources": [
+        "Rev. Proc. 2023-34, 2023-48 I.R.B. 1287 section 3.01 Table 3",
+        "26 USC 1(j)(2)(C)"
+      ],
+      "atlas": {
+        "axis": "taxable_income",
+        "min": "0",
+        "max": "800000"
+      }
+    },
+    {
+      "id": "tax-unmarried-at-609350",
+      "circumstances": {
+        "filing_status": "unmarried",
+        "age_50": "no",
+        "lived_apart_all_year": "no"
+      },
+      "params": {
+        "magi": "0",
+        "taxable_income": "609350",
+        "qualified_savings_contributions": "2000"
+      },
+      "output": "ordinary_income_tax",
+      "expected": {
+        "status": "determined",
+        "value": "183647.25"
+      },
+      "sources": [
+        "Rev. Proc. 2023-34, 2023-48 I.R.B. 1287 section 3.01 Table 3",
+        "26 USC 1(j)(2)(C)"
+      ],
+      "atlas": {
+        "axis": "taxable_income",
+        "min": "0",
+        "max": "800000"
+      }
+    },
+    {
+      "id": "tax-joint-100000",
+      "circumstances": {
+        "filing_status": "joint",
+        "age_50": "no",
+        "lived_apart_all_year": "no"
+      },
+      "params": {
+        "magi": "0",
+        "taxable_income": "100000",
+        "qualified_savings_contributions": "2000"
+      },
+      "output": "ordinary_income_tax",
+      "expected": {
+        "status": "determined",
+        "value": "12106"
+      },
+      "sources": [
+        "Rev. Proc. 2023-34, 2023-48 I.R.B. 1287 section 3.01 Table 1",
+        "26 USC 1(j)(2)(A)"
+      ],
+      "atlas": {
+        "axis": "taxable_income",
+        "min": "0",
+        "max": "800000"
+      }
+    },
+    {
+      "id": "tax-joint-at-731200",
+      "circumstances": {
+        "filing_status": "joint",
+        "age_50": "no",
+        "lived_apart_all_year": "no"
+      },
+      "params": {
+        "magi": "0",
+        "taxable_income": "731200",
+        "qualified_savings_contributions": "2000"
+      },
+      "output": "ordinary_income_tax",
+      "expected": {
+        "status": "determined",
+        "value": "196669.50"
+      },
+      "sources": [
+        "Rev. Proc. 2023-34, 2023-48 I.R.B. 1287 section 3.01 Table 1",
+        "26 USC 1(j)(2)(A)"
+      ],
+      "atlas": {
+        "axis": "taxable_income",
+        "min": "0",
+        "max": "800000"
+      }
+    },
+    {
+      "id": "tax-hoh-at-16550",
+      "circumstances": {
+        "filing_status": "head_of_household",
+        "age_50": "no",
+        "lived_apart_all_year": "no"
+      },
+      "params": {
+        "magi": "0",
+        "taxable_income": "16550",
+        "qualified_savings_contributions": "2000"
+      },
+      "output": "ordinary_income_tax",
+      "expected": {
+        "status": "determined",
+        "value": "1655"
+      },
+      "sources": [
+        "Rev. Proc. 2023-34, 2023-48 I.R.B. 1287 section 3.01 Table 2",
+        "26 USC 1(j)(2)(B)"
+      ],
+      "atlas": {
+        "axis": "taxable_income",
+        "min": "0",
+        "max": "800000"
+      }
+    },
+    {
+      "id": "tax-mfs-at-243725",
+      "circumstances": {
+        "filing_status": "married_separate",
+        "age_50": "no",
+        "lived_apart_all_year": "no"
+      },
+      "params": {
+        "magi": "0",
+        "taxable_income": "243725",
+        "qualified_savings_contributions": "2000"
+      },
+      "output": "ordinary_income_tax",
+      "expected": {
+        "status": "determined",
+        "value": "55678.50"
+      },
+      "sources": [
+        "Rev. Proc. 2023-34, 2023-48 I.R.B. 1287 section 3.01 Table 4",
+        "26 USC 1(j)(2)(D)"
+      ],
+      "atlas": {
+        "axis": "taxable_income",
+        "min": "0",
+        "max": "800000"
+      }
+    },
+    {
+      "id": "tax-mfs-at-365600",
+      "circumstances": {
+        "filing_status": "married_separate",
+        "age_50": "no",
+        "lived_apart_all_year": "no"
+      },
+      "params": {
+        "magi": "0",
+        "taxable_income": "365600",
+        "qualified_savings_contributions": "2000"
+      },
+      "output": "ordinary_income_tax",
+      "expected": {
+        "status": "determined",
+        "value": "98334.75"
+      },
+      "sources": [
+        "Rev. Proc. 2023-34, 2023-48 I.R.B. 1287 section 3.01 Table 4",
+        "26 USC 1(j)(2)(D)"
+      ],
+      "atlas": {
+        "axis": "taxable_income",
+        "min": "0",
+        "max": "800000"
+      }
+    },
+    {
+      "id": "tax-qss-100000",
+      "circumstances": {
+        "filing_status": "qualifying_surviving_spouse",
+        "age_50": "no",
+        "lived_apart_all_year": "no"
+      },
+      "params": {
+        "magi": "0",
+        "taxable_income": "100000",
+        "qualified_savings_contributions": "2000"
+      },
+      "output": "ordinary_income_tax",
+      "expected": {
+        "status": "determined",
+        "value": "12106"
+      },
+      "sources": [
+        "Rev. Proc. 2023-34, 2023-48 I.R.B. 1287 section 3.01 Table 1",
+        "26 USC 1(j)(2)(A)"
+      ],
+      "atlas": {
+        "axis": "taxable_income",
+        "min": "0",
+        "max": "800000"
+      }
+    },
+    {
+      "id": "std-joint",
+      "circumstances": {
+        "filing_status": "joint",
+        "age_50": "no",
+        "lived_apart_all_year": "no"
+      },
+      "params": {
+        "magi": "0",
+        "taxable_income": "0",
+        "qualified_savings_contributions": "2000"
+      },
+      "output": "basic_standard_deduction",
+      "expected": {
+        "status": "determined",
+        "value": "29200"
+      },
+      "sources": [
+        "Rev. Proc. 2023-34 section 3.15(1) (married filing jointly or surviving spouse $29,200)",
+        "26 USC 63(c)(2)"
+      ],
+      "atlas": {
+        "axis": "magi",
+        "min": "0",
+        "max": "250000"
+      }
+    },
+    {
+      "id": "std-qss",
+      "circumstances": {
+        "filing_status": "qualifying_surviving_spouse",
+        "age_50": "no",
+        "lived_apart_all_year": "no"
+      },
+      "params": {
+        "magi": "0",
+        "taxable_income": "0",
+        "qualified_savings_contributions": "2000"
+      },
+      "output": "basic_standard_deduction",
+      "expected": {
+        "status": "determined",
+        "value": "29200"
+      },
+      "sources": [
+        "Rev. Proc. 2023-34 section 3.15(1) (married filing jointly or surviving spouse $29,200)",
+        "26 USC 63(c)(2)"
+      ],
+      "atlas": {
+        "axis": "magi",
+        "min": "0",
+        "max": "250000"
+      }
+    },
+    {
+      "id": "std-hoh",
+      "circumstances": {
+        "filing_status": "head_of_household",
+        "age_50": "no",
+        "lived_apart_all_year": "no"
+      },
+      "params": {
+        "magi": "0",
+        "taxable_income": "0",
+        "qualified_savings_contributions": "2000"
+      },
+      "output": "basic_standard_deduction",
+      "expected": {
+        "status": "determined",
+        "value": "21900"
+      },
+      "sources": [
+        "Rev. Proc. 2023-34 section 3.15(1) (head of household $21,900)",
+        "26 USC 63(c)(2)"
+      ],
+      "atlas": {
+        "axis": "magi",
+        "min": "0",
+        "max": "250000"
+      }
+    },
+    {
+      "id": "std-unmarried",
+      "circumstances": {
+        "filing_status": "unmarried",
+        "age_50": "no",
+        "lived_apart_all_year": "no"
+      },
+      "params": {
+        "magi": "0",
+        "taxable_income": "0",
+        "qualified_savings_contributions": "2000"
+      },
+      "output": "basic_standard_deduction",
+      "expected": {
+        "status": "determined",
+        "value": "14600"
+      },
+      "sources": [
+        "Rev. Proc. 2023-34 section 3.15(1) (unmarried individuals other than surviving spouses and heads of household $14,600)",
+        "26 USC 63(c)(2)"
+      ],
+      "atlas": {
+        "axis": "magi",
+        "min": "0",
+        "max": "250000"
+      }
+    },
+    {
+      "id": "std-mfs",
+      "circumstances": {
+        "filing_status": "married_separate",
+        "age_50": "no",
+        "lived_apart_all_year": "no"
+      },
+      "params": {
+        "magi": "0",
+        "taxable_income": "0",
+        "qualified_savings_contributions": "2000"
+      },
+      "output": "basic_standard_deduction",
+      "expected": {
+        "status": "determined",
+        "value": "14600"
+      },
+      "sources": [
+        "Rev. Proc. 2023-34 section 3.15(1) (married individuals filing separate returns $14,600)",
+        "26 USC 63(c)(2)"
+      ],
+      "atlas": {
+        "axis": "magi",
+        "min": "0",
+        "max": "250000"
+      }
+    }
+  ]
+}
