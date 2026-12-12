@@ -1,0 +1,29 @@
+stateDiagram-v2
+    [*] --> ParseJSON
+    ParseJSON --> SchemaRejected: "Malformed JSON / cycle / type error / float"
+    ParseJSON --> ValidatedGraph: "Typed Num/Sym/Set DAG"
+    ValidatedGraph --> PointEval: "eval / batch / explain / calibrate"
+    ValidatedGraph --> Discretize1D: "atlas / cliffs / optimize / flip / tune (param or direction)"
+    ValidatedGraph --> Discretize2D: "atlas2d / optimize2d / flip2d / tune2d"
+    ValidatedGraph --> DescentM9: "descent (coordinate / diagonal line search)"
+
+    Discretize2D --> PlaneSweepM7: "tune2d separating half-spaces"
+    PlaneSweepM7 --> ConnectedRegions: "Carry edge counts, merge zero-diff cells & solve M8 margin"
+    ConnectedRegions --> Infeasible: "No region meets constraints (exit 2)"
+    ConnectedRegions --> EmittedOutput: "Regions, margin, Pareto frontier & SVG HTML (exit 0)"
+
+    DescentM9 --> Infeasible: "No feasible point along searched directions (exit 2)"
+    DescentM9 --> FailClosed: "NonAffineSweep / SegmentLimitExceeded (exit 1)"
+    DescentM9 --> EmittedOutput: "Final point & directional certificate (exit 0)"
+
+    Discretize1D --> Infeasible: "Target or constraints empty (exit 2)"
+    Discretize1D --> FailClosed: "NonAffineSweep / SegmentLimitExceeded (exit 1)"
+    Discretize2D --> FailClosed: "NonAffineSweep / CellLimitExceeded / Overflow (exit 1)"
+
+    Discretize1D --> EmittedOutput: "Exact Pwa intervals, slopes & SVG HTML (exit 0)"
+    PointEval --> EmittedOutput: "outsideScope > unresolved > determined"
+
+    SchemaRejected --> [*]
+    FailClosed --> [*]
+    Infeasible --> [*]
+    EmittedOutput --> [*]
