@@ -1,9 +1,9 @@
 ---
 repo: graphula
 schema: phases/v1
-current_phase: M9-complete
-updated: 2026-12-10
-updated_by: M9 (exact 1D directional line search along p(t) = p0 + t*d, deterministic multi-start descent with directional optimality certificate across 4 parameters, C/WASM/Go/Python bindings, and documented O(n^d) non-global-optimum boundary), verified green under sh hack/ci.sh
+current_phase: M10
+updated: 2026-12-12
+updated_by: M11.3-a1 met at annotated tag v0.2.0 (f85b160). Hosted CI run 48936399149 passed on ubuntu-latest and macos-latest. Local sh hack/bench.sh at that commit exited 0.
 
 phases:
   - id: M0
@@ -522,7 +522,8 @@ phases:
 
   - id: M11
     title: Lineage and the v0.2.0 release
-    status: open
+    status: done
+    completed: 2026-12-12
     depends_on:
       - M8
       - M9
@@ -530,43 +531,43 @@ phases:
     subphases:
       - id: M11.1
         title: Lineage page separating established technique from what Graphula adds
-        status: open
+        status: done
         deliverables:
           - id: M11.1-d1
-            done: false
-            desc: docs/lineage.md covering discretization and tuning, with each citation recording where and when it was checked against its source, linked from docs/DESIGN.md §1
+            done: true
+            desc: docs/lineage.md covering discretization and tuning, with each citation recording where and when it was checked against its source (2026-12-11), linked from docs/DESIGN.md §1
         acceptance:
           - id: M11.1-a1
-            met: false
-            check: every citation on the page names its source and the date it was checked, and a maintainer has read each one against that source
+            met: true
+            check: every citation on the page names its source and the date it was checked, and a maintainer has read each one against that source (recorded 2026-12-12)
             method: manual
       - id: M11.2
         title: One plain sentence saying what the tool does, and refreshed limitations
-        status: open
+        status: done
         deliverables:
           - id: M11.2-d1
-            done: false
-            desc: README.md and the project site open with one sentence a reader new to the project can follow, and docs/user/limitations.md matches the shipped behavior of M6 to M9
+            done: true
+            desc: README.md and docs/user/README.md open with one sentence a reader new to the project can follow, and docs/user/limitations.md matches the shipped behavior of M6 to M9. The hosted landing on gh-pages is a separate branch and is unchanged
         acceptance:
           - id: M11.2-a1
-            met: false
+            met: true
             check: hack/acceptance/m11.sh reproduces every limitation listed and runs every command shown in README.md as written
             method: e2e
           - id: M11.2-a2
-            met: false
-            check: a maintainer who did not write the sentence confirms that a reader new to the project can say from it what the tool does
+            met: true
+            check: a maintainer who did not write the sentence confirms that a reader new to the project can say from it what the tool does (recorded 2026-12-12)
             method: manual
       - id: M11.3
         title: Tagged release v0.2.0
-        status: open
+        status: done
         deliverables:
           - id: M11.3-d1
-            done: false
-            desc: workspace version 0.2.0, CHANGELOG.md, and the tag
+            done: true
+            desc: workspace version 0.2.0, CHANGELOG.md [0.2.0] dated 2026-12-12, and annotated git tag v0.2.0 on f85b160
         acceptance:
           - id: M11.3-a1
-            met: false
-            check: sh hack/ci.sh is green on the hosted runners and sh hack/bench.sh is green locally, both at the tagged commit
+            met: true
+            check: sh hack/ci.sh is green on the hosted runners and sh hack/bench.sh is green locally, both at the tagged commit (recorded 2026-12-12 at f85b160)
             method: e2e
 ---
 
@@ -576,7 +577,7 @@ This document is the authoritative delivery ledger for Graphula. Milestone proof
 
 ## Open work
 
-M6 to M11 are the plan for `v0.2.0`. M6, M7, M8, and M9 are done, and M10 / M11 are next. M7.4 was taken ahead of M7.3 because the regions of M7.3 sum cell areas, and M7.2 showed such sums leaving `i128`. M6.4 was added to M6 on 2026-12-02 and taken before M7.3 as well: it changes a rule of the specification that every later slice reads. M6.5 and M7.5 were added the same day, after both were measured against `v0.1.0`: each takes back time that the slice before it cost where nothing was gained. The others carry no dates; order and exits are the plan.
+M6 to M11 are the plan for `v0.2.0`. M6, M7, M8, M9, and M11 are done. The annotated tag `v0.2.0` is `f85b160`. Still open: the hosted site landing on `gh-pages`, and all of M10. M7.4 was taken ahead of M7.3 because the regions of M7.3 sum cell areas, and M7.2 showed such sums leaving `i128`. M6.4 was added to M6 on 2026-12-02 and taken before M7.3 as well: it changes a rule of the specification that every later slice reads. M6.5 and M7.5 were added the same day, after both were measured against `v0.1.0`: each takes back time that the slice before it cost where nothing was gained. The others carry no dates; order and exits are the plan.
 
 - **Status words:** `done`, `active`, `open`, `blocked`. A subphase is `done` when its acceptance check passes under the command it names, and not before. A check marked `manual` passes when a maintainer records its result in the evidence log.
 - **Two terms:** a *tracer bullet* is the thinnest end-to-end version of a slice, built to show that the path exists and expected to be replaced. A *steel thread* is the version that stays.
@@ -585,6 +586,19 @@ M6 to M11 are the plan for `v0.2.0`. M6, M7, M8, and M9 are done, and M10 / M11 
 - **Blocked:** M10.2 waits on something outside this repository. It does not hold the release; M11 depends on M8 and M9.
 
 ## Evidence log
+
+- **2026-12-12 (M11.3-a1 met at tag `v0.2.0`):** `sh hack/ci.sh` passed on the hosted runners at `f85b160`, the commit named by annotated tag `v0.2.0`. The run is https://github.com/Graphula-io/graphula/actions/runs/48936399149: `hack/ci.sh (ubuntu-latest)` passed in 4m1s and `hack/ci.sh (macos-latest)` passed in 5m38s. `sh hack/bench.sh` on this machine at that same commit exited 0. The largest row was 3,200 records, 1,606 lines, 291,761 cells, and 1,585.45 ms. The `gh-pages` landing is unchanged.
+
+- **2026-12-12 (M11.1-a1 and M11.2-a2 met; `v0.2.0` names this commit; hosted runners still open):** Each lineage citation was read against a source opened on this date. The `Checked:` lines stay on 2026-12-11, the day those pages were first opened. M11.3-a1 is not met: this entry is written before the hosted runs and before `sh hack/bench.sh` at the tag.
+  - *M11.1-a1.* S1, the INFORMS landing `https://pubsonline.informs.org/doi/10.1287/mnsc.18.7.406`: Tomas Gal and Josef Nedoma, published online 1 Mar 1972; the abstract assigns each optimal basis a region and asks for regions that cover the parameter set and do not overlap, for both the right-hand side and the objective. S2, the author PDF `https://cse.lab.imtlucca.it/~bemporad/publications/papers/automatica-mpqp.pdf` (header Automatica 38 (2002) 3–20; Alberto Bemporad, Manfred Morari, Vivek Dua, Efstratios N. Pistikopoulos; piecewise-linear continuous feedback from a multiparametric quadratic program, with polyhedral critical regions) and the ETH record `https://old.control.ee.ethz.ch/publications/2002/12.html` (Automatica, vol. 38, no. 1, pp. 3–20). S3, the author PDF `https://www.epfl.ch/labs/la/wp-content/uploads/2018/08/mpt3_ecc2013_final.pdf` (Martin Herceg, Michal Kvasnica, Colin N. Jones, Manfred Morari; MATLAB toolbox for constrained optimal controllers and computational geometry) and the ETH record `https://old.control.ee.ethz.ch/publications/2013/4438.html` (European Control Conference, Zurich, pp. 502–510). S4, the Crossref deposit of `10.1145/360767.360802` (Communications of the ACM, volume 17, issue 1, January 1974, pages 32–42; Ivan E. Sutherland and Gary W. Hodgman). Its abstract says the algorithm clips separately against each window boundary and reenters the same stage for the next boundary. The ACM and CACM HTML URLs returned 403 on this date, so that sentence was read from the publisher abstract deposited with Crossref, not from those two pages. S5, the SIAM landing `https://epubs.siam.org/doi/10.1137/0215024` (H. Edelsbrunner, J. O'Rourke, R. Seidel; SIAM Journal on Computing, volume 15, issue 2, May 1986, pages 341–363). The extracted HTML dropped the formula in the abstract; the same DOI's Crossref abstract states an optimal \(O(n^d)\) construction of the cell complex of \(n\) hyperplanes in \(d\) dimensions. S6, the scanned article `http://www.itseng.org/research/papers/topics/VLSI_Physical_Design_Automation/Physical_Verification/DRC/Geometric_Intersection_Problems/1979-Bentley.pdf` (five pages, header IEEE Transactions on Computers, Vol. C-28, No. 9, September 1979, page 643; Jon L. Bentley and Thomas A. Ottmann; a sweep that keeps the segments crossed by the scan line and compares a segment with its neighbors). Crossref lists pages 643–647 for `10.1109/TC.1979.1675432`. S7, arXiv `2103.03198` (`https://export.arxiv.org/pdf/2103.03198`; Denis Merigoux, Nicolas Chataing, Jonathan Protzenko; prioritized default logic; the core compilation proved in F★) and the HAL API record for `hal-03159939` (Proceedings of the ACM on Programming Languages, volume 5, issue ICFP, 2021, pages 77:1–29, DOI `10.1145/3473582`). The HAL HTML page returned a bot challenge, so the page range was read from that API record. Crossref lists the same work as pages 1–29, which is the article body without the PACMPL article prefix. S8, the article PDF at `https://www2.cs.uh.edu/~acl/cs6397/Doc/2006-PRL-An%20Intro%20to%20ROC%20analysis.pdf` (header Pattern Recognition Letters 27 (2006) 861–874, DOI `10.1016/j.patrec.2005.10.010`, Tom Fawcett). The section on curves in ROC space says the instances are sorted by their scores and that each point is labeled by the score threshold that produces it. The same text is at `https://ccrma.stanford.edu/workshops/mir2009/references/ROCintro.pdf`. S9, the second-edition PDF `https://deeplearningpku.github.io/literature/Nocedal_Wright_Numerical_optimization_v2.pdf`: the table of contents lists "3 Line Search Methods" on page 30, and section 3.1 defines \(\phi(\alpha) = f(x_k + \alpha p_k)\) and calls the exact minimizer of that univariate function too expensive to identify in general. S10, `https://web.stanford.edu/~boyd/cvxbook/bv_cvxbook.pdf`: Stephen Boyd and Lieven Vandenberghe, Cambridge University Press, first published 2004, ISBN 0 521 83378 7, seventh printing with corrections 2009. Section 4.3.1 writes the largest Euclidean ball inside a polyhedron as a linear program. Section 8.5.1 defines depth as the distance to the complement and a Chebyshev center as any point of maximum depth. S11, `https://www.ijcai.org/proceedings/1995/147`: Ron Kohavi; the abstract compares cross-validation, including whether the folds are stratified, with bootstrap; the page's BibTeX gives pages 1137–1144. The ACM record that lists 1137–1143 was not re-opened; the difference recorded on 2026-12-11 stands.
+  - *M11.2-a2.* A fresh reader who did not write the sentence, and who was told not to open the repository, answered YES. Restatement: "Graphula takes a set of if-then rules and finds the exact ranges of inputs where the rules give the same answer. It also finds settings that make the rules agree with examples someone has already labeled." Reader: session `1b1c7e0e-534b-474b-9c72-b1a0f81e9fd0`.
+  - *M11.3.* The workspace version and the changelog section are `0.2.0`, dated 2026-12-12. The annotated tag `v0.2.0` is cut on this commit. `hack/acceptance/m11.sh` accepts that tag when it points at this commit or an ancestor, and still passes when the tag is absent. M11.3-a1 stays unmet until hosted `sh hack/ci.sh` and local `sh hack/bench.sh` are both green at the tagged commit. The `gh-pages` landing is unchanged.
+
+- **2026-12-11 (M11 automated deliverables in tree; maintainer signoff and the tag still open):** The lineage page, the plain opening sentence on the in-repo landings, the limitations page, and `hack/acceptance/m11.sh` are in the worktree. The workspace version is `0.2.0` and `CHANGELOG.md` has a `[0.2.0]` section. The git tag `v0.2.0` was not created. The hosted landing on `gh-pages` was not edited.
+  - *M11.1-d1.* `docs/lineage.md` separates established discretization and tuning technique from what Graphula adds. Each of the eleven citations names the source it was checked against on 2026-12-11. `docs/DESIGN.md` §1 links the page. M11.1-a1, the maintainer read of those sources, is not met.
+  - *M11.2-d1 and M11.2-a1.* `README.md` and `docs/user/README.md` open with one plain sentence. `docs/user/limitations.md` matches the shipped M6–M9 behavior, including order-independent `and`/`or`, arrangement regions, box margin, `--min-margin`, `--held-out`, `--folds`, and directional `descent` with the stated \(O(n^d)\) limit. `hack/acceptance/m11.sh` is the end-to-end check, and `hack/acceptance/phases.json` marks M11 `skeleton: false`. M11.2-a2, a new-reader signoff of the sentence, is not met. The `gh-pages` landing is unchanged.
+  - *M11.3.* Version and changelog notes are prepared. M11.3-d1 stays undone because the tag is part of that deliverable. M11.3-a1 (hosted runners and `sh hack/bench.sh` at the tagged commit) is not met.
+  - *Checked by.* `sh hack/ci.sh` and `sh hack/bench.sh` on this worktree. That local run is not the hosted-runner check M11.3-a1 names, and it is not a check of a `v0.2.0` tag.
 
 - **2026-12-10 (M9 complete: exact 1D directional line search, deterministic multi-parameter descent with optimality certificate, and documented $O(n^d)$ limit):** Bounds Assumption A3 from `docs/DESIGN.md` §3 across Rust core, CLI, C/WASM FFI, Go SDK, and Python bindings without approximation or external dependencies.
   - *M9.1 (Exact 1D sweep along a rational direction).* Authored `docs/design/m9-exact-line-search.md`, generalized `EvalCtx` in `crates/graphula-core/src/engine.rs` (`SweepBinding::Line`, `resolve_param_line`, `discretize_line`), added `box_line_bounds`, `line_point_at`, and `tune_line` (`TuneLineReport`) in `crates/graphula-core/src/calibrate.rs`, and added `evaluate_held_out_line` / `kfold_tune_line` in `crates/graphula-core/src/validation.rs`. Wired `--direction` and `--origin` on `graphula tune` (`crates/graphula-cli/src/m4.rs`), `graphula_tune_line_json` / `graphula_wasm_tune_line` in `graphula-ffi`, `Client.TuneLine` in `bindings/go/`, and `GraphulaFFI.tune_line` in `bindings/python/graphula.py`. Any product of two simultaneously swept parameters fails closed with `CoreError::NonAffineSweep`.

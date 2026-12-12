@@ -4,7 +4,7 @@ version = 4
 
 [[package]]
 name = "graphula-cli"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "graphula-core",
  "graphula-ir",
@@ -12,14 +12,14 @@ dependencies = [
 
 [[package]]
 name = "graphula-core"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "graphula-ir",
 ]
 
 [[package]]
 name = "graphula-ffi"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "graphula-core",
  "graphula-ir",
@@ -27,4 +27,4 @@ dependencies = [
 
 [[package]]
 name = "graphula-ir"
-version = "0.1.0"
+version = "0.2.0"
