@@ -4,11 +4,11 @@ All notable changes to Graphula are recorded in this file.
 
 ## Unreleased
 
-Nothing is pending above the tagged 0.2.0 notes. Hosted-runner confirmation of that tag is recorded in `docs/PHASES.md` when M11.3-a1 passes.
+Nothing is pending above the tagged 0.2.0 notes.
 
 ## [0.2.0] — 2026-12-12
 
-The annotated git tag `v0.2.0` names this release. Hosted runners have not yet been recorded against that tag.
+The annotated git tag `v0.2.0` is `f85b160`. Hosted `sh hack/ci.sh` passed on that commit for `ubuntu-latest` and `macos-latest` (run 48936399149). Local `sh hack/bench.sh` at that tag exited 0.
 
 ### Added
 - A randomized differential harness for `graphula-core` under `crates/graphula-core/tests/`: seeded generators of formula graphs and labeled corpora, a reference interpreter written from the specification, and thirteen properties over 1D sweeps, 2D sweeps and tuning. A drawn point is answered by the regime engine, by direct evaluation and by the reference, and the three must agree: at every point in a sweep of one parameter, and at every point in general position in a sweep of two. Five more properties, in `tests/condition_order.rs`, put the operands of every `and` and `or` of a generated graph in another order and require the same atlas, the same point evaluation and the same active branches and citations from both evaluators. `hack/acceptance/m6.sh` is its gate and `hack/soak.sh` its long run.
