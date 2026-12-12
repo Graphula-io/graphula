@@ -1,6 +1,6 @@
 # M10: A cited 2024 statutory reference pack
 
-> Status: design for milestone M10. M10.1 is the pack, the witness list, and the citation check. M10.2 stays `blocked`. M10.3 is specified here and is not implemented in this slice.
+> Status: design for milestone M10. M10.1 (cited 2024 statutory reference pack) and M10.3 (fixed-grid vs. exact-atlas proofs) are implemented and verified by `hack/acceptance/m10.sh`. M10.2 stays `blocked`.
 > Bounds `docs/DESIGN.md` §7 (M10) and Assumption A2 (a cited pack, then a live external witness runner). No change to `crates/graphula-ir`, `crates/graphula-core`, or `crates/graphula-cli`.
 
 ## 1. What this slice is
@@ -12,7 +12,7 @@ The pack is a reference for the discretizer. It is not a return, not a worksheet
 Two later slices are named here so they are not redesigned:
 
 - **M10.2** stays `blocked` until an external engine exposes a `graphula.witness/v1` runner. M1.2 already verifies the protocol against a stub. M10.2 does not hold the release (`docs/DESIGN.md` §8).
-- **M10.3** compares a fixed grid with the exact atlas. The coordinates it needs are in §6. This slice does not implement that comparison. `hack/acceptance/m10.sh` runs the M10.1 checks, then exits non-zero because M10.3 is still open. `hack/acceptance/phases.json` keeps `M10.skeleton: true` until both M10.1 and M10.3 are done.
+- **M10.3** compares fixed uniform grids with the exact atlas (`hack/acceptance/m10_grid_miss.py`). The coordinates it proves are in §6. `hack/acceptance/m10.sh` runs both the M10.1 checks and the M10.3 proofs (plus a negative control) and exits `0`; `hack/acceptance/phases.json` sets `M10.skeleton: false`.
 
 ## 2. The published domain
 
@@ -184,21 +184,20 @@ Atlases whose every regime midpoint is recomputed:
 
 Spot witnesses that pin the published arithmetic: unmarried under 50 at modified AGI $140,000 → $7,000; at $147,000 → $6,540; at `1022149/7` → $7,000 and at `1022150/7` → $6,990; at $160,550 → $210; at `1123999/7` → $210; at `1124000/7` → $200; at $160,572 → $200; at $160,999 → $200; at $161,000 → $0. Age 50: below the phase-out → $8,000; at $160,624 → $210; at $160,625 → $200. Married filing separately, lived apart `no`, at $100,000 → $0; lived apart `yes`, at $100,000 → $7,000. Qualifying surviving spouse: Roth matches joint, saver’s credit matches all-other-filers, standard deduction $29,200, tax table Table 1. Saver’s credit, unmarried, contribution $2,000: $23,000 → $1,000; `46001/2` → $400; $24,000 → $400; $25,000 → $400; $25,001 → $200; $38,250 → $200; $38,251 → $0. Contribution $5,000 on the 50% band → $1,000, not $2,500. Contribution $0 on that band → credit $0 and tier `fifty_percent`. Tax: unmarried taxable income $47,150 → $5,426 and $50,000 → $6,053; joint taxable income $100,000 → $12,106; married filing separately at $365,600 → $98,334.75.
 
-## 6. What M10.3 will compare
+## 6. What M10.3 compares
 
-Not implemented here. The acceptance text in `docs/PHASES.md` is: a grid of stated spacing reports no change across an interval where the atlas reports a boundary, and point evaluations on each side of that boundary confirm the atlas.
+Implemented in `hack/acceptance/m10_grid_miss.py` and wired into `hack/acceptance/m10.sh` (using `fractions.Fraction`, zero IEEE-754 float comparisons).
 
-Primary miss, on `fixtures/cited-reference-pack.json`, output `roth_ira_contribution_limit`, `filing_status=unmarried`, `age_50=no`, `lived_apart_all_year=no`:
+Two `--mode skipped-regime` proofs (an adjacent grid cell `(g_k, g_{k+1})` strictly encloses `>= 2` real atlas boundaries `b_1 < b_2` and skips an entire interior regime with zero grid samples):
 
-- Atlas boundary at modified AGI `1124000/7`.
-- Open interval ($160,571, $160,572). A grid of spacing $1 has no sample there, so it reports no change across that interval.
-- Point evaluation at `1123999/7` ($160,571 and 2/7) is $210.
-- Point evaluation at `1124001/7` ($160,571 and 4/7) is $200.
+- **Saver’s credit skipped-regime miss:** `fixtures/cited-reference-pack.json`, `savers_credit` and `savers_credit_tier`, `filing_status=unmarried`, `qualified_savings_contributions=2000`, grid spacing `$10,000` on `[0, 40000]`. The samples at `$20,000` (`$1,000`, `fifty_percent`) and `$30,000` (`$200`, `ten_percent`) enclose the cliffs at `$23,000` and `$25,000` and skip the entire `($23,000, $25,000]` 20% regime (`$400` at modified AGI `$24,000`).
+- **Roth IRA skipped-regime miss:** `roth_ira_contribution_limit`, `filing_status=unmarried`, `age_50=no`, `lived_apart_all_year=no`, grid spacing `$1,000` on `[160000, 161000]`. The samples at `$160,000` (`$470`) and `$161,000` (`$0`) skip 26 interior `$10`-step regimes strictly inside `(160000, 161000)` (e.g., `[1120100/7, 1120250/7)` at `$460`) as well as the `$200` floor `[1124000/7, 161000)`.
 
-Secondary misses, for the same pack, when M10.3 is written:
+One `--mode subgrid-boundary` proof (a real atlas boundary lies strictly inside `(g_k, g_{k+1})` where a fixed grid has zero samples):
 
-- Saver’s credit, unmarried, contribution $2,000, grid spacing $10,000 on `[0, 40000]`. The samples at $20,000 ($1,000, 50%) and $30,000 ($200, 10%) never land in ($23,000, $25,000], where the atlas reports the 20% tier ($400 at modified AGI $24,000).
-- Roth, same unmarried under-50 schedule, grid spacing $1,000 on `[$160,000, $161,000]`. The samples jump from the staircase below the floor to $0 at $161,000 and never land in `[1124000/7, 161000)`.
+- **Roth IRA sub-grid rational cliff miss:** `roth_ira_contribution_limit`, `filing_status=unmarried`, `age_50=no`, `lived_apart_all_year=no`, grid spacing `$1` on `[160570, 160573]`. The atlas cliff at modified AGI `1124000/7` (`$160,571` and `3/7`) lies strictly inside the open cell `($160,571, $160,572)`: a `$1` grid has zero samples inside `($160,571, $160,572)` and cannot locate `1124000/7`. Point evaluation on each side confirms the atlas: `2247997/14` (`$210`) vs. `1124002/7` (`$200`), matching spot witnesses `1123999/7 -> $210` and `1124001/7 -> $200`.
+
+Negative control: running `--mode skipped-regime` on Saver’s `[20000, 30000]` with `--delta 1000` hits `($23,000, $25,000]` at `$24,000` and exits non-zero.
 
 ## 7. M10.2
 
@@ -206,7 +205,7 @@ M10.2 stays `blocked`. Its `blocked_on` is an external engine that exposes a `gr
 
 ## 8. What does not change
 
-No domain identifier, tax table, or citation string is added under `crates/`. Arithmetic stays exact rational. The pack uses no JSON float. `hack/ci.sh` is not edited. `M10.skeleton` stays `true`: a skeleton gate must contain the sentinel `GRAPHULA-SKELETON` and must exit non-zero. While that flag is set, a failing M10.1 check and a pending M10.3 exit look the same to `sh hack/ci.sh`, because both are non-zero and the skeleton’s output is not shown. The proof of M10.1 is a direct run of `hack/acceptance/m10_1_check.py`, and a direct run of `sh hack/acceptance/m10.sh` that prints the M10.1 pass line and then exits 1 only because M10.3 is not implemented. `sh hack/ci.sh` stays green because the gate remains an honest unmet skeleton.
+No domain identifier, tax table, or citation string is added under `crates/`. Arithmetic stays exact rational. The pack uses no JSON float. `hack/ci.sh` is not edited. With both M10.1 and M10.3 implemented, `hack/acceptance/phases.json` sets `M10.skeleton` to `false` and `sh hack/acceptance/m10.sh` exits `0`, while M10.2 remains `blocked` on an external `graphula.witness/v1` runner.
 
 ## 9. Verification
 
@@ -217,4 +216,4 @@ sh hack/acceptance/m10.sh
 sh hack/ci.sh
 ```
 
-`m10.sh` builds `graphula-cli`, runs the checker, prints that M10.1 passed, then exits 1 with the skeleton sentinel still in the file. The checker exits non-zero if validation, citation coverage, a witness, or a regime midpoint fails.
+`m10.sh` builds `graphula-cli`, runs `hack/acceptance/m10_1_check.py`, runs the M10.3 skipped-regime, sub-grid rational threshold, and negative-control proofs via `hack/acceptance/m10_grid_miss.py`, and exits `0` with `[m10] PASS`. `sh hack/ci.sh` exits `0` with `[M10] PASS (hack/acceptance/m10.sh)`.

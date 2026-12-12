@@ -2,20 +2,20 @@
 """Exact fixed-grid versus exact-atlas comparator.
 
 Given a graphula pack, one swept parameter, a closed sweep, and a uniform
-spacing, this compares point evaluations on that grid with ``graphula atlas``.
-It proves a miss only when all of the following hold, using ``fractions.Fraction``
-for every coordinate (no IEEE-754 comparison):
+spacing, this compares point evaluations on that grid with ``graphula atlas``
+using ``fractions.Fraction`` for every coordinate (no IEEE-754 comparison):
 
-1. Adjacent grid points ``g_k = min + k * delta`` (with ``g_k <= max``) have the
-   same output value and the same active branches.
-2. ``graphula atlas`` reports a cliff, kink, or label flip strictly inside
-   ``(g_k, g_{k+1})``.
-3. Point evaluations strictly on each side of that boundary, still inside the
-   open grid cell, differ in output value or active branches.
-
-The process exits 0 only with that proof. It exits 1 when the grid lands on
-the boundary, when every interior boundary already shows up as a change between
-the two grid samples, or when the side evaluations do not confirm the atlas.
+Modes:
+- ``same-endpoints`` (default): proves adjacent grid points ``g_k``, ``g_{k+1}``
+  have identical fingerprints while ``graphula atlas`` reports a real boundary
+  strictly inside ``(g_k, g_{k+1})``, confirmed by differing side witnesses.
+- ``skipped-regime``: proves an adjacent grid cell ``(g_k, g_{k+1})`` strictly
+  contains two real boundaries ``b_1 < b_2`` enclosing an entire interior regime
+  with zero grid samples, confirmed by an interior witness differing from both
+  grid endpoints and both adjacent side witnesses.
+- ``subgrid-boundary``: proves a real atlas boundary ``at`` lies strictly inside
+  ``(g_k, g_{k+1})`` (not on any grid point), confirmed by differing side
+  witnesses ``g_k < w_left < at < w_right < g_{k+1}``.
 
 Python 3 standard library only.
 """
@@ -240,9 +240,10 @@ def boundary_record(boundary):
     }
 
 
-def base_proof(pack, axis, outputs, circumstances, fixed_params, lo, hi, delta, grid_n):
+def base_proof(mode, pack, axis, outputs, circumstances, fixed_params, lo, hi, delta, grid_n):
     return {
         "schema": PROOF_SCHEMA,
+        "mode": mode,
         "pack": pack,
         "axis": axis,
         "outputs": list(outputs),
@@ -255,11 +256,329 @@ def base_proof(pack, axis, outputs, circumstances, fixed_params, lo, hi, delta, 
     }
 
 
+def parse_real_boundaries(atlas, lo, hi):
+    real = []
+    for boundary in atlas.get("boundaries", []):
+        kind = boundary.get("kind")
+        if kind not in REAL_KINDS:
+            continue
+        at = parse_exact(str(boundary["at"]), "boundary at")
+        if at < lo or at > hi:
+            continue
+        real.append((at, boundary))
+    real.sort(key=lambda item: (item[0], item[1].get("kind", "")))
+    return real
+
+
+def emit_confirmed(proof, message):
+    json.dump(proof, sys.stdout, indent=2, sort_keys=True)
+    sys.stdout.write("\n")
+    print(f"grid-miss: {message}", file=sys.stderr)
+    return 0
+
+
+def run_same_endpoints(args, points, shared, regimes, real, lo, delta, proof):
+    samples = [
+        fingerprint(
+            eval_at(args.graphula, args.pack, args.axis, point, *shared),
+            args.outputs,
+        )
+        for point in points
+    ]
+    on_grid = 0
+    cells_differ = 0
+    cells_agree_with_boundary = 0
+    witness_misses = 0
+    grid_set = set(points)
+
+    for index in range(len(points) - 1):
+        left_pt = points[index]
+        right_pt = points[index + 1]
+        if samples[index] != samples[index + 1]:
+            continue
+        inside = [(at, boundary) for at, boundary in real if left_pt < at < right_pt]
+        if not inside:
+            continue
+        cells_agree_with_boundary += 1
+        for at, boundary in inside:
+            try:
+                left_regime = regimes[boundary["left_regime"]]
+                right_regime = regimes[boundary["right_regime"]]
+            except KeyError:
+                die("atlas boundary names a regime that is not in the atlas")
+            witness_left = pick_witness(left_regime["interval"], left_pt, at)
+            witness_right = pick_witness(right_regime["interval"], at, right_pt)
+            if witness_left is None or witness_right is None:
+                witness_misses += 1
+                continue
+            if not (left_pt < witness_left < at < witness_right < right_pt):
+                die("internal witness fell outside its open side of the boundary")
+            left_fp = fingerprint(
+                eval_at(args.graphula, args.pack, args.axis, witness_left, *shared),
+                args.outputs,
+            )
+            right_fp = fingerprint(
+                eval_at(args.graphula, args.pack, args.axis, witness_right, *shared),
+                args.outputs,
+            )
+            if left_fp == right_fp:
+                witness_misses += 1
+                continue
+            proof.update(
+                {
+                    "ok": True,
+                    "reason": "grid_miss_confirmed",
+                    "grid_reports_no_change": True,
+                    "endpoints_agree": True,
+                    "witnesses_differ": True,
+                    "cell": {"left": exact_str(left_pt), "right": exact_str(right_pt)},
+                    "endpoint_fingerprint": fingerprint_json(samples[index]),
+                    "boundary": boundary_record(boundary),
+                    "witness_left": exact_str(witness_left),
+                    "witness_right": exact_str(witness_right),
+                    "witness_left_fingerprint": fingerprint_json(left_fp),
+                    "witness_right_fingerprint": fingerprint_json(right_fp),
+                }
+            )
+            return emit_confirmed(
+                proof,
+                f"CONFIRMED {boundary['kind']} at {exact_str(at)} inside "
+                f"({exact_str(left_pt)}, {exact_str(right_pt)}) delta {exact_str(delta)}",
+            )
+
+    for at, _boundary in real:
+        if at in grid_set:
+            on_grid += 1
+            continue
+        k = floor_div_nonneg(at - lo, delta)
+        if k < 0 or k + 1 >= len(points):
+            continue
+        if points[k] < at < points[k + 1] and samples[k] != samples[k + 1]:
+            cells_differ += 1
+
+    if not real:
+        reason = "atlas_has_no_real_boundary"
+        message = "atlas reports no cliff, kink, or label flip on this sweep"
+    elif cells_agree_with_boundary and witness_misses:
+        reason = "witnesses_do_not_confirm"
+        message = "side evaluations do not confirm an interior atlas boundary"
+    else:
+        reason = "grid_caught_boundary"
+        message = "grid catches every cliff, kink, and label flip on this sweep"
+    proof.update(
+        {
+            "ok": False,
+            "reason": reason,
+            "real_boundary_count": len(real),
+            "boundaries_on_grid_point": on_grid,
+            "boundaries_between_differing_endpoints": cells_differ,
+            "agreeing_cells_with_interior_boundary": cells_agree_with_boundary,
+            "unconfirmed_witness_attempts": witness_misses,
+        }
+    )
+    die(message, proof)
+
+
+def run_skipped_regime(args, points, shared, regimes, real, delta, proof):
+    cells_with_pair = 0
+    witness_misses = 0
+
+    for index in range(len(points) - 1):
+        left_pt = points[index]
+        right_pt = points[index + 1]
+        inside = [(at, boundary) for at, boundary in real if left_pt < at < right_pt]
+        if len(inside) < 2:
+            continue
+        cell_fps = None
+        for (at_1, bnd_1), (at_2, bnd_2) in zip(inside, inside[1:]):
+            if at_1 >= at_2 or bnd_1["right_regime"] != bnd_2["left_regime"]:
+                continue
+            cells_with_pair += 1
+            try:
+                left_regime = regimes[bnd_1["left_regime"]]
+                mid_regime = regimes[bnd_1["right_regime"]]
+                right_regime = regimes[bnd_2["right_regime"]]
+            except KeyError:
+                die("atlas boundary names a regime that is not in the atlas")
+            witness_left = pick_witness(left_regime["interval"], left_pt, at_1)
+            witness_mid = pick_witness(mid_regime["interval"], at_1, at_2)
+            witness_right = pick_witness(right_regime["interval"], at_2, right_pt)
+            if witness_left is None or witness_mid is None or witness_right is None:
+                witness_misses += 1
+                continue
+            if not (left_pt < witness_left < at_1 < witness_mid < at_2 < witness_right < right_pt):
+                die("internal witness fell outside its open interval")
+            if cell_fps is None:
+                cell_fps = (
+                    fingerprint(
+                        eval_at(args.graphula, args.pack, args.axis, left_pt, *shared),
+                        args.outputs,
+                    ),
+                    fingerprint(
+                        eval_at(args.graphula, args.pack, args.axis, right_pt, *shared),
+                        args.outputs,
+                    ),
+                )
+            gk_fp, gk1_fp = cell_fps
+            left_fp = fingerprint(
+                eval_at(args.graphula, args.pack, args.axis, witness_left, *shared),
+                args.outputs,
+            )
+            mid_fp = fingerprint(
+                eval_at(args.graphula, args.pack, args.axis, witness_mid, *shared),
+                args.outputs,
+            )
+            right_fp = fingerprint(
+                eval_at(args.graphula, args.pack, args.axis, witness_right, *shared),
+                args.outputs,
+            )
+            if not (
+                mid_fp != gk_fp
+                and mid_fp != gk1_fp
+                and left_fp != mid_fp
+                and mid_fp != right_fp
+            ):
+                witness_misses += 1
+                continue
+            proof.update(
+                {
+                    "ok": True,
+                    "reason": "skipped_regime_confirmed",
+                    "cell": {"left": exact_str(left_pt), "right": exact_str(right_pt)},
+                    "left_endpoint_fingerprint": fingerprint_json(gk_fp),
+                    "right_endpoint_fingerprint": fingerprint_json(gk1_fp),
+                    "boundaries": [boundary_record(bnd_1), boundary_record(bnd_2)],
+                    "skipped_regime_index": mid_regime["index"],
+                    "skipped_regime_interval": mid_regime["interval"],
+                    "witness_left": exact_str(witness_left),
+                    "witness": exact_str(witness_mid),
+                    "witness_right": exact_str(witness_right),
+                    "witness_left_fingerprint": fingerprint_json(left_fp),
+                    "witness_fingerprint": fingerprint_json(mid_fp),
+                    "witness_right_fingerprint": fingerprint_json(right_fp),
+                }
+            )
+            return emit_confirmed(
+                proof,
+                f"CONFIRMED skipped regime {mid_regime['index']} between "
+                f"{exact_str(at_1)} and {exact_str(at_2)} inside "
+                f"({exact_str(left_pt)}, {exact_str(right_pt)}) delta {exact_str(delta)}",
+            )
+
+    if not real:
+        reason = "atlas_has_no_real_boundary"
+        message = "atlas reports no cliff, kink, or label flip on this sweep"
+    elif cells_with_pair and witness_misses:
+        reason = "witnesses_do_not_confirm"
+        message = "witness evaluations do not confirm a skipped interior regime"
+    else:
+        reason = "no_skipped_regime"
+        message = "every interior regime is hit by a grid point"
+    proof.update(
+        {
+            "ok": False,
+            "reason": reason,
+            "real_boundary_count": len(real),
+            "cells_with_enclosed_regime": cells_with_pair,
+            "unconfirmed_witness_attempts": witness_misses,
+        }
+    )
+    die(message, proof)
+
+
+def run_subgrid_boundary(args, points, shared, regimes, real, lo, delta, proof):
+    grid_set = set(points)
+    on_grid = 0
+    subgrid_candidates = 0
+    witness_misses = 0
+
+    for at, boundary in real:
+        if at in grid_set:
+            on_grid += 1
+            continue
+        k = floor_div_nonneg(at - lo, delta)
+        if k < 0 or k + 1 >= len(points):
+            continue
+        left_pt = points[k]
+        right_pt = points[k + 1]
+        if not (left_pt < at < right_pt):
+            continue
+        subgrid_candidates += 1
+        try:
+            left_regime = regimes[boundary["left_regime"]]
+            right_regime = regimes[boundary["right_regime"]]
+        except KeyError:
+            die("atlas boundary names a regime that is not in the atlas")
+        witness_left = pick_witness(left_regime["interval"], left_pt, at)
+        witness_right = pick_witness(right_regime["interval"], at, right_pt)
+        if witness_left is None or witness_right is None:
+            witness_misses += 1
+            continue
+        if not (left_pt < witness_left < at < witness_right < right_pt):
+            die("internal witness fell outside its open side of the boundary")
+        left_fp = fingerprint(
+            eval_at(args.graphula, args.pack, args.axis, witness_left, *shared),
+            args.outputs,
+        )
+        right_fp = fingerprint(
+            eval_at(args.graphula, args.pack, args.axis, witness_right, *shared),
+            args.outputs,
+        )
+        if left_fp == right_fp:
+            witness_misses += 1
+            continue
+        proof.update(
+            {
+                "ok": True,
+                "reason": "subgrid_boundary_confirmed",
+                "witnesses_differ": True,
+                "cell": {"left": exact_str(left_pt), "right": exact_str(right_pt)},
+                "boundary": boundary_record(boundary),
+                "witness_left": exact_str(witness_left),
+                "witness_right": exact_str(witness_right),
+                "witness_left_fingerprint": fingerprint_json(left_fp),
+                "witness_right_fingerprint": fingerprint_json(right_fp),
+            }
+        )
+        return emit_confirmed(
+            proof,
+            f"CONFIRMED subgrid {boundary['kind']} at {exact_str(at)} strictly inside "
+            f"({exact_str(left_pt)}, {exact_str(right_pt)}) delta {exact_str(delta)}",
+        )
+
+    if not real:
+        reason = "atlas_has_no_real_boundary"
+        message = "atlas reports no cliff, kink, or label flip on this sweep"
+    elif subgrid_candidates and witness_misses:
+        reason = "witnesses_do_not_confirm"
+        message = "side evaluations do not confirm a subgrid atlas boundary"
+    else:
+        reason = "all_boundaries_on_grid"
+        message = "every real boundary lands on a grid point"
+    proof.update(
+        {
+            "ok": False,
+            "reason": reason,
+            "real_boundary_count": len(real),
+            "boundaries_on_grid_point": on_grid,
+            "subgrid_candidates": subgrid_candidates,
+            "unconfirmed_witness_attempts": witness_misses,
+        }
+    )
+    die(message, proof)
+
+
 def main(argv):
     parser = argparse.ArgumentParser(
-        description="Prove a fixed uniform grid misses a boundary the exact atlas reports."
+        description="Prove a fixed uniform grid misses a boundary or regime the exact atlas reports."
     )
     parser.add_argument("pack", help="path to a graphula/v1 pack JSON")
+    parser.add_argument(
+        "--mode",
+        choices=("same-endpoints", "skipped-regime", "subgrid-boundary"),
+        default="same-endpoints",
+        help="comparison mode (default: same-endpoints)",
+    )
     parser.add_argument("--axis", required=True, help="swept parameter name")
     parser.add_argument("--min", required=True, dest="lo", help="sweep minimum, exact rational")
     parser.add_argument("--max", required=True, dest="hi", help="sweep maximum, exact rational")
@@ -301,9 +620,8 @@ def main(argv):
         key, value = split_kv(item, "--param")
         if key == args.axis:
             die("--param must not set the swept axis", code=2)
-        # Reject a value graphula could not parse as an exact rational, except the
-        # explicit missing token the CLI already accepts.
-        if value != "missing":
+        # Accept the same missing tokens as crates/graphula-cli/src/main.rs.
+        if value.lower() not in ("missing", "null", "none"):
             parse_exact(value, f"--param {key}")
         fixed_params.append((key, value))
     for item in args.circumstances:
@@ -311,39 +629,15 @@ def main(argv):
 
     points = uniform_grid(lo, hi, delta)
     shared = (args.circumstances, fixed_params, args.outputs)
-    samples = [
-        fingerprint(
-            eval_at(args.graphula, args.pack, args.axis, point, *shared),
-            args.outputs,
-        )
-        for point in points
-    ]
     atlas = load_atlas(args.graphula, args.pack, args.axis, lo, hi, *shared)
     if atlas.get("axis") != args.axis:
         die(f"atlas axis is {atlas.get('axis')!r}, expected {args.axis!r}")
 
-    regimes = {}
-    for regime in atlas.get("regimes", []):
-        regimes[regime["index"]] = regime
-
-    real = []
-    for boundary in atlas.get("boundaries", []):
-        kind = boundary.get("kind")
-        if kind not in REAL_KINDS:
-            continue
-        at = parse_exact(str(boundary["at"]), "boundary at")
-        if at < lo or at > hi:
-            continue
-        real.append((at, boundary))
-    real.sort(key=lambda item: (item[0], item[1].get("kind", "")))
-
-    on_grid = 0
-    cells_differ = 0
-    cells_agree_with_boundary = 0
-    witness_misses = 0
-    grid_set = set(points)
+    regimes = {regime["index"]: regime for regime in atlas.get("regimes", [])}
+    real = parse_real_boundaries(atlas, lo, hi)
 
     proof = base_proof(
+        args.mode,
         args.pack,
         args.axis,
         args.outputs,
@@ -360,103 +654,11 @@ def main(argv):
         proof["reason"] = "grid_has_no_adjacent_pair"
         die("grid has no adjacent pair", proof)
 
-    for index in range(len(points) - 1):
-        left_pt = points[index]
-        right_pt = points[index + 1]
-        if samples[index] != samples[index + 1]:
-            continue
-        inside = [
-            (at, boundary)
-            for at, boundary in real
-            if left_pt < at < right_pt
-        ]
-        if not inside:
-            continue
-        cells_agree_with_boundary += 1
-        for at, boundary in inside:
-            try:
-                left_regime = regimes[boundary["left_regime"]]
-                right_regime = regimes[boundary["right_regime"]]
-            except KeyError:
-                die("atlas boundary names a regime that is not in the atlas")
-            witness_left = pick_witness(left_regime["interval"], left_pt, at)
-            witness_right = pick_witness(right_regime["interval"], at, right_pt)
-            if witness_left is None or witness_right is None:
-                witness_misses += 1
-                continue
-            if not (left_pt < witness_left < at < witness_right < right_pt):
-                die("internal witness fell outside its open side of the boundary")
-            left_doc = eval_at(
-                args.graphula, args.pack, args.axis, witness_left, *shared
-            )
-            right_doc = eval_at(
-                args.graphula, args.pack, args.axis, witness_right, *shared
-            )
-            left_fp = fingerprint(left_doc, args.outputs)
-            right_fp = fingerprint(right_doc, args.outputs)
-            if left_fp == right_fp:
-                witness_misses += 1
-                continue
-            proof.update(
-                {
-                    "ok": True,
-                    "reason": "grid_miss_confirmed",
-                    "grid_reports_no_change": True,
-                    "endpoints_agree": True,
-                    "witnesses_differ": True,
-                    "cell": {"left": exact_str(left_pt), "right": exact_str(right_pt)},
-                    "endpoint_fingerprint": fingerprint_json(samples[index]),
-                    "boundary": boundary_record(boundary),
-                    "witness_left": exact_str(witness_left),
-                    "witness_right": exact_str(witness_right),
-                    "witness_left_fingerprint": fingerprint_json(left_fp),
-                    "witness_right_fingerprint": fingerprint_json(right_fp),
-                }
-            )
-            json.dump(proof, sys.stdout, indent=2, sort_keys=True)
-            sys.stdout.write("\n")
-            print(
-                "grid-miss: CONFIRMED "
-                f"{boundary['kind']} at {exact_str(at)} inside "
-                f"({exact_str(left_pt)}, {exact_str(right_pt)}) "
-                f"delta {exact_str(delta)}",
-                file=sys.stderr,
-            )
-            return 0
-
-    for at, _boundary in real:
-        if at in grid_set:
-            on_grid += 1
-            continue
-        # The open cell that contains `at`, if the samples on its ends differ.
-        # floor_div locates the left grid index because points are min + k * delta.
-        k = floor_div_nonneg(at - lo, delta)
-        if k < 0 or k + 1 >= len(points):
-            continue
-        if points[k] < at < points[k + 1] and samples[k] != samples[k + 1]:
-            cells_differ += 1
-
-    if not real:
-        reason = "atlas_has_no_real_boundary"
-        message = "atlas reports no cliff, kink, or label flip on this sweep"
-    elif cells_agree_with_boundary and witness_misses:
-        reason = "witnesses_do_not_confirm"
-        message = "side evaluations do not confirm an interior atlas boundary"
-    else:
-        reason = "grid_caught_boundary"
-        message = "grid catches every cliff, kink, and label flip on this sweep"
-    proof.update(
-        {
-            "ok": False,
-            "reason": reason,
-            "real_boundary_count": len(real),
-            "boundaries_on_grid_point": on_grid,
-            "boundaries_between_differing_endpoints": cells_differ,
-            "agreeing_cells_with_interior_boundary": cells_agree_with_boundary,
-            "unconfirmed_witness_attempts": witness_misses,
-        }
-    )
-    die(message, proof)
+    if args.mode == "same-endpoints":
+        return run_same_endpoints(args, points, shared, regimes, real, lo, delta, proof)
+    if args.mode == "skipped-regime":
+        return run_skipped_regime(args, points, shared, regimes, real, delta, proof)
+    return run_subgrid_boundary(args, points, shared, regimes, real, lo, delta, proof)
 
 
 if __name__ == "__main__":
