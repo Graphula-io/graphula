@@ -1,0 +1,87 @@
+================================================================================
+                     GRAPHULA ARCHITECTURE & PIPELINES
+================================================================================
+
+1. LAYERED SYSTEM & BINDING HIERARCHY
+--------------------------------------------------------------------------------
+
+  +---------------------------+
+  | Go Primary SDK            |
+  | (bindings/go/)            |
+  | - GraphBuilder & Scalar   |
+  | - CGO_ENABLED=0           |
+  | - Process-group timeout   |
+  +-------------+-------------+
+                | JSON / stdin JSONL
+                v
+  +-------------+-------------+      +--------------------------------------+
+  | Rust CLI (graphula-cli)   |      | C & WASM FFI (crates/graphula-ffi)   |
+  | - 22 subcommands          |      | - 16 JSON endpoints + version/free   |
+  | - Text tables & --json    |      | - panic-guarded, max_cells checked   |
+  +-------------+-------------+      +------------------+-------------------+
+                |                                       ^
+                |                              ctypes / | WASM ABI
+                |                    +------------------+-------------------+
+                |                    | Python Binding (bindings/python/)    |
+                |                    +--------------------------------------+
+                v
+  +-------------------------------------------------------------------------+
+  | Exact Discretization Core (crates/graphula-core)                        |
+  | - engine.rs (PointCtx)  - pwa.rs (1D/line Pwa) - poly2d.rs (2D cells)   |
+  | - optimize.rs (opt/flip)- analysis.rs (diffs)  - calibrate.rs / tune2d  |
+  | - margin.rs (M8 box margin) - validation.rs (held-out/folds)            |
+  | - descent.rs (M9 descent)   - oracle.rs (verify) - html.rs (1D/2D SVG)  |
+  +------------------------------------+------------------------------------+
+                                       |
+                                       v
+  +-------------------------------------------------------------------------+
+  | Zero-Dependency Exact IR & Arithmetic (crates/graphula-ir)              |
+  | - Rational (checked i128)        - WideSum / WideRational (arbitrary)   |
+  | - Outcome (OutsideScope > Unresolved > Determined)                      |
+  | - FormulaGraph DAG & Num/Sym/Set type validator - Linear-time JSON codec|
+  +------------------------------------+------------------------------------+
+                                       ^
+                                       |
+                       +---------------+---------------+
+                       |                               |
+            spec/graphula-v1.md             spec/graphula-witness-v1.md
+
+
+2. 1D/2D EXACT DISCRETIZATION, M7 REGIONS, M8 MARGINS & M9 DESCENT PIPELINE
+--------------------------------------------------------------------------------
+
+  graphula/v1 JSON + circumstances/params/corpus
+       |
+       v
+  [Parse & Validate (graphula-ir)] --(cycle/type/float/hex err)--> Exit 1
+       |
+       v
+  [Cone-of-Influence Pruning + Order-Independent and/or (M6.4)]
+       |
+       +--> 1D / Directional Line [min, max] --> Pwa Segment Partition
+       |                                         (tune --param / --direction,
+       |                                          M9 multi-start descent + cert)
+       |
+       +--> 2D Box --> Sutherland-Hodgman Rational Half-Space Splitting
+                         |
+                         +--> atlas2d / optimize2d / flip2d (default 2048 cells)
+                         |
+                         +--> tune2d (M7 Plane Sweep, default 1,048,576 cells):
+                                - Classify corpus once into separating lines
+                                - Carry confusion deltas across shared edges
+                                - Sum areas via WideSum / WideRational
+                                - Merge zero-delta neighbors into Regions
+                                - Solve M8 max-margin witness + --held-out /
+                                  --folds exact consensus intersection
+
+
+3. SECURITY & FAIL-CLOSED TRUST BOUNDARIES
+--------------------------------------------------------------------------------
+
+  [Untrusted JSON/JSONL] --> strict key/type/escape/length caps
+  [Nonlinear Product]    --> NonAffineSweep error (zero silent fallback)
+  [Excess Segments/Cells]--> SegmentLimitExceeded / CellLimitExceeded
+  [Untrusted Inspector]  --> html_escape() + esc() on every innerHTML sink
+  [Go Subprocess]        --> no ambient CWD target/, 120s PG kill, 64 MiB cap
+  [External --oracle]    --> sh -c (trusted operator only), 60s / 64 MiB caps
+================================================================================
