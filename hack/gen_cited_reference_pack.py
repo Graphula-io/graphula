@@ -989,10 +989,52 @@ def build_witnesses() -> dict:
     }
 
 
+def dumps_pack_hybrid(pack: dict) -> str:
+    """Serialize pack deterministically with compact 1-line const nodes and Roth cases."""
+
+    def render(val, level: int, in_nodes: bool = False, in_roth: bool = False, compact_list_items: bool = False) -> str:
+        if isinstance(val, dict):
+            if in_nodes and isinstance(val.get("expr"), dict) and val["expr"].get("op") == "const":
+                return json.dumps(val, separators=(",", ":"))
+            if not val:
+                return "{}"
+            pad = "  " * level
+            child_pad = "  " * (level + 1)
+            next_roth = in_roth or (in_nodes and val.get("id") == "roth_ira_contribution_limit")
+            is_first_match = next_roth and val.get("op") == "first_match"
+            lines = []
+            for k, v in val.items():
+                rendered_v = render(
+                    v,
+                    level + 1,
+                    in_nodes=(level == 0 and k == "nodes"),
+                    in_roth=next_roth,
+                    compact_list_items=(is_first_match and k == "cases"),
+                )
+                lines.append(f"{child_pad}{json.dumps(k)}: {rendered_v}")
+            return "{\n" + ",\n".join(lines) + f"\n{pad}}}"
+        if isinstance(val, list):
+            if not val:
+                return "[]"
+            pad = "  " * level
+            child_pad = "  " * (level + 1)
+            if compact_list_items:
+                lines = [f"{child_pad}{json.dumps(item, separators=(',', ':'))}" for item in val]
+            else:
+                lines = [
+                    f"{child_pad}{render(item, level + 1, in_nodes=in_nodes, in_roth=in_roth)}"
+                    for item in val
+                ]
+            return "[\n" + ",\n".join(lines) + f"\n{pad}]"
+        return json.dumps(val)
+
+    return render(pack, 0) + "\n"
+
+
 def main() -> None:
     pack = build_pack()
     witnesses = build_witnesses()
-    PACK_PATH.write_text(json.dumps(pack, indent=2) + "\n", encoding="utf-8")
+    PACK_PATH.write_text(dumps_pack_hybrid(pack), encoding="utf-8")
     WITNESS_PATH.write_text(json.dumps(witnesses, indent=2) + "\n", encoding="utf-8")
     n_nodes = len(pack["nodes"])
     n_wit = len(witnesses["witnesses"])
