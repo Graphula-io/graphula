@@ -234,7 +234,24 @@ tags = subprocess.run(
     check=True,
 ).stdout.split()
 if "v0.2.0" in tags:
-    fail("git tag v0.2.0 must not be cut in this preparation")
+    peeled = subprocess.run(
+        ["git", "rev-parse", "v0.2.0^{}"],
+        cwd=root, capture_output=True, text=True, check=True,
+    ).stdout.strip()
+    head = subprocess.run(
+        ["git", "rev-parse", "HEAD"],
+        cwd=root, capture_output=True, text=True, check=True,
+    ).stdout.strip()
+    ancestor = subprocess.run(
+        ["git", "merge-base", "--is-ancestor", peeled, head],
+        cwd=root,
+    )
+    if ancestor.returncode != 0:
+        fail(
+            "git tag v0.2.0 points at "
+            + peeled
+            + ", which is not HEAD or an ancestor of it"
+        )
 if "v0.1.0" not in tags:
     fail("git tag v0.1.0 is missing; hack/acceptance/m6.sh archives it")
 show = subprocess.run(
@@ -275,7 +292,7 @@ for token in (
     "tier",
     "v0.1.0",
     "0.2.0",
-    "not been cut",
+    "names that release",
     "PyPI",
     "4.7%",
     "4.0%",
