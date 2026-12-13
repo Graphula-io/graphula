@@ -1,9 +1,9 @@
 ---
 repo: graphula
 schema: phases/v1
-current_phase: M9-complete
-updated: 2026-12-10
-updated_by: M9 (exact 1D directional line search along p(t) = p0 + t*d, deterministic multi-start descent with directional optimality certificate across 4 parameters, C/WASM/Go/Python bindings, and documented O(n^d) non-global-optimum boundary), verified green under sh hack/ci.sh
+current_phase: M10.3-complete
+updated: 2026-12-12
+updated_by: M10.1 + M10.3 complete (hybrid JSON formatting on fixtures/cited-reference-pack.json; hack/acceptance/m10_grid_miss.py wired into hack/acceptance/m10.sh with M10.skeleton=false; M10.2 remains blocked on an external graphula.witness/v1 runner). Verified green under sh hack/ci.sh.
 
 phases:
   - id: M0
@@ -477,22 +477,22 @@ phases:
 
   - id: M10
     title: Cited reference pack verified against a live external oracle
-    status: open
+    status: blocked
     depends_on:
       - M6
-    design: docs/DESIGN.md §7 (M10); subsystem design due before M10.1 merges
+    design: docs/design/m10-cited-reference-pack.md
     subphases:
       - id: M10.1
         title: A domain pack in which every figure cites its published source
-        status: open
+        status: done
         deliverables:
           - id: M10.1-d1
-            done: false
+            done: true
             desc: docs/design/m10-cited-reference-pack.md, a fixture pack built from published figures with a citation on every node and constant, its exact atlas with a citation on every regime, and a sentence in AGENTS.md rule 5 saying that published reference figures are not personal records and that the scenarios evaluated against them stay synthetic
         acceptance:
           - id: M10.1-a1
-            met: false
-            check: hack/acceptance/m10.sh proves every node and constant in the pack carries a citation and the atlas reproduces a checked-in list of witnesses, each with its source
+            met: true
+            check: hack/acceptance/m10_1_check.py (invoked by hack/acceptance/m10.sh before that gate's M10.3 exit) proves every node and constant in fixtures/cited-reference-pack.json carries a citation and the atlas reproduces fixtures/cited-reference-pack-witnesses.json, each witness with its source (2026-12-11)
             method: e2e
       - id: M10.2
         title: Differential verification against a compiled external rule engine
@@ -509,15 +509,15 @@ phases:
             method: manual
       - id: M10.3
         title: A boundary that a fixed grid misses
-        status: open
+        status: done
         deliverables:
           - id: M10.3-d1
-            done: false
-            desc: a comparison on the M10.1 pack between a fixed grid of point evaluations and the exact atlas
+            done: true
+            desc: exact fixed-grid vs. exact-atlas comparator (hack/acceptance/m10_grid_miss.py) wired into hack/acceptance/m10.sh on the M10.1 pack
         acceptance:
           - id: M10.3-a1
-            met: false
-            check: hack/acceptance/m10.sh shows a grid of stated spacing reports no change across an interval where the atlas reports a boundary, and point evaluations on each side of that boundary confirm the atlas
+            met: true
+            check: hack/acceptance/m10.sh invokes hack/acceptance/m10_grid_miss.py to prove two skipped-regime misses (Saver's $10,000 grid over [0, 40000] and Roth $1,000 grid over [160000, 161000]), one sub-grid rational threshold miss (Roth $1 grid over [160570, 160573] missing 1124000/7 inside (160571, 160572) confirmed by 2247997/14 vs. 1124002/7), and a passing negative control (Saver's [20000, 30000] at delta 1000 exiting non-zero) (2026-12-12)
             method: e2e
 
   - id: M11
@@ -576,17 +576,27 @@ This document is the authoritative delivery ledger for Graphula. Milestone proof
 
 ## Open work
 
-M6 to M11 are the plan for `v0.2.0`. M6, M7, M8, and M9 are done, and M10 / M11 are next. M7.4 was taken ahead of M7.3 because the regions of M7.3 sum cell areas, and M7.2 showed such sums leaving `i128`. M6.4 was added to M6 on 2026-12-02 and taken before M7.3 as well: it changes a rule of the specification that every later slice reads. M6.5 and M7.5 were added the same day, after both were measured against `v0.1.0`: each takes back time that the slice before it cost where nothing was gained. The others carry no dates; order and exits are the plan.
+M6 to M11 are the plan for `v0.2.0`. M6, M7, M8, M9, M10.1, and M10.3 are done. M10.2 is blocked on an external `graphula.witness/v1` runner, and M11 is next. M7.4 was taken ahead of M7.3 because the regions of M7.3 sum cell areas, and M7.2 showed such sums leaving `i128`. M6.4 was added to M6 on 2026-12-02 and taken before M7.3 as well: it changes a rule of the specification that every later slice reads. M6.5 and M7.5 were added the same day, after both were measured against `v0.1.0`: each takes back time that the slice before it cost where nothing was gained. The others carry no dates; order and exits are the plan.
 
 - **Status words:** `done`, `active`, `open`, `blocked`. A subphase is `done` when its acceptance check passes under the command it names, and not before. A check marked `manual` passes when a maintainer records its result in the evidence log.
 - **Two terms:** a *tracer bullet* is the thinnest end-to-end version of a slice, built to show that the path exists and expected to be replaced. A *steel thread* is the version that stays.
 - **How to pick work:** take the lowest-numbered `open` subphase whose milestone dependencies are `done`, unless a later subphase removes a failure the earlier one would add, as M7.4 did for M7.3. M9 and M10 depend only on M6, which is done, so they can proceed beside M8.
-- **Design first:** M6 and M7 have subsystem designs in [docs/design/](design/README.md). M8, M9 and M10 name a design document as their first deliverable; it is reviewed before the code it governs merges.
+- **Design first:** M6 and M7 have subsystem designs in [docs/design/](design/README.md). M8, M9 and M10 name a design document as their first deliverable; it is reviewed before the code it governs merges. M10.1's design is [docs/design/m10-cited-reference-pack.md](design/m10-cited-reference-pack.md).
 - **Blocked:** M10.2 waits on something outside this repository. It does not hold the release; M11 depends on M8 and M9.
 
 ## Evidence log
 
-- **2026-12-10 (M9 complete: exact 1D directional line search, deterministic multi-parameter descent with optimality certificate, and documented $O(n^d)$ limit):** Bounds Assumption A3 from `docs/DESIGN.md` §3 across Rust core, CLI, C/WASM FFI, Go SDK, and Python bindings without approximation or external dependencies.
+- **2026-12-12 (M10.3 complete; M10.1 pack compacted deterministically; M10.2 remains blocked):** Integrated `hack/acceptance/m10_grid_miss.py` (`--mode same-endpoints`, `--mode skipped-regime`, `--mode subgrid-boundary`; exact `fractions.Fraction`, zero floats) into `hack/acceptance/m10.sh`, flipped `M10.skeleton` to `false` in `hack/acceptance/phases.json`, and updated `hack/gen_cited_reference_pack.py` to emit `fixtures/cited-reference-pack.json` in deterministic hybrid JSON (873 nodes, 1,104,176 bytes, 6,734 lines, semantically identical, zero floats).
+  - *M10.3 proofs verified in `hack/acceptance/m10.sh`.* (1) Saver's credit `--mode skipped-regime` on `[0, 40000]` `--delta 10000` proves `(20000, 30000)` skips `($23,000, $25,000]` (`$400`/`twenty_percent` at `$24,000`); (2) Roth IRA `--mode skipped-regime` on `[160000, 161000]` `--delta 1000` proves `(160000, 161000)` skips interior `$10` regimes (`[1120100/7, 1120250/7)` at `$460`); (3) Roth IRA `--mode subgrid-boundary` on `[160570, 160573]` `--delta 1` proves `1124000/7` lies strictly inside `($160,571, $160,572)` confirmed by `2247997/14 -> $210` and `1124002/7 -> $200`; (4) Negative control on Saver's `[20000, 30000]` `--delta 1000` exits non-zero because `$24,000` hits `($23,000, $25,000]`.
+  - *Checked by.* `sh hack/acceptance/m10.sh` (`[m10] PASS`, exit `0`) and full `sh hack/ci.sh` (`[M10] PASS`, `==> [ci] GREEN`). M10 remains `status: blocked` overall because `M10.2` stays blocked on an external `graphula.witness/v1` runner.
+
+- **2026-12-11 (M10.1 complete: a 2024 statutory pack in which every figure cites its published source):** `fixtures/cited-reference-pack.json` (873 nodes) cites Rev. Proc. 2023-34 §3.01 Tables 1–4 and §3.15(1), Notice 2023-75, and the structural rules of 26 USC 1(j), 63(c)(2), 25B(a)–(b), 219(b)(5), 219(g)(2)(B)–(C), 219(g)(4), and 408A(c)(3). No crate changed. Scenarios in `fixtures/cited-reference-pack-witnesses.json` (68 witnesses) are synthetic. M10.2 stays blocked.
+  - *Sweeps.* `magi` on `[0, 250000]` and `taxable_income` on `[0, 800000]`.
+  - *Narrow boundaries.* Unmarried, under age 50, the Roth $200 floor starts at modified AGI `1124000/7` (between $160,571 and $160,572). The previous piece is $210 on `[$160,550, 1124000/7)`, and $0 begins at $161,000. The first $10 cut is `1022150/7`. Joint, under age 50, the floor starts at `1678000/7`. Married filing separately and not living apart, the full $7,000 lasts only below `100/7` and the floor starts at `68000/7`. The saver's-credit 20% band for all other filers is `($23,000, $25,000]`.
+  - *Regime counts from `graphula atlas --json`.* Roth on `magi` `[0, 250000]`: 682 regimes unmarried under 50, 782 unmarried age 50, 682 joint under 50, 682 married filing separately under 50. Saver's credit: 4 regimes for unmarried, joint, and head of household. Ordinary income tax on `taxable_income` `[0, 800000]`: 7 regimes for each of the four tables. Basic standard deduction, unmarried, on `magi`: 1 regime.
+  - *Checked by.* `python3 -I -B hack/acceptance/m10_1_check.py` (citation coverage, `graphula validate`, 68 witnesses via `eval --json` and `atlas --json`, and an independent recomputation of every regime midpoint on the sweeps above).
+
+- **2026-12-10 (M9 complete:** exact 1D directional line search, deterministic multi-parameter descent with optimality certificate, and documented $O(n^d)$ limit):** Bounds Assumption A3 from `docs/DESIGN.md` §3 across Rust core, CLI, C/WASM FFI, Go SDK, and Python bindings without approximation or external dependencies.
   - *M9.1 (Exact 1D sweep along a rational direction).* Authored `docs/design/m9-exact-line-search.md`, generalized `EvalCtx` in `crates/graphula-core/src/engine.rs` (`SweepBinding::Line`, `resolve_param_line`, `discretize_line`), added `box_line_bounds`, `line_point_at`, and `tune_line` (`TuneLineReport`) in `crates/graphula-core/src/calibrate.rs`, and added `evaluate_held_out_line` / `kfold_tune_line` in `crates/graphula-core/src/validation.rs`. Wired `--direction` and `--origin` on `graphula tune` (`crates/graphula-cli/src/m4.rs`), `graphula_tune_line_json` / `graphula_wasm_tune_line` in `graphula-ffi`, `Client.TuneLine` in `bindings/go/`, and `GraphulaFFI.tune_line` in `bindings/python/graphula.py`. Any product of two simultaneously swept parameters fails closed with `CoreError::NonAffineSweep`.
   - *M9.2 (Deterministic descent and certificate).* Implemented `crates/graphula-core/src/descent.rs` (`descent`, `DirectionPreset::Coordinate` / `CoordinateAndDiagonal`, pure integer `SplitMix64` multi-start seeding, exact standalone `tune_line` steps accepting strictly improving exact objective transitions only, and a directional optimality certificate checking every searched direction freshly at `final_point`, plus honest `max_iters_reached` and `infeasible` exit-2 states). Added `graphula descent` (`crates/graphula-cli/src/m9.rs`), `graphula_descent_json` / `graphula_wasm_descent`, `Client.Descent`, `GraphulaFFI.descent`, and clean-room 4-parameter synthetic fixture `fixtures/multi-signal-scoring.json` + `fixtures/multi-signal-scoring-labeled.jsonl`.
   - *M9.3 (Documented limit).* Embedded `DESCENT_SCOPE_LABEL` (`"optimal along the searched directions (not a global optimum over >2 parameters)"`) in every descent JSON and text report, and updated `docs/user/limitations.md` and `docs/user/concepts.md` to state that each 1D line and 2D slice is exact while global optimality over $>2$ parameters is not claimed due to $O(n^d)$ arrangement scaling.
