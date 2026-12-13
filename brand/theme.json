@@ -1,0 +1,5 @@
+{
+  "$schema": "https://raw.githubusercontent.com/grassclaw/markframe/main/spec.schema.json",
+  "palette": "spectral-navy",
+  "light_palette": "warm-paper"
+}

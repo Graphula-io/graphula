@@ -1,0 +1,12 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="860" height="130" viewBox="0 0 860 130" fill="none">
+  <rect x="0.5" y="0.5" width="859" height="129" rx="10" fill="#faf8f5" stroke="#ddd6c8" stroke-opacity="0.55"/>
+  <g transform="translate(20, 16)">
+    <rect x="0" y="2" width="2.5" height="94" rx="1.25" fill="#0d9488"/>
+    <circle cx="21" cy="14" r="3" fill="#0d9488"/>
+    <text x="31" y="18" fill="#0d9488" font-family="'SFMono-Regular', ui-monospace, Menlo, Consolas, monospace" font-size="10" font-weight="700" letter-spacing="1.2">TIP</text>
+    <text x="820" y="18" text-anchor="end" fill="#0d9488" font-family="'SFMono-Regular', ui-monospace, Menlo, Consolas, monospace" font-size="10" font-weight="600" letter-spacing="0.6">LIVE DEMOS ↗</text>
+    <text x="18" y="42" fill="#18181b" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="14.5" font-weight="600">Try Graphula in your browser (zero install)</text>
+    <text x="18" y="64" fill="#52525b" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="13">Click through 4 live zero-CDN interactive outputs: 2D threshold x weight tuning heatmaps, 1D cliff jumps, 2D polytope flips, and</text>
+    <text x="18" y="84" fill="#52525b" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="13">continuous Pareto step curves.</text>
+  </g>
+</svg>

@@ -1,0 +1,173 @@
+{
+  "$schema": "https://raw.githubusercontent.com/grassclaw/markframe/main/spec.schema.json",
+  "extends": "../theme.json",
+  "attribution": false,
+  "divider": true,
+  "hero": {
+    "mark": {
+      "svg_file": "../../assets/logo-mark.svg",
+      "preserve_colors": true,
+      "full_bleed": true
+    },
+    "wordmark": "Graphula",
+    "eyebrow": "GRAPHULA-IO  ·  APACHE-2.0  ·  v0.1.0",
+    "headline": [
+      "Exact geometry for",
+      "rule engines & scorers."
+    ],
+    "headline_second_accent": "cyan",
+    "subtitle": "Carve piecewise formulas into exact 1D intervals and 2D convex polygons using checked i128 rationals — zero grid search, zero float drift.",
+    "chips": [
+      { "label": "Rust · 0 Deps", "accent": "cyan" },
+      { "label": "CGO_ENABLED=0 Go", "accent": "blue" },
+      { "label": "graphula/v1", "accent": "teal" },
+      { "label": "v0.1.0", "accent": "violet" }
+    ],
+    "schematic": {
+      "title": "EXACT ENGINE",
+      "left": { "title": "RULES", "sub": "graphula/v1" },
+      "center": { "title": "DISCRETIZE", "sub1": "i128 rational", "sub2": "1D + 2D exact" },
+      "right": { "title": "PROOFS", "sub": "exact" },
+      "status": "21 CLI cmds · C/WASM · Python",
+      "status_accent": "teal",
+      "status_pulse": true
+    }
+  },
+  "nav": [
+    { "label": "Live Demos ↗", "url": "https://graphula-io.github.io/graphula/", "accent": "amber" },
+    { "label": "Case Study", "url": "docs/case-study-pareto-wall.md", "accent": "violet" },
+    { "label": "60-Sec Tour", "url": "#60-second-tour", "accent": "cyan" },
+    { "label": "Architecture", "url": "#how-it-works", "accent": "blue" },
+    { "label": "Quick Start", "url": "#quick-start", "accent": "teal" },
+    { "label": "CLI", "url": "#cli-reference", "accent": "cyan" }
+  ],
+  "stats": {
+    "variant": "monograph",
+    "eyebrow": "VERIFIED ACROSS LINUX, MACOS & WASM32  ·  SH HACK/CI.SH",
+    "items": [
+      {
+        "label": "RUNTIME DEPS",
+        "value": "0",
+        "detail": "Rust, Go & C/WASM stdlib",
+        "accent": "cyan"
+      },
+      {
+        "label": "ARITHMETIC",
+        "value": "i128",
+        "detail": "Checked exact rationals",
+        "accent": "teal"
+      },
+      {
+        "label": "CLI SURFACE",
+        "value": "21",
+        "detail": "Canonical JSON & JSONL",
+        "accent": "blue"
+      },
+      {
+        "label": "MILESTONES",
+        "value": "M0-M8",
+        "detail": "Verified on main",
+        "accent": "violet"
+      }
+    ]
+  },
+  "blocks": {
+    "try-browser": {
+      "type": "callout",
+      "variant": "rule",
+      "kind": "tip",
+      "title": "Try Graphula in your browser (zero install)",
+      "lines": "Click through 4 live zero-CDN interactive outputs: 2D threshold x weight tuning heatmaps, 1D cliff jumps, 2D polytope flips, and continuous Pareto step curves.",
+      "cta": "LIVE DEMOS ↗",
+      "url": "https://graphula-io.github.io/graphula/"
+    },
+    "sec-showcase": {
+      "type": "section",
+      "variant": "monograph",
+      "level": 2,
+      "anchor": "see-what-graphula-sees",
+      "index": "01",
+      "eyebrow": "EXACT GEOMETRY · SYNTHETIC FIXTURES",
+      "title": "See What Graphula Sees",
+      "meta": "1D CLIFFS · 2D POLYTOPES",
+      "accent": "cyan"
+    },
+    "sec-why": {
+      "type": "section",
+      "variant": "monograph",
+      "level": 2,
+      "anchor": "why-teams-use-graphula",
+      "index": "02",
+      "eyebrow": "EXACT CAPABILITIES",
+      "title": "Why Teams Use Graphula",
+      "meta": "EXPLAIN · ATLAS · TUNE · VERIFY",
+      "accent": "blue"
+    },
+    "sec-tour": {
+      "type": "section",
+      "variant": "monograph",
+      "level": 2,
+      "anchor": "60-second-tour",
+      "index": "03",
+      "eyebrow": "CLI & GO SDK WALKTHROUGH",
+      "title": "60-Second Tour",
+      "meta": "EXPLAIN · TUNE · BINDINGS/GO",
+      "accent": "teal"
+    },
+    "sec-arch": {
+      "type": "section",
+      "variant": "monograph",
+      "level": 2,
+      "anchor": "how-it-works",
+      "index": "04",
+      "eyebrow": "DISCRETIZATION ENGINE",
+      "title": "How It Works",
+      "meta": "4 GUARANTEES · 0 FLOATS",
+      "accent": "violet"
+    },
+    "sec-quickstart": {
+      "type": "section",
+      "variant": "monograph",
+      "level": 2,
+      "anchor": "quick-start",
+      "index": "05",
+      "eyebrow": "OFFLINE BUILD & GATE",
+      "title": "Quick Start",
+      "meta": "SH HACK/CI.SH",
+      "accent": "cyan"
+    },
+    "sec-packs": {
+      "type": "section",
+      "variant": "monograph",
+      "level": 2,
+      "anchor": "built-in-reference-packs",
+      "index": "06",
+      "eyebrow": "CLEAN-ROOM SYNTHETIC",
+      "title": "Built-in Reference Packs",
+      "meta": "3 DOMAIN PACKS · FIXTURES/",
+      "accent": "amber"
+    },
+    "sec-cli": {
+      "type": "section",
+      "variant": "monograph",
+      "level": 2,
+      "anchor": "cli-reference",
+      "index": "07",
+      "eyebrow": "21 COMMANDS · --JSON",
+      "title": "CLI Reference",
+      "meta": "GRAPHULA-CLI",
+      "accent": "blue"
+    },
+    "sec-map": {
+      "type": "section",
+      "variant": "monograph",
+      "level": 2,
+      "anchor": "repository-map",
+      "index": "08",
+      "eyebrow": "WORKSPACE LAYOUT",
+      "title": "Repository Map",
+      "meta": "RUST · GO · C/WASM · PYTHON",
+      "accent": "teal"
+    }
+  }
+}

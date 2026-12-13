@@ -1,38 +1,42 @@
+<!-- markframe:start -->
 <p align="center">
-  <picture>
-    <source media="(prefers-color-scheme: dark)" srcset="assets/hero-dark.svg">
-    <source media="(prefers-color-scheme: light)" srcset="assets/hero-light.svg">
-    <img alt="Graphula — Exact geometry for rule engines" src="assets/hero-dark.svg" width="100%">
-  </picture>
+  <picture><source media="(prefers-color-scheme: dark)" srcset="./brand/readme/hero.svg"/><source media="(prefers-color-scheme: light)" srcset="./brand/readme/hero-light.svg"/><img src="./brand/readme/hero.svg" width="100%" alt="Graphula -- Exact geometry for rule engines &amp; scorers."/></picture>
 </p>
 
 <p align="center">
-  <a href="https://github.com/Graphula-io/graphula/actions/workflows/ci.yml"><img alt="CI" src="https://github.com/Graphula-io/graphula/actions/workflows/ci.yml/badge.svg"></a>
-  <a href="LICENSE"><img alt="License: Apache-2.0" src="assets/badge-license.svg"></a>
-  <a href="Cargo.toml"><img alt="Rust 2021 · Zero Dependencies" src="assets/badge-deps.svg"></a>
-  <a href="spec/graphula-v1.md"><img alt="IR: graphula/v1" src="assets/badge-ir.svg"></a>
-  <a href="https://github.com/Graphula-io/graphula/releases/tag/v0.1.0"><img alt="Release: v0.1.0" src="assets/badge-status.svg"></a>
+  <a href="https://graphula-io.github.io/graphula/"><picture><source media="(prefers-color-scheme: dark)" srcset="./brand/readme/nav-live-demos.svg"/><source media="(prefers-color-scheme: light)" srcset="./brand/readme/nav-live-demos-light.svg"/><img src="./brand/readme/nav-live-demos.svg" alt="Live Demos ↗"/></picture></a>&nbsp;
+  <a href="docs/case-study-pareto-wall.md"><picture><source media="(prefers-color-scheme: dark)" srcset="./brand/readme/nav-case-study.svg"/><source media="(prefers-color-scheme: light)" srcset="./brand/readme/nav-case-study-light.svg"/><img src="./brand/readme/nav-case-study.svg" alt="Case Study"/></picture></a>&nbsp;
+  <a href="#60-second-tour"><picture><source media="(prefers-color-scheme: dark)" srcset="./brand/readme/nav-60-sec-tour.svg"/><source media="(prefers-color-scheme: light)" srcset="./brand/readme/nav-60-sec-tour-light.svg"/><img src="./brand/readme/nav-60-sec-tour.svg" alt="60-Sec Tour"/></picture></a>&nbsp;
+  <a href="#how-it-works"><picture><source media="(prefers-color-scheme: dark)" srcset="./brand/readme/nav-architecture.svg"/><source media="(prefers-color-scheme: light)" srcset="./brand/readme/nav-architecture-light.svg"/><img src="./brand/readme/nav-architecture.svg" alt="Architecture"/></picture></a>&nbsp;
+  <a href="#quick-start"><picture><source media="(prefers-color-scheme: dark)" srcset="./brand/readme/nav-quick-start.svg"/><source media="(prefers-color-scheme: light)" srcset="./brand/readme/nav-quick-start-light.svg"/><img src="./brand/readme/nav-quick-start.svg" alt="Quick Start"/></picture></a>&nbsp;
+  <a href="#cli-reference"><picture><source media="(prefers-color-scheme: dark)" srcset="./brand/readme/nav-cli.svg"/><source media="(prefers-color-scheme: light)" srcset="./brand/readme/nav-cli-light.svg"/><img src="./brand/readme/nav-cli.svg" alt="CLI"/></picture></a>
 </p>
 
 <p align="center">
-  <strong><a href="https://graphula-io.github.io/graphula/">Live Interactive Demos ↗</a></strong> ·
-  <strong><a href="docs/case-study-pareto-wall.md">Case Study: Breaking a Pareto Wall</a></strong> ·
-  <a href="#60-second-tour">60-Second Tour</a> ·
-  <a href="#how-it-works">Architecture</a> ·
-  <a href="#quick-start">Quick Start</a> ·
-  <a href="#cli-reference">CLI</a> ·
-  <a href="docs/user/README.md">Docs</a>
+  <picture><source media="(prefers-color-scheme: dark)" srcset="./brand/readme/stats.svg"/><source media="(prefers-color-scheme: light)" srcset="./brand/readme/stats-light.svg"/><img src="./brand/readme/stats.svg" width="100%" alt="VERIFIED ACROSS LINUX, MACOS &amp; WASM32 · SH HACK/CI.SH -- RUNTIME DEPS: 0, ARITHMETIC: i128, CLI SURFACE: 21, MILESTONES: M0-M8"/></picture>
 </p>
 
 ---
+<!-- markframe:end -->
 
 **Graphula** reads the rules inside tax engines, policy classifiers, and risk scorers and gives you **exact answers** — where every cliff sits, which rule branch caused a false alarm, what input change flips a verdict, and what exact threshold or signal weight maximizes accuracy — **without guessing on a grid or losing precision to floating-point rounding.**
 
 Most calculators and rule engines are black boxes that only score one row at a time. Graphula parses your piecewise formula graph directly and carves continuous and categorical input spaces into **exact 1D intervals and 2D convex polygons** using checked `i128` rational math — written in **zero-dependency Rust** with a first-class stdlib **Go SDK (`CGO_ENABLED=0`)**, a C/WebAssembly ABI, and optional Python bindings.
 
-> **Try it in your browser (zero install):** Click through 4 live zero-CDN interactive outputs — joint 2D threshold × weight tuning heatmaps, 1D cliff jumps, 2D polytope flips, and continuous Pareto step curves — at **[graphula-io.github.io/graphula](https://graphula-io.github.io/graphula/)**, or read the 2-minute **[Pareto-Wall Case Study](docs/case-study-pareto-wall.md)**.
+<!-- markframe:block:try-browser:start -->
+<p align="center">
+  <a href="https://graphula-io.github.io/graphula/">
+    <picture><source media="(prefers-color-scheme: dark)" srcset="./brand/readme/callout-try-browser.svg"/><source media="(prefers-color-scheme: light)" srcset="./brand/readme/callout-try-browser-light.svg"/><img src="./brand/readme/callout-try-browser.svg" width="100%" alt="TIP: Try Graphula in your browser (zero install)"/></picture>
+  </a>
+</p>
+<!-- markframe:block:try-browser:end -->
 
-## See what Graphula sees
+<!-- markframe:block:sec-showcase:start -->
+<a id="see-what-graphula-sees"></a>
+<p align="center">
+  <picture><source media="(prefers-color-scheme: dark)" srcset="./brand/readme/section-sec-showcase.svg"/><source media="(prefers-color-scheme: light)" srcset="./brand/readme/section-sec-showcase-light.svg"/><img src="./brand/readme/section-sec-showcase.svg" width="100%" alt="01 -- See What Graphula Sees"/></picture>
+</p>
+<!-- markframe:block:sec-showcase:end -->
 
 <p align="center">
   <picture>
@@ -44,7 +48,12 @@ Most calculators and rule engines are black boxes that only score one row at a t
 
 > Every interval, cliff jump, convex polygon vertex, counterfactual vector, and tuning bound above is computed directly from the clean-room synthetic graphs in [`fixtures/`](fixtures/).
 
-## Why teams use Graphula
+<!-- markframe:block:sec-why:start -->
+<a id="why-teams-use-graphula"></a>
+<p align="center">
+  <picture><source media="(prefers-color-scheme: dark)" srcset="./brand/readme/section-sec-why.svg"/><source media="(prefers-color-scheme: light)" srcset="./brand/readme/section-sec-why-light.svg"/><img src="./brand/readme/section-sec-why.svg" width="100%" alt="02 -- Why Teams Use Graphula"/></picture>
+</p>
+<!-- markframe:block:sec-why:end -->
 
 | Question | What Graphula proves (with exact rationals) | Commands |
 |---|---|---|
@@ -53,7 +62,12 @@ Most calculators and rule engines are black boxes that only score one row at a t
 | **Which rule causes false alarms — and what fixes it?** | Exact rational confusion matrices, active-branch FP/FN blame, near-miss vs. override-locked forensics, and continuous 1D/2D sweeps over thresholds & signal weights | `calibrate`, `tune`, `tune2d`, `batch`, `transition` |
 | **Does our rule graph match a formal verifier?** | Batch JSONL differential verification and adaptive black-box bisection over [`graphula.witness/v1`](spec/graphula-witness-v1.md) (aligned with [`craneq-io/engine`](https://github.com/craneq-io/engine)) | `verify`, `probe` |
 
-## 60-second tour
+<!-- markframe:block:sec-tour:start -->
+<a id="60-second-tour"></a>
+<p align="center">
+  <picture><source media="(prefers-color-scheme: dark)" srcset="./brand/readme/section-sec-tour.svg"/><source media="(prefers-color-scheme: light)" srcset="./brand/readme/section-sec-tour-light.svg"/><img src="./brand/readme/section-sec-tour.svg" width="100%" alt="03 -- 60-Second Tour"/></picture>
+</p>
+<!-- markframe:block:sec-tour:end -->
 
 ### 1. Explain a borderline decision & find the smallest verified flip
 
@@ -124,7 +138,12 @@ fmt.Println(tuned.Best.Interval, tuned.Best.Witness, *tuned.Best.F1)
 
 `graphula.Scalar` has no `float32`/`float64` constructor — pass `Int`, `Uint`, `Frac`, `Rat(*big.Rat)`, or validated decimal strings (`Dec`) so IEEE-754 drift cannot enter a graph. C/WASM embeddings use [`crates/graphula-ffi/`](crates/graphula-ffi/include/graphula.h), and a secondary stdlib Python wrapper lives in [`bindings/python/graphula.py`](bindings/python/graphula.py).
 
-## How it works
+<!-- markframe:block:sec-arch:start -->
+<a id="how-it-works"></a>
+<p align="center">
+  <picture><source media="(prefers-color-scheme: dark)" srcset="./brand/readme/section-sec-arch.svg"/><source media="(prefers-color-scheme: light)" srcset="./brand/readme/section-sec-arch-light.svg"/><img src="./brand/readme/section-sec-arch.svg" width="100%" alt="04 -- How It Works"/></picture>
+</p>
+<!-- markframe:block:sec-arch:end -->
 
 <p align="center">
   <picture>
@@ -141,7 +160,12 @@ Four engineering guarantees sit at the core of Graphula's architecture (formally
 - **Three-valued epistemic outcomes:** Every expression evaluates to `outsideScope` > `unresolved` > `determined`. Explicitly missing facts (or any omitted input under `--strict-missing`) propagate as `unresolved(name)`, and any omitted input filled from a graph's declared `default` is reported explicitly in `defaulted` rather than silently coerced.
 - **Cone-of-influence pruning:** Policy overrides (verified owners, blocklists, eligibility exclusions) prune unreachable subgraphs automatically and prove zero sensitivity on masked axes.
 
-## Quick start
+<!-- markframe:block:sec-quickstart:start -->
+<a id="quick-start"></a>
+<p align="center">
+  <picture><source media="(prefers-color-scheme: dark)" srcset="./brand/readme/section-sec-quickstart.svg"/><source media="(prefers-color-scheme: light)" srcset="./brand/readme/section-sec-quickstart-light.svg"/><img src="./brand/readme/section-sec-quickstart.svg" width="100%" alt="05 -- Quick Start"/></picture>
+</p>
+<!-- markframe:block:sec-quickstart:end -->
 
 Requires Rust (`rustc` / `cargo`, edition 2021) and Go (`1.21+` for `bindings/go` tests). Both the Rust workspace and the Go SDK have **zero external dependencies** and build completely offline:
 
@@ -162,7 +186,12 @@ cargo run -p graphula-cli -- atlas fixtures/us-tax-2024.json \
 
 Every analysis command accepts `--json` for canonical machine-readable output. See [docs/user/quickstart.md](docs/user/quickstart.md) for end-to-end walkthroughs.
 
-## Built-in reference packs
+<!-- markframe:block:sec-packs:start -->
+<a id="built-in-reference-packs"></a>
+<p align="center">
+  <picture><source media="(prefers-color-scheme: dark)" srcset="./brand/readme/section-sec-packs.svg"/><source media="(prefers-color-scheme: light)" srcset="./brand/readme/section-sec-packs-light.svg"/><img src="./brand/readme/section-sec-packs.svg" width="100%" alt="06 -- Built-in Reference Packs"/></picture>
+</p>
+<!-- markframe:block:sec-packs:end -->
 
 Three clean-room synthetic domain packs ship in [`fixtures/`](fixtures/) to demonstrate cross-domain generality with zero core coupling:
 
@@ -172,7 +201,12 @@ Three clean-room synthetic domain packs ship in [`fixtures/`](fixtures/) to demo
 | **Formulaic Web Categorization (8-signal)** | `web-categorization.json`, `web-categorization-v2.json`, `web-categorization-sample.jsonl` | [Web Categorization Guide](docs/user/web-categorization.md) |
 | **Brand-Impersonation Detection & Tuning** | `brand-impersonation.json`, `brand-impersonation-v2.json`, `brand-impersonation-labeled.jsonl` | [Brand Detection Guide](docs/user/brand-detection.md) |
 
-## CLI reference
+<!-- markframe:block:sec-cli:start -->
+<a id="cli-reference"></a>
+<p align="center">
+  <picture><source media="(prefers-color-scheme: dark)" srcset="./brand/readme/section-sec-cli.svg"/><source media="(prefers-color-scheme: light)" srcset="./brand/readme/section-sec-cli-light.svg"/><img src="./brand/readme/section-sec-cli.svg" width="100%" alt="07 -- CLI Reference"/></picture>
+</p>
+<!-- markframe:block:sec-cli:end -->
 
 <details open>
 <summary><strong>Discretize, explain &amp; inspect</strong></summary>
@@ -227,7 +261,12 @@ Three clean-room synthetic domain packs ship in [`fixtures/`](fixtures/) to demo
 
 </details>
 
-## Repository map
+<!-- markframe:block:sec-map:start -->
+<a id="repository-map"></a>
+<p align="center">
+  <picture><source media="(prefers-color-scheme: dark)" srcset="./brand/readme/section-sec-map.svg"/><source media="(prefers-color-scheme: light)" srcset="./brand/readme/section-sec-map-light.svg"/><img src="./brand/readme/section-sec-map.svg" width="100%" alt="08 -- Repository Map"/></picture>
+</p>
+<!-- markframe:block:sec-map:end -->
 
 | Path | Responsibility |
 |---|---|
@@ -253,3 +292,11 @@ Graphula **[v0.1.0](https://github.com/Graphula-io/graphula/releases/tag/v0.1.0)
 - Every commit requires a [DCO](DCO) sign-off (`git commit -s`) and Conventional Commit formatting.
 - Maintainers, governance, and security reporting live in [MAINTAINERS.md](MAINTAINERS.md), [GOVERNANCE.md](GOVERNANCE.md), and [SECURITY.md](SECURITY.md).
 - Licensed under the [Apache License, Version 2.0](LICENSE) — see [NOTICE](NOTICE) for attribution requirements.
+
+---
+
+<div align="center">
+
+<sub>Visual modules rendered with [markframe](https://github.com/grassclaw/markframe)</sub>
+
+</div>

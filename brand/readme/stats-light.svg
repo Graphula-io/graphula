@@ -1,0 +1,29 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="860" height="162" viewBox="0 0 860 162" fill="none">
+  <rect x="0.5" y="0.5" width="859" height="161" rx="10" fill="#faf8f5" stroke="#ddd6c8" stroke-opacity="0.55"/>
+  <g transform="translate(20, 16)">
+    <line x1="0" y1="0.75" x2="820" y2="0.75" stroke="#18181b" stroke-opacity="0.72" stroke-width="1.5"/>
+    <rect x="0" y="0" width="32" height="2" fill="#0284c7"/>
+    <text x="0" y="23" fill="#18181b" font-family="'SFMono-Regular', ui-monospace, Menlo, Consolas, monospace" font-size="10.5" font-weight="600" letter-spacing="1.0">VERIFIED ACROSS LINUX, MACOS &amp; WASM32 · SH HACK/CI.SH</text>
+    <line x1="0" y1="34.5" x2="820" y2="34.5" stroke="#ddd6c8" stroke-width="1"/>
+    <circle cx="3.0" cy="56" r="2.5" fill="#0284c7"/>
+    <text x="12.0" y="59.5" fill="#71717a" font-family="'SFMono-Regular', ui-monospace, Menlo, Consolas, monospace" font-size="9.5" font-weight="600" letter-spacing="0.9">RUNTIME DEPS</text>
+    <text x="0.0" y="90" fill="#18181b" font-family="Georgia, 'Times New Roman', serif" font-size="25" font-weight="700">0</text>
+    <text x="0.0" y="110" fill="#52525b" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="11.5">Rust, Go &amp; C/WASM stdlib</text>
+    <line x1="205.0" y1="50" x2="205.0" y2="114" stroke="#ddd6c8" stroke-width="1"/>
+    <circle cx="226.0" cy="56" r="2.5" fill="#0d9488"/>
+    <text x="235.0" y="59.5" fill="#71717a" font-family="'SFMono-Regular', ui-monospace, Menlo, Consolas, monospace" font-size="9.5" font-weight="600" letter-spacing="0.9">ARITHMETIC</text>
+    <text x="223.0" y="90" fill="#18181b" font-family="Georgia, 'Times New Roman', serif" font-size="25" font-weight="700">i128</text>
+    <text x="223.0" y="110" fill="#52525b" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="11.5">Checked exact rationals</text>
+    <line x1="410.0" y1="50" x2="410.0" y2="114" stroke="#ddd6c8" stroke-width="1"/>
+    <circle cx="431.0" cy="56" r="2.5" fill="#2563eb"/>
+    <text x="440.0" y="59.5" fill="#71717a" font-family="'SFMono-Regular', ui-monospace, Menlo, Consolas, monospace" font-size="9.5" font-weight="600" letter-spacing="0.9">CLI SURFACE</text>
+    <text x="428.0" y="90" fill="#18181b" font-family="Georgia, 'Times New Roman', serif" font-size="25" font-weight="700">21</text>
+    <text x="428.0" y="110" fill="#52525b" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="11.5">Canonical JSON &amp; JSONL</text>
+    <line x1="615.0" y1="50" x2="615.0" y2="114" stroke="#ddd6c8" stroke-width="1"/>
+    <circle cx="636.0" cy="56" r="2.5" fill="#7c3aed"/>
+    <text x="645.0" y="59.5" fill="#71717a" font-family="'SFMono-Regular', ui-monospace, Menlo, Consolas, monospace" font-size="9.5" font-weight="600" letter-spacing="0.9">MILESTONES</text>
+    <text x="633.0" y="90" fill="#18181b" font-family="Georgia, 'Times New Roman', serif" font-size="25" font-weight="700">M0-M8</text>
+    <text x="633.0" y="110" fill="#52525b" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="11.5">Verified on main</text>
+    <line x1="0" y1="126.75" x2="820" y2="126.75" stroke="#18181b" stroke-opacity="0.72" stroke-width="1.5"/>
+  </g>
+</svg>
