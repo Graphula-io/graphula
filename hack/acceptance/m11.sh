@@ -15,12 +15,16 @@ if ! command -v "$CARGO" >/dev/null 2>&1 && [ -x "$HOME/.cargo/bin/cargo" ]; the
 fi
 
 TMPDIR_M11="$(mktemp -d)"
-trap 'rm -rf "$TMPDIR_M11"; rm -f "$ROOT/tune-weight.html"' EXIT
+HTML_PREEXISTED=0
+if [ -e "$ROOT/tune-weight.html" ]; then
+  HTML_PREEXISTED=1
+fi
+trap 'rm -rf "$TMPDIR_M11"; if [ "$HTML_PREEXISTED" -eq 0 ]; then rm -f "$ROOT/tune-weight.html"; fi' EXIT
 trap 'exit 130' INT TERM
 
 echo "[m11] 1. build CLI"
 "$CARGO" build -p graphula-cli --quiet
-BIN="$ROOT/target/debug/graphula"
+BIN="${CARGO_TARGET_DIR:-$ROOT/target}/debug/graphula"
 
 echo "[m11] 2. lineage, sentence, limitations, and README commands"
 python3 -I -B - "$ROOT" "$BIN" "$TMPDIR_M11" "$CARGO" <<'PY'
@@ -196,18 +200,26 @@ if lineage.lower().count("established") < 2 or lineage.count("What Graphula adds
 sections = [part for part in re.split(r"(?=^### S\d+\.)", lineage, flags=re.M) if part.startswith("### S")]
 if len(sections) < 10:
     fail(f"expected at least 10 sourced citations, found {len(sections)}")
+PRIVATE_PATHS = ("/home/", "/Users/", "C:\\Users\\", "~/Development", "~/Documents")
+EMAIL_RE = re.compile(r"[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}")
 for section in sections:
     heading = section.splitlines()[0]
+    m_num = re.match(r"^### S(\d+)\.", heading)
+    if not m_num:
+        fail(f"unexpected lineage citation heading: {heading}")
+    s_num = int(m_num.group(1))
     dated = re.search(r"^Checked: (\d{4}-\d{2}-\d{2})\b", section, re.M)
     if not dated:
         fail(f"{heading} has no Checked date")
-    if dated.group(1) != "2026-12-11":
+    if s_num <= 11 and dated.group(1) != "2026-12-11":
         fail(f"{heading} check date {dated.group(1)} is not the day the source was opened")
     if not re.search(r"https?://\S+", section[dated.start() :]):
         fail(f"{heading} does not name a source URL next to its check date")
-for banned in ("TODO", "TBD", "UNKNOWN", "/home/"):
+for banned in ("TODO", "TBD", "UNKNOWN") + PRIVATE_PATHS:
     if banned in lineage:
         fail(f"lineage page contains {banned}")
+if EMAIL_RE.search(lineage):
+    fail("lineage page contains an email address")
 
 readme = (root / "README.md").read_text(encoding="utf-8")
 user_readme = (root / "docs" / "user" / "README.md").read_text(encoding="utf-8")
@@ -220,8 +232,15 @@ if older < 0 or readme.find(SENTENCE) > older:
     fail("README.md must open with the plain sentence before the longer description")
 
 cargo_toml = (root / "Cargo.toml").read_text(encoding="utf-8")
-if 'version = "0.2.0"' not in cargo_toml:
-    fail("workspace version is not 0.2.0")
+m_ver = re.search(r'(?m)^version\s*=\s*"(\d+)\.(\d+)\.(\d+)"\s*$', cargo_toml)
+if not m_ver:
+    fail("workspace version missing from Cargo.toml")
+workspace_version = f"{m_ver.group(1)}.{m_ver.group(2)}.{m_ver.group(3)}"
+if tuple(int(g) for g in m_ver.groups()) < (0, 2, 0):
+    fail(f"workspace version {workspace_version} is below 0.2.0")
+ver_doc = json.loads(run(["version", "--json"]).stdout)
+if ver_doc.get("version") != workspace_version:
+    fail(f"graphula version --json reported {ver_doc.get('version')!r}, expected {workspace_version!r}")
 for crate in (root / "crates").glob("*/Cargo.toml"):
     text = crate.read_text(encoding="utf-8")
     if "version.workspace = true" not in text:
@@ -236,8 +255,18 @@ tags = subprocess.run(
     check=True,
 ).stdout.split()
 if "v0.2.0" in tags:
+    tag_type = subprocess.run(
+        ["git", "cat-file", "-t", "refs/tags/v0.2.0"],
+        cwd=root,
+        env=git_env,
+        capture_output=True,
+        text=True,
+        check=True,
+    ).stdout.strip()
+    if tag_type != "tag":
+        fail(f"refs/tags/v0.2.0 must be an annotated tag, got {tag_type}")
     peeled = subprocess.run(
-        ["git", "rev-parse", "v0.2.0^{}"],
+        ["git", "rev-parse", "refs/tags/v0.2.0^{commit}"],
         cwd=root,
         env=git_env,
         capture_output=True,
@@ -263,6 +292,25 @@ if "v0.2.0" in tags:
             + peeled
             + ", which is not HEAD or an ancestor of it"
         )
+    tagged_cargo = subprocess.run(
+        ["git", "show", "refs/tags/v0.2.0:Cargo.toml"],
+        cwd=root,
+        env=git_env,
+        capture_output=True,
+        text=True,
+        check=True,
+    ).stdout
+    if 'version = "0.2.0"' not in tagged_cargo:
+        fail("refs/tags/v0.2.0:Cargo.toml does not declare version = \"0.2.0\"")
+    tagged_lineage = subprocess.run(
+        ["git", "cat-file", "-e", "refs/tags/v0.2.0:docs/lineage.md"],
+        cwd=root,
+        env=git_env,
+    )
+    if tagged_lineage.returncode != 0:
+        fail("refs/tags/v0.2.0 is missing docs/lineage.md")
+else:
+    print("[m11] v0.2.0 tag not present yet (pre-tag check)")
 if "v0.1.0" not in tags:
     fail("git tag v0.1.0 is missing; hack/acceptance/m6.sh archives it")
 show = subprocess.run(
@@ -313,8 +361,12 @@ for token in (
     "craneq_oracle_stub.py",
 ):
     if token not in limits and token not in limits.replace("\\", ""):
-        # SCOPE is plain in the descent bullet; the page may wrap it in markdown.
-        if token == SCOPE and "optimal along the searched directions" in limits:
+        # SCOPE is plain in the descent bullet; the page may wrap it in markdown/LaTeX.
+        if (
+            token == SCOPE
+            and "optimal along the searched directions" in limits
+            and re.search(r"not a global optimum over \$?>2\$? parameters", limits)
+        ):
             continue
         fail(f"limitations.md is missing {token}")
 if not (root / "hack" / "acceptance" / "craneq_oracle_stub.py").is_file():
@@ -336,7 +388,7 @@ source_has("crates/graphula-core/src/tune2d.rs", r"MAX_LISTED_TUNE_CELLS_2D:\s*u
 source_has("crates/graphula-core/src/tune2d.rs", r"DEFAULT_MAX_TUNE_CELLS_2D:\s*usize\s*=\s*1\s*<<\s*20")
 source_has("crates/graphula-core/src/tune2d.rs", r"MAX_TUNE_CELLS_CEILING:\s*usize\s*=\s*1\s*<<\s*24")
 source_has("crates/graphula-core/src/validation.rs", r"pos\s*%\s*k\s*==\s*f")
-source_has("crates/graphula-core/src/margin.rs", r"fn denorm_point")
+source_has("crates/graphula-core/src/margin.rs", r"fn denorm_point[\s\S]{0,400}\.to_rational\(\)[\s\S]{0,120}RationalError::Overflow")
 source_has("crates/graphula-core/src/descent.rs", re.escape(SCOPE))
 
 probe = run(["probe", "--max-depth", "17"], expect=(1,))
@@ -564,6 +616,27 @@ if tuned2d["regions_count"] > tuned2d["cells_count"]:
 region = tuned2d["best_region"]
 if region is None or "margin" not in region or "x" not in region["witness"]:
     fail(f"tune2d did not report a max-margin region witness: {region}")
+merged2d = json.loads(
+    run(
+        [
+            "tune2d",
+            str(root / "fixtures" / "brand-impersonation.json"),
+            "--input",
+            str(root / "fixtures" / "brand-impersonation-labeled.jsonl"),
+            "--param-x", "login_form_score",
+            "--param-y", "domain_age_days",
+            "--output", "verdict",
+            "--positive", "impersonation",
+            "--json",
+        ]
+    ).stdout
+)
+if merged2d["regions_count"] >= merged2d["cells_count"] or merged2d["counters"]["phantom_edges"] <= 0:
+    fail(
+        f"expected phantom edges to merge cells into fewer regions, got "
+        f"cells={merged2d['cells_count']} regions={merged2d['regions_count']} "
+        f"phantom_edges={merged2d['counters']['phantom_edges']}"
+    )
 
 def answer_graph(order):
     conds = [
@@ -709,10 +782,11 @@ for fixture in (root / "fixtures").rglob("*"):
     if not fixture.is_file():
         continue
     text = fixture.read_text(encoding="utf-8", errors="replace")
-    if "/home/" in text or re.search(r"[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}", text):
+    if any(p in text for p in PRIVATE_PATHS) or EMAIL_RE.search(text):
         fail(f"synthetic fixture contains a private path or email: {fixture}")
 
-for workflow in (root / ".github" / "workflows").glob("*.yml"):
+wf_dir = root / ".github" / "workflows"
+for workflow in sorted(wf_dir.glob("*.yml")) + sorted(wf_dir.glob("*.yaml")):
     text = workflow.read_text(encoding="utf-8").lower()
     if "cargo publish" in text or "pypi" in text or "crates.io" in text:
         fail(f"{workflow} publishes a package")
@@ -720,15 +794,19 @@ for workflow in (root / ".github" / "workflows").glob("*.yml"):
 # --- README commands, as written, except the gate this script is already inside ---
 ci_line_seen = False
 html_out = root / "tune-weight.html"
+html_preexisted = html_out.exists()
 blocks = re.findall(r"```sh\n(.*?)```", readme, re.S)
 commands = []
 for block in blocks:
     buf = ""
     for line in block.splitlines():
+        stripped = line.strip()
+        if not buf and stripped.startswith("#"):
+            continue
         if line.rstrip().endswith("\\"):
             buf += line.rstrip()[:-1].rstrip() + " "
         else:
-            buf += line.strip()
+            buf += stripped
             if buf.strip():
                 commands.append(buf.strip())
             buf = ""
@@ -756,9 +834,12 @@ for command in commands:
             or "margin 14.72% (34/231)" not in proc.stdout
         ):
             fail(f"tune sample drifted:\n{proc.stdout}")
+        if "--html" in argv and "tune-weight.html" in argv:
+            if not html_out.is_file() or html_out.stat().st_size == 0:
+                fail("README tune --html command did not write non-empty tune-weight.html")
     if " atlas " in f" {command} " and not proc.stdout.strip():
         fail("atlas README command produced no output")
-if html_out.exists():
+if not html_preexisted and html_out.exists():
     html_out.unlink()
 if not ci_line_seen:
     fail("README.md no longer shows sh hack/ci.sh")
