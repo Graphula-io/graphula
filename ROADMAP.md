@@ -1,6 +1,6 @@
 # Graphula roadmap
 
-> This roadmap records delivered capability tracks (shipped together in tagged release **[v0.1.0](CHANGELOG.md)**) and separates verified behavior from planned work. Milestones M0 to M5 are shipped. Milestones M6, M7, and M8 are done and unreleased, and M9 to M11 are planned; all six are [under `v0.2.0`](#planned-for-v020). Authoritative phase status and acceptance evidence live in [docs/PHASES.md](docs/PHASES.md).
+> This roadmap records delivered capability tracks across **[v0.1.0](CHANGELOG.md)** (`M0`–`M5`) and **[v0.2.0](CHANGELOG.md)** (`M6`–`M9`, `M10.1`/`M10.3`, and `M11`), and separates verified behavior from blocked work (`M10.2` awaits an external `graphula.witness/v1` runner). Authoritative phase status and acceptance evidence live in [docs/PHASES.md](docs/PHASES.md).
 
 Graphula is a standalone discretization modality for formulaic graph adaptation: it partitions continuous and categorical circumstance spaces into exact discrete regimes and adapts the formula graph per regime.
 
@@ -57,13 +57,13 @@ Implemented and verified via `sh hack/ci.sh` and `sh hack/bench.sh`:
 
 ---
 
-# Planned for `v0.2.0`
+# Shipped in `v0.2.0`
 
-Nothing below is released. M6, M7, and M8 are done on `main`; the rest is planned. `v0.1.0` checked the engine on fixed fixtures. `v0.2.0` is about how strong that check is and how far the tuning reaches: fix the two wrong results the review found, check exactness on graphs nobody wrote by hand, stop 2D tuning from re-evaluating the whole corpus in every cell, report margins and held-out results beside every optimum, and say plainly where exact search stops.
+Milestones M6, M7, M8, M9, M10.1, M10.3, and M11 ship in `v0.2.0` (`M10.2` remains blocked on an external `graphula.witness/v1` runner). `v0.1.0` checked the engine on fixed fixtures. `v0.2.0` strengthens verification and extends exact tuning: fixes the two wrong results the review found, checks exactness on graphs nobody wrote by hand, stops 2D tuning from re-evaluating the whole corpus in every cell, reports margins and held-out results beside every optimum, adds exact directional line search and deterministic descent with an explicit $O(n^d)$ limit, ships a cited 2024 statutory pack with grid-miss proofs, and records checked prior-art lineage.
 
 Each milestone is one thread: what enters, what comes out, and what proves it. Milestones are ordered by dependency and carry no dates. Status and acceptance checks live in [docs/PHASES.md](docs/PHASES.md). The review that produced this plan is in [docs/DESIGN.md](docs/DESIGN.md) §3, findings R5 to R13.
 
-## Milestone M6: Randomized differential harness (done, unreleased)
+## Milestone M6: Randomized differential harness (shipped in `v0.2.0`)
 
 - **Started with a fix (M6.0, done):** the regime engine and the point evaluator disagreed when a later operand of `and` or `or` was not determined and an earlier one had already decided the result (finding R12). The specification now states the rule and both follow it.
 - **Ended with a change of rule (M6.4, done):** the rule M6.0 wrote down took the operands of `and` and `or` from left to right, so the order in which two conditions were written could change an answer. The outcome no longer depends on that order: a `false` operand makes an `and` false and a `true` operand makes an `or` true, whatever the others are. Evaluating every operand costs time for every record of a batch; M6.5 (done) removed the part of it that was copying, and the batch of the benchmark now takes about 5% longer than in `v0.1.0`, where it took about 15%.
@@ -72,7 +72,7 @@ Each milestone is one thread: what enters, what comes out, and what proves it. M
 - **Proved by:** `sh hack/ci.sh` on fixed seeds, `sh hack/soak.sh` for a long run, and `hack/acceptance/m6.sh`, which shows that a deliberately wrong reference is caught.
 - **Design:** [docs/design/m6-randomized-differential-harness.md](docs/design/m6-randomized-differential-harness.md).
 
-## Milestone M7: 2D tuning over the arrangement's dual graph (done, unreleased)
+## Milestone M7: 2D tuning over the arrangement's dual graph (shipped in `v0.2.0`)
 
 - **Done (M7.1 to M7.5):** `tune2d` classifies the corpus once and carries the counts across the edges cells share. This also fixes the count of a cell whose witness lies on an equality locus (finding R13). It builds the cells by a sweep that holds only the cells its line crosses, so its default cell budget rose from 2048 to 1048576. It sums the area of the optimal plateau in integers of any size, so that sum cannot overflow on the way to its total. It joins the cells that no record tells apart into regions, chooses the best region where it chose the best cell, and names the records that change class at each boundary of a region.
 - **Enters:** a labeled corpus and two parameters.
@@ -80,7 +80,7 @@ Each milestone is one thread: what enters, what comes out, and what proves it. M
 - **Proved by:** reports equal to the `v0.1.0` path, in every field but the counts of work, on the labeled fixture corpus and every generated corpus, apart from the one case the design names, where the `v0.1.0` count is taken at a point on a boundary or an equality locus (finding R13). Counts of work done, which hold on any machine. Wall-clock time is printed and never asserted. For the regions, properties checked against classes recomputed outside the engine: every record has one class throughout a region, and no two regions that share an edge agree on every record.
 - **Design:** [docs/design/m7-arrangement-dual-graph-tuning.md](docs/design/m7-arrangement-dual-graph-tuning.md).
 
-## Milestone M8: Margin and held-out evidence (done, unreleased)
+## Milestone M8: Margin and held-out evidence (shipped in `v0.2.0`)
 
 - **Done (M8.1 to M8.3):** `tune` and `tune2d` compute exact normalized box margins (`WideRational` 3D LP and exact disjunctive branch-and-bound for non-convex unions and holes in 2D), rank tied optima by margin before area, enforce `--min-margin`, evaluate `--held-out` corpora at the chosen witness with exact `calibrate` parity, and run deterministic `--folds` k-fold evaluation with exact 1D/2D geometric consensus intersection across CLI, C/WASM FFI, Go SDK, and Python. The brand-impersonation case study is rebuilt on a deterministic 120/80 train/held-out split.
 - **Enters:** a tuned region.
@@ -88,25 +88,30 @@ Each milestone is one thread: what enters, what comes out, and what proves it. M
 - **Proved by:** `cargo test -p graphula-core --test m8_margin_and_heldout`, `hack/acceptance/m8.sh`, and `docs/case-study-pareto-wall.md` (every figure asserted by `m8.sh`).
 - **Design:** [docs/design/m8-margin-and-held-out-evidence.md](docs/design/m8-margin-and-held-out-evidence.md).
 
-## Milestone M9: Exact line search in any direction (planned)
+## Milestone M9: Exact line search in any direction (shipped in `v0.2.0`)
 
+- **Done (M9.1 to M9.3):** `graphula tune --direction` solves exact 1D sweeps along $p(t) = p_0 + t \cdot d$ through any number of parameters and fails closed with `NonAffineSweep` on bilinear products; `graphula descent` repeats exact line searches from seeded starts over fixed direction presets and emits a directional optimality certificate (`certified_directional_optimum`) plus the explicit scope label across CLI, C/WASM FFI, Go SDK, and Python.
 - **Enters:** a start point and a rational direction through any number of parameters.
 - **Comes out:** exact constant-count intervals along that line, and a deterministic descent built from such line searches that stops when no searched direction improves and says so in its report.
-- **Proved by:** agreement with `tune` along coordinate directions, the M6 properties along generated directions, and `hack/acceptance/m9.sh`.
+- **Proved by:** agreement with `tune` along coordinate directions, the M6 properties along generated directions (`cargo test -p graphula-core --test differential_tune`), and `hack/acceptance/m9.sh`.
+- **Design:** [docs/design/m9-exact-line-search.md](docs/design/m9-exact-line-search.md).
 - **Limit:** each line and each 2D slice is exact. A global optimum over more than two parameters is not claimed.
 
-## Milestone M10: Cited reference pack and a live oracle (planned)
+## Milestone M10: Cited reference pack and a live oracle (M10.1 & M10.3 shipped in `v0.2.0`; M10.2 blocked)
 
+- **Done (M10.1 & M10.3):** `fixtures/cited-reference-pack.json` (873 nodes, every figure citing Rev. Proc. 2023-34, Notice 2023-75, and 26 USC sections), `fixtures/cited-reference-pack-witnesses.json` (68 synthetic witnesses), and `hack/acceptance/m10_grid_miss.py` proving skipped regimes and sub-grid rational boundaries (such as Roth `1124000/7`) under `hack/acceptance/m10.sh`.
 - **Enters:** a domain pack in which every figure cites its published source.
-- **Comes out:** an exact atlas with a citation on every regime, verified against a compiled external rule engine through [spec/graphula-witness-v1.md](spec/graphula-witness-v1.md), and a comparison in which a fixed grid misses a boundary that the atlas reports.
-- **Proved by:** `hack/acceptance/m10.sh` for the pack and the comparison. The live verification is a manual check.
-- **Blocked:** the live verification waits on an external engine that exposes a witness runner. It does not hold `v0.2.0`.
+- **Comes out:** an exact atlas with a citation on every regime, verified against a compiled external rule engine through [spec/graphula-witness-v1.md](spec/graphula-witness-v1.md) once M10.2 unblocks, and a comparison in which a fixed grid misses a boundary that the atlas reports.
+- **Proved by:** `hack/acceptance/m10.sh` for the pack and the comparison. The live verification (M10.2) is a manual check.
+- **Design:** [docs/design/m10-cited-reference-pack.md](docs/design/m10-cited-reference-pack.md).
+- **Blocked:** M10.2 (live verification) waits on an external engine that exposes a witness runner. It does not hold `v0.2.0`.
 
-## Milestone M11: Lineage and the `v0.2.0` release (planned)
+## Milestone M11: Lineage and the `v0.2.0` release (shipped in `v0.2.0`)
 
+- **Done (M11.1 to M11.3):** [docs/lineage.md](docs/lineage.md) separates established discretization and tuning techniques (S1–S11, each checked against primary sources and reviewed by a maintainer) from what Graphula adds; `README.md` and `docs/user/README.md` open with one plain sentence; [docs/user/limitations.md](docs/user/limitations.md) matches shipped `M0`–`M11` behavior; `hack/acceptance/m11.sh` verifies every documented limit and README shell command; workspace `0.2.0`, `CHANGELOG.md [0.2.0]`, and annotated tag `v0.2.0` ship on `main`.
 - **Enters:** M6 to M9, done.
-- **Comes out:** a lineage page that separates established technique from what Graphula adds, with every citation checked against its source; one plain sentence on the README and the site saying what the tool does; limitations that match shipped behavior; the tag.
-- **Proved by:** `sh hack/ci.sh` green on the hosted runners and `sh hack/bench.sh` green locally, both at the tagged commit.
+- **Comes out:** a lineage page that separates established technique from what Graphula adds, with every citation checked against its source; one plain sentence on the README saying what the tool does; limitations that match shipped behavior; the `v0.2.0` release tag.
+- **Proved by:** `sh hack/ci.sh` green locally and on the hosted runners, `sh hack/bench.sh` green locally, and `hack/acceptance/m11.sh`.
 
 ## Not planned
 
