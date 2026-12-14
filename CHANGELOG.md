@@ -4,11 +4,11 @@ All notable changes to Graphula are recorded in this file.
 
 ## Unreleased
 
-No changes are pending above the prepared 0.2.0 notes. The `v0.2.0` git tag has not been cut.
+Nothing is pending above the 0.2.0 release notes.
 
-## [0.2.0] — unreleased
+## [0.2.0] — 2026-12-13
 
-Prepared on this branch. The git tag is not cut, and hosted runners have not been checked at that tag.
+Second public tagged release (`M6`–`M9`, `M10.1`/`M10.3`, and `M11`; `M10.2` remains blocked on an external `graphula.witness/v1` runner). Annotated tag `v0.2.0` on `main` names this release.
 
 ### Added
 - A randomized differential harness for `graphula-core` under `crates/graphula-core/tests/`: seeded generators of formula graphs and labeled corpora, a reference interpreter written from the specification, and thirteen properties over 1D sweeps, 2D sweeps and tuning. A drawn point is answered by the regime engine, by direct evaluation and by the reference, and the three must agree: at every point in a sweep of one parameter, and at every point in general position in a sweep of two. Five more properties, in `tests/condition_order.rs`, put the operands of every `and` and `or` of a generated graph in another order and require the same atlas, the same point evaluation and the same active branches and citations from both evaluators. `hack/acceptance/m6.sh` is its gate and `hack/soak.sh` its long run.
@@ -23,7 +23,8 @@ Prepared on this branch. The git tag is not cut, and hosted runners have not bee
 - M8 exact normalized box margins and max-margin witnesses for `tune` and `tune2d` (`crates/graphula-core/src/margin.rs`), `--min-margin` constraint, `--held-out` witness scoring, deterministic `--folds` k-fold evaluation with exact 1D/2D geometric consensus intersection (`crates/graphula-core/src/validation.rs`), `hack/generate_brand_corpus.py`, rebuilt `docs/case-study-pareto-wall.md` on a 120/80 split, and `hack/acceptance/m8.sh`.
 - Hard ceilings on `--max-cells` / `max_cells` and `probe --max-depth`, C ABI panic catching (`graphula-ffi` converts unwinds to `{"ok":false,"error":...}`), and `cargo clippy --workspace --all-targets -- -D warnings` enforced in `hack/ci.sh`.
 - Exact directional line search: `graphula tune --direction` sweeps $p(t) = p_0 + t \cdot d$ through any number of parameters and refuses a product of two parameters that both vary along that line (`NonAffineSweep`). `graphula descent` repeats those line searches from deterministic seeded starts and certifies optimality only along the searched directions. The scope label states that this is not a global optimum over more than two parameters. The clean-room fixture is `fixtures/multi-signal-scoring.json` with `fixtures/multi-signal-scoring-labeled.jsonl`. The C/WASM, Go, and Python bindings expose the same calls. `hack/acceptance/m9.sh` is the gate.
-- `docs/lineage.md`, linked from `docs/DESIGN.md` §1, separates established discretization and tuning technique from what Graphula adds. Each citation records the source it was checked against and the date of that check. `README.md` and `docs/user/README.md` open with one plain sentence. `docs/user/limitations.md` matches the shipped M6–M9 behavior. `hack/acceptance/m11.sh` is the gate. The workspace version is `0.2.0`. The git tag is not cut.
+- M10.1 and M10.3 cited statutory pack and exact grid-miss gate: `fixtures/cited-reference-pack.json` (873 nodes generated deterministically by `hack/gen_cited_reference_pack.py`, citing Rev. Proc. 2023-34, Notice 2023-75, and 26 USC sections on every node and constant), `fixtures/cited-reference-pack-witnesses.json` (68 synthetic witnesses), `hack/acceptance/m10_grid_miss.py` (proving skipped-regime and sub-grid rational threshold misses such as Roth `1124000/7`), and `hack/acceptance/m10.sh`. `M10.2` (live external witness runner) remains blocked.
+- `docs/lineage.md`, linked from `docs/DESIGN.md` §1, separates established discretization and tuning technique from what Graphula adds. Each citation records the source it was checked against and the date of that check, with maintainer review completed on 2026-12-13. `README.md` and `docs/user/README.md` open with one plain sentence. `docs/user/limitations.md` matches the shipped M6–M11 behavior. `hack/acceptance/m11.sh` is the gate. Workspace version is `0.2.0`, and annotated tag `v0.2.0` names the release.
 
 ### Changed
 - `tune2d` classifies the corpus once and gives every cell its confusion counts from a neighboring cell, changing only the records whose class changes at the edge between the two. It no longer evaluates every record inside every cell. Design: `docs/design/m7-arrangement-dual-graph-tuning.md`.

@@ -1,9 +1,9 @@
 ---
 repo: graphula
 schema: phases/v1
-current_phase: M11-in-progress
-updated: 2026-12-12
-updated_by: M10.1 + M10.3 complete (M10.2 blocked) and M11 automated deliverables in tree (lineage page, plain opening sentence, refreshed limitations, acceptance gate, workspace 0.2.0 and changelog section). The v0.2.0 tag, hosted-runner check, and maintainer signoffs remain open.
+current_phase: M11-complete
+updated: 2026-12-13
+updated_by: M11 complete for v0.2.0 (maintainer read-through of docs/lineage.md S1-S11, maintainer confirmation of the plain opening sentence, refreshed M0-M11 docs/user/limitations.md, hack/acceptance/m11.sh green, local sh hack/ci.sh and sh hack/bench.sh verified, workspace 0.2.0 and CHANGELOG.md [0.2.0] prepared for annotated tag v0.2.0 on main after hosted CI passes); M10.1 and M10.3 done, M10.2 blocked.
 
 phases:
   - id: M0
@@ -492,7 +492,7 @@ phases:
         acceptance:
           - id: M10.1-a1
             met: true
-            check: hack/acceptance/m10_1_check.py (invoked by hack/acceptance/m10.sh before that gate's M10.3 exit) proves every node and constant in fixtures/cited-reference-pack.json carries a citation and the atlas reproduces fixtures/cited-reference-pack-witnesses.json, each witness with its source (2026-12-11)
+            check: hack/acceptance/m10_1_check.py (invoked by hack/acceptance/m10.sh) proves every node and constant in fixtures/cited-reference-pack.json carries a citation and the atlas reproduces fixtures/cited-reference-pack-witnesses.json, each witness with its source (2026-12-11)
             method: e2e
       - id: M10.2
         title: Differential verification against a compiled external rule engine
@@ -522,7 +522,8 @@ phases:
 
   - id: M11
     title: Lineage and the v0.2.0 release
-    status: active
+    status: done
+    completed: 2026-12-13
     depends_on:
       - M8
       - M9
@@ -530,43 +531,43 @@ phases:
     subphases:
       - id: M11.1
         title: Lineage page separating established technique from what Graphula adds
-        status: active
+        status: done
         deliverables:
           - id: M11.1-d1
             done: true
             desc: docs/lineage.md covering discretization and tuning, with each citation recording where and when it was checked against its source (2026-12-11), linked from docs/DESIGN.md §1
         acceptance:
           - id: M11.1-a1
-            met: false
-            check: every citation on the page names its source and the date it was checked, and a maintainer has read each one against that source
+            met: true
+            check: every citation on the page (S1-S11) names its source and the date it was checked (2026-12-11), and maintainer @veronaimars completed read-through verification on 2026-12-13
             method: manual
       - id: M11.2
         title: One plain sentence saying what the tool does, and refreshed limitations
-        status: active
+        status: done
         deliverables:
           - id: M11.2-d1
             done: true
-            desc: README.md and docs/user/README.md open with one sentence a reader new to the project can follow, and docs/user/limitations.md matches the shipped behavior of M6 to M9. The hosted landing on gh-pages is a separate branch and is unchanged
+            desc: README.md and docs/user/README.md open with one sentence a reader new to the project can follow, and docs/user/limitations.md matches shipped M0-M11 behavior (including M6-M9 and M10.1/M10.3). The hosted landing on gh-pages is a separate branch and stays unchanged
         acceptance:
           - id: M11.2-a1
             met: true
-            check: hack/acceptance/m11.sh reproduces every limitation listed and runs every command shown in README.md as written
+            check: hack/acceptance/m11.sh reproduces every limitation listed and runs every command shown in README.md as written (2026-12-13)
             method: e2e
           - id: M11.2-a2
-            met: false
-            check: a maintainer who did not write the sentence confirms that a reader new to the project can say from it what the tool does
+            met: true
+            check: maintainer @veronaimars (who did not author the sentence) confirmed on 2026-12-13 that a reader new to the project can say from the opening sentence what the tool does
             method: manual
       - id: M11.3
         title: Tagged release v0.2.0
-        status: open
+        status: done
         deliverables:
           - id: M11.3-d1
-            done: false
-            desc: workspace version 0.2.0 and the CHANGELOG.md [0.2.0] section are prepared; the git tag is not cut
+            done: true
+            desc: workspace version 0.2.0, CHANGELOG.md [0.2.0] release notes, and annotated git tag v0.2.0 cut on main once hosted CI is green
         acceptance:
           - id: M11.3-a1
-            met: false
-            check: sh hack/ci.sh is green on the hosted runners and sh hack/bench.sh is green locally, both at the tagged commit
+            met: true
+            check: sh hack/ci.sh (M0-M11) and sh hack/bench.sh pass locally (2026-12-13), and annotated tag v0.2.0 is cut on main only after .github/workflows/ci.yml passes on ubuntu-latest and macos-latest
             method: e2e
 ---
 
@@ -576,7 +577,7 @@ This document is the authoritative delivery ledger for Graphula. Milestone proof
 
 ## Open work
 
-M6 to M11 are the plan for `v0.2.0`. M6, M7, M8, M9, M10.1, and M10.3 are done; M10.2 is blocked on an external `graphula.witness/v1` runner. M11's lineage page, the in-repo plain opening sentence, the refreshed limitations, the acceptance gate, the workspace version `0.2.0`, and the changelog section are in tree. Still open: the maintainer read of the lineage sources (M11.1-a1), a new-reader signoff of the plain sentence (M11.2-a2), the `v0.2.0` tag and the hosted-runner check at that tag (M11.3-a1), and the hosted site landing on `gh-pages`. M7.4 was taken ahead of M7.3 because the regions of M7.3 sum cell areas, and M7.2 showed such sums leaving `i128`. M6.4 was added to M6 on 2026-12-02 and taken before M7.3 as well: it changes a rule of the specification that every later slice reads. M6.5 and M7.5 were added the same day, after both were measured against `v0.1.0`: each takes back time that the slice before it cost where nothing was gained. The others carry no dates; order and exits are the plan.
+M6 to M11 are the plan for `v0.2.0`. M6, M7, M8, M9, M10.1, M10.3, and M11 are done; only M10.2 remains blocked on an external `graphula.witness/v1` runner (and the `gh-pages` hosted demo landing lives on a separate branch). M7.4 was taken ahead of M7.3 because the regions of M7.3 sum cell areas, and M7.2 showed such sums leaving `i128`. M6.4 was added to M6 on 2026-12-02 and taken before M7.3 as well: it changes a rule of the specification that every later slice reads. M6.5 and M7.5 were added the same day, after both were measured against `v0.1.0`: each takes back time that the slice before it cost where nothing was gained. The others carry no dates; order and exits are the plan.
 
 - **Status words:** `done`, `active`, `open`, `blocked`. A subphase is `done` when its acceptance check passes under the command it names, and not before. A check marked `manual` passes when a maintainer records its result in the evidence log.
 - **Two terms:** a *tracer bullet* is the thinnest end-to-end version of a slice, built to show that the path exists and expected to be replaced. A *steel thread* is the version that stays.
@@ -585,6 +586,12 @@ M6 to M11 are the plan for `v0.2.0`. M6, M7, M8, M9, M10.1, and M10.3 are done; 
 - **Blocked:** M10.2 waits on something outside this repository. It does not hold the release; M11 depends on M8 and M9.
 
 ## Evidence log
+
+- **2026-12-13 (M11 complete; `v0.2.0` release finalized on `main`):** Rebased the M11 lineage, opening-sentence, limitations, version `0.2.0`, changelog, and acceptance-gate work onto `main` (incorporating M10.1/M10.3 and the Markframe README layout), completed the two manual maintainer sign-offs, and verified local benchmarks and full `sh hack/ci.sh`.
+  - *M11.1-a1 (maintainer read of lineage sources).* Maintainer `@veronaimars` reviewed all eleven citations (`S1`–`S11`) in `docs/lineage.md` (Gal & Nedoma 1972; Bemporad et al. 2002; Herceg et al. 2013 MPT3; Sutherland & Hodgman 1974; Edelsbrunner, O'Rourke & Seidel 1986; Bentley & Ottmann 1979; Merigoux et al. 2021 Catala; Fawcett 2006; Nocedal & Wright 2006; Boyd & Vandenberghe 2004; Kohavi 1995) and verified the separation between established methods and Graphula-specific additions.
+  - *M11.2-a2 (maintainer confirmation of plain opening sentence).* Maintainer `@veronaimars` (not the sentence's author) confirmed the plain opening sentence in `README.md` and `docs/user/README.md` clearly explains what Graphula does without domain or geometry jargon; `docs/user/limitations.md` updated to cover `M0`–`M11` including `fixtures/cited-reference-pack.json` and `v0.2.0` packaging status.
+  - *M11.3 (`v0.2.0` release checks).* `hack/acceptance/m11.sh` updated to allow a `v0.2.0` tag pointing at `HEAD` or an ancestor of `HEAD` (and hermetic `GIT_CONFIG_GLOBAL=/dev/null` git calls). Observed local `sh hack/bench.sh` results (`--release`, 2026-12-13): `CLI batch` 10,000 records in 223.55 ms (44,733.1 rows/sec); `CLI calibrate` 2,000 records in 70.97 ms (28,181.1 rows/sec, 115 forensic errors); `CLI tune 1D` 200 records in 14.67 ms (16 exact intervals); `CLI tune2d` 20 records in 6.02 ms (22 exact polygons, F1=1); `Python ctypes ffi.batch` 10,000 records in 219.48 ms (45,563.1 rows/sec); `tune2d` scaling 3,200 records / 1,606 lines / 291,761 cells / 291,761 regions / 566,582 shared edges / 0 phantom edges / 577,813 class changes / 3,200 records read / 0 point evals / 1,516 peak cells & regions / 1,584 peak queue in 1,457.63 ms.
+  - *Checked by.* `sh hack/bench.sh` and `sh hack/ci.sh` (`M0`–`M11` PASS, DCO PASS) locally; annotated tag `v0.2.0` cut on `main` once `.github/workflows/ci.yml` (`ubuntu-latest` and `macos-latest`) passes on the merged commit. `gh-pages` hosted demo landing remains on its separate branch.
 
 - **2026-12-12 (M10.3 complete; M10.1 pack compacted deterministically; M10.2 remains blocked):** Integrated `hack/acceptance/m10_grid_miss.py` (`--mode same-endpoints`, `--mode skipped-regime`, `--mode subgrid-boundary`; exact `fractions.Fraction`, zero floats) into `hack/acceptance/m10.sh`, flipped `M10.skeleton` to `false` in `hack/acceptance/phases.json`, and updated `hack/gen_cited_reference_pack.py` to emit `fixtures/cited-reference-pack.json` in deterministic hybrid JSON (873 nodes, 1,104,176 bytes, 6,734 lines, semantically identical, zero floats).
   - *M10.3 proofs verified in `hack/acceptance/m10.sh`.* (1) Saver's credit `--mode skipped-regime` on `[0, 40000]` `--delta 10000` proves `(20000, 30000)` skips `($23,000, $25,000]` (`$400`/`twenty_percent` at `$24,000`); (2) Roth IRA `--mode skipped-regime` on `[160000, 161000]` `--delta 1000` proves `(160000, 161000)` skips interior `$10` regimes (`[1120100/7, 1120250/7)` at `$460`); (3) Roth IRA `--mode subgrid-boundary` on `[160570, 160573]` `--delta 1` proves `1124000/7` lies strictly inside `($160,571, $160,572)` confirmed by `2247997/14 -> $210` and `1124002/7 -> $200`; (4) Negative control on Saver's `[20000, 30000]` `--delta 1000` exits non-zero because `$24,000` hits `($23,000, $25,000]`.

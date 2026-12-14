@@ -4,7 +4,7 @@ This page separates techniques Graphula uses that were already established from 
 
 A **citation** below is an external primary source. Each one names the authors, the title, and the venue or the exact URL, and records where and when that record was checked. In-repo files (`spec/graphula-v1.md`, `crates/graphula-core`) are the specification of what Graphula itself does; they are not citations of prior art.
 
-Checked on **2026-12-11** (the day these publisher and author pages were opened). The maintainer read-through of each source is still open (`M11.1-a1` in `docs/PHASES.md`).
+Checked on **2026-12-11** (the day these publisher and author pages were opened). Maintainer read-through of S1–S11 completed on **2026-12-13** (`M11.1-a1` in `docs/PHASES.md`).
 
 ## 1. Discretization
 

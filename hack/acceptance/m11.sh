@@ -226,20 +226,49 @@ for crate in (root / "crates").glob("*/Cargo.toml"):
     text = crate.read_text(encoding="utf-8")
     if "version.workspace = true" not in text:
         fail(f"{crate} does not inherit the workspace version")
+git_env = {**os.environ, "GIT_CONFIG_NOSYSTEM": "1", "GIT_CONFIG_GLOBAL": "/dev/null"}
 tags = subprocess.run(
     ["git", "tag", "--list", "v0.2.0", "v0.1.0"],
     cwd=root,
+    env=git_env,
     capture_output=True,
     text=True,
     check=True,
 ).stdout.split()
 if "v0.2.0" in tags:
-    fail("git tag v0.2.0 must not be cut in this preparation")
+    peeled = subprocess.run(
+        ["git", "rev-parse", "v0.2.0^{}"],
+        cwd=root,
+        env=git_env,
+        capture_output=True,
+        text=True,
+        check=True,
+    ).stdout.strip()
+    head = subprocess.run(
+        ["git", "rev-parse", "HEAD"],
+        cwd=root,
+        env=git_env,
+        capture_output=True,
+        text=True,
+        check=True,
+    ).stdout.strip()
+    ancestor = subprocess.run(
+        ["git", "merge-base", "--is-ancestor", peeled, head],
+        cwd=root,
+        env=git_env,
+    )
+    if ancestor.returncode != 0:
+        fail(
+            "git tag v0.2.0 points at "
+            + peeled
+            + ", which is not HEAD or an ancestor of it"
+        )
 if "v0.1.0" not in tags:
     fail("git tag v0.1.0 is missing; hack/acceptance/m6.sh archives it")
 show = subprocess.run(
     ["git", "show", "origin/gh-pages:index.html"],
     cwd=root,
+    env=git_env,
     capture_output=True,
     text=True,
     check=False,
@@ -275,7 +304,7 @@ for token in (
     "tier",
     "v0.1.0",
     "0.2.0",
-    "not been cut",
+    "names that release",
     "PyPI",
     "4.7%",
     "4.0%",

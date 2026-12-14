@@ -195,13 +195,14 @@ Every analysis command accepts `--json` for canonical machine-readable output. S
 </p>
 <!-- markframe:block:sec-packs:end -->
 
-Three clean-room synthetic domain packs ship in [`fixtures/`](fixtures/) to demonstrate cross-domain generality with zero core coupling:
+Four clean-room domain pack groups ship in [`fixtures/`](fixtures/) to demonstrate cross-domain generality with zero core coupling (all evaluated strictly on synthetic scenarios):
 
 | Domain pack | Fixtures | Walkthrough |
 |---|---|---|
-| **U.S. Federal Tax & Personal Finance** | `us-tax-2024.json`, `us-tax-2025.json`, `craneq-parity.json` | [Quickstart](docs/user/quickstart.md) |
-| **Formulaic Web Categorization (8-signal)** | `web-categorization.json`, `web-categorization-v2.json`, `web-categorization-sample.jsonl` | [Web Categorization Guide](docs/user/web-categorization.md) |
+| **U.S. Federal Tax & Cited 2024 Statutory Pack** | `us-tax-2024.json`, `us-tax-2025.json`, `craneq-parity.json`, `cited-reference-pack.json` | [Quickstart](docs/user/quickstart.md) |
+| **Formulaic Web Categorization (8-signal)** | `web-categorization.json`, `web-categorization-v2.json`, `web-categorization-sample.jsonl`, `derived-categorization.json` | [Web Categorization Guide](docs/user/web-categorization.md) |
 | **Brand-Impersonation Detection & Tuning** | `brand-impersonation.json`, `brand-impersonation-v2.json`, `brand-impersonation-labeled.jsonl` | [Brand Detection Guide](docs/user/brand-detection.md) |
+| **Multi-Signal 4-Parameter Scoring** | `multi-signal-scoring.json`, `multi-signal-scoring-labeled.jsonl` | [Core Concepts](docs/user/concepts.md) |
 
 <!-- markframe:block:sec-cli:start -->
 <a id="cli-reference"></a>
@@ -281,13 +282,13 @@ Three clean-room synthetic domain packs ship in [`fixtures/`](fixtures/) to demo
 | [`bindings/go/`](bindings/go/README.md) | **Primary SDK:** zero-dependency, `CGO_ENABLED=0` Go `GraphBuilder` DSL + CLI client across all 22 commands |
 | `crates/graphula-ffi/` | Zero-dependency C ABI (`include/graphula.h`) and `wasm32` linear-memory exports across 16 JSON endpoints |
 | `bindings/python/` | Secondary/optional stdlib Python 3 `GraphBuilder` DSL + `ctypes` FFI wrapper (`graphula.py`) |
-| `fixtures/` | Synthetic reference domain packs (taxes/CraneQ parity, 8-signal web categorization, brand impersonation) |
+| `fixtures/` | Clean-room reference domain packs (tax/CraneQ parity, cited 2024 statutory pack, 8-signal web categorization, brand impersonation, 4-parameter multi-signal scoring) |
 | [`docs/`](docs/user/README.md) | [Pareto-Wall Case Study](docs/case-study-pareto-wall.md), user guides ([quickstart](docs/user/quickstart.md), [concepts](docs/user/concepts.md), [limitations](docs/user/limitations.md)), [lineage](docs/lineage.md), [DESIGN.md](docs/DESIGN.md), and [PHASES.md](docs/PHASES.md) |
-| [`hack/ci.sh`](hack/ci.sh) | Single commit gate (`cargo fmt`, `cargo clippy`, `cargo test`, `wasm32`, `bindings/go` `gofmt`/`go vet`/`CGO_ENABLED=0 go test`, `M0`–`M9` and `M11` acceptance gates, `M10` still a skeleton, DCO) mirrored by [`.github/workflows/ci.yml`](.github/workflows/ci.yml), plus [`hack/bench.sh`](hack/bench.sh) release benchmarks |
+| [`hack/ci.sh`](hack/ci.sh) | Single commit gate (`cargo fmt`, `cargo clippy`, `cargo test`, `wasm32`, `bindings/go` `gofmt`/`go vet`/`CGO_ENABLED=0 go test`, `M0`–`M11` acceptance gates with `M10.2` blocked on an external witness runner, DCO) mirrored by [`.github/workflows/ci.yml`](.github/workflows/ci.yml), plus [`hack/bench.sh`](hack/bench.sh) release benchmarks |
 
 ## Maturity & boundaries
 
-The last published tag is **[v0.1.0](https://github.com/Graphula-io/graphula/releases/tag/v0.1.0)** (`M0`–`M5`). This tree's workspace version is `0.2.0`: `M6`–`M9` are done, and the M11 lineage page, opening sentence, and acceptance gate are in tree. The git tag `v0.2.0` is not cut, and the hosted demo site is still the `v0.1.0` gallery. No prebuilt binary installer, PyPI wheel, or crates.io package is published yet — build directly offline from source or explore the [live demos](https://graphula-io.github.io/graphula/). See [ROADMAP.md](ROADMAP.md) for milestone history, [docs/PHASES.md](docs/PHASES.md) for verified acceptance evidence, [docs/lineage.md](docs/lineage.md) for what is established and what Graphula adds, and [docs/user/limitations.md](docs/user/limitations.md) for current fail-closed boundaries.
+Graphula **[v0.2.0](CHANGELOG.md)** ships `M0`–`M9`, `M10.1`/`M10.3`, and `M11` (`M10.2` remains blocked on an external `graphula.witness/v1` runner), superseding **[v0.1.0](https://github.com/Graphula-io/graphula/releases/tag/v0.1.0)** (`M0`–`M5`); annotated tag `v0.2.0` names the release, and the hosted demo site remains the `v0.1.0` gallery. No prebuilt binary installer, PyPI wheel, or crates.io package is published yet — build directly offline from source or explore the [live demos](https://graphula-io.github.io/graphula/). See [ROADMAP.md](ROADMAP.md) for milestone history, [docs/PHASES.md](docs/PHASES.md) for verified acceptance evidence, [docs/lineage.md](docs/lineage.md) for what is established and what Graphula adds, and [docs/user/limitations.md](docs/user/limitations.md) for current fail-closed boundaries.
 
 ## Contributing & license
 
