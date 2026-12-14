@@ -13,7 +13,7 @@
 </p>
 
 <p align="center">
-  <picture><source media="(prefers-color-scheme: dark)" srcset="./brand/readme/stats.svg"/><source media="(prefers-color-scheme: light)" srcset="./brand/readme/stats-light.svg"/><img src="./brand/readme/stats.svg" width="100%" alt="VERIFIED ACROSS LINUX, MACOS &amp; WASM32 · SH HACK/CI.SH -- RUNTIME DEPS: 0, ARITHMETIC: i128, CLI SURFACE: 21, MILESTONES: M0-M8"/></picture>
+  <picture><source media="(prefers-color-scheme: dark)" srcset="./brand/readme/stats.svg"/><source media="(prefers-color-scheme: light)" srcset="./brand/readme/stats-light.svg"/><img src="./brand/readme/stats.svg" width="100%" alt="VERIFIED ACROSS LINUX, MACOS &amp; WASM32 · SH HACK/CI.SH -- RUNTIME DEPS: 0, ARITHMETIC: i128, CLI SURFACE: 22, MILESTONES: M0-M11"/></picture>
 </p>
 
 ---
