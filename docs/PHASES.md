@@ -1,9 +1,9 @@
 ---
 repo: graphula
 schema: phases/v1
-current_phase: M11-release-prep
-updated: 2026-12-13
-updated_by: M11.1 (lineage maintainer review) and M11.2 (plain opening sentence confirmation, refreshed limitations, m11.sh gate) done; M11.3 active (workspace 0.2.0, CHANGELOG.md [0.2.0], local sh hack/ci.sh and sh hack/bench.sh verified; awaiting hosted CI and annotated tag v0.2.0 on main); M10.1 and M10.3 done, M10.2 blocked.
+current_phase: M11-complete
+updated: 2026-12-14
+updated_by: M11 complete — annotated tag v0.2.0 (0d65ce63 -> commit 8bef9a69) cut on main after hosted CI run 49307232129 (ubuntu-latest 5m3s, macos-latest 6m29s) and local sh hack/bench.sh + sh hack/acceptance/m11.sh passed at the tagged commit; GitHub Release v0.2.0 published. M10.1 and M10.3 done; M10.2 remains blocked.
 
 phases:
   - id: M0
@@ -522,7 +522,8 @@ phases:
 
   - id: M11
     title: Lineage and the v0.2.0 release
-    status: active
+    status: done
+    completed: 2026-12-14
     depends_on:
       - M8
       - M9
@@ -550,7 +551,7 @@ phases:
         acceptance:
           - id: M11.2-a1
             met: true
-            check: hack/acceptance/m11.sh reproduces every limitation listed and runs every command shown in README.md as written (2026-12-13)
+            check: hack/acceptance/m11.sh reproduces every limitation listed and runs every command shown in README.md as written (2026-12-13; re-verified at tag v0.2.0 on 2026-12-14)
             method: e2e
           - id: M11.2-a2
             met: true
@@ -558,15 +559,15 @@ phases:
             method: manual
       - id: M11.3
         title: Tagged release v0.2.0
-        status: active
+        status: done
         deliverables:
           - id: M11.3-d1
-            done: false
-            desc: workspace version 0.2.0 and CHANGELOG.md [0.2.0] release notes are prepared; annotated git tag v0.2.0 awaits merge to main and green hosted CI
+            done: true
+            desc: workspace version 0.2.0, CHANGELOG.md [0.2.0], annotated git tag v0.2.0 (tag object 0d65ce630e6553712129ea9ebab55af9df1839c8 -> commit 8bef9a6924319bdfc0e3db27f1522b070db25a15) on main, and GitHub Release v0.2.0
         acceptance:
           - id: M11.3-a1
-            met: false
-            check: sh hack/ci.sh is green on the hosted runners and sh hack/bench.sh is green locally, both at the tagged commit
+            met: true
+            check: hosted CI run 49307232129 (ubuntu-latest 5m3s, macos-latest 6m29s), local sh hack/bench.sh, and local sh hack/acceptance/m11.sh all passed at tagged commit 8bef9a6924319bdfc0e3db27f1522b070db25a15 (2026-12-14)
             method: e2e
 ---
 
@@ -576,7 +577,7 @@ This document is the authoritative delivery ledger for Graphula. Milestone proof
 
 ## Open work
 
-M6 to M11 are the plan for `v0.2.0`. M6, M7, M8, M9, M10.1, M10.3, M11.1, and M11.2 are done. M11.3 stays active until `.github/workflows/ci.yml` passes on `main` and annotated tag `v0.2.0` is cut; M10.2 remains blocked on an external `graphula.witness/v1` runner (and the `gh-pages` hosted demo landing lives on a separate branch). M7.4 was taken ahead of M7.3 because the regions of M7.3 sum cell areas, and M7.2 showed such sums leaving `i128`. M6.4 was added to M6 on 2026-12-02 and taken before M7.3 as well: it changes a rule of the specification that every later slice reads. M6.5 and M7.5 were added the same day, after both were measured against `v0.1.0`: each takes back time that the slice before it cost where nothing was gained. The others carry no dates; order and exits are the plan.
+M6 to M11 are the `v0.2.0` release track. M6, M7, M8, M9, M10.1, M10.3, and M11 are done and shipped in `v0.2.0` (`8bef9a6924319bdfc0e3db27f1522b070db25a15`). Only M10.2 remains blocked on an external `graphula.witness/v1` runner (and the `gh-pages` hosted demo landing lives on a separate branch). M7.4 was taken ahead of M7.3 because the regions of M7.3 sum cell areas, and M7.2 showed such sums leaving `i128`. M6.4 was added to M6 on 2026-12-02 and taken before M7.3 as well: it changes a rule of the specification that every later slice reads. M6.5 and M7.5 were added the same day, after both were measured against `v0.1.0`: each takes back time that the slice before it cost where nothing was gained. The others carry no dates; order and exits are the plan.
 
 - **Status words:** `done`, `active`, `open`, `blocked`. A subphase is `done` when its acceptance check passes under the command it names, and not before. A check marked `manual` passes when a maintainer records its result in the evidence log.
 - **Two terms:** a *tracer bullet* is the thinnest end-to-end version of a slice, built to show that the path exists and expected to be replaced. A *steel thread* is the version that stays.
@@ -585,6 +586,10 @@ M6 to M11 are the plan for `v0.2.0`. M6, M7, M8, M9, M10.1, M10.3, M11.1, and M1
 - **Blocked:** M10.2 waits on something outside this repository. It does not hold the release; M11 depends on M8 and M9.
 
 ## Evidence log
+
+- **2026-12-14 (M11.3 complete: annotated tag `v0.2.0` and GitHub Release published from `main`):** Rebase-merged PR #70 onto `main` at `8bef9a6924319bdfc0e3db27f1522b070db25a15`, verified hosted CI run `49307232129` green on both `ubuntu-latest` (5m3s, job `151714857835`) and `macos-latest` (6m29s, job `151714858281`), cut and pushed annotated tag `v0.2.0` (tag object `0d65ce630e6553712129ea9ebab55af9df1839c8` -> commit `8bef9a6924319bdfc0e3db27f1522b070db25a15`), verified `sh hack/acceptance/m11.sh` (`[m11] PASS`) and `sh hack/bench.sh` directly at the tagged commit, published GitHub Release `v0.2.0`, and closed superseded PR #67 plus completed milestone slice issues #16–#22 and #24–#27 (`#23` M10.2 stays open).
+  - *Observed `sh hack/bench.sh` at tag `v0.2.0` (`8bef9a69`).* `CLI batch` 10,000 records in 193.91 ms (51,569.2 rows/sec); `CLI calibrate` 2,000 records in 61.95 ms (32,282.0 rows/sec, 115 forensic errors); `CLI tune 1D` 200 records in 13.93 ms (14,359.7 rows/sec, 16 exact intervals); `CLI tune2d` 20 records in 5.33 ms (3,751.0 rows/sec, 22 exact polygons, F1=1); `Python ctypes ffi.batch` 10,000 records in 196.03 ms (51,011.5 rows/sec); `tune2d` scaling 3,200 records / 1,606 lines / 291,761 cells & regions / 566,582 shared edges / 0 phantom edges / 577,813 class changes / 3,200 records read / 0 point evals / 1,516 peak cells & regions / 1,584 peak queue in 1,292.20 ms.
+  - *Checked by.* Hosted CI run `49307232129`, local `sh hack/acceptance/m11.sh` at `refs/tags/v0.2.0`, local `sh hack/bench.sh` at `refs/tags/v0.2.0`, and local `sh hack/ci.sh` on this post-tag ledger update.
 
 - **2026-12-13 (M11.1 and M11.2 complete; `v0.2.0` release prepared for `main`):** Rebased the M11 lineage, opening-sentence, limitations, version `0.2.0`, changelog, and acceptance-gate work onto `main` (incorporating M10.1/M10.3 and the Markframe README layout), completed the two manual maintainer sign-offs, and verified local benchmarks and full `sh hack/ci.sh`. `M11.3` stays `active` until hosted CI passes on `main` and annotated tag `v0.2.0` is cut (then closes in a post-tag ledger update recording the tag SHA and hosted CI run).
   - *M11.1-a1 (maintainer read of lineage sources).* Maintainer `@veronaimars` reviewed all eleven citations (`S1`–`S11`) in `docs/lineage.md` (Gal & Nedoma 1972; Bemporad et al. 2002; Herceg et al. 2013 MPT3; Sutherland & Hodgman 1974; Edelsbrunner, O'Rourke & Seidel 1986; Bentley & Ottmann 1979; Merigoux et al. 2021 Catala; Fawcett 2006; Nocedal & Wright 2006; Boyd & Vandenberghe 2004; Kohavi 1995) and verified the separation between established methods and Graphula-specific additions.
