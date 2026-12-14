@@ -27,7 +27,7 @@
 <body>
   <h1>Graphula Exact Parameter Tuning: brand-impersonation-v1-synthetic</h1>
   <div class="meta">Sweeping <code>impersonation_threshold</code> ∈ [20, 95] for <code>verdict == "impersonation"</code> &middot; 20 labeled records &middot; 12 exact constant-confusion intervals</div>
-  <div class="banner"><strong>Exact Optimal Interval (recall):</strong> <code>impersonation_threshold ∈ (64.75, 67.6]</code> &rarr; witness <code>66.175</code> (safety width <code>2.85</code>) &middot; TP=7 FP=0 TN=10 FN=1 &middot; Precision=100.00%, Recall=87.50%, FPR=0.00%, F1=93.33%</div>
+  <div class="banner"><strong>Exact Optimal Interval (recall):</strong> <code>impersonation_threshold ∈ (64.75, 67.6]</code> &rarr; witness <code>66.175</code> (safety width <code>2.85</code>, box margin <code>1.90%</code>) &middot; TP=7 FP=0 TN=10 FN=1 &middot; Precision=100.00%, Recall=87.50%, FPR=0.00%, F1=93.33%</div>
   <div class="card">
     <div class="legend">
       <span><i class="dot" style="background:#22c55e"></i>Recall</span>
@@ -54,15 +54,16 @@
     </table>
   </div>
 <script>
+function esc(v) { return String(v).replace(/[&<>"']/g, ch => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[ch]); }
 const INTERVALS = [{"index":0,"interval":"[20, 26.05]","witness":"23.025","width":"6.05","counts":"TP=8 FP=4 TN=6 FN=0","metrics":"Precision=66.67% | Recall=100.00% | FPR=40.00% | F1=80.00%","left_flips":"","right_flips":"cand-12","feasible":false},{"index":1,"interval":"(26.05, 37.1]","witness":"31.575","width":"11.05","counts":"TP=8 FP=3 TN=7 FN=0","metrics":"Precision=72.73% | Recall=100.00% | FPR=30.00% | F1=84.21%","left_flips":"cand-12","right_flips":"cand-11","feasible":false},{"index":2,"interval":"(37.1, 59.1]","witness":"48.1","width":"22","counts":"TP=8 FP=2 TN=8 FN=0","metrics":"Precision=80.00% | Recall=100.00% | FPR=20.00% | F1=88.89%","left_flips":"cand-11","right_flips":"cand-10","feasible":false},{"index":3,"interval":"(59.1, 61.2]","witness":"60.15","width":"2.1","counts":"TP=8 FP=1 TN=9 FN=0","metrics":"Precision=88.89% | Recall=100.00% | FPR=10.00% | F1=94.12%","left_flips":"cand-10","right_flips":"cand-08","feasible":false},{"index":4,"interval":"(61.2, 64.75]","witness":"62.975","width":"3.55","counts":"TP=7 FP=1 TN=9 FN=1","metrics":"Precision=87.50% | Recall=87.50% | FPR=10.00% | F1=87.50%","left_flips":"cand-08","right_flips":"cand-09","feasible":false},{"index":5,"interval":"(64.75, 67.6]","witness":"66.175","width":"2.85","counts":"TP=7 FP=0 TN=10 FN=1","metrics":"Precision=100.00% | Recall=87.50% | FPR=0.00% | F1=93.33%","left_flips":"cand-09","right_flips":"cand-06","feasible":true},{"index":6,"interval":"(67.6, 68.5]","witness":"68.05","width":"0.9","counts":"TP=6 FP=0 TN=10 FN=2","metrics":"Precision=100.00% | Recall=75.00% | FPR=0.00% | F1=85.71%","left_flips":"cand-06","right_flips":"cand-07","feasible":true},{"index":7,"interval":"(68.5, 69.8]","witness":"69.15","width":"1.3","counts":"TP=5 FP=0 TN=10 FN=3","metrics":"Precision=100.00% | Recall=62.50% | FPR=0.00% | F1=76.92%","left_flips":"cand-07","right_flips":"cand-05","feasible":true},{"index":8,"interval":"(69.8, 80]","witness":"74.9","width":"10.2","counts":"TP=4 FP=0 TN=10 FN=4","metrics":"Precision=100.00% | Recall=50.00% | FPR=0.00% | F1=66.67%","left_flips":"cand-05","right_flips":"cand-04","feasible":true},{"index":9,"interval":"(80, 84]","witness":"82","width":"4","counts":"TP=3 FP=0 TN=10 FN=5","metrics":"Precision=100.00% | Recall=37.50% | FPR=0.00% | F1=54.55%","left_flips":"cand-04","right_flips":"cand-03","feasible":true},{"index":10,"interval":"(84, 89.3]","witness":"86.65","width":"5.3","counts":"TP=2 FP=0 TN=10 FN=6","metrics":"Precision=100.00% | Recall=25.00% | FPR=0.00% | F1=40.00%","left_flips":"cand-03","right_flips":"cand-02","feasible":true},{"index":11,"interval":"(89.3, 95]","witness":"92.15","width":"5.7","counts":"TP=1 FP=0 TN=10 FN=7","metrics":"Precision=100.00% | Recall=12.50% | FPR=0.00% | F1=22.22%","left_flips":"cand-02","right_flips":"","feasible":true}];
 function selectInterval(idx) {
   document.querySelectorAll('.regime-cell, .regime-row').forEach(el => el.classList.toggle('active', Number(el.dataset.idx) === idx));
   const r = INTERVALS[idx];
   if (!r) return;
   document.getElementById('inspector').innerHTML =
-    '<strong>Interval #' + r.index + '</strong> <code>' + r.interval + '</code> (width <code>' + r.width + '</code>, witness <code>' + r.witness + '</code>)<br/>' +
-    '<strong>Counts:</strong> ' + r.counts + ' &middot; ' + r.metrics + '<br/>' +
-    '<strong>Flips on left boundary:</strong> ' + (r.left_flips || 'none') + ' &middot; <strong>Flips on right boundary:</strong> ' + (r.right_flips || 'none');
+    '<strong>Interval #' + esc(r.index) + '</strong> <code>' + esc(r.interval) + '</code> (width <code>' + esc(r.width) + '</code>, witness <code>' + esc(r.witness) + '</code>)<br/>' +
+    '<strong>Counts:</strong> ' + esc(r.counts) + ' &middot; ' + esc(r.metrics) + '<br/>' +
+    '<strong>Flips on left boundary:</strong> ' + esc(r.left_flips || 'none') + ' &middot; <strong>Flips on right boundary:</strong> ' + esc(r.right_flips || 'none');
 }
 document.querySelectorAll('.regime-cell, .regime-row').forEach(el => {
   el.addEventListener('click', () => selectInterval(Number(el.dataset.idx)));

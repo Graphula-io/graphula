@@ -4,9 +4,9 @@
 <meta charset="utf-8"/>
 <meta name="viewport" content="width=device-width, initial-scale=1"/>
 <title>Graphula — Ship Rules You Can Actually Prove</title>
-<meta name="description" content="Stop guessing rule thresholds. Graphula turns scoring rules, pricing tiers, tax brackets, and AI guardrails into exact decision maps — zero floats, zero grid search, zero API bills."/>
-<meta property="og:title" content="Graphula — Ship Rules You Can Actually Prove"/>
-<meta property="og:description" content="Exact decisions, hidden cliffs, false-alarm branch blame, and provable threshold zones at ~50k rows/sec locally. Explore 6 real use cases and 4 live interactive maps."/>
+<meta name="description" content="Graphula reads a set of if-then rules and shows the exact ranges of inputs where the answer stays the same, and which settings make those rules agree with examples you have already labeled."/>
+<meta property="og:title" content="Graphula v0.2.0 — Ship Rules You Can Actually Prove"/>
+<meta property="og:description" content="Exact decisions, hidden cliffs, max-margin 2D tuning regions, held-out &amp; k-fold consensus, and certified directional descent at ~51.6k rows/sec locally. Zero floats, zero dependencies."/>
 <meta property="og:image" content="https://graphula-io.github.io/graphula/assets/social-preview.png"/>
 <meta property="og:type" content="website"/>
 <meta name="twitter:card" content="summary_large_image"/>
@@ -472,7 +472,7 @@
     <a class="brand" href="#">
       <div class="bat-wrap"><img src="assets/logo-bat.svg" alt="Graphula flying polytope bat"/></div>
       <span class="brand-name">Graphula</span>
-      <span class="ver-pill">v0.1.0</span>
+      <span class="ver-pill">v0.2.0</span>
     </a>
     <nav class="nav">
       <a class="nav-link" href="#use-cases">Use Cases</a>
@@ -480,6 +480,7 @@
       <a class="nav-link" href="#live-demos">Live Maps</a>
       <a class="nav-link" href="#faq">FAQ</a>
       <a class="nav-link" href="https://github.com/Graphula-io/graphula/blob/main/docs/case-study-pareto-wall.md">Case Study</a>
+      <a class="nav-link" href="https://github.com/Graphula-io/graphula/blob/main/docs/lineage.md">Lineage</a>
       <a class="btn sm" href="https://github.com/Graphula-io/graphula">GitHub &nearr;</a>
     </nav>
   </div>
@@ -488,38 +489,39 @@
 <div class="wrap">
   <!-- Hero -->
   <header class="hero">
-    <div class="eyebrow"><span class="dot"></span> EXACT DECISION ENGINE · RUST · PYTHON · WASM</div>
+    <div class="eyebrow"><span class="dot"></span> EXACT DECISION ENGINE · RUST · GO · C/WASM · PYTHON</div>
     <h1>Ship rules you can <span class="grad">actually prove.</span></h1>
     <p class="lead">
-      <strong>Graphula</strong> takes rules written as formulas plus the facts of a case, and returns typed, exact answers — a <strong>number</strong> (as an exact fraction), a <strong>label</strong>, or a <strong>set of tags</strong> — each with its <strong>status</strong> (<code>decided</code>, <code>missing a fact</code>, or <code>outside scope</code>) and its <strong>reason</strong> (which rule branches and sources applied). Beyond one answer, it derives every boundary where verdicts flip, the smallest change to flip a case, the best lever setting, rule-version diffs, and exact optimal thresholds — offline, in microseconds.
+      <strong>Graphula reads a set of if-then rules and shows the exact ranges of inputs where the answer stays the same, and which settings make those rules agree with examples you have already labeled.</strong>
+      Every answer carries an exact rational number, label, or tag set, an explicit 3-valued status (<code>determined</code>, <code>unresolved</code>, or <code>outsideScope</code>), and rule provenance — plus exact cliffs, counterfactual flips, max-margin 2D tuning regions, held-out &amp; k-fold consensus, and certified directional descent, offline in microseconds.
     </p>
     <div class="hero-cta">
       <a class="btn primary" href="#use-cases">Explore 6 Real Use Cases &darr;</a>
       <a class="btn" href="#live-demos">Try 4 Live Interactive Maps &darr;</a>
-      <a class="btn" href="https://github.com/Graphula-io/graphula/releases/tag/v0.1.0">v0.1.0 Release</a>
+      <a class="btn" href="https://github.com/Graphula-io/graphula/releases/tag/v0.2.0">v0.2.0 Release</a>
     </div>
 
     <!-- Receipts Strip -->
     <div class="receipts">
       <div class="receipt c-teal">
-        <div class="val">~49.7k/sec</div>
+        <div class="val">~51.6k/sec</div>
         <div class="lbl">Local batch throughput</div>
-        <div class="sub">Python ctypes · hack/bench.sh</div>
+        <div class="sub">CLI &amp; FFI · sh hack/bench.sh</div>
       </div>
       <div class="receipt c-amber">
         <div class="val">$0.00 / 1M</div>
         <div class="lbl">Zero API bills or latency</div>
-        <div class="sub">Offline Rust · C ABI · WASM</div>
+        <div class="sub">Rust · Go SDK · C/WASM</div>
       </div>
       <div class="receipt c-indigo">
         <div class="val">0 floats</div>
-        <div class="lbl">Checked i128 rational math</div>
-        <div class="sub">Zero boundary rounding bugs</div>
+        <div class="lbl">Checked i128 + WideRational</div>
+        <div class="sub">Exact margins &amp; region sums</div>
       </div>
       <div class="receipt c-crimson">
         <div class="val">0 deps</div>
-        <div class="lbl">Zero crates or pip packages</div>
-        <div class="sub">Apache-2.0 · builds offline</div>
+        <div class="lbl">Zero crates, Go or pip deps</div>
+        <div class="sub">Apache-2.0 · 22 CLI cmds</div>
       </div>
     </div>
   </header>
@@ -570,15 +572,15 @@
         </div>
         <h3>Phishing, Fraud &amp; Alert Tuning</h3>
         <div class="uc-row"><b>The pain:</b> False alarms wake up analysts, and nudging the alert threshold up kills recall. You don't know if the cutoff is wrong or the weights are broken.</div>
-        <div class="uc-row"><b>Graphula proves:</b> Pinpoints the exact rule branch causing false alarms, proves when a cutoff hits a Pareto wall, and finds the exact 2D <code>(threshold, weight)</code> safe zone.</div>
+        <div class="uc-row"><b>Graphula proves:</b> Pinpoints false-alarm branch blame, solves exact 2D max-margin safe regions with per-border record diffs, and verifies generalization via <code>--held-out</code> &amp; <code>--folds</code> consensus.</div>
         <div class="uc-receipt">
           <span class="cmd">$ graphula tune2d</span> brand-impersonation.json<br/>
-          &rarr; <span class="hi">Polygon #C5 (3.91% of plane)</span><br/>
-          &rarr; F1=100% · FPR=0% · fixed cand-09
+          &rarr; <span class="hi">Region #R5 (3.91% · margin 6.56%)</span><br/>
+          &rarr; F1=100% · FPR=0% · borders cand-09, cand-08
         </div>
         <div class="uc-foot">
           <button class="uc-link" data-jump-tab="0">Open live 2D heatmap &rarr;</button>
-          <span class="uc-meta">calibrate · tune2d</span>
+          <span class="uc-meta">calibrate · tune2d · descent</span>
         </div>
       </article>
 
@@ -609,8 +611,8 @@
           <span class="status-chip live">Shipped Fixture</span>
         </div>
         <h3>Tax Cliffs &amp; Eligibility Optimizers</h3>
-        <div class="uc-row"><b>The pain:</b> Benefit cliffs and phaseouts (Saver's Credit, Roth limits, subsidies) trap people where earning $1 more costs $200 — gradient optimizers get stuck.</div>
-        <div class="uc-row"><b>Graphula proves:</b> Finds every bracket and cliff to the exact cent, and solves the exact pre-tax lever that jumps a disconnected cliff under cashflow constraints.</div>
+        <div class="uc-row"><b>The pain:</b> Benefit cliffs and phaseouts (Saver's Credit, Roth limits, subsidies) trap people where earning $1 more costs $200 — fixed grids miss sub-dollar thresholds like <code>1124000/7</code>.</div>
+        <div class="uc-row"><b>Graphula proves:</b> Ships a cited 2024 statutory pack (873 nodes, every figure sourced) and solves exact pre-tax levers that jump disconnected cliffs under cashflow constraints.</div>
         <div class="uc-receipt">
           <span class="cmd">$ graphula optimize</span> us-tax-2024.json<br/>
           &rarr; <span class="hi">pretax_401k = $3,785.23</span> (83275/22)<br/>
@@ -618,7 +620,7 @@
         </div>
         <div class="uc-foot">
           <button class="uc-link" data-jump-tab="3">Open live cliff curve &rarr;</button>
-          <span class="uc-meta">optimize · verify</span>
+          <span class="uc-meta">atlas · optimize · verify</span>
         </div>
       </article>
 
@@ -658,7 +660,7 @@
         </div>
         <div class="uc-foot">
           <button class="uc-link" data-jump-tab="1">Open live 1D tune curve &rarr;</button>
-          <span class="uc-meta">calibrate · batch</span>
+          <span class="uc-meta">calibrate · batch · folds</span>
         </div>
       </article>
     </div>
@@ -711,7 +713,7 @@
             <td>Latency &amp; cost</td>
             <td>Instant, $0</td>
             <td>70–500ms API call, fractions of a cent</td>
-            <td class="col-g">~0.02ms local (~49.7k rows/sec), $0.00 API cost</td>
+            <td class="col-g">~0.02ms local (~51.6k rows/sec), $0.00 API cost</td>
           </tr>
           <tr>
             <td>Explains "why?" &amp; flips</td>
@@ -723,13 +725,13 @@
             <td>Threshold &amp; weight tuning</td>
             <td>Manual guesswork or slow brute-force grids</td>
             <td>Prompt tweaks / eval loops</td>
-            <td class="col-g">Exact 1D intervals &amp; 2D safe polygons (zero grid blind spots)</td>
+            <td class="col-g">Exact 1D lines, 2D max-margin regions &amp; directional descent (zero grid blind spots)</td>
           </tr>
           <tr>
             <td>Determinism &amp; audit</td>
             <td>Float rounding drift on edge cases</td>
             <td>Stochastic / opaque weights</td>
-            <td class="col-g">100% deterministic checked <code>i128</code> rationals</td>
+            <td class="col-g">100% deterministic checked <code>i128</code> &amp; <code>WideRational</code> arithmetic</td>
           </tr>
         </tbody>
       </table>
@@ -752,8 +754,8 @@
         data-src="demos/tune2d-heatmap.html"
         data-cmd="graphula tune2d fixtures/brand-impersonation.json --input fixtures/brand-impersonation-labeled.jsonl --param-x impersonation_threshold --param-y visual_weight --output verdict --positive impersonation --objective f1 --html tune2d-heatmap.html">
         <div class="kicker">01 · Joint 2D Tune</div>
-        <div class="title">Threshold &times; Weight map</div>
-        <div class="desc">22 exact convex polygons find the <code>3.91%</code> 2D plateau hitting 100% F1 &amp; 0% FPR.</div>
+        <div class="title">Threshold &times; Weight regions</div>
+        <div class="desc">22 exact polygons &amp; regions find the <code>3.91%</code> plateau (<code>6.56%</code> box margin) hitting 100% F1 &amp; 0% FPR.</div>
       </button>
 
       <button class="tab" role="tab" aria-selected="false"
@@ -762,22 +764,22 @@
         data-cmd="graphula tune fixtures/brand-impersonation.json --input fixtures/brand-impersonation-labeled.jsonl --param visual_weight --output verdict --positive impersonation --objective f1 --html tune-weight.html">
         <div class="kicker">02 · Continuous 1D Tune</div>
         <div class="title">Break the Pareto wall</div>
-        <div class="desc">Sweeps <code>visual_weight</code> continuously to prove <code>(16300/231, 100]</code> hits 100% F1 &amp; 0% FPR.</div>
+        <div class="desc">Sweeps <code>visual_weight</code> continuously to prove <code>(16300/231, 100]</code> (<code>14.72%</code> margin) hits 100% F1 &amp; 0% FPR.</div>
       </button>
 
       <button class="tab" role="tab" aria-selected="false"
         data-accent="indigo"
         data-src="demos/web-polytopes-flip.html"
-        data-cmd="graphula export-html fixtures/web-categorization.json --axis-x brand_similarity --axis-y reputation_score --flip-at-x 60 --flip-at-y 20 --target action==allow --step 1 --output action">
+        data-cmd="graphula export-html fixtures/web-categorization.json --axis-x brand_similarity --min-x 0 --max-x 100 --axis-y reputation_score --min-y 0 --max-y 100 --param lexical_entropy=60 --param domain_age_days=10 --param script_obfuscation=35 --flip-at-x 60 --flip-at-y 20 --target action==allow --step 1 --output action --output content_category --out web-polytopes-flip.html">
         <div class="kicker">03 · 2D Polytopes + Flip</div>
         <div class="title">Exact 2D policy map</div>
-        <div class="desc">Convex polygons for 8-signal web categorization with a verified <code>--step 1</code> flip arrow.</div>
+        <div class="desc">8 exact convex polygons for 8-signal web categorization with a verified <code>--step 1</code> flip arrow to <code>(6, 20)</code>.</div>
       </button>
 
       <button class="tab" role="tab" aria-selected="false"
         data-accent="crimson"
         data-src="demos/tax-cliff.html"
-        data-cmd="graphula export-html fixtures/us-tax-2024.json --axis pretax_401k --min 0 --max 23000 --minimize total_tax --where net_cash&gt;=32600 --circumstance filing_status=single --param salary=42000">
+        data-cmd="graphula export-html fixtures/us-tax-2024.json --axis pretax_401k --min 0 --max 23000 --minimize total_tax --where net_cash&gt;=32600 --circumstance filing_status=single --param salary=42000 --output total_tax --output net_cash --out tax-cliff.html">
         <div class="kicker">04 · Non-Convex Cliff</div>
         <div class="title">Jump the Saver's Credit cliff</div>
         <div class="desc">Finds the exact tax minimum at <code>83275/22</code> (<code>$3,785.23</code>) across a <code>-$200</code> cliff.</div>
@@ -815,18 +817,18 @@
       <article class="faq-card">
         <h3>What can Graphula not do?</h3>
         <p><strong>Its limit is the mirror of its strength:</strong> it answers only what the rules define — no free text, no images, and no opinion on anything not written down.</p>
-        <p>Continuous sweeps today cover 1D and 2D piecewise-affine rules (multiplying two swept axes fails closed with <code>NonAffineSweep</code> rather than approximating), using checked <code>i128</code> rationals.</p>
+        <p>Exact sweeps cover 1D lines (including multi-parameter <code>--direction</code>) and 2D piecewise-affine slices (multiplying two swept axes fails closed with <code>NonAffineSweep</code>). Full 3D+ arrangements scale as O(n<sup>d</sup>) and are intentionally out of scope: <code>graphula descent</code> certifies optimality along the searched directions only. See <a href="https://github.com/Graphula-io/graphula/blob/main/docs/user/limitations.md" style="color: var(--teal);">limitations</a> and <a href="https://github.com/Graphula-io/graphula/blob/main/docs/lineage.md" style="color: var(--teal);">prior-art lineage</a>.</p>
       </article>
 
       <article class="faq-card">
         <h3>What happens when an input fact is missing?</h3>
-        <p>Every output carries an explicit 3-valued status: <code>outsideScope</code> &gt; <code>unresolved</code> &gt; <code>determined</code>.</p>
-        <p>Missing facts never silently coerce to <code>0</code> — Graphula fails closed and tells you which required fact was missing or which scope boundary applied.</p>
+        <p>Every output carries an explicit 3-valued status: <code>outsideScope</code> &gt; <code>unresolved</code> &gt; <code>determined</code>, with order-independent <code>and</code>/<code>or</code> semantics.</p>
+        <p>Missing facts never silently coerce to <code>0</code> — pass <code>--strict-missing</code> to reject omitted defaults fail-closed or audit which facts fell back to graph defaults.</p>
       </article>
 
       <article class="faq-card">
         <h3>Why exact fractions instead of floating point?</h3>
-        <p>IEEE-754 floats silently drift across sharp thresholds and tax/pricing cliffs. Graphula represents every constant, slope, polygon vertex, and area ratio as an exact reduced rational — and rejects raw floats fail-closed in JSONL and Python FFI.</p>
+        <p>IEEE-754 floats silently drift across sharp thresholds and tax/pricing cliffs. Graphula represents constants, slopes, and vertices as checked <code>i128</code> rationals — widening to arbitrary-precision <code>WideRational</code> for 2D plateau sums and box margins — and rejects raw floats fail-closed in the Go SDK, JSONL, and Python FFI.</p>
       </article>
     </div>
   </section>
@@ -853,31 +855,32 @@ cd graphula &amp;&amp; cargo build --release --workspace
   --output verdict --target "verdict==benign" --step 1</pre>
       </div>
       <div class="qs-card">
-        <h3>Or drive it from stdlib Python 3 (zero pip deps)</h3>
-        <p>Author rules with <code>GraphBuilder</code> and call <code>libgraphula_ffi</code> in-process — raw floats rejected fail-closed:</p>
-<pre>from fractions import Fraction
-from graphula import GraphBuilder, GraphulaFFI, sym, first_match
+        <h3>Or drive it from the Go SDK (<code>CGO_ENABLED=0</code>, zero deps)</h3>
+        <p>Author exact <code>graphula/v1</code> rules with <code>GraphBuilder</code> across all 22 commands (no <code>float64</code> constructor; C/WASM &amp; stdlib Python bindings also included):</p>
+<pre>g := graphula.NewGraph("guardrail", "Agent Tool Guardrail")
+risk := g.Param("risk_score", graphula.WithRange(graphula.Int(0), graphula.Int(100)), graphula.WithDefault(graphula.Int(50)))
+cut  := g.Param("block_cut",  graphula.WithRange(graphula.Int(20), graphula.Int(95)), graphula.WithDefault(graphula.Int(65)))
+g.Node("verdict", graphula.FirstMatch([]graphula.MatchCase{
+    graphula.Case("block", risk.Ge(cut), graphula.Sym("block")),
+}, graphula.Sym("allow"), "verdict"))
 
-g = GraphBuilder("guardrail", "Agent Tool Guardrail")
-risk = g.param("risk_score", min=0, max=100, default=50)
-cut  = g.param("block_cut",  min=20, max=95, default=65)
-g.node("verdict", first_match([("block", risk &gt;= cut, sym("block"))],
-                              sym("allow"), label="verdict"))
-
-ffi = GraphulaFFI()
-best = ffi.tune(g, axis="block_cut", output="verdict",
-                positive="block", records=labeled_evals)
-print(best["best"]["interval"], best["best"]["f1"])</pre>
+client, _ := graphula.NewClient(graphula.WithWorkspaceDiscovery())
+best, _ := client.Tune(ctx, g, labeledEvals, graphula.TuneOptions{
+    Param: "block_cut", Output: "verdict", Positive: "block",
+})
+fmt.Println(best.Best.Interval, best.Best.Margin, *best.Best.F1)</pre>
       </div>
     </div>
   </section>
 
   <footer>
-    <span>Graphula v0.1.0 · Apache-2.0 · Zero external crate dependencies · 0 floats</span>
+    <span>Graphula v0.2.0 · Apache-2.0 · Zero external dependencies · 0 floats</span>
     <span>
       <a href="https://github.com/Graphula-io/graphula">GitHub</a> ·
       <a href="https://github.com/Graphula-io/graphula/blob/main/docs/case-study-pareto-wall.md">Case Study</a> ·
-      <a href="https://github.com/Graphula-io/graphula/releases/tag/v0.1.0">v0.1.0 Release</a>
+      <a href="https://github.com/Graphula-io/graphula/blob/main/docs/lineage.md">Lineage</a> ·
+      <a href="https://github.com/Graphula-io/graphula/blob/main/docs/user/limitations.md">Limitations</a> ·
+      <a href="https://github.com/Graphula-io/graphula/releases/tag/v0.2.0">v0.2.0 Release</a>
     </span>
   </footer>
 </div>

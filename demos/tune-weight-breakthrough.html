@@ -27,7 +27,7 @@
 <body>
   <h1>Graphula Exact Parameter Tuning: brand-impersonation-v1-synthetic</h1>
   <div class="meta">Sweeping <code>visual_weight</code> ∈ [0, 100] for <code>verdict == "impersonation"</code> &middot; 20 labeled records &middot; 4 exact constant-confusion intervals</div>
-  <div class="banner"><strong>Exact Optimal Interval (f1):</strong> <code>visual_weight ∈ (16300/231, 100]</code> &rarr; witness <code>85.28 (exact: 19700/231)</code> (safety width <code>29.44 (exact: 6800/231)</code>) &middot; TP=8 FP=0 TN=10 FN=0 &middot; Precision=100.00%, Recall=100.00%, FPR=0.00%, F1=100.00%</div>
+  <div class="banner"><strong>Exact Optimal Interval (f1):</strong> <code>visual_weight ∈ (16300/231, 100]</code> &rarr; witness <code>85.28 (exact: 19700/231)</code> (safety width <code>29.44 (exact: 6800/231)</code>, box margin <code>14.72%</code>) &middot; TP=8 FP=0 TN=10 FN=0 &middot; Precision=100.00%, Recall=100.00%, FPR=0.00%, F1=100.00%</div>
   <div class="card">
     <div class="legend">
       <span><i class="dot" style="background:#22c55e"></i>Recall</span>
@@ -54,15 +54,16 @@
     </table>
   </div>
 <script>
+function esc(v) { return String(v).replace(/[&<>"']/g, ch => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[ch]); }
 const INTERVALS = [{"index":0,"interval":"[0, 450/11)","witness":"20.45 (exact: 225/11)","width":"40.91 (exact: 450/11)","counts":"TP=7 FP=2 TN=8 FN=1","metrics":"Precision=77.78% | Recall=87.50% | FPR=20.00% | F1=82.35%","left_flips":"","right_flips":"cand-08","feasible":true},{"index":1,"interval":"[450/11, 5600/121]","witness":"43.60 (exact: 5275/121)","width":"5.37 (exact: 650/121)","counts":"TP=8 FP=2 TN=8 FN=0","metrics":"Precision=80.00% | Recall=100.00% | FPR=20.00% | F1=88.89%","left_flips":"cand-08","right_flips":"cand-10","feasible":true},{"index":2,"interval":"(5600/121, 16300/231]","witness":"58.42 (exact: 148450/2541)","width":"24.28 (exact: 61700/2541)","counts":"TP=8 FP=1 TN=9 FN=0","metrics":"Precision=88.89% | Recall=100.00% | FPR=10.00% | F1=94.12%","left_flips":"cand-10","right_flips":"cand-09","feasible":true},{"index":3,"interval":"(16300/231, 100]","witness":"85.28 (exact: 19700/231)","width":"29.44 (exact: 6800/231)","counts":"TP=8 FP=0 TN=10 FN=0","metrics":"Precision=100.00% | Recall=100.00% | FPR=0.00% | F1=100.00%","left_flips":"cand-09","right_flips":"","feasible":true}];
 function selectInterval(idx) {
   document.querySelectorAll('.regime-cell, .regime-row').forEach(el => el.classList.toggle('active', Number(el.dataset.idx) === idx));
   const r = INTERVALS[idx];
   if (!r) return;
   document.getElementById('inspector').innerHTML =
-    '<strong>Interval #' + r.index + '</strong> <code>' + r.interval + '</code> (width <code>' + r.width + '</code>, witness <code>' + r.witness + '</code>)<br/>' +
-    '<strong>Counts:</strong> ' + r.counts + ' &middot; ' + r.metrics + '<br/>' +
-    '<strong>Flips on left boundary:</strong> ' + (r.left_flips || 'none') + ' &middot; <strong>Flips on right boundary:</strong> ' + (r.right_flips || 'none');
+    '<strong>Interval #' + esc(r.index) + '</strong> <code>' + esc(r.interval) + '</code> (width <code>' + esc(r.width) + '</code>, witness <code>' + esc(r.witness) + '</code>)<br/>' +
+    '<strong>Counts:</strong> ' + esc(r.counts) + ' &middot; ' + esc(r.metrics) + '<br/>' +
+    '<strong>Flips on left boundary:</strong> ' + esc(r.left_flips || 'none') + ' &middot; <strong>Flips on right boundary:</strong> ' + esc(r.right_flips || 'none');
 }
 document.querySelectorAll('.regime-cell, .regime-row').forEach(el => {
   el.addEventListener('click', () => selectInterval(Number(el.dataset.idx)));

@@ -93,16 +93,17 @@
     </table>
   </div>
 <script>
+function esc(v) { return String(v).replace(/[&<>"']/g, ch => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[ch]); }
 const REGIMES = [{"index":0,"interval":"[0, 3750)","outputs":"net_cash = -0.88*pretax_401k + 35731 (slope -0.88) | total_tax = -0.12*pretax_401k + 6269 (slope -0.12)","branches":"ctc_children:then, fed_schedule:else, fed_single:12pct, medicare_single:1.45pct, medicare_status:else, savers_cliff_single:else, savers_cliff_status:else, ss_oasdi:6.2pct, std_deduction_status:else","citations":"26 USC 1; 26 USC 24; 26 USC 24 (synthetic linear approximation); 26 USC 25B; 26 USC 25B (synthetic cliff demo); 26 USC 3101; 26 USC 3101(a) (synthetic 2024); 26 USC 3101(b); 26 USC 402(g) (synthetic 2024); 26 USC 62 (synthetic); 26 USC 63(a); 26 USC 63(c)(2); Rev. Proc. 2023-34; synthetic cashflow identity"},{"index":1,"interval":"[3750, 15800)","outputs":"net_cash = -0.88*pretax_401k + 35931 (slope -0.88) | total_tax = -0.12*pretax_401k + 6069 (slope -0.12)","branches":"ctc_children:then, fed_schedule:else, fed_single:12pct, medicare_single:1.45pct, medicare_status:else, savers_cliff_single:then, savers_cliff_status:else, ss_oasdi:6.2pct, std_deduction_status:else","citations":"26 USC 1; 26 USC 24; 26 USC 24 (synthetic linear approximation); 26 USC 25B; 26 USC 25B (synthetic cliff demo); 26 USC 3101; 26 USC 3101(a) (synthetic 2024); 26 USC 3101(b); 26 USC 402(g) (synthetic 2024); 26 USC 62 (synthetic); 26 USC 63(a); 26 USC 63(c)(2); Rev. Proc. 2023-34; synthetic cashflow identity"},{"index":2,"interval":"[15800, 23000]","outputs":"net_cash = -0.9*pretax_401k + 36247 (slope -0.9) | total_tax = -0.1*pretax_401k + 5753 (slope -0.1)","branches":"ctc_children:then, fed_schedule:else, fed_single:10pct, medicare_single:1.45pct, medicare_status:else, savers_cliff_single:then, savers_cliff_status:else, ss_oasdi:6.2pct, std_deduction_status:else","citations":"26 USC 1; 26 USC 24; 26 USC 24 (synthetic linear approximation); 26 USC 25B; 26 USC 25B (synthetic cliff demo); 26 USC 3101; 26 USC 3101(a) (synthetic 2024); 26 USC 3101(b); 26 USC 402(g) (synthetic 2024); 26 USC 62 (synthetic); 26 USC 63(a); 26 USC 63(c)(2); Rev. Proc. 2023-34; synthetic cashflow identity"}];
 function selectRegime(idx) {
   document.querySelectorAll('.regime-cell, .curve-seg, .regime-row').forEach(el => el.classList.toggle('active', Number(el.dataset.idx) === idx));
   const r = REGIMES[idx];
   if (!r) return;
   document.getElementById('inspector').innerHTML =
-    '<strong>Regime #' + r.index + '</strong> &middot; <code>' + r.interval + '</code><br/>' +
-    '<strong>Formulas:</strong> ' + r.outputs + '<br/>' +
-    '<strong>Active branches:</strong> ' + (r.branches || 'none') + '<br/>' +
-    '<strong>Citations:</strong> ' + (r.citations || 'none');
+    '<strong>Regime #' + esc(r.index) + '</strong> &middot; <code>' + esc(r.interval) + '</code><br/>' +
+    '<strong>Formulas:</strong> ' + esc(r.outputs) + '<br/>' +
+    '<strong>Active branches:</strong> ' + esc(r.branches || 'none') + '<br/>' +
+    '<strong>Citations:</strong> ' + esc(r.citations || 'none');
 }
 document.querySelectorAll('.regime-cell, .curve-seg, .regime-row').forEach(el => {
   el.addEventListener('click', () => selectRegime(Number(el.dataset.idx)));
