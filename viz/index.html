@@ -282,8 +282,9 @@
       <div class="modal-body">
         <p><strong>100% live exact WASM:</strong> Every regime polygon, branch trace, sensitivity margin, optimum beacon, and counterfactual flip arc is computed directly inside your browser by <code>graphula_ffi.wasm</code> using checked <code>i128</code> rational arithmetic — zero grid sampling, zero CDN requests, and zero floating-point drift in the engine.</p>
         <ul>
-          <li><strong>Rule Flow:</strong> Renders the topological layers of the <code>graphula/v1</code> DAG from inputs (cyan) through intermediate rules (blue/violet) to the final verdict (amber). Active branches glow; pruned branches dim when overrides or short-circuits settle the decision.</li>
-          <li><strong>Plane 3D:</strong> Extrudes exact 2D convex polytopes (<code>atlas2d</code>) or labeled tuning regions (<code>tune2d</code>) in WebGL2 3D, with vertical cliff walls, golden optimum / max-margin beacons, and cyan-to-amber L1 counterfactual flip arcs.</li>
+          <li><strong>Rule Flow:</strong> Renders the topological layers and AST branch/tag/bracket gates of the <code>graphula/v1</code> DAG as a 3D orbitable glass-slab stack from inputs (cyan) through rule layers (blue/violet) to the decision head (amber). Active branches glow; dormant branches dim.</li>
+          <li><strong>Plane 3D:</strong> Extrudes exact 2D convex polytopes (<code>atlas2d</code>) or labeled tuning regions (<code>tune2d</code>) in WebGL2 3D, with sculpted cliff relief, golden octahedral optimum beacons, and cyan-to-amber L1 counterfactual flip arches.</li>
+          <li><strong>Cadence Compare:</strong> Races traditional Page-Skip Stride, 16&times;16 Grid, or 40&times;40 Dense Grid probes side-by-side against Graphula's 1-pass symbolic hyperplane extraction and O(1) dual-graph wall walk on the live WASM polygons.</li>
           <li><strong>Decision Inspector:</strong> Mirrors live <code>rank_axes</code> sensitivity bars (both numeric and <code>kind: "set"</code> multi-select axes) alongside exact rational outputs, confusion metrics, and active provenance branches.</li>
           <li><strong>Bottom Scrubber:</strong> Pin-jump across exact 1D cliff boundaries or step through labeled corpus records (like <code>cand-01..cand-20</code>) to see which rules fire and where verdicts flip.</li>
         </ul>
