@@ -501,6 +501,7 @@ class GraphulaFFI:
         "graphula_atlas_json",
         "graphula_atlas2d_json",
         "graphula_optimize_json",
+        "graphula_optimize2d_json",
         "graphula_flip2d_json",
         "graphula_transition_json",
         "graphula_rank_axes_json",
@@ -660,6 +661,49 @@ class GraphulaFFI:
         if max_val is not None:
             req["max"] = exact(max_val)
         return self._call("graphula_optimize_json", json.dumps(req, separators=(",", ":")))
+
+    def optimize2d(
+        self,
+        graph: GraphInput,
+        axis_x: str,
+        axis_y: str,
+        objective: str,
+        direction: str,
+        constraints: Optional[List[str]] = None,
+        *,
+        min_x: Optional[ExactScalar] = None,
+        max_x: Optional[ExactScalar] = None,
+        min_y: Optional[ExactScalar] = None,
+        max_y: Optional[ExactScalar] = None,
+        max_cells: Optional[int] = None,
+        circumstances: Optional[Dict[str, CircumstanceValue]] = None,
+        params: Optional[Dict[str, Optional[ExactScalar]]] = None,
+        outputs: Optional[List[str]] = None,
+        strict_missing: bool = False,
+    ) -> Dict[str, Any]:
+        req: Dict[str, Any] = {
+            "graph": _to_graph_payload(graph),
+            "axis_x": axis_x,
+            "axis_y": axis_y,
+            "objective": objective,
+            "direction": direction,
+            "constraints": constraints or [],
+            "circumstances": _norm_circumstances(circumstances),
+            "params": _norm_params(params),
+            "outputs": outputs or [],
+        }
+        _apply_strict_missing(req, strict_missing)
+        if min_x is not None:
+            req["min_x"] = exact(min_x)
+        if max_x is not None:
+            req["max_x"] = exact(max_x)
+        if min_y is not None:
+            req["min_y"] = exact(min_y)
+        if max_y is not None:
+            req["max_y"] = exact(max_y)
+        if max_cells is not None:
+            req["max_cells"] = _require_int("max_cells", max_cells)
+        return self._call("graphula_optimize2d_json", json.dumps(req, separators=(",", ":")))
 
     def flip2d(
         self,
