@@ -12,7 +12,8 @@ use graphula_ir::{parse_json, FormulaGraph, JsonValue, Outcome, Rational};
 
 pub use m4::{
     dispatch_atlas2d, dispatch_batch, dispatch_calibrate, dispatch_descent, dispatch_explain,
-    dispatch_export_html, dispatch_transition, dispatch_tune, dispatch_tune2d, dispatch_tune_line,
+    dispatch_export_html, dispatch_omissions, dispatch_transition, dispatch_tune, dispatch_tune2d,
+    dispatch_tune_line,
 };
 
 const VERSION_CSTR: &[u8] = concat!(env!("CARGO_PKG_VERSION"), "\0").as_bytes();
@@ -742,6 +743,16 @@ pub unsafe extern "C" fn graphula_batch_json(request_json: *const c_char) -> *mu
     c_json_call(request_json, dispatch_batch)
 }
 
+/// Audits omitted, missing, and default-valued inputs across a batch of records.
+///
+/// # Safety
+/// `request_json` must be either null or a valid, NUL-terminated C string readable for the
+/// duration of this call. Non-null return values must be freed with [`graphula_free_string`].
+#[no_mangle]
+pub unsafe extern "C" fn graphula_omissions_json(request_json: *const c_char) -> *mut c_char {
+    c_json_call(request_json, dispatch_omissions)
+}
+
 /// Generates a plain-English decision card with stability classification and tipping points.
 ///
 /// # Safety
@@ -1003,6 +1014,16 @@ mod wasm_abi {
     #[no_mangle]
     pub unsafe extern "C" fn graphula_wasm_batch(ptr: *const u8, len: usize) -> u64 {
         wasm_json_call(ptr, len, dispatch_batch)
+    }
+
+    /// Audits omitted and default-valued inputs from a UTF-8 JSON request in linear memory.
+    ///
+    /// # Safety
+    /// If `ptr` is non-null and `len <= isize::MAX as usize`, `ptr` must be valid for reads of
+    /// `len` initialized bytes.
+    #[no_mangle]
+    pub unsafe extern "C" fn graphula_wasm_omissions(ptr: *const u8, len: usize) -> u64 {
+        wasm_json_call(ptr, len, dispatch_omissions)
     }
 
     /// Explains a single decision from a UTF-8 JSON request in linear memory.
@@ -2024,5 +2045,88 @@ mod tests {
             "got: {}",
             out_bilin
         );
+    }
+
+    #[test]
+    fn ffi_omissions_audits_defaults_and_fails_closed() {
+        let g = r#"{
+            "schema": "graphula/v1",
+            "id": "ffi-omissions",
+            "title": "FFI Omissions Test",
+            "circumstances": [
+                {"name": "override", "values": ["none", "allowlist"], "default": "none"}
+            ],
+            "params": [
+                {"name": "risk", "min": "0", "max": "100", "default": "40"},
+                {"name": "dead", "min": "0", "max": "100", "default": "5"}
+            ],
+            "nodes": [
+                {
+                    "id": "verdict",
+                    "expr": {
+                        "op": "first_match",
+                        "label": "verdict",
+                        "cases": [
+                            {"name": "allow", "cond": {"op": "circumstance_eq", "name": "override", "value": "allowlist"}, "then": {"op": "sym", "value": "benign"}},
+                            {"name": "alert", "cond": {"op": "cmp", "cmp": ">=", "lhs": {"op": "param", "name": "risk"}, "rhs": {"op": "const", "value": "70"}}, "then": {"op": "sym", "value": "block"}}
+                        ],
+                        "default": {"op": "sym", "value": "benign"}
+                    }
+                }
+            ]
+        }"#;
+
+        let req_records = format!(
+            r#"{{"graph":{},"records":[{{"id":"r1","params":{{}}}},{{"id":"r2","circumstances":{{"override":"allowlist"}},"params":{{}}}}],"outputs":["verdict"]}}"#,
+            g
+        );
+        let out_records = call_json(graphula_omissions_json, &req_records);
+        assert!(
+            out_records.contains("\"ok\":true")
+                && out_records.contains("\"records_with_changes\":1")
+                && out_records.contains("\"flip_distance\":\"30\""),
+            "got: {}",
+            out_records
+        );
+
+        let jsonl = JsonValue::Str(
+            "{\"id\":\"r1\",\"params\":{}}\n{\"id\":\"r2\",\"circumstances\":{\"override\":\"allowlist\"},\"params\":{}}".to_string(),
+        )
+        .to_compact_string();
+        let req_jsonl = format!(
+            r#"{{"graph":{},"jsonl":{},"outputs":["verdict"]}}"#,
+            g, jsonl
+        );
+        let out_jsonl = call_json(graphula_omissions_json, &req_jsonl);
+        assert_eq!(out_records, out_jsonl);
+
+        // absent_only skips explicit equals-default
+        let req_absent = format!(
+            r#"{{"graph":{},"absent_only":true,"records":[{{"id":"r3","circumstances":{{"override":"none"}},"params":{{"risk":"85","dead":"5"}}}}],"outputs":["verdict"]}}"#,
+            g
+        );
+        let out_absent = call_json(graphula_omissions_json, &req_absent);
+        assert!(
+            out_absent.contains("\"ok\":true")
+                && out_absent.contains("\"absent_only\":true")
+                && out_absent.contains("\"records_with_changes\":0"),
+            "got: {}",
+            out_absent
+        );
+
+        // Null pointer and invalid types fail closed
+        unsafe {
+            let p = graphula_omissions_json(std::ptr::null());
+            let s = CStr::from_ptr(p).to_str().unwrap().to_string();
+            graphula_free_string(p);
+            assert!(s.contains("\"ok\":false"), "got: {}", s);
+        }
+        let bad_bool = format!(r#"{{"graph":{},"absent_only":"yes","records":[]}}"#, g);
+        assert!(call_json(graphula_omissions_json, &bad_bool).contains("\"ok\":false"));
+        let bad_float = format!(
+            r#"{{"graph":{},"records":[{{"id":"r1","params":{{"risk":40.5}}}}]}}"#,
+            g
+        );
+        assert!(call_json(graphula_omissions_json, &bad_float).contains("\"ok\":false"));
     }
 }

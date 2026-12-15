@@ -79,6 +79,15 @@ char *graphula_transition_json(const char *request_json);
  * Caller MUST free the returned pointer with graphula_free_string(). */
 char *graphula_batch_json(const char *request_json);
 
+/* Audits omitted, missing, and default-valued inputs across a batch of records.
+ * Probes unresolved, every alternative circumstance value, declared parameter bounds, and exact
+ * 1D discretization across [min, max], proving cone-of-influence safety only when invariant and
+ * failing closed into unproven_inputs for unbounded or non-affine inputs.
+ * request_json: {"graph": {...}, "records": [...] | "jsonl": "...", "outputs": [...],
+ *                "absent_only": false, "strict_missing": false}
+ * Caller MUST free the returned pointer with graphula_free_string(). */
+char *graphula_omissions_json(const char *request_json);
+
 /* Generates a plain-English decision card with stability classification and recommendation.
  * request_json: {"graph": {...}, "circumstances": {...}, "params": {...},
  *                "outputs": [...], "targets": [...], "step": "1"}

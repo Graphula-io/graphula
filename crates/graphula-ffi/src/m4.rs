@@ -1,17 +1,17 @@
 use std::collections::BTreeMap;
 
 use graphula_core::{
-    batch_eval, box_line_bounds, build_direction_set, calibrate_corpus, descent,
+    audit_omissions, batch_eval, box_line_bounds, build_direction_set, calibrate_corpus, descent,
     descent_report_json, discretize_1d, discretize_2d, eval_summary_json, evaluate_held_out_1d,
     evaluate_held_out_2d, evaluate_held_out_line, explain_point, flip_2d, kfold_1d_json,
-    kfold_2d_json, kfold_tune_1d, kfold_tune_2d, kfold_tune_line, optimize_1d, optimize_2d,
-    parse_batch_jsonl, parse_labeled_jsonl, point_map_json, render_atlas_1d_html,
-    render_atlas_2d_html, render_tune_2d_html, render_tune_html, resolve_param_bounds,
-    resolve_param_line, transition_1d, tune_1d, tune_2d, tune_line, BatchRecord, BinaryMetrics,
-    CellFormula2D, Constraint, DescentConfig, DirectionPreset, LabeledRecord, OptDirection,
-    Point2D, SingleCalibration, StateInput, TuneCell2D, TuneConstraints, TuneInterval,
-    TuneObjective, DEFAULT_DESCENT_ITERS, DEFAULT_DESCENT_RESTARTS, DEFAULT_MAX_CELLS_2D,
-    DEFAULT_MAX_TUNE_CELLS_2D,
+    kfold_2d_json, kfold_tune_1d, kfold_tune_2d, kfold_tune_line, omissions_report_json,
+    optimize_1d, optimize_2d, parse_batch_jsonl, parse_labeled_jsonl, point_map_json,
+    render_atlas_1d_html, render_atlas_2d_html, render_tune_2d_html, render_tune_html,
+    resolve_param_bounds, resolve_param_line, transition_1d, tune_1d, tune_2d, tune_line,
+    BatchRecord, BinaryMetrics, CellFormula2D, Constraint, DescentConfig, DirectionPreset,
+    LabeledRecord, OmissionConfig, OptDirection, Point2D, SingleCalibration, StateInput,
+    TuneCell2D, TuneConstraints, TuneInterval, TuneObjective, DEFAULT_DESCENT_ITERS,
+    DEFAULT_DESCENT_RESTARTS, DEFAULT_MAX_CELLS_2D, DEFAULT_MAX_TUNE_CELLS_2D,
 };
 use graphula_ir::{parse_json, FormulaGraph, JsonValue, Outcome, Rational};
 
@@ -108,7 +108,10 @@ fn parse_records_batch(obj: &BTreeMap<String, JsonValue>) -> Result<Vec<BatchRec
         parse_batch_jsonl(jsonl).map_err(|e| e.to_string())?
     } else if let Some(JsonValue::Array(arr)) = obj.get("records") {
         let mut lines = Vec::with_capacity(arr.len());
-        for item in arr {
+        for (idx, item) in arr.iter().enumerate() {
+            if !matches!(item, JsonValue::Object(_)) {
+                return Err(format!("records[{}]: expected JSON object", idx));
+            }
             lines.push(item.to_compact_string());
         }
         parse_batch_jsonl(&lines.join("\n")).map_err(|e| e.to_string())?
@@ -1712,6 +1715,31 @@ pub fn dispatch_export_html(req_json: &str) -> String {
         let mut out = BTreeMap::new();
         out.insert("ok".to_string(), JsonValue::Bool(true));
         out.insert("html".to_string(), JsonValue::Str(html));
+        Ok(JsonValue::Object(out))
+    };
+    match run() {
+        Ok(v) => v.to_compact_string(),
+        Err(e) => err_json(&e),
+    }
+}
+
+pub fn dispatch_omissions(req_json: &str) -> String {
+    let run = || -> Result<JsonValue, String> {
+        let root = parse_json(req_json).map_err(|e| e.to_string())?;
+        let obj = match &root {
+            JsonValue::Object(m) => m,
+            _ => return Err("request must be a JSON object".to_string()),
+        };
+        let graph = parse_graph_field(obj)?;
+        let records = parse_records_batch(obj)?;
+        let outputs = parse_string_list(obj, "outputs")?;
+        let absent_only = get_opt_bool(obj, "absent_only")?;
+        let rep = audit_omissions(&graph, &records, &outputs, OmissionConfig { absent_only })
+            .map_err(|e| e.to_string())?;
+        let JsonValue::Object(mut out) = omissions_report_json(&rep) else {
+            unreachable!("omissions_report_json returns JsonValue::Object");
+        };
+        out.insert("ok".to_string(), JsonValue::Bool(true));
         Ok(JsonValue::Object(out))
     };
     match run() {
