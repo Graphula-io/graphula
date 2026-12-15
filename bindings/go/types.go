@@ -1131,3 +1131,63 @@ type DescentReport struct {
 	Restarts          []DescentRestart        `json:"restarts"`
 	HeldOut           *EvalSummary            `json:"held_out,omitempty"`
 }
+
+// OmissionChange records one output change triggered by probing an omitted or default-valued input.
+type OmissionChange struct {
+	Record       string        `json:"record"`
+	Input        string        `json:"input"`
+	InputKind    string        `json:"input_kind"`
+	Source       string        `json:"source"`
+	Assumed      *string       `json:"assumed"`
+	Probe        string        `json:"probe"`
+	ProbeValue   *string       `json:"probe_value"`
+	WitnessValue *string       `json:"witness_value,omitempty"`
+	FlipDistance *Scalar       `json:"flip_distance,omitempty"`
+	Attained     *bool         `json:"attained,omitempty"`
+	Output       string        `json:"output"`
+	From         OutcomeScalar `json:"from"`
+	To           OutcomeScalar `json:"to"`
+}
+
+// UnprovenInput records an audited input whose domain could not be proven invariant (fail-closed).
+type UnprovenInput struct {
+	Input     string  `json:"input"`
+	InputKind string  `json:"input_kind"`
+	Source    string  `json:"source"`
+	Assumed   *string `json:"assumed"`
+	Reason    string  `json:"reason"`
+}
+
+// OmissionRecordReport summarizes omission sensitivity for a single JSONL record.
+type OmissionRecordReport struct {
+	Record          string                   `json:"record"`
+	BaseOutputs     map[string]OutcomeScalar `json:"base_outputs"`
+	AuditedInputs   []string                 `json:"audited_inputs"`
+	SafeInputs      []string                 `json:"safe_inputs"`
+	SensitiveInputs []string                 `json:"sensitive_inputs"`
+	UnprovenInputs  []UnprovenInput          `json:"unproven_inputs"`
+	Changes         []OmissionChange         `json:"changes"`
+}
+
+// OmissionsReport is returned by Client.Omissions.
+type OmissionsReport struct {
+	Schema              string                 `json:"schema"`
+	GraphID             string                 `json:"graph_id"`
+	Outputs             []string               `json:"outputs"`
+	AbsentOnly          bool                   `json:"absent_only"`
+	StrictMissing       bool                   `json:"strict_missing"`
+	TotalRecords        int                    `json:"total_records"`
+	RecordsWithChanges  int                    `json:"records_with_changes"`
+	RecordsWithUnproven int                    `json:"records_with_unproven"`
+	TotalChanges        int                    `json:"total_changes"`
+	Changes             []OmissionChange       `json:"changes"`
+	Items               []OmissionRecordReport `json:"items"`
+}
+
+// HasUnsafeAssumptions reports whether any audited input changed an output or could not be proven safe.
+func (r *OmissionsReport) HasUnsafeAssumptions() bool {
+	if r == nil {
+		return false
+	}
+	return r.RecordsWithChanges > 0 || r.RecordsWithUnproven > 0
+}

@@ -4,7 +4,7 @@ Zero-dependency, `CGO_ENABLED=0` Go SDK for the Graphula exact-rational discreti
 
 - **Exact scalars at compile time:** `Scalar` only accepts `Int`, `Uint`, `Frac`, `Rat(*big.Rat)`, or validated decimal/rational strings (`Dec`). Raw `float32`/`float64` values have no constructor, keeping IEEE-754 drift out of graphs and queries.
 - **Fluent `GraphBuilder` DSL:** Author complete `graphula/v1` graphs in pure Go (`NewGraph`, `Param`, `Circumstance`, `Node`, `FirstMatch`, `When`, `Brackets`, `LinearPhaseout`, `TagIf`, `SetUnion`, `SetDiff`).
-- **Zero-CGo CLI transport:** `Client` invokes the standalone Rust `graphula` binary over canonical `--json` and stdin JSONL (`--input -`) with `context.Context` support across all 22 CLI subcommands. Works across OS/architectures and scratch/distroless containers without a C toolchain.
+- **Zero-CGo CLI transport:** `Client` invokes the standalone Rust `graphula` binary over canonical `--json` and stdin JSONL (`--input -`) with `context.Context` support across all 23 CLI subcommands. Works across OS/architectures and scratch/distroless containers without a C toolchain.
 
 ## Quick start
 
