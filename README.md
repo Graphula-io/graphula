@@ -41,6 +41,12 @@ Most calculators and rule engines are black boxes that only score one row at a t
 <!-- markframe:block:sec-showcase:end -->
 
 <p align="center">
+  <img src="assets/studio-demo.gif" width="100%" alt="Graphula Atlas local zero-CDN WebGL2 WASM Studio: 3D AST rule-flow glass slabs, sculpted 2D/3D exact polytopes with max-margin beacons and flip arch, and live Page-Skip Stride vs Graphula Exact wall-walk comparison"/>
+</p>
+
+> Live capture of the local zero-CDN WebGL2 WASM Studio ([`viz/`](viz/), build with `sh hack/build-viz.sh`): 3D AST rule-flow slabs, sculpted exact `i128` polytopes (`Plane 3D`), and `Cadence Compare` (traditional page-skip stride vs. Graphula's 1-pass symbolic wall-walk).
+
+<p align="center">
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset="assets/showcase-dark.svg">
     <source media="(prefers-color-scheme: light)" srcset="assets/showcase-light.svg">
