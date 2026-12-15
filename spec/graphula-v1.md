@@ -41,6 +41,12 @@ Every formula evaluation yields one of three disjoint variants:
       "name": "filing_status",
       "values": ["single", "married_joint"],
       "default": "single"
+    },
+    {
+      "name": "domains",
+      "kind": "set",
+      "values": ["web", "database", "payment", "personal"],
+      "default": ["web"]
     }
   ],
   "nodes": [
@@ -121,8 +127,11 @@ Two operators need their arithmetic stated:
 | `sym_eq` | `expr` (`Sym`), `value` | True when derived `Sym` expression equals `value` |
 | `sym_in` | `expr` (`Sym`), `values: [...]` | True when derived `Sym` expression is in `values` |
 | `has_tag` | `expr` (`Set`), `tag` | True when derived `Set` expression contains `tag` |
-| `circumstance_eq` | `name`, `value` | True when discrete circumstance equals `value`; returns `unresolved(name)` when circumstance is missing |
-| `circumstance_in` | `name`, `values: [...]` | True when discrete circumstance is in `values`; returns `unresolved(name)` when circumstance is missing |
+| `circumstance_eq` | `name`, `value` | True when scalar discrete circumstance equals `value`; returns `unresolved(name)` when circumstance is missing |
+| `circumstance_in` | `name`, `values: [...]` | True when scalar discrete circumstance is in `values`; returns `unresolved(name)` when circumstance is missing |
+| `set_intersects` | `name`, `values: [...]` | True when set-valued circumstance (`kind: "set"`) shares at least one member with `values`; returns `unresolved(name)` when missing |
+| `set_contains` | `name`, `value` or `values: [...]` | True when set-valued circumstance contains `value` (or every member in `values`); returns `unresolved(name)` when missing |
+| `set_subset` | `name`, `values: [...]` | True when every member of set-valued circumstance belongs to `values`; returns `unresolved(name)` when missing |
 | `param_missing` | `name` | True when ordered parameter `name` is missing (explicitly missing, omitted with no `default`, or omitted under `--strict-missing`) |
 | `and` / `or` | `args: [cond, ...]` | Boolean conjunction / disjunction |
 | `not` | `cond` | Boolean negation |
@@ -131,7 +140,7 @@ Two operators need their arithmetic stated:
 
 A condition evaluates to `true`, `false`, `unresolved` or `outside_scope`.
 
-- `cmp` combines the outcomes of its two operands by the precedence of §2. When both have the same precedence, the left operand supplies the reported `missing` fact or `boundary`. `sym_eq`, `sym_in` and `has_tag` take the outcome of their expression when it is not `determined`. `circumstance_eq` and `circumstance_in` return `unresolved(name)` when circumstance `name` is missing.
+- `cmp` combines the outcomes of its two operands by the precedence of §2. When both have the same precedence, the left operand supplies the reported `missing` fact or `boundary`. `sym_eq`, `sym_in` and `has_tag` take the outcome of their expression when it is not `determined`. `circumstance_eq`, `circumstance_in`, `set_intersects`, `set_contains`, and `set_subset` return `unresolved(name)` when circumstance `name` is missing.
 - `not` swaps `true` and `false` and leaves `unresolved` and `outside_scope` unchanged.
 - The outcome of `and` and `or` does not depend on the order of their operands. An operand **settles** an `and` when it is `false`, and an `or` when it is `true`.
   1. If any operand settles the condition, that is its outcome, whatever the other operands are: `false` for an `and`, `true` for an `or`.
