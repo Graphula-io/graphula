@@ -49,12 +49,13 @@ const cssSrc = fs.readFileSync(path.join(root, 'viz', 'style.css'), 'utf8');
 
 // 1. Zero-CDN invariant across all viz text assets
 for (const [name, src] of [['index.html', htmlSrc], ['style.css', cssSrc], ['presets.js', presetsSrc], ['studio.js', studioSrc]]) {
-  assert(!/https?:\/\//i.test(src), `unexpected URL in viz/${name}`);
+  assert(!/https?:\/\/|wss?:\/\/|@import|['"]\/\//i.test(src), `unexpected remote/CDN ref in viz/${name}`);
 }
 
 // 2. Shader & outward normal guards in studio.js
 assert(studioSrc.includes('const nx = -dz / nl, nz = dx / nl;'), 'studio.js must use outward (-dz, dx) wall normals');
 assert(studioSrc.includes('float ndv = clamp(dot(n, v), 0.0, 1.0);'), 'studio.js must clamp dot(n, v) before pow()');
+assert(studioSrc.includes('clamp(dot(n, hSum / hLen), 0.0, 1.0)'), 'studio.js must clamp Blinn-Phong specular dot before pow()');
 
 // 3. Load presets & studio helpers in isolated VM contexts
 const presetsCtx = { window: {} };
@@ -73,7 +74,18 @@ vm.runInNewContext(studioSrc, {
   CSS: { escape: (s) => String(s) },
   module: studioMod,
 });
-const { formatOutcome, numericNodeIds, buildAtlas2DScene, buildTune2DScene, buildCadencePlan, state } = studioMod.exports;
+const {
+  formatOutcome,
+  numericNodeIds,
+  analyzeGraphTopology,
+  isNodeActiveInEval,
+  buildFlowEdges,
+  buildSceneBuffers,
+  buildAtlas2DScene,
+  buildTune2DScene,
+  buildCadencePlan,
+  state,
+} = studioMod.exports;
 
 // 4. Live WASM checks
 const mod = new WebAssembly.Module(wasmBytes);
@@ -226,7 +238,7 @@ const dedupScene = buildTune2DScene(fakeUnlisted);
 const ids = dedupScene.cells.map((c) => c.id);
 assert.strictEqual(new Set(ids).size, ids.length, `duplicate cells in unlisted tune2d scene: ${JSON.stringify(ids)}`);
 
-// 4f. buildCadencePlan builds real shared walls, full dual-graph walk, and missed-cell count on brand tune2d
+// 4f. buildCadencePlan builds real shared walls, 1-component full dual-graph walk, and honest missed/subset metrics
 state.records = brand.jsonl.trim().split('\n').map((l) => JSON.parse(l));
 state.cadenceMode = 'skip';
 const fullTuneScene = buildTune2DScene(t2d);
@@ -234,7 +246,80 @@ const cadPlan = buildCadencePlan(fullTuneScene);
 assert.strictEqual(cadPlan.nCells, 22, `expected 22 tune cells, got ${cadPlan.nCells}`);
 assert.strictEqual(cadPlan.sharedWalls.length, 31, `expected 31 shared walls, got ${cadPlan.sharedWalls.length}`);
 assert.strictEqual(cadPlan.walkSteps.length, 22, `expected 22 walk steps covering all cells, got ${cadPlan.walkSteps.length}`);
+assert.strictEqual(new Set(cadPlan.walkSteps.map((s) => s.to)).size, 22, 'walk must visit all 22 unique cells');
+assert.strictEqual(cadPlan.walkSteps.filter((s) => s.from === -1).length, 1, 'brand dual graph must be 1 connected component');
 assert(cadPlan.missedCells.size > 0, 'page-skip stride should miss narrow brand tuning cells');
+assert(cadPlan.skipArcs.every((a) => a.a[0] === a.b[0] || a.a[1] === a.b[1]), 'skipArcs must only record real axis-aligned matching-endpoint spans');
+const partialCad = buildCadencePlan(dedupScene);
+assert.strictEqual(partialCad.probes.filter((p) => p.cell < 0 && p.redundant).length, 0, 'out-of-subset probes must not be counted redundant');
+
+// 4g. Rule Flow gate keys unique across all presets, :off/:else gates stay inactive, and all referenced inputs stay wired
+for (const p of presets) {
+  const topo = analyzeGraphTopology(p.graph);
+  const allItems = topo.columns.flatMap((col) => col.items);
+  const keys = allItems.map((it) => (it.kind === 'node' ? 'node:' : (it.kind === 'gate' ? 'gate:' : 'in:')) + it.id);
+  assert.strictEqual(new Set(keys).size, keys.length, `duplicate flow keys in preset ${p.key}`);
+}
+const brandDefEval = callWasm('graphula_wasm_eval', {
+  graph: brand.graph,
+  outputs: brand.graph.nodes.map((n) => n.id),
+});
+assert.strictEqual(brandDefEval.ok, true);
+const brandTopo = analyzeGraphTopology(brand.graph);
+const brandGates = brandTopo.columns.flatMap((c) => c.items).filter((it) => it.kind === 'gate');
+const offTagGate = brandGates.find((g) => g.op === 'tag_if' && g.branchKeys.some((bk) => bk.endsWith(':on')));
+const elseWhenGate = brandGates.find((g) => g.op === 'when' && brandDefEval.active_branches.includes(g.label + ':else'));
+assert(offTagGate && !isNodeActiveInEval(offTagGate, brandDefEval), 'brand default :off tag_if gate must be inactive');
+assert(elseWhenGate && !isNodeActiveInEval(elseWhenGate, brandDefEval), 'brand default :else when gate must be inactive');
+
+for (const key of ['brand', 'set_controls']) {
+  const p = presets.find((x) => x.key === key);
+  const topo = analyzeGraphTopology(p.graph);
+  const posByKey = new Map();
+  const entries = [];
+  for (const col of topo.columns) {
+    for (const item of col.items) {
+      const k = (item.kind === 'node' ? 'node:' : (item.kind === 'gate' ? 'gate:' : 'in:')) + item.id;
+      const e = { item, key: k, active: true };
+      posByKey.set(k, e);
+      entries.push(e);
+    }
+  }
+  const edges = buildFlowEdges(entries, posByKey, entries.filter((e) => e.key.startsWith('in:')));
+  const outKeys = new Set(edges.map((e) => e.src.key));
+  const refParams = new Set();
+  for (const col of topo.columns) {
+    for (const it of col.items) {
+      if (it.kind === 'node' && it.deps) for (const pn of it.deps.params) refParams.add(pn);
+    }
+  }
+  for (const pn of refParams) {
+    assert(outKeys.has('in:' + pn), `preset ${key} param ${pn} has no outgoing AST fiber`);
+  }
+}
+
+// 4h. WebGL2 crystal beacon and flip arch ribbon normals must point outward / upward
+state.zScale = 1.45;
+const meshBuf = buildSceneBuffers({
+  cells: [],
+  beacons: [{ kind: 'optimum', color: '#f59e0b', pos: [0, 0, 0.2] }],
+  flipArc: { from: [-0.5, -0.5, 0.2], to: [0.5, 0.5, 0.4] },
+  marginBox: null,
+});
+// Skip plinth (10 tris = 30 verts), check 8 crystal tris (24 verts) then 56 arch tris (168 verts)
+const center = [0, 0.2 * state.zScale + 0.42, 0];
+for (let ti = 10; ti < 18; ti++) {
+  const v0 = ti * 9;
+  const cx = (meshBuf.triPos[v0] + meshBuf.triPos[v0 + 3] + meshBuf.triPos[v0 + 6]) / 3 - center[0];
+  const cy = (meshBuf.triPos[v0 + 1] + meshBuf.triPos[v0 + 4] + meshBuf.triPos[v0 + 7]) / 3 - center[1];
+  const cz = (meshBuf.triPos[v0 + 2] + meshBuf.triPos[v0 + 5] + meshBuf.triPos[v0 + 8]) / 3 - center[2];
+  const dot = cx * meshBuf.triNorm[v0] + cy * meshBuf.triNorm[v0 + 1] + cz * meshBuf.triNorm[v0 + 2];
+  assert(dot > 0, `crystal beacon face ${ti - 10} normal points inward (dot=${dot})`);
+}
+for (let ti = 18; ti < 18 + 56; ti++) {
+  const v0 = ti * 9;
+  assert(meshBuf.triNorm[v0 + 1] > 0, `flip arch triangle ${ti - 18} normal points downward (ny=${meshBuf.triNorm[v0 + 1]})`);
+}
 
 console.log('==> [viz] live WASM studio smoke suite PASS');
 JS
