@@ -10,7 +10,7 @@ use crate::poly2d::{Atlas2D, CellFormula2D};
 use crate::pwa::{CellFormula, ScalarValue};
 use crate::tune2d::{compare_objective_2d, compare_tune_2d_candidates, TuneCell2D, TuneReport2D};
 
-fn html_escape(s: &str) -> String {
+pub(crate) fn html_escape(s: &str) -> String {
     let mut out = String::with_capacity(s.len());
     for ch in s.chars() {
         match ch {
@@ -25,7 +25,7 @@ fn html_escape(s: &str) -> String {
     out
 }
 
-fn json_escape(s: &str) -> String {
+pub(crate) fn json_escape(s: &str) -> String {
     let quoted = graphula_ir::json::escape_json_string(s);
     let inner = &quoted[1..quoted.len() - 1];
     let mut out = String::with_capacity(inner.len());
@@ -45,7 +45,7 @@ fn json_escape(s: &str) -> String {
 /// build markup from the embedded detail JSON, whose strings (output ids, branch ids, citations,
 /// record ids) come from user-supplied graphs and records; they must be escaped at the
 /// `innerHTML` sink because `json_escape` only protects the enclosing `<script>` element.
-const JS_HTML_ESCAPE: &str = r#"function esc(v) { return String(v).replace(/[&<>"']/g, ch => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[ch]); }"#;
+pub(crate) const JS_HTML_ESCAPE: &str = r#"function esc(v) { return String(v).replace(/[&<>"']/g, ch => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[ch]); }"#;
 
 /// Formats exact rationals cleanly for human eyes: exact integers/decimals stay concise,
 /// while non-terminating fractions show a 2-decimal summary alongside the exact fraction.
@@ -58,7 +58,7 @@ pub fn format_human_rational(r: Rational) -> String {
     }
 }
 
-fn format_tick(r: Rational) -> String {
+pub(crate) fn format_tick(r: Rational) -> String {
     let exact = r.to_exact_string();
     if exact.contains('/') {
         r.to_fixed_decimal(2)
@@ -795,7 +795,7 @@ if (REGIMES.length > 0) selectRegime(0);
     )
 }
 
-fn format_opt_pct(v: Option<Rational>) -> String {
+pub(crate) fn format_opt_pct(v: Option<Rational>) -> String {
     match v {
         Some(r) => format_pct(r),
         None => "n/a".to_string(),
