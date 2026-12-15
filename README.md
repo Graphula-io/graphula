@@ -249,7 +249,7 @@ Four clean-room domain pack groups ship in [`fixtures/`](fixtures/) to demonstra
 | `graphula omissions <graph.json> --input ...` | Omission & default-sensitivity audit across JSONL records with single-input invariance proofs, joint-unresolved guard, and `--fail-on-assumed` gating |
 | `graphula calibrate <graph.json> --input ...` | Ground-truth JSONL confusion matrix, branch FP/FN blame, error-margin forensics, and `--compare` diff |
 | `graphula tune <graph.json> --input ...` | Exact continuous 1D sweep over any threshold or weight for optimal safe intervals, Pareto frontier & `--html` |
-| `graphula tune2d <graph.json> --input ...` | Exact 2D joint parameter arrangement (e.g. threshold × weight) with optimal safe polygons, the regions they form and the records that change class at each border, Pareto frontier & `--html` heatmap |
+| `graphula tune2d <graph.json> --input ...` | Exact 2D joint parameter arrangement (e.g. threshold × weight) with optimal safe polygons, the regions they form and the records that change class at each border, Pareto frontier, `--html` 2D heatmap & `--html-3d` WebGL2 3D relief |
 | `graphula descent <graph.json> --input ...` | Exact line searches over a fixed set of directions through more than two parameters, ending with a certificate that the final point is optimal along those directions only |
 
 </details>
@@ -261,7 +261,7 @@ Four clean-room domain pack groups ship in [`fixtures/`](fixtures/) to demonstra
 |---|---|
 | `graphula verify <graph.json> --oracle ...` | Differentially verify discretized witness points against any external `graphula.witness/v1` oracle |
 | `graphula probe --oracle ...` | Adaptively bisect a black-box external oracle across `[min, max]` (with optional `--grid <step>`) |
-| `graphula export-html <graph.json> ...` | Export a zero-CDN single-file interactive HTML+SVG explorer (1D curve+cliffs, 2D polygons, flip arrows) |
+| `graphula export-html <graph.json> ...` | Export a zero-CDN single-file interactive explorer (1D curve+cliffs, 2D polygons, flip arrows, or `--3d [--z-output <node>]` WebGL2 3D extrusion) |
 | `graphula version` | Print Graphula version and supported IR / witness schemas |
 
 </details>
@@ -278,11 +278,12 @@ Four clean-room domain pack groups ship in [`fixtures/`](fixtures/) to demonstra
 | [`spec/graphula-v1.md`](spec/graphula-v1.md) | Language-neutral `graphula/v1` Formula Graph IR and Adapted Scenario Graph contract |
 | [`spec/graphula-witness-v1.md`](spec/graphula-witness-v1.md) | Decoupled JSONL differential witness & oracle protocol |
 | `crates/graphula-ir/` | Zero-dependency exact `i128` rational arithmetic, exact sums of any size (`WideSum`), 3-valued `Outcome`, IR types, validator, JSON codec |
-| `crates/graphula-core/` | 1D & 2D piecewise-affine discretizer, optimizer, counterfactuals, transitions, calibration, tuning, oracle client, HTML export |
+| `crates/graphula-core/` | 1D & 2D piecewise-affine discretizer, optimizer, counterfactuals, transitions, calibration, tuning, oracle client, 2D SVG & 3D WebGL2 HTML export |
 | `crates/graphula-cli/` | `graphula` CLI binary (23 commands, human decimal+exact formatting, canonical `--json`) |
 | [`bindings/go/`](bindings/go/README.md) | **Primary SDK:** zero-dependency, `CGO_ENABLED=0` Go `GraphBuilder` DSL + CLI client across all 23 commands |
-| `crates/graphula-ffi/` | Zero-dependency C ABI (`include/graphula.h`) and `wasm32` linear-memory exports across 17 JSON endpoints |
+| `crates/graphula-ffi/` | Zero-dependency C ABI (`include/graphula.h`) and `wasm32` linear-memory exports across 18 JSON endpoints |
 | `bindings/python/` | Secondary/optional stdlib Python 3 `GraphBuilder` DSL + `ctypes` FFI wrapper (`graphula.py`) |
+| `viz/` | Zero-CDN interactive WebGL2 3D & rule-flow WASM Studio (`sh hack/build-viz.sh` compiles `graphula_ffi.wasm` directly into `viz/`) |
 | `fixtures/` | Clean-room reference domain packs (tax/CraneQ parity, cited 2024 statutory pack, 8-signal web categorization, brand impersonation, 4-parameter multi-signal scoring) |
 | [`docs/`](docs/user/README.md) | [Pareto-Wall Case Study](docs/case-study-pareto-wall.md), user guides ([quickstart](docs/user/quickstart.md), [concepts](docs/user/concepts.md), [limitations](docs/user/limitations.md)), [lineage](docs/lineage.md), [DESIGN.md](docs/DESIGN.md), and [PHASES.md](docs/PHASES.md) |
 | [`hack/ci.sh`](hack/ci.sh) | Single commit gate (`cargo fmt`, `cargo clippy`, `cargo test`, `wasm32`, `bindings/go` `gofmt`/`go vet`/`CGO_ENABLED=0 go test`, `M0`–`M11` acceptance gates with `M10.2` blocked on an external witness runner, DCO) mirrored by [`.github/workflows/ci.yml`](.github/workflows/ci.yml), plus [`hack/bench.sh`](hack/bench.sh) release benchmarks |
