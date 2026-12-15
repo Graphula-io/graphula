@@ -78,11 +78,34 @@ pub struct ParamDef {
     pub default: Option<Rational>,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CircumstanceKind {
+    Scalar,
+    Set,
+}
+
+impl CircumstanceKind {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            CircumstanceKind::Scalar => "scalar",
+            CircumstanceKind::Set => "set",
+        }
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct CircumstanceDef {
     pub name: String,
+    pub kind: CircumstanceKind,
     pub values: Vec<String>,
     pub default: Option<String>,
+    pub default_set: Option<BTreeSet<String>>,
+}
+
+impl CircumstanceDef {
+    pub fn is_set(&self) -> bool {
+        self.kind == CircumstanceKind::Set
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -132,6 +155,18 @@ pub enum Condition {
         value: String,
     },
     CircumstanceIn {
+        name: String,
+        values: Vec<String>,
+    },
+    SetIntersects {
+        name: String,
+        values: Vec<String>,
+    },
+    SetContains {
+        name: String,
+        values: Vec<String>,
+    },
+    SetSubset {
         name: String,
         values: Vec<String>,
     },
@@ -359,6 +394,54 @@ fn parse_condition(val: &JsonValue, ctx: &str) -> Result<Condition, IrError> {
                 values.push(expect_string(item, &format!("{}.values[{}]", ctx, i))?.to_string());
             }
             Ok(Condition::CircumstanceIn { name, values })
+        }
+        "set_intersects" => {
+            let name =
+                expect_string(get_req(obj, "name", ctx)?, &format!("{}.name", ctx))?.to_string();
+            let arr = expect_array(get_req(obj, "values", ctx)?, &format!("{}.values", ctx))?;
+            let mut values = Vec::with_capacity(arr.len());
+            for (i, item) in arr.iter().enumerate() {
+                values.push(expect_string(item, &format!("{}.values[{}]", ctx, i))?.to_string());
+            }
+            Ok(Condition::SetIntersects { name, values })
+        }
+        "set_contains" => {
+            let name =
+                expect_string(get_req(obj, "name", ctx)?, &format!("{}.name", ctx))?.to_string();
+            let has_val = obj.contains_key("value");
+            let has_vals = obj.contains_key("values");
+            if has_val && has_vals {
+                return Err(IrError::Schema(format!(
+                    "'set_contains' accepts either 'value' or 'values', not both in {}",
+                    ctx
+                )));
+            }
+            let values = if let Some(v) = obj.get("value") {
+                vec![expect_string(v, &format!("{}.value", ctx))?.to_string()]
+            } else if let Some(vs) = obj.get("values") {
+                let arr = expect_array(vs, &format!("{}.values", ctx))?;
+                let mut out = Vec::with_capacity(arr.len());
+                for (i, item) in arr.iter().enumerate() {
+                    out.push(expect_string(item, &format!("{}.values[{}]", ctx, i))?.to_string());
+                }
+                out
+            } else {
+                return Err(IrError::Schema(format!(
+                    "missing required field 'value' or 'values' in {}",
+                    ctx
+                )));
+            };
+            Ok(Condition::SetContains { name, values })
+        }
+        "set_subset" => {
+            let name =
+                expect_string(get_req(obj, "name", ctx)?, &format!("{}.name", ctx))?.to_string();
+            let arr = expect_array(get_req(obj, "values", ctx)?, &format!("{}.values", ctx))?;
+            let mut values = Vec::with_capacity(arr.len());
+            for (i, item) in arr.iter().enumerate() {
+                values.push(expect_string(item, &format!("{}.values[{}]", ctx, i))?.to_string());
+            }
+            Ok(Condition::SetSubset { name, values })
         }
         "param_missing" => Ok(Condition::ParamMissing(
             expect_string(get_req(obj, "name", ctx)?, &format!("{}.name", ctx))?.to_string(),
@@ -687,17 +770,49 @@ impl FormulaGraph {
                 let cobj = expect_object(item, &cctx)?;
                 let name = expect_string(get_req(cobj, "name", &cctx)?, &format!("{}.name", cctx))?
                     .to_string();
+                let kind = match get_opt_string(cobj, "kind", &cctx)?.as_deref() {
+                    None | Some("scalar") => CircumstanceKind::Scalar,
+                    Some("set") => CircumstanceKind::Set,
+                    Some(other) => {
+                        return Err(IrError::Schema(format!(
+                            "unknown circumstance kind '{}' in {} (expected 'scalar' or 'set')",
+                            other, cctx
+                        )))
+                    }
+                };
                 let vals_arr =
                     expect_array(get_req(cobj, "values", &cctx)?, &format!("{}.values", cctx))?;
                 let mut values = Vec::with_capacity(vals_arr.len());
                 for (j, v) in vals_arr.iter().enumerate() {
                     values.push(expect_string(v, &format!("{}.values[{}]", cctx, j))?.to_string());
                 }
-                let default = get_opt_string(cobj, "default", &cctx)?;
+                let (default, default_set) = match kind {
+                    CircumstanceKind::Scalar => (get_opt_string(cobj, "default", &cctx)?, None),
+                    CircumstanceKind::Set => match cobj.get("default") {
+                        None | Some(JsonValue::Null) => (None, None),
+                        Some(v) => {
+                            let arr = expect_array(v, &format!("{}.default", cctx))?;
+                            let mut set = BTreeSet::new();
+                            for (j, item) in arr.iter().enumerate() {
+                                let s = expect_string(item, &format!("{}.default[{}]", cctx, j))?
+                                    .to_string();
+                                if !set.insert(s.clone()) {
+                                    return Err(IrError::Validation(format!(
+                                        "duplicate value '{}' in default of set circumstance '{}'",
+                                        s, name
+                                    )));
+                                }
+                            }
+                            (None, Some(set))
+                        }
+                    },
+                };
                 circumstances.push(CircumstanceDef {
                     name,
+                    kind,
                     values,
                     default,
+                    default_set,
                 });
             }
         }
@@ -769,7 +884,7 @@ impl FormulaGraph {
             }
         }
 
-        let mut circ_map: BTreeMap<String, BTreeSet<String>> = BTreeMap::new();
+        let mut circ_map: BTreeMap<String, (CircumstanceKind, BTreeSet<String>)> = BTreeMap::new();
         for c in &self.circumstances {
             if c.values.is_empty() {
                 return Err(IrError::Validation(format!(
@@ -786,15 +901,43 @@ impl FormulaGraph {
                     )));
                 }
             }
-            if let Some(def) = &c.default {
-                if !vals.contains(def) {
-                    return Err(IrError::Validation(format!(
-                        "default '{}' is not a declared value for circumstance '{}'",
-                        def, c.name
-                    )));
+            match c.kind {
+                CircumstanceKind::Scalar => {
+                    if c.default_set.is_some() {
+                        return Err(IrError::Validation(format!(
+                            "scalar circumstance '{}' cannot have a set default",
+                            c.name
+                        )));
+                    }
+                    if let Some(def) = &c.default {
+                        if !vals.contains(def) {
+                            return Err(IrError::Validation(format!(
+                                "default '{}' is not a declared value for circumstance '{}'",
+                                def, c.name
+                            )));
+                        }
+                    }
+                }
+                CircumstanceKind::Set => {
+                    if c.default.is_some() {
+                        return Err(IrError::Validation(format!(
+                            "set circumstance '{}' cannot have a scalar default",
+                            c.name
+                        )));
+                    }
+                    if let Some(def_set) = &c.default_set {
+                        for def in def_set {
+                            if !vals.contains(def) {
+                                return Err(IrError::Validation(format!(
+                                    "default value '{}' is not in declared universe for set circumstance '{}'",
+                                    def, c.name
+                                )));
+                            }
+                        }
+                    }
                 }
             }
-            if circ_map.insert(c.name.clone(), vals).is_some() {
+            if circ_map.insert(c.name.clone(), (c.kind, vals)).is_some() {
                 return Err(IrError::Validation(format!(
                     "duplicate circumstance '{}'",
                     c.name
@@ -866,7 +1009,7 @@ fn validate_condition(
     cond: &Condition,
     node_id: &str,
     params: &BTreeSet<String>,
-    circs: &BTreeMap<String, BTreeSet<String>>,
+    circs: &BTreeMap<String, (CircumstanceKind, BTreeSet<String>)>,
     defined_nodes: &BTreeMap<String, ValueType>,
 ) -> Result<(), IrError> {
     match cond {
@@ -885,12 +1028,18 @@ fn validate_condition(
             require_type(et, ValueType::Set, node_id, "has_tag")
         }
         Condition::CircumstanceEq { name, value } => {
-            let vals = circs.get(name).ok_or_else(|| {
+            let (kind, vals) = circs.get(name).ok_or_else(|| {
                 IrError::Validation(format!(
                     "node '{}' references unknown circumstance '{}'",
                     node_id, name
                 ))
             })?;
+            if *kind != CircumstanceKind::Scalar {
+                return Err(IrError::Validation(format!(
+                    "node '{}' uses scalar predicate circumstance_eq on set circumstance '{}'",
+                    node_id, name
+                )));
+            }
             if !vals.contains(value) {
                 return Err(IrError::Validation(format!(
                     "node '{}' checks undeclared value '{}' for circumstance '{}'",
@@ -900,16 +1049,47 @@ fn validate_condition(
             Ok(())
         }
         Condition::CircumstanceIn { name, values } => {
-            let vals = circs.get(name).ok_or_else(|| {
+            let (kind, vals) = circs.get(name).ok_or_else(|| {
                 IrError::Validation(format!(
                     "node '{}' references unknown circumstance '{}'",
                     node_id, name
                 ))
             })?;
+            if *kind != CircumstanceKind::Scalar {
+                return Err(IrError::Validation(format!(
+                    "node '{}' uses scalar predicate circumstance_in on set circumstance '{}'",
+                    node_id, name
+                )));
+            }
             for value in values {
                 if !vals.contains(value) {
                     return Err(IrError::Validation(format!(
                         "node '{}' checks undeclared value '{}' for circumstance '{}'",
+                        node_id, value, name
+                    )));
+                }
+            }
+            Ok(())
+        }
+        Condition::SetIntersects { name, values }
+        | Condition::SetContains { name, values }
+        | Condition::SetSubset { name, values } => {
+            let (kind, vals) = circs.get(name).ok_or_else(|| {
+                IrError::Validation(format!(
+                    "node '{}' references unknown circumstance '{}'",
+                    node_id, name
+                ))
+            })?;
+            if *kind != CircumstanceKind::Set {
+                return Err(IrError::Validation(format!(
+                    "node '{}' uses set predicate on scalar circumstance '{}'",
+                    node_id, name
+                )));
+            }
+            for value in values {
+                if !vals.contains(value) {
+                    return Err(IrError::Validation(format!(
+                        "node '{}' checks undeclared value '{}' for set circumstance '{}'",
                         node_id, value, name
                     )));
                 }
@@ -939,7 +1119,7 @@ fn validate_expr(
     expr: &Expr,
     node_id: &str,
     params: &BTreeSet<String>,
-    circs: &BTreeMap<String, BTreeSet<String>>,
+    circs: &BTreeMap<String, (CircumstanceKind, BTreeSet<String>)>,
     defined_nodes: &BTreeMap<String, ValueType>,
 ) -> Result<ValueType, IrError> {
     match expr {
