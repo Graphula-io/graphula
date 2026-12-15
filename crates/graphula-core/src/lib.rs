@@ -3,6 +3,7 @@ pub mod calibrate;
 pub mod descent;
 pub mod engine;
 pub mod html;
+pub mod html3d;
 pub mod margin;
 pub mod omissions;
 pub mod optimize;
@@ -42,6 +43,7 @@ pub use html::{
     format_human_rational, render_atlas_1d_html, render_atlas_2d_html, render_tune_2d_html,
     render_tune_html,
 };
+pub use html3d::{render_atlas_2d_3d_html, render_tune_2d_3d_html};
 pub use margin::{
     cell_bbox_margin_upper_bound, coalesce_intervals, intersect_interval, intersect_interval_sets,
     intersect_intervals, intersect_polygon_sets, interval_margin, point_margin_in_region,
