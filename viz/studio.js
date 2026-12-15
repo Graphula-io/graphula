@@ -48,7 +48,9 @@
       if (o.type === 'set') return { text: '{' + (o.tags || []).join(', ') + '}', status: 'determined', num: NaN, raw: o.tags };
     }
     if (o.status === 'unresolved') return { text: 'unresolved(' + (o.missing || '?') + ')', status: 'unresolved', num: NaN };
-    if (o.status === 'outside_scope') return { text: 'outsideScope(' + (o.boundary || '?') + ')', status: 'outside_scope', num: NaN };
+    if (o.status === 'outsideScope' || o.status === 'outside_scope') {
+      return { text: 'outsideScope(' + (o.boundary || '?') + ')', status: 'outsideScope', num: NaN };
+    }
     return { text: JSON.stringify(o), status: 'unknown', num: NaN };
   }
 
@@ -95,21 +97,29 @@
     }
     const text = typeof payload === 'string' ? payload : JSON.stringify(payload);
     const bytes = enc.encode(text);
-    const inPtr = wasmExports.graphula_wasm_alloc(bytes.length);
+    const inPtr = wasmExports.graphula_wasm_alloc(bytes.length) >>> 0;
     if (!inPtr && bytes.length > 0) {
       return { ok: false, error: 'WASM allocation failed' };
     }
-    if (bytes.length > 0) {
-      new Uint8Array(wasmExports.memory.buffer, inPtr, bytes.length).set(bytes);
+    let packed;
+    try {
+      if (bytes.length > 0) {
+        new Uint8Array(wasmExports.memory.buffer, inPtr, bytes.length).set(bytes);
+      }
+      packed = wasmExports[fnName](inPtr, bytes.length);
+    } finally {
+      wasmExports.graphula_wasm_free(inPtr, bytes.length);
     }
-    const packed = wasmExports[fnName](inPtr, bytes.length);
-    wasmExports.graphula_wasm_free(inPtr, bytes.length);
 
-    const outPtr = Number((packed >> 32n) & 0xffffffffn);
-    const outLen = Number(packed & 0xffffffffn);
-    const outBytes = new Uint8Array(wasmExports.memory.buffer, outPtr, outLen);
-    const outStr = dec.decode(outBytes);
-    wasmExports.graphula_wasm_free(outPtr, outLen);
+    const outPtr = Number((packed >> 32n) & 0xffffffffn) >>> 0;
+    const outLen = Number(packed & 0xffffffffn) >>> 0;
+    let outStr;
+    try {
+      const outBytes = new Uint8Array(wasmExports.memory.buffer, outPtr, outLen);
+      outStr = dec.decode(outBytes);
+    } finally {
+      wasmExports.graphula_wasm_free(outPtr, outLen);
+    }
     return JSON.parse(outStr);
   }
 
@@ -287,6 +297,71 @@
     return (graph.nodes || []).map((n) => n.id);
   }
 
+  function inferNodeTypes(graph) {
+    const types = new Map();
+    const unify = (a, b) => {
+      if (!a || a === 'any') return b || 'any';
+      if (!b || b === 'any') return a;
+      return a;
+    };
+    const inferExpr = (expr) => {
+      if (!expr || typeof expr !== 'object') return 'any';
+      switch (expr.op) {
+        case 'const':
+        case 'param':
+        case 'add':
+        case 'sub':
+        case 'mul':
+        case 'scale':
+        case 'clamp':
+        case 'min':
+        case 'max':
+        case 'brackets':
+        case 'linear_phaseout':
+          return 'num';
+        case 'sym':
+          return 'sym';
+        case 'tags':
+        case 'tag_if':
+        case 'set_union':
+        case 'set_diff':
+          return 'set';
+        case 'unresolved':
+        case 'outside_scope':
+          return 'any';
+        case 'ref':
+          return types.get(expr.node) || 'any';
+        case 'when':
+          return unify(inferExpr(expr.then), inferExpr(expr.else));
+        case 'first_match': {
+          let t = 'any';
+          for (const c of expr.cases || []) t = unify(t, inferExpr(c && c.then));
+          return unify(t, inferExpr(expr.default));
+        }
+        default:
+          return 'any';
+      }
+    };
+    const nodes = graph.nodes || [];
+    for (let pass = 0; pass < Math.max(1, nodes.length); pass++) {
+      let changed = false;
+      for (const n of nodes) {
+        const t = inferExpr(n.expr);
+        if (types.get(n.id) !== t) {
+          types.set(n.id, t);
+          changed = true;
+        }
+      }
+      if (!changed) break;
+    }
+    return types;
+  }
+
+  function numericNodeIds(graph) {
+    const types = inferNodeTypes(graph);
+    return (graph.nodes || []).filter((n) => types.get(n.id) === 'num').map((n) => n.id);
+  }
+
   function boundedParams(graph) {
     return (graph.params || []).filter((p) => p.min !== undefined && p.max !== undefined);
   }
@@ -462,12 +537,15 @@
     let zMin = Infinity;
     let zMax = -Infinity;
     const evalVertexZ = (reg, vx, vy) => {
-      if (zOut && reg.outputs && reg.outputs[zOut] && reg.outputs[zOut].affine) {
-        const a = reg.outputs[zOut].affine;
-        return parseRat(a.ax) * vx + parseRat(a.ay) * vy + parseRat(a.c);
-      }
-      if (zOut && reg.outputs && reg.outputs[zOut] && reg.outputs[zOut].at_witness && reg.outputs[zOut].at_witness.status === 'determined' && reg.outputs[zOut].at_witness.type === 'num') {
-        return parseRat(reg.outputs[zOut].at_witness.value);
+      if (zOut) {
+        if (reg.outputs && reg.outputs[zOut] && reg.outputs[zOut].affine) {
+          const a = reg.outputs[zOut].affine;
+          return parseRat(a.ax) * vx + parseRat(a.ay) * vy + parseRat(a.c);
+        }
+        if (reg.outputs && reg.outputs[zOut] && reg.outputs[zOut].at_witness && reg.outputs[zOut].at_witness.status === 'determined' && reg.outputs[zOut].at_witness.type === 'num') {
+          return parseRat(reg.outputs[zOut].at_witness.value);
+        }
+        return null;
       }
       return reg.index + 1;
     };
@@ -476,7 +554,7 @@
       const verts = reg.vertices || [];
       return verts.map((pt) => {
         const zv = evalVertexZ(reg, parseRat(pt.x), parseRat(pt.y));
-        if (Number.isFinite(zv)) {
+        if (zv !== null && Number.isFinite(zv)) {
           zMin = Math.min(zMin, zv);
           zMax = Math.max(zMax, zv);
         }
@@ -493,7 +571,7 @@
       const pts = verts.map((pt, vi) => [
         normS(parseRat(pt.x), xLo, xHi),
         normS(parseRat(pt.y), yLo, yHi),
-        normH(zs[vi], zMin, zMax),
+        zs[vi] === null ? 0.06 : normH(zs[vi], zMin, zMax),
       ]);
       const wxRaw = reg.witness[0], wyRaw = reg.witness[1];
       const wzVal = evalVertexZ(reg, parseRat(wxRaw), parseRat(wyRaw));
@@ -505,7 +583,7 @@
         role: isOpt ? 'optimal' : (hasRefusal ? 'refusal' : 'regime'),
         color: hasRefusal ? '#64748b' : SPECTRAL[reg.index % SPECTRAL.length],
         pts,
-        witness: [normS(parseRat(wxRaw), xLo, xHi), normS(parseRat(wyRaw), yLo, yHi), normH(wzVal, zMin, zMax)],
+        witness: [normS(parseRat(wxRaw), xLo, xHi), normS(parseRat(wyRaw), yLo, yHi), wzVal === null ? 0.06 : normH(wzVal, zMin, zMax)],
         witnessX: String(wxRaw),
         witnessY: String(wyRaw),
         area: String(reg.area),
@@ -569,9 +647,19 @@
     const yLo = parseRat(rep.y_lo !== undefined ? rep.y_lo : (state.graph.params.find((p) => p.name === state.axisY) || {}).min);
     const yHi = parseRat(rep.y_hi !== undefined ? rep.y_hi : (state.graph.params.find((p) => p.name === state.axisY) || {}).max);
 
-    const rawCells = Array.isArray(rep.cells) && rep.cells.length > 0
-      ? rep.cells
-      : [rep.best, ...(rep.pareto_frontier || [])].filter(Boolean);
+    let rawCells;
+    if (Array.isArray(rep.cells) && rep.cells.length > 0) {
+      rawCells = rep.cells;
+    } else {
+      const seen = new Set();
+      rawCells = [];
+      for (const c of [rep.best, ...(rep.pareto_frontier || [])]) {
+        if (c && !seen.has(c.index)) {
+          seen.add(c.index);
+          rawCells.push(c);
+        }
+      }
+    }
     const bestIdx = rep.best ? rep.best.index : -1;
     const bestRegionCells = new Set((rep.best_region && rep.best_region.cells) || []);
     const paretoSet = new Set((rep.pareto_frontier || []).map((c) => c.index));
@@ -1024,66 +1112,76 @@
   }
 
   function initWebGL() {
-    const canvas = document.getElementById('gl-canvas');
+    let canvas = document.getElementById('gl-canvas');
     const pill = document.getElementById('gl-renderer-pill');
     const gl = canvas.getContext('webgl2', { antialias: true, alpha: true });
     if (!gl) {
       pill.textContent = 'Canvas 2D Fallback · Exact Geometry';
       return;
     }
-    glCtx = gl;
-    pill.textContent = 'WebGL2 · Live WASM Polytopes';
-    const vsLit = `#version 300 es
-      in vec3 aPos; in vec3 aNorm; in vec4 aCol;
-      uniform mat4 uMVP;
-      out vec3 vNorm; out vec4 vCol; out vec3 vPos;
-      void main() { vNorm = aNorm; vCol = aCol; vPos = aPos; gl_Position = uMVP * vec4(aPos, 1.0); }`;
-    const fsLit = `#version 300 es
-      precision mediump float;
-      in vec3 vNorm; in vec4 vCol; in vec3 vPos;
-      uniform vec3 uEye;
-      out vec4 outColor;
-      void main() {
-        vec3 n = normalize(vNorm);
-        float d1 = max(dot(n, normalize(vec3(0.55, 0.95, 0.45))), 0.0);
-        float d2 = max(dot(n, normalize(vec3(-0.65, 0.40, -0.55))), 0.0);
-        vec3 v = normalize(uEye - vPos);
-        float rim = pow(1.0 - max(dot(n, v), 0.0), 2.5) * 0.30;
-        vec3 lit = vCol.rgb * (0.42 + 0.56 * d1 + 0.22 * d2) + vec3(0.13, 0.80, 0.95) * rim;
-        outColor = vec4(lit, vCol.a);
-      }`;
-    const vsLine = `#version 300 es
-      in vec3 aPos; in vec4 aCol;
-      uniform mat4 uMVP; out vec4 vCol;
-      void main() { vCol = aCol; gl_Position = uMVP * vec4(aPos, 1.0); }`;
-    const fsLine = `#version 300 es
-      precision mediump float; in vec4 vCol; out vec4 outColor;
-      void main() { outColor = vCol; }`;
+    try {
+      const vsLit = `#version 300 es
+        in vec3 aPos; in vec3 aNorm; in vec4 aCol;
+        uniform mat4 uMVP;
+        out vec3 vNorm; out vec4 vCol; out vec3 vPos;
+        void main() { vNorm = aNorm; vCol = aCol; vPos = aPos; gl_Position = uMVP * vec4(aPos, 1.0); }`;
+      const fsLit = `#version 300 es
+        precision mediump float;
+        in vec3 vNorm; in vec4 vCol; in vec3 vPos;
+        uniform vec3 uEye;
+        out vec4 outColor;
+        void main() {
+          vec3 n = normalize(vNorm);
+          float d1 = max(dot(n, normalize(vec3(0.55, 0.95, 0.45))), 0.0);
+          float d2 = max(dot(n, normalize(vec3(-0.65, 0.40, -0.55))), 0.0);
+          vec3 v = normalize(uEye - vPos);
+          float ndv = clamp(dot(n, v), 0.0, 1.0);
+          float rim = pow(1.0 - ndv, 2.5) * 0.30;
+          vec3 lit = vCol.rgb * (0.42 + 0.56 * d1 + 0.22 * d2) + vec3(0.13, 0.80, 0.95) * rim;
+          outColor = vec4(lit, vCol.a);
+        }`;
+      const vsLine = `#version 300 es
+        in vec3 aPos; in vec4 aCol;
+        uniform mat4 uMVP; out vec4 vCol;
+        void main() { vCol = aCol; gl_Position = uMVP * vec4(aPos, 1.0); }`;
+      const fsLine = `#version 300 es
+        precision mediump float; in vec4 vCol; out vec4 outColor;
+        void main() { outColor = vCol; }`;
 
-    const compile = (type, src) => {
-      const s = gl.createShader(type);
-      gl.shaderSource(s, src);
-      gl.compileShader(s);
-      if (!gl.getShaderParameter(s, gl.COMPILE_STATUS)) throw new Error(gl.getShaderInfoLog(s));
-      return s;
-    };
-    const link = (vs, fs) => {
-      const p = gl.createProgram();
-      gl.attachShader(p, compile(gl.VERTEX_SHADER, vs));
-      gl.attachShader(p, compile(gl.FRAGMENT_SHADER, fs));
-      gl.linkProgram(p);
-      if (!gl.getProgramParameter(p, gl.LINK_STATUS)) throw new Error(gl.getProgramInfoLog(p));
-      return p;
-    };
-    glProgs = {
-      lit: link(vsLit, fsLit),
-      line: link(vsLine, fsLine),
-      bTriP: gl.createBuffer(),
-      bTriN: gl.createBuffer(),
-      bTriC: gl.createBuffer(),
-      bLineP: gl.createBuffer(),
-      bLineC: gl.createBuffer(),
-    };
+      const compile = (type, src) => {
+        const s = gl.createShader(type);
+        gl.shaderSource(s, src);
+        gl.compileShader(s);
+        if (!gl.getShaderParameter(s, gl.COMPILE_STATUS)) throw new Error(gl.getShaderInfoLog(s));
+        return s;
+      };
+      const link = (vs, fs) => {
+        const p = gl.createProgram();
+        gl.attachShader(p, compile(gl.VERTEX_SHADER, vs));
+        gl.attachShader(p, compile(gl.FRAGMENT_SHADER, fs));
+        gl.linkProgram(p);
+        if (!gl.getProgramParameter(p, gl.LINK_STATUS)) throw new Error(gl.getProgramInfoLog(p));
+        return p;
+      };
+      glProgs = {
+        lit: link(vsLit, fsLit),
+        line: link(vsLine, fsLine),
+        bTriP: gl.createBuffer(),
+        bTriN: gl.createBuffer(),
+        bTriC: gl.createBuffer(),
+        bLineP: gl.createBuffer(),
+        bLineC: gl.createBuffer(),
+      };
+      glCtx = gl;
+      pill.textContent = 'WebGL2 · Live WASM Polytopes';
+    } catch (_glErr) {
+      const fresh = canvas.cloneNode(false);
+      if (canvas.parentNode) canvas.parentNode.replaceChild(fresh, canvas);
+      canvas = fresh;
+      glCtx = null;
+      glProgs = null;
+      pill.textContent = 'Canvas 2D Fallback · Exact Geometry';
+    }
   }
 
   function buildSceneBuffers(scene) {
@@ -1139,8 +1237,9 @@
           const a = top[i], b = top[(i + 1) % n];
           const a0 = [a[0], 0, a[2]], b0 = [b[0], 0, b[2]];
           const dx = b[0] - a[0], dz = b[2] - a[2];
-          const nl = Math.hypot(dz, -dx) || 1;
-          const nx = dz / nl, nz = -dx / nl;
+          // Outward side-wall normal for CCW (x, y) mapped via [x, z, -y] (CW in XZ).
+          const nl = Math.hypot(-dz, dx) || 1;
+          const nx = -dz / nl, nz = dx / nl;
           triPos.push(...a0, ...b0, ...b, ...a0, ...b, ...a);
           for (let k = 0; k < 6; k++) {
             triNorm.push(nx, 0.05, nz);
@@ -1415,7 +1514,7 @@
         ? '<br/>Best region margin: <code>' + esc(formatPctExact(state.tune2dRes.best_region.margin)) + '</code> at (' + esc(formatExactShort(state.tune2dRes.best_region.witness.x)) + ', ' + esc(formatExactShort(state.tune2dRes.best_region.witness.y)) + ')'
         : '';
       detailEl.innerHTML =
-        'Counts: <code>TP=' + tc.tp + ' FP=' + tc.fp + ' TN=' + tc.tn + ' FN=' + tc.fn + '</code><br/>' +
+        'Counts: <code>TP=' + Number(tc.tp) + ' FP=' + Number(tc.fp) + ' TN=' + Number(tc.tn) + ' FN=' + Number(tc.fn) + '</code><br/>' +
         'Cost: <code>' + esc(formatExactShort(tc.weighted_cost)) + '</code> &middot; Exact area: <code>' + esc(formatExactShort(tc.area)) + '</code>' +
         regInfo;
       return;
@@ -1665,7 +1764,7 @@
 
   function populateAxisSelectors() {
     const bp = boundedParams(state.graph);
-    const nodes = allNodeIds(state.graph);
+    const numNodes = numericNodeIds(state.graph);
     const fillSelect = (id, opts, selected) => {
       const sel = document.getElementById(id);
       sel.innerHTML = opts.map((o) => '<option value="' + esc(o) + '"' + (o === selected ? ' selected' : '') + '>' + esc(o) + '</option>').join('');
@@ -1674,11 +1773,14 @@
     if (!pNames.includes(state.axisX)) state.axisX = pNames[0] || '';
     if (!pNames.includes(state.axisY) || state.axisY === state.axisX) state.axisY = pNames.find((n) => n !== state.axisX) || pNames[0] || '';
     if (!pNames.includes(state.sweepAxis)) state.sweepAxis = state.axisX;
+    if (state.zOutput && !numNodes.includes(state.zOutput)) state.zOutput = '';
+    if (state.optObjective && !numNodes.includes(state.optObjective)) state.optObjective = numNodes[0] || '';
+    if (!state.optObjective && numNodes.length > 0) state.optObjective = state.zOutput || numNodes[0];
 
     fillSelect('sel-axis-x', pNames, state.axisX);
     fillSelect('sel-axis-y', pNames, state.axisY);
-    fillSelect('sel-z-out', ['(auto tier)', ...nodes], state.zOutput || '(auto tier)');
-    fillSelect('sel-opt-obj', nodes, state.optObjective || state.zOutput || nodes[0] || '');
+    fillSelect('sel-z-out', ['(auto tier)', ...numNodes], state.zOutput || '(auto tier)');
+    fillSelect('sel-opt-obj', numNodes.length > 0 ? numNodes : ['(none)'], state.optObjective || '(none)');
     document.getElementById('sel-opt-dir').value = state.optDirection;
     document.getElementById('inp-flip-target').value = state.flipTarget || '';
   }
@@ -1714,12 +1816,16 @@
     } else {
       const bp = boundedParams(graph);
       const nodes = allNodeIds(graph);
+      const numNodes = numericNodeIds(graph);
+      state.preset = null;
       state.axisX = bp[0] ? bp[0].name : '';
       state.axisY = bp[1] ? bp[1].name : '';
       state.sweepAxis = state.axisX;
       state.primaryOutput = nodes[nodes.length - 1] || '';
-      state.zOutput = nodes[0] || '';
-      state.optObjective = nodes[0] || '';
+      state.zOutput = numNodes[0] || '';
+      state.optObjective = numNodes[0] || '';
+      state.flipTarget = '';
+      state.flipStart = null;
       state.planeMode = 'atlas2d';
       state.records = [];
       state.scrubberMode = 'axis';
@@ -1777,8 +1883,22 @@
       updatePlaneModeButtons();
       recomputePlane3D();
     });
-    document.getElementById('sel-axis-x').addEventListener('change', (e) => { state.axisX = e.target.value; recomputePlane3D(); });
-    document.getElementById('sel-axis-y').addEventListener('change', (e) => { state.axisY = e.target.value; recomputePlane3D(); });
+    document.getElementById('sel-axis-x').addEventListener('change', (e) => {
+      const nextX = e.target.value;
+      if (nextX === state.axisY) state.axisY = state.axisX;
+      state.axisX = nextX;
+      state.flipStart = null;
+      populateAxisSelectors();
+      recomputePlane3D();
+    });
+    document.getElementById('sel-axis-y').addEventListener('change', (e) => {
+      const nextY = e.target.value;
+      if (nextY === state.axisX) state.axisX = state.axisY;
+      state.axisY = nextY;
+      state.flipStart = null;
+      populateAxisSelectors();
+      recomputePlane3D();
+    });
     document.getElementById('sel-z-out').addEventListener('change', (e) => {
       state.zOutput = e.target.value === '(auto tier)' ? '' : e.target.value;
       recomputePlane3D();
@@ -1901,7 +2021,8 @@
     // Parameters & IR Editor controls
     document.getElementById('btn-apply-overlays').addEventListener('click', () => {
       state.flipTarget = document.getElementById('inp-flip-target').value.trim();
-      state.optObjective = document.getElementById('sel-opt-obj').value;
+      const selObj = document.getElementById('sel-opt-obj').value;
+      state.optObjective = selObj === '(none)' ? '' : selObj;
       state.optDirection = document.getElementById('sel-opt-dir').value;
       recomputePoint();
       recomputePlane3D();
@@ -2016,15 +2137,20 @@
           params: state.params,
           outputs: allNodeIds(state.graph),
         };
-        if (state.zOutput) req.z_output = state.zOutput;
-        if (state.showOptBeacon && state.optObjective) {
+        const numNodes = numericNodeIds(state.graph);
+        if (state.zOutput && numNodes.includes(state.zOutput)) req.z_output = state.zOutput;
+        if (state.showOptBeacon && state.optObjective && state.opt2dRes && state.opt2dRes.ok) {
           req.objective = state.optObjective;
           req.direction = state.optDirection;
         }
-        if (state.showFlipArc && state.flipTarget && state.flipStart) {
-          req.flip_at_x = String(state.flipStart.x);
-          req.flip_at_y = String(state.flipStart.y);
-          req.targets = [state.flipTarget];
+        if (state.showFlipArc && state.flipTarget && state.flip2dRes && state.flip2dRes.ok) {
+          const startX = (state.flipStart && state.flipStart.x) || state.params[state.axisX];
+          const startY = (state.flipStart && state.flipStart.y) || state.params[state.axisY];
+          if (startX !== undefined && startX !== null && startY !== undefined && startY !== null) {
+            req.flip_at_x = String(startX);
+            req.flip_at_y = String(startY);
+            req.targets = [state.flipTarget];
+          }
         }
         filename = (state.graph.id || 'graphula') + '-atlas2d-3d.html';
       }
@@ -2081,14 +2207,27 @@
   }
 
   // Boot Studio
-  window.addEventListener('DOMContentLoaded', async () => {
-    wireEvents();
-    initWebGL();
-    const ok = await initWasm();
-    const presets = window.GRAPHULA_PRESETS || [];
-    if (ok && presets.length > 0) {
-      loadGraphIntoStudio(presets[0].graph, presets[0]);
-    }
-    requestAnimationFrame(tick);
-  });
+  if (typeof window !== 'undefined' && typeof window.addEventListener === 'function') {
+    window.addEventListener('DOMContentLoaded', async () => {
+      initWebGL();
+      wireEvents();
+      const ok = await initWasm();
+      const presets = window.GRAPHULA_PRESETS || [];
+      if (ok && presets.length > 0) {
+        loadGraphIntoStudio(presets[0].graph, presets[0]);
+      }
+      requestAnimationFrame(tick);
+    });
+  }
+
+  if (typeof module !== 'undefined' && module.exports) {
+    module.exports = {
+      formatOutcome,
+      inferNodeTypes,
+      numericNodeIds,
+      buildAtlas2DScene,
+      buildTune2DScene,
+      state,
+    };
+  }
 })();
