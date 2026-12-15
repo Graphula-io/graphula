@@ -44,11 +44,33 @@ type ParamDef struct {
 	Default *Scalar `json:"default,omitempty"`
 }
 
-// CircumstanceDef declares a finite-domain categorical input in graphula/v1.
+// CircumstanceDef declares a finite-domain categorical input (scalar or set) in graphula/v1.
 type CircumstanceDef struct {
-	Name    string   `json:"name"`
-	Values  []string `json:"values"`
-	Default string   `json:"default,omitempty"`
+	Name       string   `json:"name"`
+	Kind       string   `json:"kind,omitempty"`
+	Values     []string `json:"values"`
+	Default    string   `json:"default,omitempty"`
+	DefaultSet []string `json:"-"`
+}
+
+// MarshalJSON encodes CircumstanceDef into graphula/v1 JSON, preserving scalar defaults
+// and emitting array defaults (including empty arrays) when Kind == "set".
+func (c CircumstanceDef) MarshalJSON() ([]byte, error) {
+	wire := map[string]any{
+		"name":   c.Name,
+		"values": c.Values,
+	}
+	if c.Kind != "" {
+		wire["kind"] = c.Kind
+	}
+	if c.Kind == "set" {
+		if c.DefaultSet != nil {
+			wire["default"] = c.DefaultSet
+		}
+	} else if c.Default != "" {
+		wire["default"] = c.Default
+	}
+	return json.Marshal(wire)
 }
 
 // NodeDef declares one named formula node in a graphula/v1 DAG.
@@ -134,6 +156,36 @@ func CircumstanceIn(name string, values ...string) Cond {
 	cp := make([]string, len(values))
 	copy(cp, values)
 	return Cond{payload: map[string]any{"op": "circumstance_in", "name": name, "values": cp}}
+}
+
+// SetIntersects tests whether set-valued circumstance name shares at least one member with values.
+func SetIntersects(name string, values ...string) Cond {
+	if name == "" {
+		return Cond{err: fmt.Errorf("graphula: SetIntersects requires non-empty name")}
+	}
+	cp := make([]string, len(values))
+	copy(cp, values)
+	return Cond{payload: map[string]any{"op": "set_intersects", "name": name, "values": cp}}
+}
+
+// SetContains tests whether set-valued circumstance name contains every member of values.
+func SetContains(name string, values ...string) Cond {
+	if name == "" {
+		return Cond{err: fmt.Errorf("graphula: SetContains requires non-empty name")}
+	}
+	cp := make([]string, len(values))
+	copy(cp, values)
+	return Cond{payload: map[string]any{"op": "set_contains", "name": name, "values": cp}}
+}
+
+// SetSubset tests whether every member of set-valued circumstance name belongs to values.
+func SetSubset(name string, values ...string) Cond {
+	if name == "" {
+		return Cond{err: fmt.Errorf("graphula: SetSubset requires non-empty name")}
+	}
+	cp := make([]string, len(values))
+	copy(cp, values)
+	return Cond{payload: map[string]any{"op": "set_subset", "name": name, "values": cp}}
 }
 
 // ParamMissing tests whether numeric parameter name is absent/missing.
@@ -749,6 +801,31 @@ func (b *GraphBuilder) Circumstance(name string, values []string, defaultVal ...
 	}
 	if len(defaultVal) == 1 && defaultVal[0] != "" {
 		def.Default = defaultVal[0]
+	}
+	b.circumstances = append(b.circumstances, def)
+	return name
+}
+
+// SetCircumstance declares a multi-select set-valued circumstance (kind: "set") and returns its name.
+// Pass defaultSet == nil for no default, or []string{} for an empty default set.
+func (b *GraphBuilder) SetCircumstance(name string, values []string, defaultSet []string) string {
+	if name == "" {
+		b.recordErr(fmt.Errorf("graphula: set circumstance name cannot be empty"))
+		return name
+	}
+	if len(values) == 0 {
+		b.recordErr(fmt.Errorf("graphula: set circumstance %q requires at least one value", name))
+		return name
+	}
+	def := CircumstanceDef{
+		Name:   name,
+		Kind:   "set",
+		Values: append([]string(nil), values...),
+	}
+	if defaultSet != nil {
+		cp := make([]string, len(defaultSet))
+		copy(cp, defaultSet)
+		def.DefaultSet = cp
 	}
 	b.circumstances = append(b.circumstances, def)
 	return name

@@ -51,13 +51,15 @@ func (e *CLIError) Unwrap() error {
 
 // Record represents one evaluation or labeled calibration/tuning row.
 // Use Missing as a Params value to encode JSON null (explicitly missing input).
+// SetCircumstances encodes multi-select list-valued circumstances (`kind: "set"`).
 // Expected encodes symbolic label expectations; for Set-typed expected tags,
 // stream raw JSONL via JSONLReader or JSONLFile.
 type Record struct {
-	ID            string            `json:"id,omitempty"`
-	Circumstances map[string]string `json:"circumstances,omitempty"`
-	Params        map[string]Scalar `json:"params,omitempty"`
-	Expected      map[string]string `json:"expected,omitempty"`
+	ID               string              `json:"id,omitempty"`
+	Circumstances    map[string]string   `json:"circumstances,omitempty"`
+	SetCircumstances map[string][]string `json:"-"`
+	Params           map[string]Scalar   `json:"params,omitempty"`
+	Expected         map[string]string   `json:"expected,omitempty"`
 }
 
 // MarshalJSON encodes Record into Graphula JSONL format, validating every
@@ -67,8 +69,22 @@ func (r Record) MarshalJSON() ([]byte, error) {
 	if r.ID != "" {
 		wire["id"] = r.ID
 	}
-	if len(r.Circumstances) > 0 {
-		wire["circumstances"] = r.Circumstances
+	if len(r.Circumstances) > 0 || len(r.SetCircumstances) > 0 {
+		circs := make(map[string]any, len(r.Circumstances)+len(r.SetCircumstances))
+		for k, v := range r.Circumstances {
+			circs[k] = v
+		}
+		for k, vs := range r.SetCircumstances {
+			if _, dup := circs[k]; dup {
+				return nil, fmt.Errorf("graphula: record %q specifies circumstance %q as both scalar and set", r.ID, k)
+			}
+			if vs == nil {
+				circs[k] = []string{}
+			} else {
+				circs[k] = vs
+			}
+		}
+		wire["circumstances"] = circs
 	}
 	if len(r.Params) > 0 {
 		params := make(map[string]any, len(r.Params))
@@ -201,18 +217,69 @@ type ValidateReport struct {
 	Nodes         int    `json:"nodes"`
 }
 
+func decodeCircumstancesMap(raw map[string]json.RawMessage) (map[string]string, map[string][]string, error) {
+	if raw == nil {
+		return nil, nil, nil
+	}
+	scalars := make(map[string]string)
+	var sets map[string][]string
+	for k, v := range raw {
+		trimmed := string(v)
+		if trimmed == "null" {
+			continue
+		}
+		if len(trimmed) > 0 && trimmed[0] == '[' {
+			var arr []string
+			if err := json.Unmarshal(v, &arr); err != nil {
+				return nil, nil, fmt.Errorf("decode set circumstance %q: %w", k, err)
+			}
+			if sets == nil {
+				sets = make(map[string][]string)
+			}
+			sets[k] = arr
+			continue
+		}
+		var s string
+		if err := json.Unmarshal(v, &s); err != nil {
+			return nil, nil, fmt.Errorf("decode circumstance %q: %w", k, err)
+		}
+		scalars[k] = s
+	}
+	return scalars, sets, nil
+}
+
 // PointEval is returned by Client.Eval.
 type PointEval struct {
-	Schema         string                   `json:"schema"`
-	GraphID        string                   `json:"graph_id"`
-	Circumstances  map[string]string        `json:"circumstances"`
-	Params         map[string]*Scalar       `json:"params"`
-	Defaulted      []string                 `json:"defaulted,omitempty"`
-	Outputs        map[string]OutcomeScalar `json:"outputs"`
-	MarginalSlopes map[string]Scalar        `json:"marginal_slopes"`
-	RegimeInterval *Interval                `json:"regime_interval"`
-	ActiveBranches []string                 `json:"active_branches"`
-	Citations      []string                 `json:"citations"`
+	Schema           string                   `json:"schema"`
+	GraphID          string                   `json:"graph_id"`
+	Circumstances    map[string]string        `json:"-"`
+	SetCircumstances map[string][]string      `json:"-"`
+	Params           map[string]*Scalar       `json:"params"`
+	Defaulted        []string                 `json:"defaulted,omitempty"`
+	Outputs          map[string]OutcomeScalar `json:"outputs"`
+	MarginalSlopes   map[string]Scalar        `json:"marginal_slopes"`
+	RegimeInterval   *Interval                `json:"regime_interval"`
+	ActiveBranches   []string                 `json:"active_branches"`
+	Citations        []string                 `json:"citations"`
+}
+
+func (p *PointEval) UnmarshalJSON(data []byte) error {
+	type alias PointEval
+	var aux struct {
+		*alias
+		RawCircs map[string]json.RawMessage `json:"circumstances"`
+	}
+	aux.alias = (*alias)(p)
+	if err := json.Unmarshal(data, &aux); err != nil {
+		return err
+	}
+	sc, sets, err := decodeCircumstancesMap(aux.RawCircs)
+	if err != nil {
+		return err
+	}
+	p.Circumstances = sc
+	p.SetCircumstances = sets
+	return nil
 }
 
 // RegimeOutput holds an output's 1D collapsed formula and endpoint values.
@@ -234,15 +301,35 @@ type AtlasRegime struct {
 
 // Atlas is returned by Client.Atlas.
 type Atlas struct {
-	Schema        string             `json:"schema"`
-	GraphID       string             `json:"graph_id"`
-	Axis          string             `json:"axis"`
-	Range         Interval           `json:"range"`
-	Circumstances map[string]string  `json:"circumstances"`
-	FixedParams   map[string]*Scalar `json:"fixed_params"`
-	Defaulted     []string           `json:"defaulted,omitempty"`
-	Regimes       []AtlasRegime      `json:"regimes"`
-	Boundaries    []Boundary         `json:"boundaries"`
+	Schema           string              `json:"schema"`
+	GraphID          string              `json:"graph_id"`
+	Axis             string              `json:"axis"`
+	Range            Interval            `json:"range"`
+	Circumstances    map[string]string   `json:"-"`
+	SetCircumstances map[string][]string `json:"-"`
+	FixedParams      map[string]*Scalar  `json:"fixed_params"`
+	Defaulted        []string            `json:"defaulted,omitempty"`
+	Regimes          []AtlasRegime       `json:"regimes"`
+	Boundaries       []Boundary          `json:"boundaries"`
+}
+
+func (a *Atlas) UnmarshalJSON(data []byte) error {
+	type alias Atlas
+	var aux struct {
+		*alias
+		RawCircs map[string]json.RawMessage `json:"circumstances"`
+	}
+	aux.alias = (*alias)(a)
+	if err := json.Unmarshal(data, &aux); err != nil {
+		return err
+	}
+	sc, sets, err := decodeCircumstancesMap(aux.RawCircs)
+	if err != nil {
+		return err
+	}
+	a.Circumstances = sc
+	a.SetCircumstances = sets
+	return nil
 }
 
 // Regime2DOutput holds an output's 2D collapsed formula and witness value.
@@ -278,15 +365,35 @@ type Adjacency2D struct {
 
 // Atlas2D is returned by Client.Atlas2D.
 type Atlas2D struct {
-	Schema        string            `json:"schema"`
-	GraphID       string            `json:"graph_id"`
-	AxisX         string            `json:"axis_x"`
-	AxisY         string            `json:"axis_y"`
-	TotalArea     Scalar            `json:"total_area"`
-	Circumstances map[string]string `json:"circumstances"`
-	Defaulted     []string          `json:"defaulted,omitempty"`
-	Regimes       []Atlas2DRegime   `json:"regimes"`
-	Adjacencies   []Adjacency2D     `json:"adjacencies"`
+	Schema           string              `json:"schema"`
+	GraphID          string              `json:"graph_id"`
+	AxisX            string              `json:"axis_x"`
+	AxisY            string              `json:"axis_y"`
+	TotalArea        Scalar              `json:"total_area"`
+	Circumstances    map[string]string   `json:"-"`
+	SetCircumstances map[string][]string `json:"-"`
+	Defaulted        []string            `json:"defaulted,omitempty"`
+	Regimes          []Atlas2DRegime     `json:"regimes"`
+	Adjacencies      []Adjacency2D       `json:"adjacencies"`
+}
+
+func (a *Atlas2D) UnmarshalJSON(data []byte) error {
+	type alias Atlas2D
+	var aux struct {
+		*alias
+		RawCircs map[string]json.RawMessage `json:"circumstances"`
+	}
+	aux.alias = (*alias)(a)
+	if err := json.Unmarshal(data, &aux); err != nil {
+		return err
+	}
+	sc, sets, err := decodeCircumstancesMap(aux.RawCircs)
+	if err != nil {
+		return err
+	}
+	a.Circumstances = sc
+	a.SetCircumstances = sets
+	return nil
 }
 
 // NearestBoundary pairs an exact distance with the nearest boundary.
@@ -653,6 +760,7 @@ type RankAxesReport struct {
 	Outputs              []string                 `json:"outputs"`
 	BaseOutputs          map[string]OutcomeScalar `json:"base_outputs"`
 	Axes                 []AxisSensitivity        `json:"axes"`
+	SetAxes              []SetAxisSensitivity     `json:"set_axes,omitempty"`
 	SkippedUnboundedAxes []string                 `json:"skipped_unbounded_axes"`
 }
 
@@ -1190,4 +1298,149 @@ func (r *OmissionsReport) HasUnsafeAssumptions() bool {
 		return false
 	}
 	return r.RecordsWithChanges > 0 || r.RecordsWithUnproven > 0
+}
+
+// SetFlipCandidate describes one exact minimal set edit (`Add` + `Remove`) on a set-valued circumstance.
+type SetFlipCandidate struct {
+	Add             []string                 `json:"add"`
+	Remove          []string                 `json:"remove"`
+	Distance        int                      `json:"distance"`
+	TargetSet       []string                 `json:"target_set"`
+	OutputsAtTarget map[string]OutcomeScalar `json:"outputs_at_target"`
+	ActiveBranches  []string                 `json:"active_branches"`
+	Citations       []string                 `json:"citations"`
+}
+
+// SetMemberFlip describes a single-member toggle (`add` or `remove`) that changes an output.
+type SetMemberFlip struct {
+	Member     string               `json:"member"`
+	Action     string               `json:"action"`
+	LabelFlips map[string]LabelFlip `json:"label_flips"`
+	TagFlips   map[string]TagFlip   `json:"tag_flips"`
+	ValueJumps map[string]Scalar    `json:"value_jumps"`
+}
+
+// SetAxisSensitivity reports exact edit-distance flip sensitivity for one set-valued circumstance.
+type SetAxisSensitivity struct {
+	Axis                string            `json:"axis"`
+	CurrentSet          []string          `json:"current_set"`
+	UniverseSize        int               `json:"universe_size"`
+	ActiveMembers       []string          `json:"active_members"`
+	PrunedMembers       []string          `json:"pruned_members"`
+	PrunedZeroInfluence bool              `json:"pruned_zero_influence"`
+	SearchTruncated     bool              `json:"search_truncated"`
+	MinFlipDistance     *int              `json:"min_flip_distance"`
+	NearestFlip         *SetFlipCandidate `json:"nearest_flip"`
+	SingleMemberFlips   []SetMemberFlip   `json:"single_member_flips"`
+}
+
+// SetRegime is one exact grouped outcome regime over a discrete set-valued circumstance axis.
+type SetRegime struct {
+	Index            int                      `json:"index"`
+	SubsetCount      int                      `json:"subset_count"`
+	CoverageFraction Scalar                   `json:"coverage_fraction"`
+	MustInclude      []string                 `json:"must_include"`
+	MustExclude      []string                 `json:"must_exclude"`
+	Witness          []string                 `json:"witness"`
+	Outputs          map[string]OutcomeScalar `json:"outputs"`
+	ActiveBranches   []string                 `json:"active_branches"`
+	Citations        []string                 `json:"citations"`
+}
+
+// SetTransition describes a single-member flip transition between two SetRegime entries.
+type SetTransition struct {
+	FromRegime          int                  `json:"from_regime"`
+	ToRegime            int                  `json:"to_regime"`
+	Member              string               `json:"member"`
+	Action              string               `json:"action"`
+	WitnessFrom         []string             `json:"witness_from"`
+	WitnessTo           []string             `json:"witness_to"`
+	ValueJumps          map[string]Scalar    `json:"value_jumps"`
+	LabelFlips          map[string]LabelFlip `json:"label_flips"`
+	TagFlips            map[string]TagFlip   `json:"tag_flips"`
+	ActivatedBranches   []string             `json:"activated_branches"`
+	DeactivatedBranches []string             `json:"deactivated_branches"`
+}
+
+// SetAtlas is returned by Client.AtlasSet.
+type SetAtlas struct {
+	Schema           string              `json:"schema"`
+	GraphID          string              `json:"graph_id"`
+	Axis             string              `json:"axis"`
+	AxisKind         string              `json:"axis_kind"`
+	Outputs          []string            `json:"outputs"`
+	Universe         []string            `json:"universe"`
+	ActiveMembers    []string            `json:"active_members"`
+	PrunedMembers    []string            `json:"pruned_members"`
+	TotalSubsets     int                 `json:"total_subsets"`
+	Circumstances    map[string]string   `json:"-"`
+	SetCircumstances map[string][]string `json:"-"`
+	FixedParams      map[string]*Scalar  `json:"fixed_params"`
+	Defaulted        []string            `json:"defaulted,omitempty"`
+	Regimes          []SetRegime         `json:"regimes"`
+	Transitions      []SetTransition     `json:"transitions"`
+}
+
+func (a *SetAtlas) UnmarshalJSON(data []byte) error {
+	type alias SetAtlas
+	var aux struct {
+		*alias
+		RawCircs map[string]json.RawMessage `json:"circumstances"`
+	}
+	aux.alias = (*alias)(a)
+	if err := json.Unmarshal(data, &aux); err != nil {
+		return err
+	}
+	sc, sets, err := decodeCircumstancesMap(aux.RawCircs)
+	if err != nil {
+		return err
+	}
+	a.Circumstances = sc
+	a.SetCircumstances = sets
+	return nil
+}
+
+// SetMigration is one grouped v1->v2 change over a set-valued circumstance axis.
+type SetMigration struct {
+	SubsetCount int                      `json:"subset_count"`
+	Fraction    Scalar                   `json:"fraction"`
+	Witness     []string                 `json:"witness"`
+	OutputsA    map[string]OutcomeScalar `json:"outputs_a"`
+	OutputsB    map[string]OutcomeScalar `json:"outputs_b"`
+	ValueJumps  map[string]Scalar        `json:"value_jumps"`
+	LabelFlips  map[string]LabelFlip     `json:"label_flips"`
+	TagFlips    map[string]TagFlip       `json:"tag_flips"`
+}
+
+// SetTransitionReport is returned by Client.TransitionSet.
+type SetTransitionReport struct {
+	Schema          string         `json:"schema"`
+	GraphAID        string         `json:"graph_a_id"`
+	GraphBID        string         `json:"graph_b_id"`
+	Axis            string         `json:"axis"`
+	AxisKind        string         `json:"axis_kind"`
+	Outputs         []string       `json:"outputs"`
+	Universe        []string       `json:"universe"`
+	ActiveMembers   []string       `json:"active_members"`
+	PrunedMembers   []string       `json:"pruned_members"`
+	TotalSubsets    int            `json:"total_subsets"`
+	ChangedSubsets  int            `json:"changed_subsets"`
+	ChangedFraction Scalar         `json:"changed_fraction"`
+	Migrations      []SetMigration `json:"migrations"`
+}
+
+// FlipSetReport is returned by Client.FlipSet.
+type FlipSetReport struct {
+	Schema           string                   `json:"schema"`
+	GraphID          string                   `json:"graph_id"`
+	Axis             string                   `json:"axis"`
+	AxisKind         string                   `json:"axis_kind"`
+	StartSet         []string                 `json:"start_set"`
+	StartOutputs     map[string]OutcomeScalar `json:"start_outputs"`
+	Targets          []string                 `json:"targets"`
+	AlreadySatisfied bool                     `json:"already_satisfied"`
+	ActiveMembers    []string                 `json:"active_members"`
+	PrunedMembers    []string                 `json:"pruned_members"`
+	Best             *SetFlipCandidate        `json:"best"`
+	Candidates       []SetFlipCandidate       `json:"candidates"`
 }

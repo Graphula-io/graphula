@@ -363,13 +363,51 @@ func isExecutableFile(path string) bool {
 
 // EvalOptions configures Client.Eval.
 type EvalOptions struct {
-	Circumstances map[string]string
-	Params        map[string]Scalar
-	StrictMissing bool
-	Axis          string
-	Min           *Scalar
-	Max           *Scalar
-	Outputs       []string
+	Circumstances    map[string]string
+	SetCircumstances map[string][]string
+	Params           map[string]Scalar
+	StrictMissing    bool
+	Axis             string
+	Min              *Scalar
+	Max              *Scalar
+	Outputs          []string
+}
+
+// AtlasSetOptions configures Client.AtlasSet for a `kind: "set"` circumstance axis.
+type AtlasSetOptions struct {
+	Axis             string
+	Circumstances    map[string]string
+	SetCircumstances map[string][]string
+	Params           map[string]Scalar
+	StrictMissing    bool
+	Outputs          []string
+}
+
+// TransitionSetOptions configures Client.TransitionSet for a `kind: "set"` circumstance axis.
+type TransitionSetOptions struct {
+	Axis              string
+	Circumstances     map[string]string
+	SetCircumstances  map[string][]string
+	Params            map[string]Scalar
+	ACircumstances    map[string]string
+	ASetCircumstances map[string][]string
+	AParams           map[string]Scalar
+	BCircumstances    map[string]string
+	BSetCircumstances map[string][]string
+	BParams           map[string]Scalar
+	StrictMissing     bool
+	Outputs           []string
+}
+
+// FlipSetOptions configures Client.FlipSet for minimal set-edit counterfactuals.
+type FlipSetOptions struct {
+	Axis             string
+	Targets          []string
+	Circumstances    map[string]string
+	SetCircumstances map[string][]string
+	Params           map[string]Scalar
+	StrictMissing    bool
+	Outputs          []string
 }
 
 // AtlasOptions configures Client.Atlas.
@@ -549,10 +587,11 @@ type TransitionOptions struct {
 
 // RankAxesOptions configures Client.RankAxes.
 type RankAxesOptions struct {
-	Circumstances map[string]string
-	Params        map[string]Scalar
-	StrictMissing bool
-	Outputs       []string
+	Circumstances    map[string]string
+	SetCircumstances map[string][]string
+	Params           map[string]Scalar
+	StrictMissing    bool
+	Outputs          []string
 }
 
 // BatchOptions configures Client.Batch.
@@ -741,6 +780,9 @@ func (c *Client) Eval(ctx context.Context, graph GraphSource, opts EvalOptions) 
 	defer cleanup()
 	args := []string{"eval", path}
 	if err := appendStateFlags(&args, "--circumstance", opts.Circumstances, "--param", opts.Params); err != nil {
+		return nil, err
+	}
+	if err := appendSetCircFlags(&args, "--circumstance", opts.Circumstances, opts.SetCircumstances); err != nil {
 		return nil, err
 	}
 	if opts.Axis != "" {
@@ -1285,6 +1327,9 @@ func (c *Client) RankAxes(ctx context.Context, graph GraphSource, opts RankAxesO
 	if err := appendStateFlags(&args, "--circumstance", opts.Circumstances, "--param", opts.Params); err != nil {
 		return nil, err
 	}
+	if err := appendSetCircFlags(&args, "--circumstance", opts.Circumstances, opts.SetCircumstances); err != nil {
+		return nil, err
+	}
 	if err := appendOutputs(&args, opts.Outputs); err != nil {
 		return nil, err
 	}
@@ -1295,6 +1340,124 @@ func (c *Client) RankAxes(ctx context.Context, graph GraphSource, opts RankAxesO
 
 	var out RankAxesReport
 	if err := c.runJSON(ctx, "rank-axes", args, nil, false, false, &out); err != nil {
+		return nil, err
+	}
+	return &out, nil
+}
+
+// AtlasSet computes an exact discrete regime atlas across a `kind: "set"` circumstance axis
+// with automatic cone-of-influence pruning of unread or masked members.
+func (c *Client) AtlasSet(ctx context.Context, graph GraphSource, opts AtlasSetOptions) (*SetAtlas, error) {
+	if opts.Axis == "" {
+		return nil, fmt.Errorf("graphula: AtlasSet requires Axis")
+	}
+	path, cleanup, err := materializeRequiredGraph(graph)
+	if err != nil {
+		return nil, err
+	}
+	defer cleanup()
+	args := []string{"atlas", path, "--axis", opts.Axis}
+	if err := appendStateFlags(&args, "--circumstance", opts.Circumstances, "--param", opts.Params); err != nil {
+		return nil, err
+	}
+	if err := appendSetCircFlags(&args, "--circumstance", opts.Circumstances, opts.SetCircumstances); err != nil {
+		return nil, err
+	}
+	if err := appendOutputs(&args, opts.Outputs); err != nil {
+		return nil, err
+	}
+	if opts.StrictMissing {
+		args = append(args, "--strict-missing")
+	}
+	args = append(args, "--json")
+
+	var out SetAtlas
+	if err := c.runJSON(ctx, "atlas", args, nil, false, false, &out); err != nil {
+		return nil, err
+	}
+	return &out, nil
+}
+
+// TransitionSet computes an exact transition diff between two graphs over a shared `kind: "set"` axis.
+func (c *Client) TransitionSet(ctx context.Context, graphA, graphB GraphSource, opts TransitionSetOptions) (*SetTransitionReport, error) {
+	if opts.Axis == "" {
+		return nil, fmt.Errorf("graphula: TransitionSet requires Axis")
+	}
+	pathA, cleanupA, err := materializeRequiredGraph(graphA)
+	if err != nil {
+		return nil, err
+	}
+	defer cleanupA()
+	pathB, cleanupB, err := materializeRequiredGraph(graphB)
+	if err != nil {
+		return nil, err
+	}
+	defer cleanupB()
+	args := []string{"transition", pathA, pathB, "--axis", opts.Axis}
+	if err := appendStateFlags(&args, "--circumstance", opts.Circumstances, "--param", opts.Params); err != nil {
+		return nil, err
+	}
+	if err := appendSetCircFlags(&args, "--circumstance", opts.Circumstances, opts.SetCircumstances); err != nil {
+		return nil, err
+	}
+	if err := appendStateFlags(&args, "--a-circumstance", opts.ACircumstances, "--a-param", opts.AParams); err != nil {
+		return nil, err
+	}
+	if err := appendSetCircFlags(&args, "--a-circumstance", opts.ACircumstances, opts.ASetCircumstances); err != nil {
+		return nil, err
+	}
+	if err := appendStateFlags(&args, "--b-circumstance", opts.BCircumstances, "--b-param", opts.BParams); err != nil {
+		return nil, err
+	}
+	if err := appendSetCircFlags(&args, "--b-circumstance", opts.BCircumstances, opts.BSetCircumstances); err != nil {
+		return nil, err
+	}
+	if err := appendOutputs(&args, opts.Outputs); err != nil {
+		return nil, err
+	}
+	if opts.StrictMissing {
+		args = append(args, "--strict-missing")
+	}
+	args = append(args, "--json")
+
+	var out SetTransitionReport
+	if err := c.runJSON(ctx, "transition", args, nil, false, false, &out); err != nil {
+		return nil, err
+	}
+	return &out, nil
+}
+
+// FlipSet finds the exact minimal Hamming-distance set edit (`Add` + `Remove`) on a set-valued
+// circumstance axis that satisfies all target constraints. Returns Best == nil cleanly on exit 2.
+func (c *Client) FlipSet(ctx context.Context, graph GraphSource, opts FlipSetOptions) (*FlipSetReport, error) {
+	if opts.Axis == "" || len(opts.Targets) == 0 {
+		return nil, fmt.Errorf("graphula: FlipSet requires Axis and at least one Target")
+	}
+	path, cleanup, err := materializeRequiredGraph(graph)
+	if err != nil {
+		return nil, err
+	}
+	defer cleanup()
+	args := []string{"flip", path, "--axis", opts.Axis}
+	for _, t := range opts.Targets {
+		args = append(args, "--target", t)
+	}
+	if err := appendStateFlags(&args, "--circumstance", opts.Circumstances, "--param", opts.Params); err != nil {
+		return nil, err
+	}
+	if err := appendSetCircFlags(&args, "--circumstance", opts.Circumstances, opts.SetCircumstances); err != nil {
+		return nil, err
+	}
+	if err := appendOutputs(&args, opts.Outputs); err != nil {
+		return nil, err
+	}
+	if opts.StrictMissing {
+		args = append(args, "--strict-missing")
+	}
+	args = append(args, "--json")
+
+	var out FlipSetReport
+	if err := c.runJSON(ctx, "flip", args, nil, true, false, &out); err != nil {
 		return nil, err
 	}
 	return &out, nil
@@ -2167,6 +2330,37 @@ func appendStateFlags(args *[]string, circFlag string, circ map[string]string, p
 			return fmt.Errorf("graphula: %s %q: %w", paramFlag, k, err)
 		}
 		*args = append(*args, paramFlag, k+"="+string(v))
+	}
+	return nil
+}
+
+func appendSetCircFlags(args *[]string, flag string, scalarCircs map[string]string, setCircs map[string][]string) error {
+	if len(setCircs) == 0 {
+		return nil
+	}
+	keys := make([]string, 0, len(setCircs))
+	for k := range setCircs {
+		if k == "" || strings.ContainsRune(k, '=') {
+			return fmt.Errorf("graphula: %s set key %q cannot be empty or contain '='", flag, k)
+		}
+		if _, dup := scalarCircs[k]; dup {
+			return fmt.Errorf("graphula: %s %q specified in both Circumstances and SetCircumstances", flag, k)
+		}
+		keys = append(keys, k)
+	}
+	sort.Strings(keys)
+	for _, k := range keys {
+		vals := setCircs[k]
+		if len(vals) == 0 {
+			*args = append(*args, flag, k+"=[]")
+			continue
+		}
+		for _, v := range vals {
+			if strings.ContainsRune(v, ',') {
+				return fmt.Errorf("graphula: %s %q member %q cannot contain ','", flag, k, v)
+			}
+		}
+		*args = append(*args, flag, k+"="+strings.Join(vals, ","))
 	}
 	return nil
 }
