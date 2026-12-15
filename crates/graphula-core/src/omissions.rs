@@ -71,6 +71,9 @@ pub struct OmissionConfig {
     /// When true, audit only inputs absent or explicitly null in the record, skipping inputs
     /// explicitly stated with a value equal to the declared default.
     pub absent_only: bool,
+    /// When true, treat all omitted inputs across the audit as missing (`unresolved`) instead of
+    /// falling back to declared defaults, and preserve `strict_missing: true` even on empty batches.
+    pub strict_missing: bool,
 }
 
 /// One output change triggered by probing an omitted or default-valued input.
@@ -159,6 +162,9 @@ fn regime_matches_base_identically(
     let Some(ro) = reg.outputs.get(oid) else {
         return false;
     };
+    if reg.interval.is_point() {
+        return ro.at_lo == *base_out;
+    }
     match (&ro.formula, base_out) {
         (Outcome::Determined(CellFormula::Num(aff)), Outcome::Determined(ScalarValue::Num(b))) => {
             aff.slope.is_zero() && aff.intercept == *b
@@ -175,46 +181,66 @@ fn regime_matches_base_identically(
     }
 }
 
-fn pick_distinct_witness(
+fn pick_interior_witness_avoiding(
     iv: &Interval,
-    witness: Rational,
-    cur: Rational,
-) -> Result<Rational, CoreError> {
-    if witness != cur && iv.contains(witness) {
-        return Ok(witness);
+    avoid: Rational,
+) -> Result<Option<Rational>, CoreError> {
+    if iv.is_point() || iv.lo >= iv.hi {
+        return Ok(None);
+    }
+    let mid = iv.midpoint()?;
+    if mid != avoid && iv.contains(mid) {
+        return Ok(Some(mid));
     }
     let two = Rational::from_int(2);
-    if iv.hi > cur {
-        let mid = cur.checked_add(iv.hi)?.checked_div(two)?;
-        if mid != cur && iv.contains(mid) {
-            return Ok(mid);
-        }
+    let upper_mid = mid.checked_add(iv.hi)?.checked_div(two)?;
+    if upper_mid != avoid && iv.contains(upper_mid) {
+        return Ok(Some(upper_mid));
     }
-    if iv.lo < cur {
-        let mid = iv.lo.checked_add(cur)?.checked_div(two)?;
-        if mid != cur && iv.contains(mid) {
-            return Ok(mid);
-        }
+    let lower_mid = iv.lo.checked_add(mid)?.checked_div(two)?;
+    if lower_mid != avoid && iv.contains(lower_mid) {
+        return Ok(Some(lower_mid));
     }
-    Ok(witness)
+    Ok(None)
+}
+
+struct SafeCandidate {
+    name: String,
+    kind: OmissionInputKind,
+    source: OmissionSource,
+    assumed: Option<String>,
 }
 
 /// Audits omitted, missing, and default-valued inputs across `records` against `graph`.
 ///
-/// For each record and each audited input:
+/// For each record and each audited input (one input varied at a time while other inputs remain
+/// at the record's base state):
 /// 1. Re-evaluates with the input explicitly `unresolved`.
 /// 2. For circumstances: re-evaluates at every alternative declared value.
-/// 3. For parameters: runs an exact 1D sweep across `[min, max]` (when bounded and affine),
-///    checks declared bounds and the exact nearest flipping regime, and proves cone-of-influence
-///    safety only when `unresolved` and the entire `[min, max]` atlas match `base_outputs`.
+/// 3. For parameters: checks declared bounds and runs an exact 1D sweep across `[min, max]`
+///    (when bounded and affine) to find the nearest flipping regime.
+/// 4. When two or more audited inputs pass all single-input checks, runs an additional joint
+///    `unresolved` check marking all safe candidates missing simultaneously so mutually-pruning
+///    `and`/`or` defaults fail closed into `unproven_inputs` rather than being reported safe.
+///
+/// Continuous invariance is exact per single input (1D) plus the joint-unresolved check; joint
+/// continuous multi-parameter shifts (e.g., `a + b >= 100` guarded by `param_missing`) are outside
+/// single-input 1D scope.
 pub fn audit_omissions(
     graph: &FormulaGraph,
     records: &[BatchRecord],
     requested_outputs: &[String],
     config: OmissionConfig,
 ) -> Result<OmissionsReport, CoreError> {
-    let out_ids = select_outputs(graph, requested_outputs)?;
-    let strict_missing = records.iter().any(|r| r.state.strict_missing);
+    let raw_out_ids = select_outputs(graph, requested_outputs)?;
+    let mut seen_out = BTreeSet::new();
+    let mut out_ids = Vec::with_capacity(raw_out_ids.len());
+    for oid in raw_out_ids {
+        if seen_out.insert(oid.clone()) {
+            out_ids.push(oid);
+        }
+    }
+    let strict_missing = config.strict_missing || records.iter().any(|r| r.state.strict_missing);
 
     let mut items = Vec::with_capacity(records.len());
     let mut all_changes = Vec::new();
@@ -222,24 +248,28 @@ pub fn audit_omissions(
     let mut records_with_unproven = 0usize;
 
     for rec in records {
-        let base = eval_point(graph, &rec.state, None, &out_ids)?;
+        let mut rec_state = rec.state.clone();
+        if config.strict_missing {
+            rec_state.strict_missing = true;
+        }
+        let base = eval_point(graph, &rec_state, None, &out_ids)?;
         let mut audited_inputs = Vec::new();
-        let mut safe_inputs = Vec::new();
+        let mut candidate_safe: Vec<SafeCandidate> = Vec::new();
         let mut sensitive_set = BTreeSet::new();
         let mut unproven_inputs = Vec::new();
         let mut rec_changes = Vec::new();
 
         // 1. Audit declared circumstances
         for cdef in &graph.circumstances {
-            let source = if rec.state.missing_circumstances.contains(&cdef.name) {
+            let source = if rec_state.missing_circumstances.contains(&cdef.name) {
                 Some(OmissionSource::ExplicitMissing)
-            } else if let Some(stated) = rec.state.circumstances.get(&cdef.name) {
+            } else if let Some(stated) = rec_state.circumstances.get(&cdef.name) {
                 if !config.absent_only && cdef.default.as_ref() == Some(stated) {
                     Some(OmissionSource::EqualsDefault)
                 } else {
                     None
                 }
-            } else if rec.state.strict_missing {
+            } else if rec_state.strict_missing {
                 Some(OmissionSource::ExplicitMissing)
             } else if cdef.default.is_some() {
                 Some(OmissionSource::AbsentDefault)
@@ -258,7 +288,7 @@ pub fn audit_omissions(
 
             // Probe 1: explicitly unresolved (skip if base already had it missing)
             if base_val.is_some() {
-                let mut probe_state = rec.state.clone();
+                let mut probe_state = rec_state.clone();
                 probe_state.circumstances.remove(&cdef.name);
                 probe_state.missing_circumstances.insert(cdef.name.clone());
                 let probe_eval = eval_point(graph, &probe_state, None, &out_ids)?;
@@ -288,7 +318,7 @@ pub fn audit_omissions(
                 if base_val.as_deref() == Some(alt.as_str()) {
                     continue;
                 }
-                let mut probe_state = rec.state.clone();
+                let mut probe_state = rec_state.clone();
                 probe_state.missing_circumstances.remove(&cdef.name);
                 probe_state
                     .circumstances
@@ -318,13 +348,18 @@ pub fn audit_omissions(
             if rec_changes.len() > start_len {
                 sensitive_set.insert(cdef.name.clone());
             } else {
-                safe_inputs.push(cdef.name.clone());
+                candidate_safe.push(SafeCandidate {
+                    name: cdef.name.clone(),
+                    kind: OmissionInputKind::Circumstance,
+                    source,
+                    assumed,
+                });
             }
         }
 
         // 2. Audit declared parameters
         for pdef in &graph.params {
-            let source = match rec.state.params.get(&pdef.name) {
+            let source = match rec_state.params.get(&pdef.name) {
                 Some(None) => Some(OmissionSource::ExplicitMissing),
                 Some(Some(val)) => {
                     if !config.absent_only && pdef.default == Some(*val) {
@@ -334,7 +369,7 @@ pub fn audit_omissions(
                     }
                 }
                 None => {
-                    if rec.state.strict_missing || pdef.default.is_none() {
+                    if rec_state.strict_missing || pdef.default.is_none() {
                         Some(OmissionSource::ExplicitMissing)
                     } else {
                         Some(OmissionSource::AbsentDefault)
@@ -350,30 +385,38 @@ pub fn audit_omissions(
             let base_val = base.params.get(&pdef.name).copied().flatten();
             let assumed = base_val.map(|v| v.to_exact_string());
             let start_len = rec_changes.len();
+            let mut unproven_reason: Option<String> = None;
 
             // Probe 1: explicitly unresolved (skip if base already had it missing)
             if base_val.is_some() {
-                let mut probe_state = rec.state.clone();
+                let mut probe_state = rec_state.clone();
                 probe_state.params.insert(pdef.name.clone(), None);
-                let probe_eval = eval_point(graph, &probe_state, None, &out_ids)?;
-                for oid in &out_ids {
-                    if probe_eval.outputs[oid] != base.outputs[oid] {
-                        rec_changes.push(OmissionChange {
-                            record: rec.id.clone(),
-                            input: pdef.name.clone(),
-                            input_kind: OmissionInputKind::Param,
-                            source,
-                            assumed: assumed.clone(),
-                            probe: OmissionProbeKind::Unresolved,
-                            probe_value: None,
-                            witness_value: None,
-                            flip_distance: None,
-                            attained: None,
-                            output: oid.clone(),
-                            from: base.outputs[oid].clone(),
-                            to: probe_eval.outputs[oid].clone(),
-                        });
+                match eval_point(graph, &probe_state, None, &out_ids) {
+                    Ok(probe_eval) => {
+                        for oid in &out_ids {
+                            if probe_eval.outputs[oid] != base.outputs[oid] {
+                                rec_changes.push(OmissionChange {
+                                    record: rec.id.clone(),
+                                    input: pdef.name.clone(),
+                                    input_kind: OmissionInputKind::Param,
+                                    source,
+                                    assumed: assumed.clone(),
+                                    probe: OmissionProbeKind::Unresolved,
+                                    probe_value: None,
+                                    witness_value: None,
+                                    flip_distance: None,
+                                    attained: None,
+                                    output: oid.clone(),
+                                    from: base.outputs[oid].clone(),
+                                    to: probe_eval.outputs[oid].clone(),
+                                });
+                            }
+                        }
                     }
+                    Err(CoreError::Rational(_)) => {
+                        unproven_reason = Some("rational_overflow".to_string());
+                    }
+                    Err(e) => return Err(e),
                 }
             }
 
@@ -391,41 +434,48 @@ pub fn audit_omissions(
                 if base_val == Some(bound_val) {
                     continue;
                 }
-                let mut probe_state = rec.state.clone();
+                let mut probe_state = rec_state.clone();
                 probe_state
                     .params
                     .insert(pdef.name.clone(), Some(bound_val));
-                let probe_eval = eval_point(graph, &probe_state, None, &out_ids)?;
-                for oid in &out_ids {
-                    if probe_eval.outputs[oid] != base.outputs[oid] {
-                        rec_changes.push(OmissionChange {
-                            record: rec.id.clone(),
-                            input: pdef.name.clone(),
-                            input_kind: OmissionInputKind::Param,
-                            source,
-                            assumed: assumed.clone(),
-                            probe: probe_kind,
-                            probe_value: Some(bound_val.to_exact_string()),
-                            witness_value: None,
-                            flip_distance: None,
-                            attained: None,
-                            output: oid.clone(),
-                            from: base.outputs[oid].clone(),
-                            to: probe_eval.outputs[oid].clone(),
-                        });
+                match eval_point(graph, &probe_state, None, &out_ids) {
+                    Ok(probe_eval) => {
+                        for oid in &out_ids {
+                            if probe_eval.outputs[oid] != base.outputs[oid] {
+                                rec_changes.push(OmissionChange {
+                                    record: rec.id.clone(),
+                                    input: pdef.name.clone(),
+                                    input_kind: OmissionInputKind::Param,
+                                    source,
+                                    assumed: assumed.clone(),
+                                    probe: probe_kind,
+                                    probe_value: Some(bound_val.to_exact_string()),
+                                    witness_value: None,
+                                    flip_distance: None,
+                                    attained: None,
+                                    output: oid.clone(),
+                                    from: base.outputs[oid].clone(),
+                                    to: probe_eval.outputs[oid].clone(),
+                                });
+                            }
+                        }
                     }
+                    Err(CoreError::Rational(_)) => {
+                        unproven_reason.get_or_insert_with(|| "rational_overflow".to_string());
+                    }
+                    Err(e) => return Err(e),
                 }
             }
 
-            // Probe 3: exact 1D sweep over [lo, hi] for cone-of-influence proof and nearest flip
+            // Probe 3: exact 1D sweep over [lo, hi] for single-input invariance and nearest flip
             let mut domain_proven_invariant = false;
-            let mut unproven_reason: Option<String> = None;
 
             match (pdef.min, pdef.max) {
                 (Some(lo), Some(hi)) if lo <= hi => {
-                    match discretize_1d(graph, &pdef.name, lo, hi, &rec.state, &out_ids) {
+                    match discretize_1d(graph, &pdef.name, lo, hi, &rec_state, &out_ids) {
                         Ok(atlas) => {
                             let mut all_outputs_invariant = true;
+                            let mut sweep_overflow = false;
                             for oid in &out_ids {
                                 let base_out = &base.outputs[oid];
                                 let oid_invariant = atlas
@@ -451,27 +501,70 @@ pub fn audit_omissions(
                                     if regime_matches_base_identically(reg, oid, base_out) {
                                         continue;
                                     }
-                                    let mid = reg.interval.midpoint()?;
+                                    let mid = match reg.interval.midpoint() {
+                                        Ok(m) => m,
+                                        Err(CoreError::Rational(_)) => {
+                                            sweep_overflow = true;
+                                            continue;
+                                        }
+                                        Err(e) => return Err(e),
+                                    };
                                     if let Some(cur) = base_val {
                                         let (at, dist, mut attained) =
-                                            interval_distance_to_point(&reg.interval, cur)?;
-                                        // Evaluate witness to verify actual output != base_out
+                                            match interval_distance_to_point(&reg.interval, cur) {
+                                                Ok(v) => v,
+                                                Err(CoreError::Rational(_)) => {
+                                                    sweep_overflow = true;
+                                                    continue;
+                                                }
+                                                Err(e) => return Err(e),
+                                            };
                                         let mut eval_pt = if attained { at } else { mid };
-                                        let mut probe_state = rec.state.clone();
+                                        let mut probe_state = rec_state.clone();
                                         probe_state.params.insert(pdef.name.clone(), Some(eval_pt));
                                         let mut probe_eval =
-                                            eval_point(graph, &probe_state, None, &out_ids)?;
+                                            match eval_point(graph, &probe_state, None, &out_ids) {
+                                                Ok(ev) => ev,
+                                                Err(CoreError::Rational(_)) => {
+                                                    sweep_overflow = true;
+                                                    continue;
+                                                }
+                                                Err(e) => return Err(e),
+                                            };
                                         if probe_eval.outputs[oid] == *base_out {
-                                            // Sloped numeric regime containing cur where f(cur)==base:
-                                            // step to a distinct interior point (open distance 0).
+                                            // Sloped affine regime whose endpoint or midpoint hits
+                                            // the unique root f(eval_pt) == base_out: step to a
+                                            // distinct interior point (open distance).
                                             attained = false;
-                                            eval_pt =
-                                                pick_distinct_witness(&reg.interval, mid, cur)?;
+                                            let alt_pt = match pick_interior_witness_avoiding(
+                                                &reg.interval,
+                                                eval_pt,
+                                            ) {
+                                                Ok(Some(pt)) => pt,
+                                                Ok(None) => continue,
+                                                Err(CoreError::Rational(_)) => {
+                                                    sweep_overflow = true;
+                                                    continue;
+                                                }
+                                                Err(e) => return Err(e),
+                                            };
+                                            eval_pt = alt_pt;
                                             probe_state
                                                 .params
                                                 .insert(pdef.name.clone(), Some(eval_pt));
-                                            probe_eval =
-                                                eval_point(graph, &probe_state, None, &out_ids)?;
+                                            probe_eval = match eval_point(
+                                                graph,
+                                                &probe_state,
+                                                None,
+                                                &out_ids,
+                                            ) {
+                                                Ok(ev) => ev,
+                                                Err(CoreError::Rational(_)) => {
+                                                    sweep_overflow = true;
+                                                    continue;
+                                                }
+                                                Err(e) => return Err(e),
+                                            };
                                             if probe_eval.outputs[oid] == *base_out {
                                                 continue;
                                             }
@@ -492,11 +585,49 @@ pub fn audit_omissions(
                                         }
                                     } else {
                                         // Base was missing: pick first regime whose witness flips base
-                                        let eval_pt = mid;
-                                        let mut probe_state = rec.state.clone();
+                                        let mut eval_pt = mid;
+                                        let mut probe_state = rec_state.clone();
                                         probe_state.params.insert(pdef.name.clone(), Some(eval_pt));
-                                        let probe_eval =
-                                            eval_point(graph, &probe_state, None, &out_ids)?;
+                                        let mut probe_eval =
+                                            match eval_point(graph, &probe_state, None, &out_ids) {
+                                                Ok(ev) => ev,
+                                                Err(CoreError::Rational(_)) => {
+                                                    sweep_overflow = true;
+                                                    continue;
+                                                }
+                                                Err(e) => return Err(e),
+                                            };
+                                        if probe_eval.outputs[oid] == *base_out {
+                                            let alt_pt = match pick_interior_witness_avoiding(
+                                                &reg.interval,
+                                                eval_pt,
+                                            ) {
+                                                Ok(Some(pt)) => pt,
+                                                Ok(None) => continue,
+                                                Err(CoreError::Rational(_)) => {
+                                                    sweep_overflow = true;
+                                                    continue;
+                                                }
+                                                Err(e) => return Err(e),
+                                            };
+                                            eval_pt = alt_pt;
+                                            probe_state
+                                                .params
+                                                .insert(pdef.name.clone(), Some(eval_pt));
+                                            probe_eval = match eval_point(
+                                                graph,
+                                                &probe_state,
+                                                None,
+                                                &out_ids,
+                                            ) {
+                                                Ok(ev) => ev,
+                                                Err(CoreError::Rational(_)) => {
+                                                    sweep_overflow = true;
+                                                    continue;
+                                                }
+                                                Err(e) => return Err(e),
+                                            };
+                                        }
                                         if probe_eval.outputs[oid] != *base_out {
                                             best_flip = Some((
                                                 eval_pt,
@@ -533,7 +664,12 @@ pub fn audit_omissions(
                                     });
                                 }
                             }
-                            domain_proven_invariant = all_outputs_invariant;
+                            if sweep_overflow {
+                                unproven_reason
+                                    .get_or_insert_with(|| "rational_overflow".to_string());
+                            } else {
+                                domain_proven_invariant = all_outputs_invariant;
+                            }
                         }
                         Err(CoreError::NonAffineSweep(_)) => {
                             unproven_reason = Some("non_affine_sweep".to_string());
@@ -548,7 +684,7 @@ pub fn audit_omissions(
                     }
                 }
                 _ => {
-                    unproven_reason = Some("unbounded".to_string());
+                    unproven_reason.get_or_insert_with(|| "unbounded".to_string());
                 }
             }
 
@@ -565,7 +701,65 @@ pub fn audit_omissions(
                     reason,
                 });
             } else if !had_changes && domain_proven_invariant {
-                safe_inputs.push(pdef.name.clone());
+                candidate_safe.push(SafeCandidate {
+                    name: pdef.name.clone(),
+                    kind: OmissionInputKind::Param,
+                    source,
+                    assumed,
+                });
+            } else if !had_changes {
+                // Fail-closed invariant: never drop an audited input from safe/sensitive/unproven.
+                unproven_inputs.push(UnprovenInput {
+                    input: pdef.name.clone(),
+                    input_kind: OmissionInputKind::Param,
+                    source,
+                    assumed,
+                    reason: "unverified_regime_variation".to_string(),
+                });
+            }
+        }
+
+        // 3. Joint-unresolved guard on candidate safe inputs: catch mutually-pruning defaults
+        // (e.g. `when(a >= 50 && b >= 50, ...)` where each assumed default prunes the other).
+        let mut safe_inputs = Vec::new();
+        if candidate_safe.len() >= 2 {
+            let mut joint_state = rec_state.clone();
+            for cand in &candidate_safe {
+                match cand.kind {
+                    OmissionInputKind::Circumstance => {
+                        joint_state.circumstances.remove(&cand.name);
+                        joint_state.missing_circumstances.insert(cand.name.clone());
+                    }
+                    OmissionInputKind::Param => {
+                        joint_state.params.insert(cand.name.clone(), None);
+                    }
+                }
+            }
+            let joint_changed = match eval_point(graph, &joint_state, None, &out_ids) {
+                Ok(joint_eval) => out_ids
+                    .iter()
+                    .any(|oid| joint_eval.outputs[oid] != base.outputs[oid]),
+                Err(CoreError::Rational(_)) => true,
+                Err(e) => return Err(e),
+            };
+            if joint_changed {
+                for cand in candidate_safe {
+                    unproven_inputs.push(UnprovenInput {
+                        input: cand.name,
+                        input_kind: cand.kind,
+                        source: cand.source,
+                        assumed: cand.assumed,
+                        reason: "joint_omission_interaction".to_string(),
+                    });
+                }
+            } else {
+                for cand in candidate_safe {
+                    safe_inputs.push(cand.name);
+                }
+            }
+        } else {
+            for cand in candidate_safe {
+                safe_inputs.push(cand.name);
             }
         }
 
@@ -951,7 +1145,10 @@ mod tests {
             &g,
             &records,
             &["verdict".into()],
-            OmissionConfig { absent_only: true },
+            OmissionConfig {
+                absent_only: true,
+                strict_missing: false,
+            },
         )
         .expect("audit absent_only");
         assert_eq!(absent_rep.records_with_changes, 0);
@@ -1154,5 +1351,242 @@ mod tests {
         assert_eq!(rep2.records_with_unproven, 1);
         assert_eq!(rep2.items[0].unproven_inputs[0].reason, "non_affine_sweep");
         assert!(rep2.has_unsafe_assumptions());
+    }
+
+    #[test]
+    fn omissions_nearest_flip_handles_sloped_regime_whose_midpoint_equals_base() {
+        // Repro 1: first_match where (0, 20] has f(x) = x - 10, so f(mid=10) == 0 == base_out.
+        let g1 = FormulaGraph::from_json_str(
+            r#"{
+              "schema": "graphula/v1",
+              "id": "midpoint-root-1",
+              "title": "Midpoint Root 1",
+              "params": [{"name": "x", "min": "0", "max": "100", "default": "0"}],
+              "nodes": [{
+                "id": "y",
+                "expr": {
+                  "op": "first_match",
+                  "cases": [
+                    {"name": "zero", "cond": {"op": "cmp", "cmp": "==", "lhs": {"op": "param", "name": "x"}, "rhs": {"op": "const", "value": "0"}}, "then": {"op": "const", "value": "0"}},
+                    {"name": "slope", "cond": {"op": "cmp", "cmp": "<=", "lhs": {"op": "param", "name": "x"}, "rhs": {"op": "const", "value": "20"}}, "then": {"op": "sub", "lhs": {"op": "param", "name": "x"}, "rhs": {"op": "const", "value": "10"}}}
+                  ],
+                  "default": {"op": "const", "value": "999"}
+                }
+              }]
+            }"#,
+        )
+        .expect("valid");
+        let records = parse_batch_jsonl(r#"{"id":"r1","params":{}}"#).expect("parse");
+        let rep1 = audit_omissions(&g1, &records, &["y".into()], OmissionConfig::default())
+            .expect("audit");
+        let flip1 = rep1.items[0]
+            .changes
+            .iter()
+            .find(|c| c.probe == OmissionProbeKind::NearestFlip)
+            .expect("nearest_flip on (0, 20]");
+        assert_eq!(flip1.probe_value.as_deref(), Some("0"));
+        assert_eq!(flip1.flip_distance, Some(Rational::ZERO));
+        assert_eq!(flip1.attained, Some(false));
+        assert_eq!(flip1.witness_value.as_deref(), Some("15"));
+        assert_eq!(
+            flip1.to,
+            Outcome::Determined(ScalarValue::Num(Rational::from_int(5)))
+        );
+
+        // Repro 2: centered open band (20, 40) with f(x)=x-30 (mid=30 -> 0 == base_out), guarded by param_missing.
+        let g2 = FormulaGraph::from_json_str(
+            r#"{
+              "schema": "graphula/v1",
+              "id": "midpoint-root-2",
+              "title": "Midpoint Root 2",
+              "params": [{"name": "x", "min": "0", "max": "100", "default": "0"}],
+              "nodes": [{
+                "id": "y",
+                "expr": {
+                  "op": "when",
+                  "cond": {"op": "param_missing", "name": "x"},
+                  "then": {"op": "const", "value": "0"},
+                  "else": {
+                    "op": "when",
+                    "cond": {
+                      "op": "and",
+                      "args": [
+                        {"op": "cmp", "cmp": ">", "lhs": {"op": "param", "name": "x"}, "rhs": {"op": "const", "value": "20"}},
+                        {"op": "cmp", "cmp": "<", "lhs": {"op": "param", "name": "x"}, "rhs": {"op": "const", "value": "40"}}
+                      ]
+                    },
+                    "then": {"op": "sub", "lhs": {"op": "param", "name": "x"}, "rhs": {"op": "const", "value": "30"}},
+                    "else": {"op": "const", "value": "0"}
+                  }
+                }
+              }]
+            }"#,
+        )
+        .expect("valid");
+        let rep2 = audit_omissions(&g2, &records, &["y".into()], OmissionConfig::default())
+            .expect("audit");
+        assert!(rep2.has_unsafe_assumptions());
+        assert_eq!(rep2.records_with_changes, 1);
+        let flip2 = rep2.items[0]
+            .changes
+            .iter()
+            .find(|c| c.probe == OmissionProbeKind::NearestFlip)
+            .expect("nearest_flip on (20, 40)");
+        assert_eq!(flip2.probe_value.as_deref(), Some("20"));
+        assert_eq!(flip2.flip_distance, Some(Rational::from_int(20)));
+        assert_eq!(flip2.attained, Some(false));
+        assert_eq!(flip2.witness_value.as_deref(), Some("35"));
+        assert_eq!(
+            flip2.to,
+            Outcome::Determined(ScalarValue::Num(Rational::from_int(5)))
+        );
+
+        // Repro 3: missing base (no default) where f(mid=50) == 50 == base_out.
+        let g3 = FormulaGraph::from_json_str(
+            r#"{
+              "schema": "graphula/v1",
+              "id": "midpoint-root-3",
+              "title": "Midpoint Root 3",
+              "params": [{"name": "x", "min": "0", "max": "100"}],
+              "nodes": [{
+                "id": "y",
+                "expr": {
+                  "op": "when",
+                  "cond": {"op": "param_missing", "name": "x"},
+                  "then": {"op": "const", "value": "50"},
+                  "else": {"op": "param", "name": "x"}
+                }
+              }]
+            }"#,
+        )
+        .expect("valid");
+        let rep3 = audit_omissions(&g3, &records, &["y".into()], OmissionConfig::default())
+            .expect("audit");
+        let flip3 = rep3.items[0]
+            .changes
+            .iter()
+            .find(|c| c.probe == OmissionProbeKind::NearestFlip)
+            .expect("nearest_flip when missing base equals midpoint");
+        assert_eq!(flip3.probe_value.as_deref(), Some("75"));
+        assert_eq!(
+            flip3.to,
+            Outcome::Determined(ScalarValue::Num(Rational::from_int(75)))
+        );
+    }
+
+    #[test]
+    fn omissions_proves_point_regime_with_sloped_formula_matching_base_safe() {
+        let g1 = FormulaGraph::from_json_str(
+            r#"{
+              "schema": "graphula/v1",
+              "id": "point-eq-slope",
+              "title": "Point Eq Slope",
+              "params": [{"name": "x", "min": "0", "max": "100", "default": "0"}],
+              "nodes": [{
+                "id": "y",
+                "expr": {
+                  "op": "when",
+                  "cond": {"op": "param_missing", "name": "x"},
+                  "then": {"op": "const", "value": "10"},
+                  "else": {
+                    "op": "when",
+                    "cond": {"op": "cmp", "cmp": "==", "lhs": {"op": "param", "name": "x"}, "rhs": {"op": "const", "value": "10"}},
+                    "then": {"op": "param", "name": "x"},
+                    "else": {"op": "const", "value": "10"}
+                  }
+                }
+              }]
+            }"#,
+        )
+        .expect("valid");
+        let records = parse_batch_jsonl(r#"{"id":"r1","params":{}}"#).expect("parse");
+        let rep1 = audit_omissions(&g1, &records, &["y".into()], OmissionConfig::default())
+            .expect("audit");
+        assert_eq!(rep1.items[0].safe_inputs, vec!["x".to_string()]);
+        assert!(!rep1.has_unsafe_assumptions());
+
+        // Degenerate point domain min == max == 5 with sloped formula 2*x == 10.
+        let g2 = FormulaGraph::from_json_str(
+            r#"{
+              "schema": "graphula/v1",
+              "id": "point-domain-slope",
+              "title": "Point Domain Slope",
+              "params": [{"name": "x", "min": "5", "max": "5", "default": "5"}],
+              "nodes": [{
+                "id": "y",
+                "expr": {
+                  "op": "when",
+                  "cond": {"op": "param_missing", "name": "x"},
+                  "then": {"op": "const", "value": "10"},
+                  "else": {"op": "scale", "factor": "2", "expr": {"op": "param", "name": "x"}}
+                }
+              }]
+            }"#,
+        )
+        .expect("valid");
+        let rep2 = audit_omissions(&g2, &records, &["y".into()], OmissionConfig::default())
+            .expect("audit");
+        assert_eq!(rep2.items[0].safe_inputs, vec!["x".to_string()]);
+        assert!(!rep2.has_unsafe_assumptions());
+    }
+
+    #[test]
+    fn omissions_does_not_mark_mutually_pruned_omitted_and_inputs_safe() {
+        let g = FormulaGraph::from_json_str(
+            r#"{
+              "schema": "graphula/v1",
+              "id": "mutual-and",
+              "title": "Mutual Pruning AND",
+              "params": [
+                {"name": "a", "min": "0", "max": "100", "default": "0"},
+                {"name": "b", "min": "0", "max": "100", "default": "0"}
+              ],
+              "nodes": [{
+                "id": "verdict",
+                "expr": {
+                  "op": "when",
+                  "cond": {
+                    "op": "and",
+                    "args": [
+                      {"op": "cmp", "cmp": ">=", "lhs": {"op": "param", "name": "a"}, "rhs": {"op": "const", "value": "50"}},
+                      {"op": "cmp", "cmp": ">=", "lhs": {"op": "param", "name": "b"}, "rhs": {"op": "const", "value": "50"}}
+                    ]
+                  },
+                  "then": {"op": "sym", "value": "block"},
+                  "else": {"op": "sym", "value": "benign"}
+                }
+              }]
+            }"#,
+        )
+        .expect("valid");
+        let records = parse_batch_jsonl(r#"{"id":"r1","params":{}}"#).expect("parse");
+        let rep = audit_omissions(&g, &records, &["verdict".into()], OmissionConfig::default())
+            .expect("audit");
+        assert!(rep.items[0].safe_inputs.is_empty());
+        assert_eq!(rep.records_with_unproven, 1);
+        assert_eq!(rep.items[0].unproven_inputs.len(), 2);
+        assert!(rep.items[0]
+            .unproven_inputs
+            .iter()
+            .all(|u| u.reason == "joint_omission_interaction"));
+        assert!(rep.has_unsafe_assumptions());
+    }
+
+    #[test]
+    fn omissions_empty_corpus_preserves_strict_missing() {
+        let g = sample_policy_graph();
+        let rep = audit_omissions(
+            &g,
+            &[],
+            &["verdict".into()],
+            OmissionConfig {
+                absent_only: false,
+                strict_missing: true,
+            },
+        )
+        .expect("audit");
+        assert!(rep.strict_missing);
+        assert_eq!(rep.total_records, 0);
+        assert!(!rep.has_unsafe_assumptions());
     }
 }
