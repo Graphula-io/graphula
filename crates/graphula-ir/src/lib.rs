@@ -6,8 +6,8 @@ pub mod wide;
 
 pub use json::{parse_json, JsonError, JsonValue};
 pub use model::{
-    BracketTier, CircumstanceDef, CmpOp, Condition, Expr, FormulaGraph, IrError, MatchCase,
-    NodeDef, ParamDef, ValueType, SCHEMA_V1, WITNESS_SCHEMA_V1,
+    BracketTier, CircumstanceDef, CircumstanceKind, CmpOp, Condition, Expr, FormulaGraph, IrError,
+    MatchCase, NodeDef, ParamDef, ValueType, SCHEMA_V1, WITNESS_SCHEMA_V1,
 };
 pub use outcome::Outcome;
 pub use rational::{Rational, RationalError};
@@ -228,5 +228,111 @@ mod tests {
         }"#;
         let err = FormulaGraph::from_json_str(mixed).unwrap_err();
         assert!(err.to_string().contains("type mismatch"), "got: {}", err);
+    }
+
+    #[test]
+    fn set_circumstance_parsing_and_predicate_validation() {
+        let valid = r#"{
+            "schema": "graphula/v1",
+            "id": "set-policy",
+            "title": "Set Policy",
+            "circumstances": [
+                {"name": "tier", "values": ["dev", "prod"], "default": "dev"},
+                {"name": "domains", "kind": "set", "values": ["web", "database", "payment", "personal"], "default": ["web"]}
+            ],
+            "nodes": [
+                {
+                    "id": "controls",
+                    "expr": {
+                        "op": "set_union",
+                        "args": [
+                            {"op": "tag_if", "cond": {"op": "set_intersects", "name": "domains", "values": ["payment", "personal"]}, "tag": "encrypt"},
+                            {"op": "tag_if", "cond": {"op": "set_contains", "name": "domains", "value": "web"}, "tag": "waf"},
+                            {"op": "tag_if", "cond": {"op": "set_contains", "name": "domains", "values": ["web", "database"]}, "tag": "segment"},
+                            {"op": "tag_if", "cond": {"op": "set_subset", "name": "domains", "values": ["web"]}, "tag": "web_only"}
+                        ]
+                    }
+                }
+            ]
+        }"#;
+        let g = FormulaGraph::from_json_str(valid).expect("valid set graph");
+        let tier = g.circumstance_def("tier").unwrap();
+        assert_eq!(tier.kind, CircumstanceKind::Scalar);
+        let dom = g.circumstance_def("domains").unwrap();
+        assert_eq!(dom.kind, CircumstanceKind::Set);
+        assert_eq!(
+            dom.default_set
+                .as_ref()
+                .unwrap()
+                .iter()
+                .cloned()
+                .collect::<Vec<_>>(),
+            vec!["web".to_string()]
+        );
+
+        // Scalar predicate on set circumstance rejected
+        let bad_scalar_on_set = r#"{
+            "schema": "graphula/v1",
+            "id": "bad1",
+            "title": "Bad 1",
+            "circumstances": [{"name": "d", "kind": "set", "values": ["a", "b"]}],
+            "nodes": [{"id": "n", "expr": {"op": "when", "cond": {"op": "circumstance_eq", "name": "d", "value": "a"}, "then": {"op": "const", "value": "1"}, "else": {"op": "const", "value": "0"}}}]
+        }"#;
+        assert!(FormulaGraph::from_json_str(bad_scalar_on_set)
+            .unwrap_err()
+            .to_string()
+            .contains("set circumstance"));
+
+        // Set predicate on scalar circumstance rejected
+        let bad_set_on_scalar = r#"{
+            "schema": "graphula/v1",
+            "id": "bad2",
+            "title": "Bad 2",
+            "circumstances": [{"name": "s", "values": ["a", "b"]}],
+            "nodes": [{"id": "n", "expr": {"op": "when", "cond": {"op": "set_intersects", "name": "s", "values": ["a"]}, "then": {"op": "const", "value": "1"}, "else": {"op": "const", "value": "0"}}}]
+        }"#;
+        assert!(FormulaGraph::from_json_str(bad_set_on_scalar)
+            .unwrap_err()
+            .to_string()
+            .contains("scalar circumstance"));
+
+        // Undeclared value in set default rejected
+        let bad_default = r#"{
+            "schema": "graphula/v1",
+            "id": "bad3",
+            "title": "Bad 3",
+            "circumstances": [{"name": "d", "kind": "set", "values": ["a"], "default": ["bogus"]}],
+            "nodes": [{"id": "n", "expr": {"op": "const", "value": "1"}}]
+        }"#;
+        assert!(FormulaGraph::from_json_str(bad_default)
+            .unwrap_err()
+            .to_string()
+            .contains("not in declared universe"));
+
+        // Scalar string default on set circumstance rejected
+        let bad_str_default = r#"{
+            "schema": "graphula/v1",
+            "id": "bad4",
+            "title": "Bad 4",
+            "circumstances": [{"name": "d", "kind": "set", "values": ["a"], "default": "a"}],
+            "nodes": [{"id": "n", "expr": {"op": "const", "value": "1"}}]
+        }"#;
+        assert!(FormulaGraph::from_json_str(bad_str_default)
+            .unwrap_err()
+            .to_string()
+            .contains("expected JSON array"));
+
+        // Both value and values on set_contains rejected
+        let bad_both = r#"{
+            "schema": "graphula/v1",
+            "id": "bad5",
+            "title": "Bad 5",
+            "circumstances": [{"name": "d", "kind": "set", "values": ["a"]}],
+            "nodes": [{"id": "n", "expr": {"op": "when", "cond": {"op": "set_contains", "name": "d", "value": "a", "values": ["a"]}, "then": {"op": "const", "value": "1"}, "else": {"op": "const", "value": "0"}}}]
+        }"#;
+        assert!(FormulaGraph::from_json_str(bad_both)
+            .unwrap_err()
+            .to_string()
+            .contains("not both"));
     }
 }
