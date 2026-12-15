@@ -73,7 +73,7 @@ vm.runInNewContext(studioSrc, {
   CSS: { escape: (s) => String(s) },
   module: studioMod,
 });
-const { formatOutcome, numericNodeIds, buildAtlas2DScene, buildTune2DScene, state } = studioMod.exports;
+const { formatOutcome, numericNodeIds, buildAtlas2DScene, buildTune2DScene, buildCadencePlan, state } = studioMod.exports;
 
 // 4. Live WASM checks
 const mod = new WebAssembly.Module(wasmBytes);
@@ -225,6 +225,16 @@ const fakeUnlisted = Object.assign({}, t2d, { cells: [] });
 const dedupScene = buildTune2DScene(fakeUnlisted);
 const ids = dedupScene.cells.map((c) => c.id);
 assert.strictEqual(new Set(ids).size, ids.length, `duplicate cells in unlisted tune2d scene: ${JSON.stringify(ids)}`);
+
+// 4f. buildCadencePlan builds real shared walls, full dual-graph walk, and missed-cell count on brand tune2d
+state.records = brand.jsonl.trim().split('\n').map((l) => JSON.parse(l));
+state.cadenceMode = 'skip';
+const fullTuneScene = buildTune2DScene(t2d);
+const cadPlan = buildCadencePlan(fullTuneScene);
+assert.strictEqual(cadPlan.nCells, 22, `expected 22 tune cells, got ${cadPlan.nCells}`);
+assert.strictEqual(cadPlan.sharedWalls.length, 31, `expected 31 shared walls, got ${cadPlan.sharedWalls.length}`);
+assert.strictEqual(cadPlan.walkSteps.length, 22, `expected 22 walk steps covering all cells, got ${cadPlan.walkSteps.length}`);
+assert(cadPlan.missedCells.size > 0, 'page-skip stride should miss narrow brand tuning cells');
 
 console.log('==> [viz] live WASM studio smoke suite PASS');
 JS
