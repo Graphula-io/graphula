@@ -159,8 +159,14 @@
     }
   }
 
-  function extractExprGates(expr, parentId, out) {
+  function extractExprGates(expr, parentId, out, seenIds) {
     if (!expr || typeof expr !== 'object') return;
+    const seen = seenIds || new Map();
+    const uniqId = (base) => {
+      const n = (seen.get(base) || 0) + 1;
+      seen.set(base, n);
+      return n === 1 ? base : base + '#' + n;
+    };
     if (expr.op === 'first_match' && Array.isArray(expr.cases)) {
       for (let ci = 0; ci < expr.cases.length; ci++) {
         const c = expr.cases[ci];
@@ -169,11 +175,11 @@
         const deps = { params: new Set(), circs: new Set(), refs: new Set(), labels: new Set() };
         walkExprDeps(c.cond, deps);
         walkExprDeps(c.then, deps);
-        const branchKeys = [cname];
-        if (expr.label) branchKeys.push(expr.label + ':' + cname);
+        const branchKeys = expr.label ? [expr.label + ':' + cname] : [cname];
+        const gid = uniqId(parentId + ':' + (expr.label ? expr.label + ':' : '') + cname);
         out.push({
           kind: 'gate',
-          id: parentId + ':' + cname,
+          id: gid,
           label: cname,
           parentNode: parentId,
           op: 'first_match',
@@ -188,11 +194,11 @@
       const deps = { params: new Set(), circs: new Set(), refs: new Set(), labels: new Set() };
       walkExprDeps(expr.cond, deps);
       const tname = expr.tag || expr.label || 'tag';
-      const branchKeys = [];
-      if (expr.label) branchKeys.push(expr.label, expr.label + ':then');
+      const branchKeys = expr.label ? [expr.label + ':on'] : [];
+      const gid = uniqId(parentId + ':' + (expr.label ? expr.label + ':' : '') + tname);
       out.push({
         kind: 'gate',
-        id: parentId + ':' + tname,
+        id: gid,
         label: tname,
         tag: expr.tag || '',
         parentNode: parentId,
@@ -216,15 +222,16 @@
           branchKeys.push(expr.label + ':tier_' + (ti + 1));
           if (t.label) branchKeys.push(expr.label + ':' + t.label);
         }
+        const gid = uniqId(parentId + ':' + (expr.label ? expr.label + ':' : '') + tname);
         out.push({
           kind: 'gate',
-          id: parentId + ':' + tname,
-          label: rateStr + ' ' + tname,
+          id: gid,
+          label: (expr.label ? expr.label + ' ' : '') + rateStr,
           parentNode: parentId,
           op: 'brackets',
           branchKeys,
           deps,
-          description: 'Piecewise marginal bracket `' + rateStr + '` inside `' + parentId + '`.',
+          description: 'Piecewise marginal bracket `' + rateStr + '`' + (expr.label ? ' (' + expr.label + ')' : '') + ' inside `' + parentId + '`.',
         });
       }
       return;
@@ -232,22 +239,23 @@
     if (expr.op === 'when' && expr.label) {
       const deps = { params: new Set(), circs: new Set(), refs: new Set(), labels: new Set() };
       walkExprDeps(expr.cond, deps);
+      const gid = uniqId(parentId + ':' + expr.label);
       out.push({
         kind: 'gate',
-        id: parentId + ':' + expr.label,
+        id: gid,
         label: expr.label,
         parentNode: parentId,
         op: 'when',
-        branchKeys: [expr.label, expr.label + ':then'],
+        branchKeys: [expr.label + ':then'],
         deps,
         description: 'Conditional gate `' + expr.label + '` inside `' + parentId + '`.',
       });
     }
     for (const k of ['lhs', 'rhs', 'expr', 'then', 'else', 'default', 'input', 'base', 'metric']) {
-      if (expr[k]) extractExprGates(expr[k], parentId, out);
+      if (expr[k]) extractExprGates(expr[k], parentId, out, seen);
     }
     if (Array.isArray(expr.args)) {
-      for (const a of expr.args) extractExprGates(a, parentId, out);
+      for (const a of expr.args) extractExprGates(a, parentId, out, seen);
     }
   }
 
@@ -349,7 +357,7 @@
     records: [],
     recordIdx: 0,
     scrubberMode: 'axis', // 'axis' | 'records'
-    activeView: 'flow',   // 'flow' | 'plane3d' | 'params'
+    activeView: 'flow',   // 'flow' | 'plane3d' | 'cadence' | 'params'
     planeMode: 'atlas2d', // 'atlas2d' | 'tune2d'
     axisX: '',
     axisY: '',
@@ -765,6 +773,7 @@
 
     return {
       mode: 'atlas2d',
+      cellsListed: true,
       axisX: atlas.axis_x,
       axisY: atlas.axis_y,
       axisZ: zOut || 'regime tier',
@@ -887,6 +896,7 @@
 
     return {
       mode: 'tune2d',
+      cellsListed: rep.cells_listed !== false,
       axisX: state.axisX,
       axisY: state.axisY,
       axisZ: state.tuneObjective,
@@ -925,8 +935,10 @@
       for (const bk of item.branchKeys || []) {
         if (!bk) continue;
         if (activeBranches.has(bk)) return true;
-        for (const ab of activeBranches) {
-          if (ab === bk || ab.startsWith(bk + ':') || ab.endsWith(':' + bk)) return true;
+        if (!bk.includes(':')) {
+          for (const ab of activeBranches) {
+            if (ab === bk || ab.endsWith(':' + bk)) return true;
+          }
         }
       }
       return false;
@@ -1026,6 +1038,69 @@
     return pts;
   }
 
+  function buildFlowEdges(entries, posByKey, firstSlabEntries) {
+    const edges = [];
+    const gatesByParent = new Map();
+    for (const entry of entries) {
+      if (entry.item.kind === 'gate') {
+        if (!gatesByParent.has(entry.item.parentNode)) gatesByParent.set(entry.item.parentNode, []);
+        gatesByParent.get(entry.item.parentNode).push(entry);
+      }
+    }
+    for (const entry of entries) {
+      if (entry.item.kind === 'gate') {
+        const deps = entry.item.deps;
+        let linked = false;
+        for (const r of deps.refs) {
+          const src = posByKey.get('node:' + r);
+          if (src) { edges.push({ src, dst: entry, active: src.active && entry.active }); linked = true; }
+        }
+        for (const p of deps.params) {
+          const src = posByKey.get('in:' + p);
+          if (src) { edges.push({ src, dst: entry, active: entry.active }); linked = true; }
+        }
+        for (const c of deps.circs) {
+          const src = posByKey.get('in:' + c);
+          if (src) { edges.push({ src, dst: entry, active: entry.active }); linked = true; }
+        }
+        if (!linked && firstSlabEntries && firstSlabEntries.length > 0) {
+          edges.push({ src: firstSlabEntries[0], dst: entry, active: entry.active });
+        }
+      } else if (entry.item.kind === 'node') {
+        const myGates = gatesByParent.get(entry.item.id) || [];
+        const coveredParams = new Set();
+        const coveredCircs = new Set();
+        const coveredRefs = new Set();
+        for (const g of myGates) {
+          edges.push({ src: g, dst: entry, active: g.active && entry.active });
+          if (g.item.deps) {
+            for (const p of g.item.deps.params) coveredParams.add(p);
+            for (const c of g.item.deps.circs) coveredCircs.add(c);
+            for (const r of g.item.deps.refs) coveredRefs.add(r);
+          }
+        }
+        // Keep direct wires for any AST dependency not already routed through this node's gates
+        const deps = entry.item.deps;
+        for (const p of deps.params) {
+          if (coveredParams.has(p)) continue;
+          const src = posByKey.get('in:' + p);
+          if (src) edges.push({ src, dst: entry, active: entry.active });
+        }
+        for (const c of deps.circs) {
+          if (coveredCircs.has(c)) continue;
+          const src = posByKey.get('in:' + c);
+          if (src) edges.push({ src, dst: entry, active: entry.active });
+        }
+        for (const r of deps.refs) {
+          if (coveredRefs.has(r)) continue;
+          const src = posByKey.get('node:' + r);
+          if (src) edges.push({ src, dst: entry, active: src.active && entry.active });
+        }
+      }
+    }
+    return edges;
+  }
+
   function drawRuleFlow(ts) {
     const canvas = document.getElementById('flow-canvas');
     if (!canvas || !state.topology) return;
@@ -1121,56 +1196,7 @@
     const rightOrbPr = projectFlowPt(mvp, cw, ch, rightOrb3);
 
     // Build real 3D AST dependency edges (connecting inputs -> gates -> nodes -> decision head)
-    const edges = [];
-    const gatesByParent = new Map();
-    for (const entry of flowHitBoxes) {
-      if (entry.item.kind === 'gate') {
-        if (!gatesByParent.has(entry.item.parentNode)) gatesByParent.set(entry.item.parentNode, []);
-        gatesByParent.get(entry.item.parentNode).push(entry);
-      }
-    }
-    for (const entry of flowHitBoxes) {
-      if (entry.item.kind === 'gate') {
-        const deps = entry.item.deps;
-        let linked = false;
-        for (const r of deps.refs) {
-          const src = posByKey.get('node:' + r);
-          if (src) { edges.push({ src, dst: entry, active: src.active && entry.active }); linked = true; }
-        }
-        for (const p of deps.params) {
-          const src = posByKey.get('in:' + p);
-          if (src) { edges.push({ src, dst: entry, active: entry.active }); linked = true; }
-        }
-        for (const c of deps.circs) {
-          const src = posByKey.get('in:' + c);
-          if (src) { edges.push({ src, dst: entry, active: entry.active }); linked = true; }
-        }
-        if (!linked && slabs3d[0] && slabs3d[0].entries.length > 0) {
-          edges.push({ src: slabs3d[0].entries[0], dst: entry, active: entry.active });
-        }
-      } else if (entry.item.kind === 'node') {
-        const myGates = gatesByParent.get(entry.item.id) || [];
-        if (myGates.length > 0) {
-          for (const g of myGates) {
-            edges.push({ src: g, dst: entry, active: g.active && entry.active });
-          }
-        } else {
-          const deps = entry.item.deps;
-          for (const p of deps.params) {
-            const src = posByKey.get('in:' + p);
-            if (src) edges.push({ src, dst: entry, active: entry.active });
-          }
-          for (const c of deps.circs) {
-            const src = posByKey.get('in:' + c);
-            if (src) edges.push({ src, dst: entry, active: entry.active });
-          }
-          for (const r of deps.refs) {
-            const src = posByKey.get('node:' + r);
-            if (src) edges.push({ src, dst: entry, active: src.active && entry.active });
-          }
-        }
-      }
-    }
+    const edges = buildFlowEdges(flowHitBoxes, posByKey, slabs3d[0] ? slabs3d[0].entries : []);
 
     const focusNode = state.pinnedFlowNode || state.hoveredFlowNode;
     const pulseT = state.flowPulse ? ((ts || 0) * 0.00046) % 1 : 0.35;
@@ -1653,8 +1679,9 @@
           vec3 v = normalize(uEye - vPos);
           float ndv = clamp(dot(n, v), 0.0, 1.0);
           float rim = pow(1.0 - ndv, 2.5) * 0.34;
-          vec3 h1 = normalize(l1 + v);
-          float spec = pow(clamp(dot(n, h1), 0.0, 1.0), 32.0) * 0.30;
+          vec3 hSum = l1 + v;
+          float hLen = length(hSum);
+          float spec = hLen > 0.001 ? pow(clamp(dot(n, hSum / hLen), 0.0, 1.0), 32.0) * 0.30 : 0.0;
           float ao = 0.66 + 0.34 * smoothstep(0.0, 0.55, max(vPos.y, 0.0));
           vec3 lit = vCol.rgb * ao * (0.40 + 0.58 * d1 + 0.24 * d2) + vec3(0.13, 0.80, 0.95) * rim + vec3(0.88, 0.95, 1.0) * spec;
           outColor = vec4(lit, vCol.a);
@@ -1730,7 +1757,7 @@
     const pNorms = [[0, 0, -1], [1, 0, 0], [0, 0, 1], [-1, 0, 0]];
     for (let i = 0; i < 4; i++) {
       const j = (i + 1) % 4;
-      triPos.push(...pb[i], ...pb[j], ...pt[j], ...pb[i], ...pt[j], ...pt[i]);
+      triPos.push(...pb[i], ...pt[j], ...pb[j], ...pb[i], ...pt[i], ...pt[j]);
       for (let k = 0; k < 6; k++) { triNorm.push(...pNorms[i]); triCol.push(...plinthSide); }
       linePos.push(...pt[i], ...pt[j]);
       lineCol.push(0.18, 0.44, 0.68, 0.65, 0.18, 0.44, 0.68, 0.65);
@@ -1837,8 +1864,9 @@
         ];
         for (let s = 0; s < 4; s++) {
           const r0 = ring[s], r1 = ring[(s + 1) % 4];
-          pushLitTri(triPos, triNorm, triCol, topV, r0, r1, c);
-          pushLitTri(triPos, triNorm, triCol, botV, r1, r0, [c[0]*0.75, c[1]*0.75, c[2]*0.75, c[3]]);
+          // ring traverses CW from +Y (+X -> +Z -> -X -> -Z), so (topV, r1, r0) and (botV, r0, r1) yield outward normals.
+          pushLitTri(triPos, triNorm, triCol, topV, r1, r0, c);
+          pushLitTri(triPos, triNorm, triCol, botV, r0, r1, [c[0]*0.75, c[1]*0.75, c[2]*0.75, c[3]]);
         }
         // Luminous vertical beacon stem + roof target ring
         linePos.push(w[0], w[1], w[2], w[0], cy - ch, w[2]);
@@ -1873,8 +1901,9 @@
           const colB = [0.13 + 0.83*t1, 0.83 - 0.21*t1, 0.93 - 0.89*t1, 0.92];
           const aL = [a[0] - px, a[1], a[2] - pz], aR = [a[0] + px, a[1], a[2] + pz];
           const bL = [b[0] - px, b[1], b[2] - pz], bR = [b[0] + px, b[1], b[2] + pz];
-          pushLitTri(triPos, triNorm, triCol, aL, bL, bR, colA);
-          pushLitTri(triPos, triNorm, triCol, aL, bR, aR, colB);
+          // Outward upward-facing normals (+Y) along the ribbon top surface.
+          pushLitTri(triPos, triNorm, triCol, aL, bR, bL, colA);
+          pushLitTri(triPos, triNorm, triCol, aL, aR, bR, colB);
           linePos.push(...a, ...b);
           lineCol.push(...colA, ...colB);
         }
@@ -1892,7 +1921,11 @@
 
   function updateGLAxisLabels(mvp, cssW, cssH) {
     const host = document.getElementById('gl-axis-labels');
-    if (!host || !state.scene3d) return;
+    if (!host) return;
+    if (!state.scene3d) {
+      host.innerHTML = '';
+      return;
+    }
     const zTop = Math.max(1.15, state.zScale * 1.08) + 0.08;
     const pts = [
       { cls: 'ax-x', text: 'X · ' + state.scene3d.axisX, p: projectPt(mvp, cssW, cssH, [1.18, 0.02, 1.08]) },
@@ -1967,7 +2000,10 @@
       ctx.setTransform(1, 0, 0, 1, 0, 0);
       ctx.fillStyle = '#050811';
       ctx.fillRect(0, 0, w, h);
-      if (!state.scene3d) return;
+      if (!state.scene3d) {
+        updateGLAxisLabels(mvp, rect.width, rect.height);
+        return;
+      }
       const faces = [];
       for (let i = 0; i < state.scene3d.cells.length; i++) {
         const c = state.scene3d.cells[i];
@@ -2119,7 +2155,7 @@
           const ci = findCellAtNorm2D(cells, x, y);
           const firstHit = ci >= 0 && !seenCells.has(ci);
           if (ci >= 0) seenCells.add(ci);
-          probes.push({ x, y, cell: ci, redundant: !firstHit, kind: 'stride' });
+          probes.push({ x, y, cell: ci, redundant: ci >= 0 && !firstHit, kind: 'stride' });
           row.push({ x, y, cell: ci });
 
           if (c > 0) {
@@ -2139,7 +2175,7 @@
               const mc = findCellAtNorm2D(cells, mx, y);
               const mf = mc >= 0 && !seenCells.has(mc);
               if (mc >= 0) seenCells.add(mc);
-              probes.push({ x: mx, y, cell: mc, redundant: !mf, kind: 'refine' });
+              probes.push({ x: mx, y, cell: mc, redundant: mc >= 0 && !mf, kind: 'refine' });
             }
           }
         }
@@ -2171,7 +2207,7 @@
           const ci = findCellAtNorm2D(cells, x, y);
           const firstHit = ci >= 0 && !seenCells.has(ci);
           if (ci >= 0) seenCells.add(ci);
-          probes.push({ x, y, cell: ci, redundant: !firstHit, kind: 'grid' });
+          probes.push({ x, y, cell: ci, redundant: ci >= 0 && !firstHit, kind: 'grid' });
         }
       }
     }
@@ -2181,20 +2217,9 @@
       if (!seenCells.has(i)) missedCells.add(i);
     }
 
-    // In Page-Skip mode, mark every coarse 8x8 stride box whose skipped interior hides a missed exact witness!
-    if (mode === 'skip' && missedCells.size > 0) {
-      const N = 8;
-      const step = 1.84 / (N - 1);
-      for (const mi of missedCells) {
-        const w = cells[mi].witness;
-        if (!w) continue;
-        const c = Math.max(0, Math.min(N - 2, Math.floor((w[0] + 0.92) / step)));
-        const r = Math.max(0, Math.min(N - 2, Math.floor((w[1] + 0.92) / step)));
-        const x0 = -0.92 + c * step, x1 = x0 + step;
-        const y0 = -0.92 + r * step, y1 = y0 + step;
-        skipArcs.push({ a: [x0, y0], b: [x1, y1], probeIdx: Math.min(probes.length - 1, (r + 1) * N + c), jumped: mi });
-      }
-    }
+    const inSubsetProbes = probes.filter((p) => p.cell >= 0).length;
+    const totalRedundant = probes.filter((p) => p.redundant).length;
+    const totalJumpedSpans = skipArcs.filter((a) => a.jumped >= 0).length;
 
     return {
       mode,
@@ -2209,6 +2234,10 @@
       missedCells,
       hitTotal: seenCells.size,
       totalEvals: probes.length * recMult,
+      inSubsetProbes,
+      totalRedundant,
+      totalJumpedSpans,
+      cellsListed: scene.cellsListed !== false,
     };
   }
 
@@ -2232,7 +2261,20 @@
     const plan = state.cadencePlan || (state.cadencePlan = buildCadencePlan(state.scene3d));
     const leftCanvas = document.getElementById('cadence-left-canvas');
     const rightCanvas = document.getElementById('cadence-right-canvas');
-    if (!plan || !leftCanvas || !rightCanvas) return;
+    if (!leftCanvas || !rightCanvas) return;
+    if (!plan) {
+      for (const c of [leftCanvas, rightCanvas]) {
+        const ctx = c.getContext('2d');
+        if (ctx) ctx.clearRect(0, 0, c.width, c.height);
+      }
+      const lh = document.getElementById('cad-left-hud');
+      const rh = document.getElementById('cad-right-hud');
+      const se = document.getElementById('cadence-summary');
+      if (lh) lh.innerHTML = '';
+      if (rh) rh.innerHTML = '';
+      if (se) se.textContent = 'Cadence Compare requires at least two bounded numeric parameters to form a 2D plane.';
+      return;
+    }
 
     const prep = (canvas) => {
       const rect = canvas.getBoundingClientRect();
@@ -2275,7 +2317,7 @@
 
     const drawPoly = (ctx, pts, z, cw, ch, fill, stroke, lw) => {
       const proj = pts.map((p) => cadenceProject(p[0], p[1], z, cw, ch, tilt));
-      if (proj.some((p) => !p)) return null;
+      if (proj.length < 3 || proj.some((p) => !p)) return null;
       ctx.beginPath();
       ctx.moveTo(proj[0][0], proj[0][1]);
       for (let k = 1; k < proj.length; k++) ctx.lineTo(proj[k][0], proj[k][1]);
@@ -2290,9 +2332,13 @@
     const doneProbes = Math.min(plan.probes.length, Math.max(1, Math.floor(t * plan.probes.length)));
     const hitSoFar = new Set();
     let redundantSoFar = 0;
+    let inSubsetSoFar = 0;
     for (let i = 0; i < doneProbes; i++) {
       const pr = plan.probes[i];
-      if (pr.cell >= 0) hitSoFar.add(pr.cell);
+      if (pr.cell >= 0) {
+        hitSoFar.add(pr.cell);
+        inSubsetSoFar++;
+      }
       if (pr.redundant) redundantSoFar++;
     }
 
@@ -2488,36 +2534,48 @@
     // Update Live HUD cards & plain-English contrast bar
     const modeLabel = plan.mode === 'skip' ? 'PAGE-SKIP STRIDE' : (plan.mode === 'dense' ? 'DENSE 40×40 GRID' : 'GRID 16×16');
     const leftEvals = doneProbes * plan.recMult;
-    const wastedPct = doneProbes > 0 ? Math.round((redundantSoFar / doneProbes) * 100) : 0;
+    const wastedPct = inSubsetSoFar > 0 ? Math.round((redundantSoFar / inSubsetSoFar) * 100) : 0;
+    const finalWastedPct = plan.inSubsetProbes > 0 ? Math.round((plan.totalRedundant / plan.inSubsetProbes) * 100) : 0;
     const missedNow = plan.nCells - hitSoFar.size;
-    const jumpedCount = plan.mode === 'skip' ? plan.skipArcs.filter((a) => a.probeIdx < doneProbes && a.jumped >= 0).length : 0;
+    const subsetTag = plan.cellsListed ? '' : ' [subset]';
 
     document.getElementById('cad-left-title').textContent = 'TRADITIONAL · ' + modeLabel;
     document.getElementById('cad-left-stat').textContent = leftEvals.toLocaleString() + ' full evals';
     document.getElementById('cad-left-hud').innerHTML =
       '<div class="chud-item"><span class="chud-k">Full DAG Evals</span><span class="chud-v bad">' + leftEvals.toLocaleString() + '</span></div>' +
-      '<div class="chud-item"><span class="chud-k">Wasted Interior</span><span class="chud-v amber">' + wastedPct + '%</span></div>' +
+      '<div class="chud-item"><span class="chud-k">Wasted Interior</span><span class="chud-v amber">' + wastedPct + '%' + subsetTag + '</span></div>' +
       '<div class="chud-item"><span class="chud-k">Cells Hit</span><span class="chud-v ' + (missedNow > 0 ? 'bad' : 'amber') + '">' + hitSoFar.size + ' / ' + plan.nCells + (missedNow > 0 ? ' (' + missedNow + ' missed)' : ' (unproven)') + '</span></div>';
 
     const phaseTxt = t < 0.28 ? '1. Extracting exact walls' : (t < 0.42 ? '2. Locking exact cells' : '3. Dual-graph wall walk');
     const crossingsDone = crossedWalls.size;
+    let provenTxt;
+    if (t < 0.28) {
+      provenTxt = '0 / ' + plan.nCells + ' (extracting)';
+    } else if (t < 0.42) {
+      const locked = Math.min(plan.nCells, Math.max(1, Math.round(phase2 * plan.nCells)));
+      provenTxt = locked + ' / ' + plan.nCells + ' (locking)';
+    } else {
+      const pct = Math.round((walkedCells.size / plan.nCells) * 100);
+      provenTxt = walkedCells.size + ' / ' + plan.nCells + ' (' + pct + '%)';
+    }
     document.getElementById('cad-right-stat').textContent = phaseTxt;
     document.getElementById('cad-right-hud').innerHTML =
       '<div class="chud-item"><span class="chud-k">Symbolic Pass</span><span class="chud-v good">1 pass (' + plan.recMult + (plan.recMult === 1 ? ' graph' : ' recs') + ')</span></div>' +
       '<div class="chud-item"><span class="chud-k">Border Hops</span><span class="chud-v">' + crossingsDone + ' hops (' + plan.sharedWalls.length + ' walls)</span></div>' +
-      '<div class="chud-item"><span class="chud-k">Cells Proven</span><span class="chud-v good">' + (phase2 > 0.5 ? plan.nCells : walkedCells.size) + ' / ' + plan.nCells + ' (100%)</span></div>';
+      '<div class="chud-item"><span class="chud-k">Cells Proven</span><span class="chud-v good">' + provenTxt + '</span></div>';
 
     const sumEl = document.getElementById('cadence-summary');
     if (plan.mode === 'skip') {
+      const jumpNote = plan.totalJumpedSpans > 0 ? ' plus ' + plan.totalJumpedSpans + ' matching-endpoint blind leaps' : '';
       sumEl.innerHTML =
-        '<strong>Why Graphula is not page skipping:</strong> Page-skipping leaps between matching endpoints and ' +
+        '<strong>Why Graphula is not page skipping:</strong> Coarse 8×8 stride + edge refinement ran <strong>' + plan.totalEvals.toLocaleString() + '</strong> full evals (' + finalWastedPct + '% redundant interior) and ' +
         (plan.missedCells.size > 0
-          ? '<span class="warn-txt">blindly jumped over ' + plan.missedCells.size + ' of ' + plan.nCells + ' exact regimes</span> (' + jumpedCount + ' blind span skips, ' + plan.totalEvals.toLocaleString() + ' evals). '
-          : 'still burned <strong>' + plan.totalEvals.toLocaleString() + '</strong> blind evals with zero proof that no narrow cliff hides between probes. ') +
+          ? '<span class="warn-txt">missed ' + plan.missedCells.size + ' of ' + plan.nCells + ' exact regimes</span> (narrow cells falling between probes' + jumpNote + '). '
+          : 'still had zero proof that no narrow cliff hides between probes. ') +
         'Graphula reads the AST once (<strong>1 pass, 0 grid samples</strong>) to extract all <strong>' + plan.sharedWalls.length + '</strong> exact i128 shared walls, then walks cell-to-cell across borders updating O(1) per crossing — proving <strong>' + plan.nCells + '/' + plan.nCells + '</strong> regimes.';
     } else {
       sumEl.innerHTML =
-        '<strong>Fixed-cadence grid vs. Graphula:</strong> ' + esc(modeLabel) + ' executes <strong>' + plan.totalEvals.toLocaleString() + '</strong> full evaluations (' + wastedPct + '% redundant interior repeats' +
+        '<strong>Fixed-cadence grid vs. Graphula:</strong> ' + esc(modeLabel) + ' executes <strong>' + plan.totalEvals.toLocaleString() + '</strong> full evaluations (' + finalWastedPct + '% redundant interior repeats' +
         (plan.missedCells.size > 0 ? ', <span class="warn-txt">missing ' + plan.missedCells.size + ' exact cell(s)</span>' : ', still with zero exact wall proof') +
         '). Graphula slices the plane in <strong>1 symbolic pass</strong> (' + plan.sharedWalls.length + ' exact borders) and proves all <strong>' + plan.nCells + '/' + plan.nCells + '</strong> polytopes with exact i128 margins.';
     }
@@ -3126,6 +3184,7 @@
       }
       flowDrag = null;
     });
+    flowCanvas.addEventListener('pointercancel', () => { flowDrag = null; });
     flowCanvas.addEventListener('wheel', (e) => {
       e.preventDefault();
       state.flowCam.dist = Math.max(2.4, Math.min(9.5, state.flowCam.dist * (1 + e.deltaY * 0.0012)));
@@ -3188,6 +3247,7 @@
       }
       drag = null;
     });
+    glCanvas.addEventListener('pointercancel', () => { drag = null; });
     glCanvas.addEventListener('wheel', (e) => {
       e.preventDefault();
       state.cam.dist = Math.max(1.4, Math.min(9.0, state.cam.dist * (1 + e.deltaY * 0.0012)));
@@ -3442,6 +3502,10 @@
       formatOutcome,
       inferNodeTypes,
       numericNodeIds,
+      analyzeGraphTopology,
+      isNodeActiveInEval,
+      buildFlowEdges,
+      buildSceneBuffers,
       buildAtlas2DScene,
       buildTune2DScene,
       buildCadencePlan,
