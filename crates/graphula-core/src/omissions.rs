@@ -1,10 +1,11 @@
 use std::collections::{BTreeMap, BTreeSet};
 
-use graphula_ir::{FormulaGraph, JsonValue, Outcome, Rational, SCHEMA_V1};
+use graphula_ir::{CircumstanceKind, FormulaGraph, JsonValue, Outcome, Rational, SCHEMA_V1};
 
 use crate::analysis::BatchRecord;
 use crate::engine::{discretize_1d, eval_point, select_outputs, Regime};
 use crate::pwa::{CellFormula, CoreError, Interval, ScalarValue};
+use crate::set_axis::{find_nearest_set_flips_for_omission, format_set_exact};
 
 /// Whether an audited omitted/assumed input is a numeric parameter or a discrete circumstance.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
@@ -259,8 +260,168 @@ pub fn audit_omissions(
         let mut unproven_inputs = Vec::new();
         let mut rec_changes = Vec::new();
 
-        // 1. Audit declared circumstances
+        // 1. Audit declared circumstances (scalar and set-valued)
         for cdef in &graph.circumstances {
+            if cdef.kind == CircumstanceKind::Set {
+                let source = if rec_state.missing_circumstances.contains(&cdef.name) {
+                    Some(OmissionSource::ExplicitMissing)
+                } else if let Some(stated) = rec_state.set_circumstances.get(&cdef.name) {
+                    if !config.absent_only && cdef.default_set.as_ref() == Some(stated) {
+                        Some(OmissionSource::EqualsDefault)
+                    } else {
+                        None
+                    }
+                } else if rec_state.strict_missing {
+                    Some(OmissionSource::ExplicitMissing)
+                } else if cdef.default_set.is_some() {
+                    Some(OmissionSource::AbsentDefault)
+                } else {
+                    None
+                };
+
+                let Some(source) = source else {
+                    continue;
+                };
+                audited_inputs.push(cdef.name.clone());
+
+                let base_set = base.set_circumstances.get(&cdef.name).cloned();
+                let assumed = base_set.as_ref().map(format_set_exact);
+                let start_len = rec_changes.len();
+
+                // Probe 1: explicitly unresolved (skip if base already had it missing)
+                if base_set.is_some() {
+                    let mut probe_state = rec_state.clone();
+                    probe_state.set_circumstances.remove(&cdef.name);
+                    probe_state.missing_circumstances.insert(cdef.name.clone());
+                    let probe_eval = eval_point(graph, &probe_state, None, &out_ids)?;
+                    for oid in &out_ids {
+                        if probe_eval.outputs[oid] != base.outputs[oid] {
+                            rec_changes.push(OmissionChange {
+                                record: rec.id.clone(),
+                                input: cdef.name.clone(),
+                                input_kind: OmissionInputKind::Circumstance,
+                                source,
+                                assumed: assumed.clone(),
+                                probe: OmissionProbeKind::Unresolved,
+                                probe_value: None,
+                                witness_value: None,
+                                flip_distance: None,
+                                attained: None,
+                                output: oid.clone(),
+                                from: base.outputs[oid].clone(),
+                                to: probe_eval.outputs[oid].clone(),
+                            });
+                        }
+                    }
+                }
+
+                // Probe 2: empty set and full universe bounds
+                let empty_set: BTreeSet<String> = BTreeSet::new();
+                let full_set: BTreeSet<String> = cdef.values.iter().cloned().collect();
+                for (probe_kind, bound_set) in [
+                    (OmissionProbeKind::BoundMin, &empty_set),
+                    (OmissionProbeKind::BoundMax, &full_set),
+                ] {
+                    if probe_kind == OmissionProbeKind::BoundMax && full_set.is_empty() {
+                        continue;
+                    }
+                    if base_set.as_ref() == Some(bound_set) {
+                        continue;
+                    }
+                    let mut probe_state = rec_state.clone();
+                    probe_state.missing_circumstances.remove(&cdef.name);
+                    probe_state
+                        .set_circumstances
+                        .insert(cdef.name.clone(), bound_set.clone());
+                    let probe_eval = eval_point(graph, &probe_state, None, &out_ids)?;
+                    for oid in &out_ids {
+                        if probe_eval.outputs[oid] != base.outputs[oid] {
+                            rec_changes.push(OmissionChange {
+                                record: rec.id.clone(),
+                                input: cdef.name.clone(),
+                                input_kind: OmissionInputKind::Circumstance,
+                                source,
+                                assumed: assumed.clone(),
+                                probe: probe_kind,
+                                probe_value: Some(format_set_exact(bound_set)),
+                                witness_value: None,
+                                flip_distance: None,
+                                attained: None,
+                                output: oid.clone(),
+                                from: base.outputs[oid].clone(),
+                                to: probe_eval.outputs[oid].clone(),
+                            });
+                        }
+                    }
+                }
+
+                // Probe 3: exact minimal-edit nearest flip over active read members
+                let mut domain_proven_invariant = false;
+                let mut unproven_reason: Option<String> = None;
+                match find_nearest_set_flips_for_omission(
+                    graph,
+                    &cdef.name,
+                    &rec_state,
+                    base_set.as_ref(),
+                    &base.outputs,
+                    &out_ids,
+                )? {
+                    Ok((invariant, flips)) => {
+                        domain_proven_invariant = invariant;
+                        for (oid, (cand_set, dist_opt, to_val)) in flips {
+                            rec_changes.push(OmissionChange {
+                                record: rec.id.clone(),
+                                input: cdef.name.clone(),
+                                input_kind: OmissionInputKind::Circumstance,
+                                source,
+                                assumed: assumed.clone(),
+                                probe: OmissionProbeKind::NearestFlip,
+                                probe_value: Some(format_set_exact(&cand_set)),
+                                witness_value: None,
+                                flip_distance: dist_opt.map(|d| Rational::from_int(d as i128)),
+                                attained: Some(true),
+                                from: base.outputs[&oid].clone(),
+                                output: oid,
+                                to: to_val,
+                            });
+                        }
+                    }
+                    Err(reason) => {
+                        unproven_reason = Some(reason);
+                    }
+                }
+
+                let had_changes = rec_changes.len() > start_len;
+                if had_changes {
+                    sensitive_set.insert(cdef.name.clone());
+                }
+                if let Some(reason) = unproven_reason {
+                    unproven_inputs.push(UnprovenInput {
+                        input: cdef.name.clone(),
+                        input_kind: OmissionInputKind::Circumstance,
+                        source,
+                        assumed,
+                        reason,
+                    });
+                } else if !had_changes && domain_proven_invariant {
+                    candidate_safe.push(SafeCandidate {
+                        name: cdef.name.clone(),
+                        kind: OmissionInputKind::Circumstance,
+                        source,
+                        assumed,
+                    });
+                } else if !had_changes {
+                    unproven_inputs.push(UnprovenInput {
+                        input: cdef.name.clone(),
+                        input_kind: OmissionInputKind::Circumstance,
+                        source,
+                        assumed,
+                        reason: "unverified_set_variation".to_string(),
+                    });
+                }
+                continue;
+            }
+
             let source = if rec_state.missing_circumstances.contains(&cdef.name) {
                 Some(OmissionSource::ExplicitMissing)
             } else if let Some(stated) = rec_state.circumstances.get(&cdef.name) {
@@ -728,6 +889,7 @@ pub fn audit_omissions(
                 match cand.kind {
                     OmissionInputKind::Circumstance => {
                         joint_state.circumstances.remove(&cand.name);
+                        joint_state.set_circumstances.remove(&cand.name);
                         joint_state.missing_circumstances.insert(cand.name.clone());
                     }
                     OmissionInputKind::Param => {

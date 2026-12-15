@@ -1,11 +1,12 @@
 use std::collections::{BTreeMap, BTreeSet};
 
-use graphula_ir::{parse_json, FormulaGraph, JsonValue, Outcome, Rational};
+use graphula_ir::{parse_json, CircumstanceKind, FormulaGraph, JsonValue, Outcome, Rational};
 
 use crate::engine::{
     analyze_cliffs, eval_point, select_outputs, Boundary, BoundaryKind, StateInput,
 };
 use crate::pwa::{CoreError, ScalarValue};
+use crate::set_axis::{analyze_set_axis_sensitivity, SetAxisSensitivity};
 
 // --- Multi-Signal Sensitivity Radar (rank_axes) ---
 
@@ -43,6 +44,7 @@ pub struct RankAxesReport {
     pub outputs: Vec<String>,
     pub base_outputs: BTreeMap<String, Outcome<ScalarValue>>,
     pub axes: Vec<AxisSensitivity>,
+    pub set_axes: Vec<SetAxisSensitivity>,
     pub skipped_unbounded_axes: Vec<String>,
 }
 
@@ -187,11 +189,46 @@ pub fn rank_axes(
             .then_with(|| a.axis.cmp(&b.axis))
     });
 
+    let mut set_axes = Vec::new();
+    for cdef in &graph.circumstances {
+        if cdef.kind != CircumstanceKind::Set {
+            continue;
+        }
+        let Some(cur_set) = base_eval.set_circumstances.get(&cdef.name) else {
+            skipped_unbounded_axes.push(cdef.name.clone());
+            continue;
+        };
+        set_axes.push(analyze_set_axis_sensitivity(
+            graph,
+            &cdef.name,
+            state,
+            &base_eval.outputs,
+            cur_set,
+            &out_ids,
+        )?);
+    }
+    set_axes.sort_by(|a, b| {
+        a.pruned_zero_influence
+            .cmp(&b.pruned_zero_influence)
+            .then_with(|| {
+                a.min_flip_distance
+                    .unwrap_or(usize::MAX)
+                    .cmp(&b.min_flip_distance.unwrap_or(usize::MAX))
+            })
+            .then_with(|| {
+                b.single_member_flips
+                    .len()
+                    .cmp(&a.single_member_flips.len())
+            })
+            .then_with(|| a.axis.cmp(&b.axis))
+    });
+
     Ok(RankAxesReport {
         graph_id: graph.id.clone(),
         outputs: out_ids,
         base_outputs: base_eval.outputs,
         axes,
+        set_axes,
         skipped_unbounded_axes,
     })
 }
@@ -282,9 +319,26 @@ pub(crate) fn parse_record_state(
                     JsonValue::Str(s) => {
                         state.circumstances.insert(k.clone(), s.clone());
                     }
+                    JsonValue::Array(arr) => {
+                        let mut set = BTreeSet::new();
+                        for (idx, item) in arr.iter().enumerate() {
+                            match item {
+                                JsonValue::Str(s) => {
+                                    set.insert(s.clone());
+                                }
+                                _ => {
+                                    return Err(CoreError::InvalidInput(format!(
+                                        "{}: set circumstance '{}'[{}] must be a string",
+                                        ctx, k, idx
+                                    )))
+                                }
+                            }
+                        }
+                        state.set_circumstances.insert(k.clone(), set);
+                    }
                     _ => {
                         return Err(CoreError::InvalidInput(format!(
-                            "{}: circumstance '{}' must be a string or null",
+                            "{}: circumstance '{}' must be a string, string array, or null",
                             ctx, k
                         )))
                     }

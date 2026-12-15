@@ -10,6 +10,7 @@ pub mod oracle;
 pub mod poly2d;
 pub mod pwa;
 mod regions2d;
+pub mod set_axis;
 mod sweep2d;
 pub mod tune2d;
 pub mod validation;
@@ -67,6 +68,13 @@ pub use poly2d::{
 pub use pwa::{
     Affine, CellFormula, CellVal, CoreError, Interval, Pwa, PwaBool, PwaNum, PwaVal, ScalarValue,
     Segment,
+};
+pub use set_axis::{
+    analyze_set_axis_sensitivity, collect_read_set_members, discretize_set_axis, flip_set_axis,
+    flip_set_json, format_set_exact, set_atlas_json, set_axis_sensitivity_json,
+    set_flip_candidate_json, set_transition_json, transition_set_axis, FlipSetReport, SetAtlas,
+    SetAxisSensitivity, SetFlipCandidate, SetMemberFlip, SetMigration, SetRegime, SetTransition,
+    SetTransitionReport, DEFAULT_MAX_SET_BITS, MAX_SET_BITS_CEILING,
 };
 pub use tune2d::{
     compare_objective_2d, compare_tune_2d_candidates, tune_2d, tune_2d_by_evaluation,
