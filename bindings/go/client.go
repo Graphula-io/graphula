@@ -26,6 +26,10 @@ const DefaultMaxOutputBytes int64 = 64 << 20
 // ErrOutputLimitExceeded is returned when subprocess stdout or stderr exceeds MaxOutputBytes.
 var ErrOutputLimitExceeded = errors.New("graphula: subprocess output limit exceeded")
 
+// ErrUnsafeAssumptions is returned by Client.Omissions when FailOnAssumed is true and
+// one or more audited inputs changed an output or could not be proven invariant.
+var ErrUnsafeAssumptions = errors.New("graphula: omissions audit detected sensitive or unproven assumed inputs")
+
 // GraphSource supplies a graphula/v1 JSON document to a Client call.
 // Built-in implementations: *Graph, *GraphBuilder, GraphFile, and GraphJSON.
 type GraphSource interface {
@@ -557,6 +561,16 @@ type BatchOptions struct {
 	Outputs       []string
 	DriftedOnly   bool
 	StrictMissing bool
+}
+
+// OmissionsOptions configures Client.Omissions.
+type OmissionsOptions struct {
+	Outputs       []string
+	AbsentOnly    bool
+	StrictMissing bool
+	// FailOnAssumed passes --fail-on-assumed to the CLI and returns both the decoded
+	// report and ErrUnsafeAssumptions when sensitive or unproven assumptions are found.
+	FailOnAssumed bool
 }
 
 // ExplainOptions configures Client.Explain.
@@ -1323,6 +1337,58 @@ func (c *Client) Batch(ctx context.Context, graph GraphSource, records RecordSou
 	var out BatchReport
 	if err := c.runJSON(ctx, "batch", args, stdin, false, false, &out); err != nil {
 		return nil, err
+	}
+	return &out, nil
+}
+
+// Omissions audits omitted, missing, and default-valued inputs across a corpus of records.
+// When opts.FailOnAssumed is true and unsafe assumptions are found, Omissions returns both
+// the decoded *OmissionsReport and ErrUnsafeAssumptions.
+func (c *Client) Omissions(ctx context.Context, graph GraphSource, records RecordSource, opts OmissionsOptions) (*OmissionsReport, error) {
+	if records == nil {
+		return nil, fmt.Errorf("graphula: Omissions requires records")
+	}
+	path, cleanup, err := materializeRequiredGraph(graph)
+	if err != nil {
+		return nil, err
+	}
+	defer cleanup()
+	inputFlag, stdin, err := records.bindInput()
+	if err != nil {
+		return nil, err
+	}
+	args := []string{"omissions", path, "--input", inputFlag}
+	if err := appendOutputs(&args, opts.Outputs); err != nil {
+		return nil, err
+	}
+	if opts.AbsentOnly {
+		args = append(args, "--absent-only")
+	}
+	if opts.StrictMissing {
+		args = append(args, "--strict-missing")
+	}
+	if opts.FailOnAssumed {
+		args = append(args, "--fail-on-assumed")
+	}
+	args = append(args, "--json")
+
+	stdout, stderr, exitCode, runErr := c.execCLI(ctx, args, stdin)
+	if runErr != nil {
+		if !(opts.FailOnAssumed && exitCode == 2 && len(bytes.TrimSpace(stdout)) > 0) {
+			return nil, &CLIError{Command: "omissions", ExitCode: exitCode, Stderr: stderr, Err: runErr}
+		}
+	}
+	var out OmissionsReport
+	if err := json.Unmarshal(stdout, &out); err != nil {
+		return nil, &CLIError{
+			Command:  "omissions",
+			ExitCode: exitCode,
+			Stderr:   stderr,
+			Err:      fmt.Errorf("decode JSON output: %w", err),
+		}
+	}
+	if opts.FailOnAssumed && exitCode == 2 {
+		return &out, ErrUnsafeAssumptions
 	}
 	return &out, nil
 }

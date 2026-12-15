@@ -1496,3 +1496,64 @@ func TestM9TuneLineAndDescent(t *testing.T) {
 		t.Fatalf("Descent accepted smuggled Start key containing '=' and ','")
 	}
 }
+
+func TestOmissionsAudit(t *testing.T) {
+	client := testClient(t)
+
+	g := graphula.NewGraph("go-omissions", "Go Omissions Audit Test")
+	g.Circumstance("override", []string{"none", "allowlist"}, "none")
+	g.Circumstance("unused", []string{"a", "b"}, "a")
+	risk := g.Param("risk", graphula.WithRange(graphula.Int(0), graphula.Int(100)), graphula.WithDefault(graphula.Int(40)))
+	g.Param("dead", graphula.WithRange(graphula.Int(0), graphula.Int(100)), graphula.WithDefault(graphula.Int(5)))
+	g.Node("verdict", graphula.FirstMatch([]graphula.MatchCase{
+		graphula.Case("allow", graphula.CircumstanceEq("override", "allowlist"), graphula.Sym("benign")),
+		graphula.Case("alert", risk.Ge(graphula.Const(graphula.Int(70))), graphula.Sym("block")),
+	}, graphula.Sym("benign"), "verdict"))
+
+	rows := graphula.Records{
+		{ID: "r-default"},
+		{ID: "r-pruned", Circumstances: map[string]string{"override": "allowlist"}},
+	}
+
+	rep, err := client.Omissions(context.Background(), g, rows, graphula.OmissionsOptions{
+		Outputs: []string{"verdict"},
+	})
+	if err != nil {
+		t.Fatalf("Omissions failed: %v", err)
+	}
+	if rep.TotalRecords != 2 || rep.RecordsWithChanges != 1 || rep.RecordsWithUnproven != 0 || !rep.HasUnsafeAssumptions() {
+		t.Fatalf("unexpected OmissionsReport summary: %+v", rep)
+	}
+
+	// FailOnAssumed returns both decoded report and ErrUnsafeAssumptions
+	gatedRep, gateErr := client.Omissions(context.Background(), g, rows, graphula.OmissionsOptions{
+		Outputs:       []string{"verdict"},
+		FailOnAssumed: true,
+	})
+	if !errors.Is(gateErr, graphula.ErrUnsafeAssumptions) {
+		t.Fatalf("expected ErrUnsafeAssumptions, got %v", gateErr)
+	}
+	if gatedRep == nil || gatedRep.RecordsWithChanges != 1 {
+		t.Fatalf("expected decoded report alongside ErrUnsafeAssumptions, got %+v", gatedRep)
+	}
+
+	// AbsentOnly skips explicit equals-default inputs and passes FailOnAssumed cleanly
+	explicitRows := graphula.Records{
+		{
+			ID:            "r-explicit",
+			Circumstances: map[string]string{"override": "none", "unused": "b"},
+			Params:        map[string]graphula.Scalar{"risk": graphula.Int(85), "dead": graphula.Int(5)},
+		},
+	}
+	cleanRep, err := client.Omissions(context.Background(), g, explicitRows, graphula.OmissionsOptions{
+		Outputs:       []string{"verdict"},
+		AbsentOnly:    true,
+		FailOnAssumed: true,
+	})
+	if err != nil {
+		t.Fatalf("expected AbsentOnly FailOnAssumed pass, got %v", err)
+	}
+	if cleanRep.HasUnsafeAssumptions() || !cleanRep.AbsentOnly {
+		t.Fatalf("expected clean AbsentOnly report, got %+v", cleanRep)
+	}
+}
