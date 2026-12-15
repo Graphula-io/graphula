@@ -1599,3 +1599,121 @@ func TestOmissionsAudit(t *testing.T) {
 		t.Fatalf("expected unproven unbounded input, got %+v", unbRep)
 	}
 }
+
+func TestSetCircumstances(t *testing.T) {
+	client := testClient(t)
+
+	buildPolicy := func(id string, withWAF bool) *graphula.GraphBuilder {
+		g := graphula.NewGraph(id, "Go Set Circumstance Policy")
+		g.Circumstance("override", []string{"none", "exempt"}, "none")
+		g.SetCircumstance("surface", []string{"web", "database", "payment", "personal", "batch"}, []string{"web"})
+		args := []graphula.Expr{
+			graphula.TagIf(graphula.SetIntersects("surface", "payment", "personal"), "encrypt", "sens"),
+			graphula.TagIf(graphula.SetContains("surface", "web", "database"), "segment", "tier"),
+			graphula.TagIf(graphula.SetSubset("surface", "web", "batch"), "low_risk", "web_only"),
+		}
+		if withWAF {
+			args = append(args, graphula.TagIf(graphula.SetContains("surface", "web"), "waf", "waf_rule"))
+		}
+		g.Node("controls", graphula.When(
+			graphula.CircumstanceEq("override", "exempt"),
+			graphula.Tags("exempt_audit"),
+			graphula.SetUnion(args...),
+			"exempt_gate",
+		))
+		return g
+	}
+
+	v1 := buildPolicy("go-set-v1", false)
+	v2 := buildPolicy("go-set-v2", true)
+
+	// 1. Eval with SetCircumstances
+	ev, err := client.Eval(context.Background(), v1, graphula.EvalOptions{
+		SetCircumstances: map[string][]string{"surface": {"web", "database", "payment"}},
+		Outputs:          []string{"controls"},
+	})
+	if err != nil {
+		t.Fatalf("Eval with SetCircumstances failed: %v", err)
+	}
+	if len(ev.SetCircumstances["surface"]) != 3 || len(ev.Outputs["controls"].Tags) != 2 {
+		t.Fatalf("unexpected Eval result: circs=%+v out=%+v", ev.SetCircumstances, ev.Outputs["controls"])
+	}
+
+	// 2. AtlasSet prunes unread "batch"
+	atlas, err := client.AtlasSet(context.Background(), v1, graphula.AtlasSetOptions{
+		Axis:    "surface",
+		Outputs: []string{"controls"},
+	})
+	if err != nil {
+		t.Fatalf("AtlasSet failed: %v", err)
+	}
+	if atlas.AxisKind != "set" || len(atlas.PrunedMembers) != 1 || atlas.PrunedMembers[0] != "batch" {
+		t.Fatalf("expected pruned_members=[batch], got %+v", atlas)
+	}
+
+	// 3. TransitionSet v1 -> v2
+	tr, err := client.TransitionSet(context.Background(), v1, v2, graphula.TransitionSetOptions{
+		Axis:    "surface",
+		Outputs: []string{"controls"},
+	})
+	if err != nil {
+		t.Fatalf("TransitionSet failed: %v", err)
+	}
+	if tr.ChangedFraction != "0.5" {
+		t.Fatalf("expected changed_fraction 0.5, got %+v", tr)
+	}
+
+	// 4. Batch --compare with Record.SetCircumstances
+	rows := graphula.Records{
+		{ID: "svc-web", SetCircumstances: map[string][]string{"surface": {"web", "payment"}}},
+		{ID: "svc-db", SetCircumstances: map[string][]string{"surface": {"database"}}},
+	}
+	brep, err := client.Batch(context.Background(), v1, rows, graphula.BatchOptions{
+		Compare: v2,
+		Outputs: []string{"controls"},
+	})
+	if err != nil {
+		t.Fatalf("Batch compare on set records failed: %v", err)
+	}
+	if brep.DriftedRecords != 1 {
+		t.Fatalf("expected 1 drifted record, got %+v", brep)
+	}
+
+	// 5. RankAxes surfaces SetAxes
+	rk, err := client.RankAxes(context.Background(), v1, graphula.RankAxesOptions{
+		SetCircumstances: map[string][]string{"surface": {"web"}},
+		Outputs:          []string{"controls"},
+	})
+	if err != nil {
+		t.Fatalf("RankAxes failed: %v", err)
+	}
+	if len(rk.SetAxes) != 1 || rk.SetAxes[0].MinFlipDistance == nil || *rk.SetAxes[0].MinFlipDistance != 1 {
+		t.Fatalf("expected SetAxes with min_flip_distance=1, got %+v", rk.SetAxes)
+	}
+
+	// 6. FlipSet finds minimal edit (+database) and handles infeasible exit 2 cleanly
+	fl, err := client.FlipSet(context.Background(), v1, graphula.FlipSetOptions{
+		Axis:             "surface",
+		SetCircumstances: map[string][]string{"surface": {"web"}},
+		Targets:          []string{"controls~segment"},
+		Outputs:          []string{"controls"},
+	})
+	if err != nil {
+		t.Fatalf("FlipSet failed: %v", err)
+	}
+	if fl.Best == nil || fl.Best.Distance != 1 || len(fl.Best.Add) != 1 || fl.Best.Add[0] != "database" {
+		t.Fatalf("expected minimal edit +database, got %+v", fl)
+	}
+
+	infeas, err := client.FlipSet(context.Background(), v1, graphula.FlipSetOptions{
+		Axis:          "surface",
+		Circumstances: map[string]string{"override": "exempt"},
+		Targets:       []string{"controls~segment"},
+	})
+	if err != nil {
+		t.Fatalf("infeasible FlipSet should not error: %v", err)
+	}
+	if infeas.Best != nil {
+		t.Fatalf("expected nil Best on infeasible FlipSet, got %+v", infeas.Best)
+	}
+}
