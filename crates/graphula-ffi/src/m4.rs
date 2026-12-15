@@ -463,6 +463,17 @@ pub fn dispatch_atlas2d(req_json: &str) -> String {
                 rm.insert("index".to_string(), JsonValue::Int(r.index as i128));
                 rm.insert("area".to_string(), JsonValue::Str(r.area.to_exact_string()));
                 rm.insert(
+                    "vertices".to_string(),
+                    JsonValue::Array(
+                        r.polygon
+                            .vertices
+                            .iter()
+                            .copied()
+                            .map(point2d_json)
+                            .collect(),
+                    ),
+                );
+                rm.insert(
                     "witness".to_string(),
                     JsonValue::Array(vec![
                         JsonValue::Str(r.witness.x.to_exact_string()),
@@ -470,6 +481,7 @@ pub fn dispatch_atlas2d(req_json: &str) -> String {
                     ]),
                 );
                 let mut fms = BTreeMap::new();
+                let mut outs_detail = BTreeMap::new();
                 for (oid, ro) in &r.outputs {
                     let s = match &ro.formula {
                         Outcome::Determined(CellFormula2D::Num(a)) => {
@@ -479,9 +491,26 @@ pub fn dispatch_atlas2d(req_json: &str) -> String {
                         Outcome::Unresolved(m) => format!("unresolved({})", m),
                         Outcome::OutsideScope(b) => format!("outsideScope({})", b),
                     };
-                    fms.insert(oid.clone(), JsonValue::Str(s));
+                    fms.insert(oid.clone(), JsonValue::Str(s.clone()));
+                    let mut om = BTreeMap::new();
+                    om.insert("formula".to_string(), JsonValue::Str(s));
+                    om.insert(
+                        "at_witness".to_string(),
+                        outcome_scalar_json(&ro.at_witness),
+                    );
+                    if let Outcome::Determined(CellFormula2D::Num(aff)) = ro.formula {
+                        let mut am = BTreeMap::new();
+                        am.insert("ax".to_string(), JsonValue::Str(aff.ax.to_exact_string()));
+                        am.insert("ay".to_string(), JsonValue::Str(aff.ay.to_exact_string()));
+                        am.insert("c".to_string(), JsonValue::Str(aff.c.to_exact_string()));
+                        om.insert("affine".to_string(), JsonValue::Object(am));
+                    }
+                    outs_detail.insert(oid.clone(), JsonValue::Object(om));
                 }
                 rm.insert("formulas".to_string(), JsonValue::Object(fms));
+                rm.insert("outputs".to_string(), JsonValue::Object(outs_detail));
+                rm.insert("active_branches".to_string(), set_json(&r.active_branches));
+                rm.insert("citations".to_string(), set_json(&r.citations));
                 JsonValue::Object(rm)
             })
             .collect();
@@ -489,6 +518,22 @@ pub fn dispatch_atlas2d(req_json: &str) -> String {
         let mut out = BTreeMap::new();
         out.insert("ok".to_string(), JsonValue::Bool(true));
         out.insert("graph_id".to_string(), JsonValue::Str(atlas.graph_id));
+        out.insert("axis_x".to_string(), JsonValue::Str(atlas.axis_x));
+        out.insert("axis_y".to_string(), JsonValue::Str(atlas.axis_y));
+        out.insert(
+            "x_range".to_string(),
+            JsonValue::Array(vec![
+                JsonValue::Str(atlas.x_lo.to_exact_string()),
+                JsonValue::Str(atlas.x_hi.to_exact_string()),
+            ]),
+        );
+        out.insert(
+            "y_range".to_string(),
+            JsonValue::Array(vec![
+                JsonValue::Str(atlas.y_lo.to_exact_string()),
+                JsonValue::Str(atlas.y_hi.to_exact_string()),
+            ]),
+        );
         out.insert("defaulted".to_string(), set_json(&atlas.defaulted));
         out.insert(
             "total_area".to_string(),

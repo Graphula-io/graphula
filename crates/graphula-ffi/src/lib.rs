@@ -275,6 +275,8 @@ pub fn dispatch_eval(req_json: &str) -> String {
         out.insert("ok".to_string(), JsonValue::Bool(true));
         out.insert("graph_id".to_string(), JsonValue::Str(ev.graph_id));
         out.insert("defaulted".to_string(), set_json(&ev.defaulted));
+        out.insert("active_branches".to_string(), set_json(&ev.active_branches));
+        out.insert("citations".to_string(), set_json(&ev.citations));
         out.insert(
             "outputs".to_string(),
             JsonValue::Object(
