@@ -49,7 +49,10 @@ pub fn cmd_omissions(args: &[String]) -> Result<i32, String> {
         }
     }
 
-    let config = OmissionConfig { absent_only };
+    let config = OmissionConfig {
+        absent_only,
+        strict_missing,
+    };
     let report = audit_omissions(&graph, &records, &outputs, config).map_err(|e| e.to_string())?;
     if json {
         outln!("{}", omissions_report_json(&report).to_pretty_string());
@@ -151,7 +154,10 @@ fn print_omissions(rep: &OmissionsReport) {
             }
         }
         if !item.safe_inputs.is_empty() {
-            outln!("  SAFE (proven invariant): {}", item.safe_inputs.join(", "));
+            outln!(
+                "  SAFE (single-input invariant): {}",
+                item.safe_inputs.join(", ")
+            );
         }
     }
 }
