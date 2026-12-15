@@ -159,6 +159,98 @@
     }
   }
 
+  function extractExprGates(expr, parentId, out) {
+    if (!expr || typeof expr !== 'object') return;
+    if (expr.op === 'first_match' && Array.isArray(expr.cases)) {
+      for (let ci = 0; ci < expr.cases.length; ci++) {
+        const c = expr.cases[ci];
+        if (!c) continue;
+        const cname = c.name || ('case_' + (ci + 1));
+        const deps = { params: new Set(), circs: new Set(), refs: new Set(), labels: new Set() };
+        walkExprDeps(c.cond, deps);
+        walkExprDeps(c.then, deps);
+        const branchKeys = [cname];
+        if (expr.label) branchKeys.push(expr.label + ':' + cname);
+        out.push({
+          kind: 'gate',
+          id: parentId + ':' + cname,
+          label: cname,
+          parentNode: parentId,
+          op: 'first_match',
+          branchKeys,
+          deps,
+          description: 'Priority branch case `' + cname + '` inside `' + parentId + '`.',
+        });
+      }
+      return;
+    }
+    if (expr.op === 'tag_if') {
+      const deps = { params: new Set(), circs: new Set(), refs: new Set(), labels: new Set() };
+      walkExprDeps(expr.cond, deps);
+      const tname = expr.tag || expr.label || 'tag';
+      const branchKeys = [];
+      if (expr.label) branchKeys.push(expr.label, expr.label + ':then');
+      out.push({
+        kind: 'gate',
+        id: parentId + ':' + tname,
+        label: tname,
+        tag: expr.tag || '',
+        parentNode: parentId,
+        op: 'tag_if',
+        branchKeys,
+        deps,
+        description: 'Multi-label tag gate emitting `' + tname + '` into `' + parentId + '`.',
+      });
+      return;
+    }
+    if (expr.op === 'brackets' && Array.isArray(expr.tiers)) {
+      const deps = { params: new Set(), circs: new Set(), refs: new Set(), labels: new Set() };
+      walkExprDeps(expr.input, deps);
+      for (let ti = 0; ti < expr.tiers.length; ti++) {
+        const t = expr.tiers[ti] || {};
+        const rateNum = parseRat(t.rate);
+        const rateStr = Number.isFinite(rateNum) ? Math.round(rateNum * 100) + '%' : ('T' + (ti + 1));
+        const tname = t.label || ('tier_' + (ti + 1));
+        const branchKeys = [];
+        if (expr.label) {
+          branchKeys.push(expr.label + ':tier_' + (ti + 1));
+          if (t.label) branchKeys.push(expr.label + ':' + t.label);
+        }
+        out.push({
+          kind: 'gate',
+          id: parentId + ':' + tname,
+          label: rateStr + ' ' + tname,
+          parentNode: parentId,
+          op: 'brackets',
+          branchKeys,
+          deps,
+          description: 'Piecewise marginal bracket `' + rateStr + '` inside `' + parentId + '`.',
+        });
+      }
+      return;
+    }
+    if (expr.op === 'when' && expr.label) {
+      const deps = { params: new Set(), circs: new Set(), refs: new Set(), labels: new Set() };
+      walkExprDeps(expr.cond, deps);
+      out.push({
+        kind: 'gate',
+        id: parentId + ':' + expr.label,
+        label: expr.label,
+        parentNode: parentId,
+        op: 'when',
+        branchKeys: [expr.label, expr.label + ':then'],
+        deps,
+        description: 'Conditional gate `' + expr.label + '` inside `' + parentId + '`.',
+      });
+    }
+    for (const k of ['lhs', 'rhs', 'expr', 'then', 'else', 'default', 'input', 'base', 'metric']) {
+      if (expr[k]) extractExprGates(expr[k], parentId, out);
+    }
+    if (Array.isArray(expr.args)) {
+      for (const a of expr.args) extractExprGates(a, parentId, out);
+    }
+  }
+
   function analyzeGraphTopology(graph) {
     const nodes = Array.isArray(graph.nodes) ? graph.nodes : [];
     const params = Array.isArray(graph.params) ? graph.params : [];
@@ -169,6 +261,8 @@
     for (const n of nodes) {
       const deps = { params: new Set(), circs: new Set(), refs: new Set(), labels: new Set() };
       walkExprDeps(n.expr, deps);
+      const gates = [];
+      extractExprGates(n.expr, n.id, gates);
       let d = 1;
       for (const r of deps.refs) {
         d = Math.max(d, (depthMap.get(r) || 1) + 1);
@@ -181,12 +275,13 @@
         op: (n.expr && n.expr.op) || 'expr',
         depth: d,
         deps,
+        gates,
       });
     }
 
     const maxDepth = Math.max(1, ...Array.from(depthMap.values()));
     const columns = [];
-    // Column 0: Inputs (params + circumstances)
+    // Slab 0: Inputs (params + circumstances)
     const inputItems = [];
     for (const p of params) {
       inputItems.push({ kind: 'param', id: p.name, label: p.name, unit: p.unit || '', def: p });
@@ -194,21 +289,54 @@
     for (const c of circs) {
       inputItems.push({ kind: c.kind === 'set' ? 'set_circ' : 'circ', id: c.name, label: c.name, def: c });
     }
-    columns.push({ title: 'Inputs', subtitle: inputItems.length + ' signals', items: inputItems, role: 'input' });
+    columns.push({ title: 'Embedding · Inputs', subtitle: inputItems.length + ' signals', items: inputItems, role: 'input' });
 
+    let gateLayerCount = 0;
     for (let d = 1; d <= maxDepth; d++) {
-      const items = nodes
+      const layerNodes = nodes
         .filter((n) => depthMap.get(n.id) === d)
         .map((n) => Object.assign({ kind: 'node' }, metaMap.get(n.id)));
-      if (items.length > 0) {
-        const isLast = d === maxDepth;
-        columns.push({
-          title: isLast ? 'Decision Head' : 'Layer ' + d,
-          subtitle: items.length + (items.length === 1 ? ' rule' : ' rules'),
-          items,
-          role: isLast ? 'output' : 'hidden',
-        });
+      if (layerNodes.length === 0) continue;
+
+      // Insert real AST gate/clause/bracket sub-slabs ahead of this rule layer
+      const layerGates = [];
+      for (const ln of layerNodes) {
+        for (const g of ln.gates || []) layerGates.push(g);
       }
+      if (layerGates.length > 0) {
+        if (layerGates.length >= 6) {
+          const mid = Math.ceil(layerGates.length / 2);
+          gateLayerCount++;
+          columns.push({
+            title: 'Gates ' + gateLayerCount + 'A',
+            subtitle: mid + ' clauses',
+            items: layerGates.slice(0, mid),
+            role: 'gate',
+          });
+          columns.push({
+            title: 'Gates ' + gateLayerCount + 'B',
+            subtitle: (layerGates.length - mid) + ' clauses',
+            items: layerGates.slice(mid),
+            role: 'gate',
+          });
+        } else {
+          gateLayerCount++;
+          columns.push({
+            title: 'Branch Gates ' + gateLayerCount,
+            subtitle: layerGates.length + (layerGates.length === 1 ? ' gate' : ' gates'),
+            items: layerGates,
+            role: 'gate',
+          });
+        }
+      }
+
+      const isLast = d === maxDepth;
+      columns.push({
+        title: isLast ? 'Decision Head' : 'Rule Layer ' + d,
+        subtitle: layerNodes.length + (layerNodes.length === 1 ? ' rule' : ' rules'),
+        items: layerNodes,
+        role: isLast ? 'output' : 'hidden',
+      });
     }
     return { columns, metaMap, maxDepth };
   }
@@ -249,12 +377,20 @@
     pinnedFlowNode: null,
     hoveredFlowNode: null,
     flowPulse: true,
+    flowCam: { yaw: -0.34, pitch: 0.16, dist: 5.45, panX: 0, panY: -0.02, spin: false },
     showWire: true,
     showOptBeacon: true,
     showFlipArc: true,
+    zScale: 1.45,
+    camSpin: false,
+    cadenceMode: 'skip', // 'skip' | 'grid' | 'dense'
+    cadenceTilt: true,
+    cadencePlaying: true,
+    cadenceT: 0,
+    cadencePlan: null,
     playing: false,
     playTimer: null,
-    cam: { yaw: -0.68, pitch: 0.58, dist: 3.3, panX: 0, panY: -0.18 },
+    cam: { yaw: -0.72, pitch: 0.46, dist: 4.15, panX: 0, panY: 0.04 },
   };
 
   function parseJsonlRecords(jsonl) {
@@ -506,6 +642,8 @@
     renderHeroStats();
     renderInspector();
     redrawWebGL();
+    state.cadencePlan = buildCadencePlan(state.scene3d);
+    if (state.activeView === 'cadence') drawCadenceCompare();
   }
 
   // --- Scene Builders for Plane 3D ---
@@ -762,20 +900,37 @@
     };
   }
 
-  // --- View 1: Neural-Atlas Luminous Rule Flow Canvas ---
+  // --- View 1: True 3D Transformer-Style Glass-Slab & Fiber-Optic Rule Flow ---
   let flowHitBoxes = [];
 
-  function layerHue(colIdx, totalCols) {
-    if (colIdx === 0) return { hex: '#22d3ee', rgb: '34,211,238' };
-    if (colIdx === totalCols - 1) return { hex: '#f59e0b', rgb: '245,158,11' };
+  function layerHue(colIdx, totalCols, role) {
+    if (colIdx === 0 || role === 'input') return { hex: '#22d3ee', rgb: '34,211,238' };
+    if (colIdx === totalCols - 1 || role === 'output') return { hex: '#f59e0b', rgb: '245,158,11' };
     const t = totalCols <= 2 ? 0.5 : (colIdx - 1) / Math.max(totalCols - 2, 1);
-    if (t < 0.5) return { hex: '#3b82f6', rgb: '59,130,246' };
-    return { hex: '#a78bfa', rgb: '167,139,250' };
+    if (t < 0.34) return { hex: '#38bdf8', rgb: '56,189,248' };
+    if (t < 0.67) return { hex: '#818cf8', rgb: '129,140,248' };
+    return { hex: '#c084fc', rgb: '192,132,252' };
   }
 
   function isNodeActiveInEval(item, evalRes) {
     if (!evalRes || !evalRes.ok) return true;
     const activeBranches = new Set(evalRes.active_branches || []);
+    if (item.kind === 'gate') {
+      if (item.op === 'tag_if' && item.tag && evalRes.outputs && evalRes.outputs[item.parentNode]) {
+        const out = evalRes.outputs[item.parentNode];
+        if (out.status === 'determined' && out.type === 'set' && Array.isArray(out.tags)) {
+          if (out.tags.includes(item.tag)) return true;
+        }
+      }
+      for (const bk of item.branchKeys || []) {
+        if (!bk) continue;
+        if (activeBranches.has(bk)) return true;
+        for (const ab of activeBranches) {
+          if (ab === bk || ab.startsWith(bk + ':') || ab.endsWith(':' + bk)) return true;
+        }
+      }
+      return false;
+    }
     if (item.kind !== 'node') return true;
     const out = evalRes.outputs && evalRes.outputs[item.id];
     if (out && out.status && out.status !== 'determined') return true;
@@ -786,10 +941,89 @@
           if (ab.startsWith(lbl + ':') || ab === lbl) return true;
         }
       }
-      // If the node has branch labels and NONE fired, check if it's still referenced by active outputs.
       return activeBranches.size === 0;
     }
     return true;
+  }
+
+  function flowMVP(w, h) {
+    const fc = state.flowCam;
+    const cp = Math.cos(fc.pitch), sp = Math.sin(fc.pitch);
+    const cy = Math.cos(fc.yaw), sy = Math.sin(fc.yaw);
+    const tx = fc.panX, ty = fc.panY, tz = 0;
+    const eye = [tx + fc.dist * cp * sy, ty + fc.dist * sp, tz + fc.dist * cp * cy];
+    const mvp = matMul(perspective(Math.PI / 4.3, Math.max(w, 1) / Math.max(h, 1), 0.1, 45), lookAt(eye, [tx, ty, tz], [0, 1, 0]));
+    return { mvp, eye };
+  }
+
+  function projectFlowPt(mvp, w, h, p3) {
+    const x = mvp[0]*p3[0] + mvp[4]*p3[1] + mvp[8]*p3[2] + mvp[12];
+    const y = mvp[1]*p3[0] + mvp[5]*p3[1] + mvp[9]*p3[2] + mvp[13];
+    const z = mvp[2]*p3[0] + mvp[6]*p3[1] + mvp[10]*p3[2] + mvp[14];
+    const pw = mvp[3]*p3[0] + mvp[7]*p3[1] + mvp[11]*p3[2] + mvp[15];
+    if (pw <= 0.12) return null;
+    return {
+      x: ((x / pw) * 0.5 + 0.5) * w,
+      y: (1 - ((y / pw) * 0.5 + 0.5)) * h,
+      z: z / pw,
+      pw,
+    };
+  }
+
+  function draw3DFloorGrid(ctx, mvp, cw, ch) {
+    const floorY = -1.22;
+    ctx.save();
+    ctx.lineWidth = 1;
+    for (let ix = -6; ix <= 6; ix++) {
+      const x = ix * 0.52;
+      const a = projectFlowPt(mvp, cw, ch, [x, floorY, -1.35]);
+      const b = projectFlowPt(mvp, cw, ch, [x, floorY, 1.35]);
+      if (!a || !b) continue;
+      const fade = 1 - Math.abs(ix) / 7;
+      ctx.strokeStyle = 'rgba(56, 189, 248,' + (0.045 + fade * 0.065).toFixed(3) + ')';
+      ctx.beginPath();
+      ctx.moveTo(a.x, a.y);
+      ctx.lineTo(b.x, b.y);
+      ctx.stroke();
+    }
+    for (let iz = -3; iz <= 3; iz++) {
+      const z = iz * 0.42;
+      const a = projectFlowPt(mvp, cw, ch, [-3.12, floorY, z]);
+      const b = projectFlowPt(mvp, cw, ch, [3.12, floorY, z]);
+      if (!a || !b) continue;
+      const fade = 1 - Math.abs(iz) / 4;
+      ctx.strokeStyle = 'rgba(129, 140, 248,' + (0.04 + fade * 0.06).toFixed(3) + ')';
+      ctx.beginPath();
+      ctx.moveTo(a.x, a.y);
+      ctx.lineTo(b.x, b.y);
+      ctx.stroke();
+    }
+    ctx.restore();
+  }
+
+  function draw3DBezierFiber(ctx, mvp, cw, ch, p0, c1, c2, p3, rgbStart, rgbEnd, alpha, lineWidth) {
+    const steps = 14;
+    const pts = [];
+    for (let s = 0; s <= steps; s++) {
+      const t = s / steps, mt = 1 - t;
+      const x = mt*mt*mt*p0[0] + 3*mt*mt*t*c1[0] + 3*mt*t*t*c2[0] + t*t*t*p3[0];
+      const y = mt*mt*mt*p0[1] + 3*mt*mt*t*c1[1] + 3*mt*t*t*c2[1] + t*t*t*p3[1];
+      const z = mt*mt*mt*p0[2] + 3*mt*mt*t*c1[2] + 3*mt*t*t*c2[2] + t*t*t*p3[2];
+      const pr = projectFlowPt(mvp, cw, ch, [x, y, z]);
+      if (!pr) return null;
+      pts.push(pr);
+    }
+    const first = pts[0], last = pts[pts.length - 1];
+    const grad = ctx.createLinearGradient(first.x, first.y, last.x, last.y);
+    grad.addColorStop(0, 'rgba(' + rgbStart + ',' + alpha + ')');
+    grad.addColorStop(1, 'rgba(' + rgbEnd + ',' + alpha + ')');
+    ctx.strokeStyle = grad;
+    ctx.lineWidth = lineWidth;
+    ctx.beginPath();
+    ctx.moveTo(first.x, first.y);
+    for (let i = 1; i < pts.length; i++) ctx.lineTo(pts[i].x, pts[i].y);
+    ctx.stroke();
+    return pts;
   }
 
   function drawRuleFlow(ts) {
@@ -809,149 +1043,377 @@
     const cw = rect.width;
     const ch = rect.height;
 
-    // Deep obsidian cosmic background
-    const bg = ctx.createRadialGradient(cw * 0.48, ch * 0.5, 20, cw * 0.5, ch * 0.5, Math.max(cw, ch) * 0.7);
-    bg.addColorStop(0, '#0d1a34');
-    bg.addColorStop(0.55, '#070d1b');
-    bg.addColorStop(1, '#04070f');
+    // Deep obsidian cosmic nebula backdrop
+    const bg = ctx.createRadialGradient(cw * 0.48, ch * 0.48, 24, cw * 0.5, ch * 0.5, Math.max(cw, ch) * 0.72);
+    bg.addColorStop(0, '#0f1e3d');
+    bg.addColorStop(0.5, '#070d1d');
+    bg.addColorStop(1, '#03060e');
     ctx.fillStyle = bg;
     ctx.fillRect(0, 0, cw, ch);
 
+    const { mvp, eye } = flowMVP(cw, ch);
+    draw3DFloorGrid(ctx, mvp, cw, ch);
+
     const cols = state.topology.columns;
     const nCols = cols.length;
-    const padX = Math.max(66, cw * 0.09);
-    const padY = 58;
-    const usableW = Math.max(cw - padX * 2, 120);
-    const usableH = Math.max(ch - padY * 2 - 22, 120);
+    const xSpan = Math.min(4.2, Math.max(2.6, (nCols - 1) * 0.72));
+    const slabH = 0.88;
+    const slabD = 0.62;
 
-    // Compute exact node coordinates on vertical glowing glass planes
     const posByKey = new Map();
-    const colPositions = [];
+    const slabs3d = [];
     flowHitBoxes = [];
 
     for (let ci = 0; ci < nCols; ci++) {
       const col = cols[ci];
-      const cx = nCols === 1 ? cw / 2 : padX + (ci / (nCols - 1)) * usableW;
-      const hue = layerHue(ci, nCols);
+      const sx = nCols === 1 ? 0 : -xSpan * 0.5 + (ci / (nCols - 1)) * xSpan;
+      const hue = layerHue(ci, nCols, col.role);
       const count = Math.max(col.items.length, 1);
-      const planeTop = padY + 12;
-      const planeBot = padY + usableH - 12;
-      colPositions.push({ cx, hue, col, planeTop, planeBot });
+      const halfH = col.role === 'input' || col.role === 'output' ? slabH : slabH * 0.88;
+      const halfD = col.role === 'input' || col.role === 'output' ? slabD : slabD * 0.90;
+      const slabCenterPr = projectFlowPt(mvp, cw, ch, [sx, 0, 0]);
+      const distEye = Math.hypot(sx - eye[0], -eye[1], -eye[2]);
 
+      const entries = [];
       for (let ii = 0; ii < col.items.length; ii++) {
         const item = col.items[ii];
-        const frac = count === 1 ? 0.5 : (ii + 0.5) / count;
-        const cy = planeTop + frac * (planeBot - planeTop);
+        const fracY = count === 1 ? 0.5 : (ii + 0.5) / count;
+        const py = halfH * 0.82 - fracY * (halfH * 1.64);
+        // Distribute ports across Z depth on the 3D glass slab so orbiting shows true depth parallax!
+        const zSpread = count <= 1 ? 0 : Math.sin((ii + 0.6) * 2.15) * (halfD * 0.68);
+        const p3 = [sx, py, zSpread];
+        const pr = projectFlowPt(mvp, cw, ch, p3);
         const active = isNodeActiveInEval(item, state.evalRes);
-        const key = (item.kind === 'node' ? 'node:' : 'in:') + item.id;
-        const entry = { x: cx, y: cy, colIdx: ci, hue, item, active, key };
+        const key = (item.kind === 'node' ? 'node:' : (item.kind === 'gate' ? 'gate:' : 'in:')) + item.id;
+        const entry = {
+          p3,
+          x: pr ? pr.x : -999,
+          y: pr ? pr.y : -999,
+          pw: pr ? pr.pw : 5,
+          colIdx: ci,
+          hue,
+          item,
+          active,
+          key,
+        };
         posByKey.set(key, entry);
+        entries.push(entry);
         flowHitBoxes.push(entry);
       }
+
+      slabs3d.push({
+        ci,
+        sx,
+        halfH,
+        halfD,
+        hue,
+        col,
+        entries,
+        distEye,
+        centerPr: slabCenterPr,
+      });
     }
 
-    // Build real dependency edges from the graph AST
+    // Left Input Orb & Right Decision Verdict Orb in 3D space
+    const leftOrb3 = [-xSpan * 0.5 - 0.82, 0, 0];
+    const rightOrb3 = [xSpan * 0.5 + 0.82, 0, 0];
+    const leftOrbPr = projectFlowPt(mvp, cw, ch, leftOrb3);
+    const rightOrbPr = projectFlowPt(mvp, cw, ch, rightOrb3);
+
+    // Build real 3D AST dependency edges (connecting inputs -> gates -> nodes -> decision head)
     const edges = [];
+    const gatesByParent = new Map();
     for (const entry of flowHitBoxes) {
-      if (entry.item.kind !== 'node') continue;
-      const deps = entry.item.deps;
-      for (const p of deps.params) {
-        const src = posByKey.get('in:' + p);
-        if (src) edges.push({ src, dst: entry, active: entry.active });
+      if (entry.item.kind === 'gate') {
+        if (!gatesByParent.has(entry.item.parentNode)) gatesByParent.set(entry.item.parentNode, []);
+        gatesByParent.get(entry.item.parentNode).push(entry);
       }
-      for (const c of deps.circs) {
-        const src = posByKey.get('in:' + c);
-        if (src) edges.push({ src, dst: entry, active: entry.active });
-      }
-      for (const r of deps.refs) {
-        const src = posByKey.get('node:' + r);
-        if (src) edges.push({ src, dst: entry, active: src.active && entry.active });
+    }
+    for (const entry of flowHitBoxes) {
+      if (entry.item.kind === 'gate') {
+        const deps = entry.item.deps;
+        let linked = false;
+        for (const r of deps.refs) {
+          const src = posByKey.get('node:' + r);
+          if (src) { edges.push({ src, dst: entry, active: src.active && entry.active }); linked = true; }
+        }
+        for (const p of deps.params) {
+          const src = posByKey.get('in:' + p);
+          if (src) { edges.push({ src, dst: entry, active: entry.active }); linked = true; }
+        }
+        for (const c of deps.circs) {
+          const src = posByKey.get('in:' + c);
+          if (src) { edges.push({ src, dst: entry, active: entry.active }); linked = true; }
+        }
+        if (!linked && slabs3d[0] && slabs3d[0].entries.length > 0) {
+          edges.push({ src: slabs3d[0].entries[0], dst: entry, active: entry.active });
+        }
+      } else if (entry.item.kind === 'node') {
+        const myGates = gatesByParent.get(entry.item.id) || [];
+        if (myGates.length > 0) {
+          for (const g of myGates) {
+            edges.push({ src: g, dst: entry, active: g.active && entry.active });
+          }
+        } else {
+          const deps = entry.item.deps;
+          for (const p of deps.params) {
+            const src = posByKey.get('in:' + p);
+            if (src) edges.push({ src, dst: entry, active: entry.active });
+          }
+          for (const c of deps.circs) {
+            const src = posByKey.get('in:' + c);
+            if (src) edges.push({ src, dst: entry, active: entry.active });
+          }
+          for (const r of deps.refs) {
+            const src = posByKey.get('node:' + r);
+            if (src) edges.push({ src, dst: entry, active: src.active && entry.active });
+          }
+        }
       }
     }
 
     const focusNode = state.pinnedFlowNode || state.hoveredFlowNode;
-    const pulseT = state.flowPulse ? ((ts || 0) * 0.00042) % 1 : 0.35;
+    const pulseT = state.flowPulse ? ((ts || 0) * 0.00046) % 1 : 0.35;
 
-    // 1. Draw multi-strand luminous cubic Bezier fiber curves (additive glow!)
+    // 1. Draw translucent 3D glass slabs (back-to-front painter's order!)
+    const sortedSlabs = slabs3d.slice().sort((a, b) => b.distEye - a.distEye);
+    for (const s of sortedSlabs) {
+      const c0 = projectFlowPt(mvp, cw, ch, [s.sx, s.halfH, -s.halfD]);
+      const c1 = projectFlowPt(mvp, cw, ch, [s.sx, s.halfH, s.halfD]);
+      const c2 = projectFlowPt(mvp, cw, ch, [s.sx, -s.halfH, s.halfD]);
+      const c3 = projectFlowPt(mvp, cw, ch, [s.sx, -s.halfH, -s.halfD]);
+      if (!c0 || !c1 || !c2 || !c3) continue;
+
+      // Subtle floor reflection bar underneath each slab
+      const f0 = projectFlowPt(mvp, cw, ch, [s.sx, -1.22, -s.halfD]);
+      const f1 = projectFlowPt(mvp, cw, ch, [s.sx, -1.22, s.halfD]);
+      if (f0 && f1) {
+        ctx.save();
+        ctx.strokeStyle = 'rgba(' + s.hue.rgb + ',0.22)';
+        ctx.lineWidth = s.col.role === 'input' || s.col.role === 'output' ? 4 : 2;
+        ctx.beginPath();
+        ctx.moveTo(f0.x, f0.y);
+        ctx.lineTo(f1.x, f1.y);
+        ctx.stroke();
+        ctx.restore();
+      }
+
+      // Translucent glass slab fill
+      ctx.save();
+      const grad = ctx.createLinearGradient(c0.x, c0.y, c2.x, c2.y);
+      const isEnd = s.col.role === 'input' || s.col.role === 'output';
+      grad.addColorStop(0, 'rgba(' + s.hue.rgb + ',' + (isEnd ? '0.16' : '0.10') + ')');
+      grad.addColorStop(0.5, 'rgba(' + s.hue.rgb + ',' + (isEnd ? '0.07' : '0.045') + ')');
+      grad.addColorStop(1, 'rgba(' + s.hue.rgb + ',' + (isEnd ? '0.14' : '0.08') + ')');
+      ctx.fillStyle = grad;
+      ctx.beginPath();
+      ctx.moveTo(c0.x, c0.y);
+      ctx.lineTo(c1.x, c1.y);
+      ctx.lineTo(c2.x, c2.y);
+      ctx.lineTo(c3.x, c3.y);
+      ctx.closePath();
+      ctx.fill();
+
+      // Frosted internal vertical neural lattice bars (Neural Atlas slice texture)
+      ctx.strokeStyle = 'rgba(' + s.hue.rgb + ',0.16)';
+      ctx.lineWidth = 0.85;
+      for (let r = 1; r <= 4; r++) {
+        const zf = -s.halfD + (r / 5) * (s.halfD * 2);
+        const rt = projectFlowPt(mvp, cw, ch, [s.sx, s.halfH, zf]);
+        const rb = projectFlowPt(mvp, cw, ch, [s.sx, -s.halfH, zf]);
+        if (rt && rb) {
+          ctx.beginPath();
+          ctx.moveTo(rt.x, rt.y);
+          ctx.lineTo(rb.x, rb.y);
+          ctx.stroke();
+        }
+      }
+
+      // Luminous glowing neon slab frame rails
+      ctx.strokeStyle = 'rgba(' + s.hue.rgb + ',' + (isEnd ? '0.88' : '0.52') + ')';
+      ctx.lineWidth = isEnd ? 2.2 : 1.3;
+      ctx.beginPath();
+      ctx.moveTo(c0.x, c0.y);
+      ctx.lineTo(c1.x, c1.y);
+      ctx.lineTo(c2.x, c2.y);
+      ctx.lineTo(c3.x, c3.y);
+      ctx.closePath();
+      ctx.stroke();
+
+      // Front-edge neon highlight spine
+      ctx.strokeStyle = 'rgba(255,255,255,' + (isEnd ? '0.55' : '0.24') + ')';
+      ctx.lineWidth = isEnd ? 1.5 : 0.9;
+      ctx.beginPath();
+      ctx.moveTo(c1.x, c1.y);
+      ctx.lineTo(c2.x, c2.y);
+      ctx.stroke();
+      ctx.restore();
+    }
+
+    // 2. Draw volumetric 3D braided fiber-optic signal bundles (additive glow!)
     ctx.save();
     ctx.globalCompositeOperation = 'lighter';
+
+    // 2a. Left Input Orb -> Slab 0 cyan fan cone
+    if (slabs3d.length > 0 && leftOrbPr) {
+      for (let i = 0; i < slabs3d[0].entries.length; i++) {
+        const dst = slabs3d[0].entries[i];
+        const dx = (dst.p3[0] - leftOrb3[0]) * 0.52;
+        for (let s = 0; s < 3; s++) {
+          const off = (s - 1) * 0.08;
+          const c1 = [leftOrb3[0] + dx, leftOrb3[1] + off, leftOrb3[2] - off];
+          const c2 = [dst.p3[0] - dx, dst.p3[1] + off * 0.5, dst.p3[2] + off];
+          draw3DBezierFiber(ctx, mvp, cw, ch, leftOrb3, c1, c2, dst.p3, '34,211,238', dst.hue.rgb, s === 1 ? 0.42 : 0.16, s === 1 ? 1.55 : 0.85);
+        }
+        if (state.flowPulse) {
+          const t = (pulseT + i * 0.13) % 1, mt = 1 - t;
+          const c1 = [leftOrb3[0] + dx, leftOrb3[1], leftOrb3[2]];
+          const c2 = [dst.p3[0] - dx, dst.p3[1], dst.p3[2]];
+          const sp3 = [
+            mt*mt*mt*leftOrb3[0] + 3*mt*mt*t*c1[0] + 3*mt*t*t*c2[0] + t*t*t*dst.p3[0],
+            mt*mt*mt*leftOrb3[1] + 3*mt*mt*t*c1[1] + 3*mt*t*t*c2[1] + t*t*t*dst.p3[1],
+            mt*mt*mt*leftOrb3[2] + 3*mt*mt*t*c1[2] + 3*mt*t*t*c2[2] + t*t*t*dst.p3[2],
+          ];
+          const spr = projectFlowPt(mvp, cw, ch, sp3);
+          if (spr) {
+            const sr = Math.max(2.6, Math.min(7.5, 22 / spr.pw));
+            const sg = ctx.createRadialGradient(spr.x, spr.y, 0.4, spr.x, spr.y, sr);
+            sg.addColorStop(0, 'rgba(255,255,255,0.95)');
+            sg.addColorStop(0.45, 'rgba(34,211,238,0.6)');
+            sg.addColorStop(1, 'rgba(34,211,238,0)');
+            ctx.fillStyle = sg;
+            ctx.beginPath();
+            ctx.arc(spr.x, spr.y, sr, 0, Math.PI * 2);
+            ctx.fill();
+          }
+        }
+      }
+    }
+
+    // 2b. Inter-slab 3D braided AST fibers
     for (let ei = 0; ei < edges.length; ei++) {
       const e = edges[ei];
       const isFocused = focusNode && (e.src.key === focusNode.key || e.dst.key === focusNode.key);
-      const dx = Math.max(40, (e.dst.x - e.src.x) * 0.48);
-
-      const strands = e.active ? 3 : 1;
+      const dx = Math.max(0.28, (e.dst.p3[0] - e.src.p3[0]) * 0.46);
+      const strands = isFocused ? 5 : (e.active ? 4 : 2);
       for (let s = 0; s < strands; s++) {
-        const spread = (s - (strands - 1) / 2) * 7;
-        const grad = ctx.createLinearGradient(e.src.x, e.src.y, e.dst.x, e.dst.y);
-        const alpha = isFocused ? 0.55 : (e.active ? (s === 1 ? 0.34 : 0.14) : 0.06);
-        grad.addColorStop(0, 'rgba(' + e.src.hue.rgb + ',' + alpha + ')');
-        grad.addColorStop(1, 'rgba(' + e.dst.hue.rgb + ',' + alpha + ')');
-        ctx.strokeStyle = grad;
-        ctx.lineWidth = isFocused ? 2.1 : (s === 1 ? 1.4 : 0.85);
-        ctx.beginPath();
-        ctx.moveTo(e.src.x, e.src.y);
-        ctx.bezierCurveTo(e.src.x + dx, e.src.y + spread, e.dst.x - dx, e.dst.y - spread, e.dst.x, e.dst.y);
-        ctx.stroke();
+        const norm = strands === 1 ? 0 : (s / (strands - 1)) - 0.5;
+        const spreadY = norm * (e.active ? 0.16 : 0.08);
+        const spreadZ = Math.sin((s + ei) * 1.7) * (e.active ? 0.14 : 0.07);
+        const c1 = [e.src.p3[0] + dx, e.src.p3[1] + spreadY, e.src.p3[2] + spreadZ];
+        const c2 = [e.dst.p3[0] - dx, e.dst.p3[1] - spreadY * 0.7, e.dst.p3[2] - spreadZ];
+        const isCore = Math.abs(norm) < 0.2;
+        const alpha = isFocused
+          ? (isCore ? 0.72 : 0.30)
+          : (e.active ? (isCore ? 0.44 : 0.15) : 0.065);
+        const lw = isFocused ? (isCore ? 2.2 : 1.1) : (e.active ? (isCore ? 1.45 : 0.8) : 0.7);
+        draw3DBezierFiber(ctx, mvp, cw, ch, e.src.p3, c1, c2, e.dst.p3, e.src.hue.rgb, e.dst.hue.rgb, alpha, lw);
       }
 
-      // Animated luminous signal spark traveling along active edges
       if (e.active && state.flowPulse) {
-        const t = (pulseT + (ei * 0.173)) % 1;
-        const mt = 1 - t;
-        const c1x = e.src.x + dx, c1y = e.src.y;
-        const c2x = e.dst.x - dx, c2y = e.dst.y;
-        const px = mt*mt*mt*e.src.x + 3*mt*mt*t*c1x + 3*mt*t*t*c2x + t*t*t*e.dst.x;
-        const py = mt*mt*mt*e.src.y + 3*mt*mt*t*c1y + 3*mt*t*t*c2y + t*t*t*e.dst.y;
-        const spark = ctx.createRadialGradient(px, py, 0.5, px, py, isFocused ? 8 : 5.5);
-        spark.addColorStop(0, 'rgba(255,255,255,0.92)');
-        spark.addColorStop(0.45, 'rgba(' + e.dst.hue.rgb + ',0.55)');
-        spark.addColorStop(1, 'rgba(' + e.dst.hue.rgb + ',0)');
-        ctx.fillStyle = spark;
-        ctx.beginPath();
-        ctx.arc(px, py, isFocused ? 8 : 5.5, 0, Math.PI * 2);
-        ctx.fill();
+        const packets = isFocused ? 2 : 1;
+        for (let pk = 0; pk < packets; pk++) {
+          const t = (pulseT + ei * 0.173 + pk * 0.5) % 1, mt = 1 - t;
+          const c1 = [e.src.p3[0] + dx, e.src.p3[1], e.src.p3[2]];
+          const c2 = [e.dst.p3[0] - dx, e.dst.p3[1], e.dst.p3[2]];
+          const sp3 = [
+            mt*mt*mt*e.src.p3[0] + 3*mt*mt*t*c1[0] + 3*mt*t*t*c2[0] + t*t*t*e.dst.p3[0],
+            mt*mt*mt*e.src.p3[1] + 3*mt*mt*t*c1[1] + 3*mt*t*t*c2[1] + t*t*t*e.dst.p3[1],
+            mt*mt*mt*e.src.p3[2] + 3*mt*mt*t*c1[2] + 3*mt*t*t*c2[2] + t*t*t*e.dst.p3[2],
+          ];
+          const spr = projectFlowPt(mvp, cw, ch, sp3);
+          if (spr) {
+            const sr = Math.max(2.8, Math.min(9.5, (isFocused ? 30 : 21) / spr.pw));
+            const sg = ctx.createRadialGradient(spr.x, spr.y, 0.4, spr.x, spr.y, sr);
+            sg.addColorStop(0, 'rgba(255,255,255,0.96)');
+            sg.addColorStop(0.42, 'rgba(' + e.dst.hue.rgb + ',0.68)');
+            sg.addColorStop(1, 'rgba(' + e.dst.hue.rgb + ',0)');
+            ctx.fillStyle = sg;
+            ctx.beginPath();
+            ctx.arc(spr.x, spr.y, sr, 0, Math.PI * 2);
+            ctx.fill();
+          }
+        }
+      }
+    }
+
+    // 2c. Decision Head -> Right Verdict Orb golden convergence cone
+    const lastSlab = slabs3d[slabs3d.length - 1];
+    if (lastSlab && rightOrbPr) {
+      for (let i = 0; i < lastSlab.entries.length; i++) {
+        const src = lastSlab.entries[i];
+        const dx = (rightOrb3[0] - src.p3[0]) * 0.52;
+        for (let s = 0; s < 4; s++) {
+          const off = (s - 1.5) * 0.08;
+          const c1 = [src.p3[0] + dx, src.p3[1] + off, src.p3[2] - off];
+          const c2 = [rightOrb3[0] - dx, rightOrb3[1] + off * 0.4, rightOrb3[2] + off * 0.4];
+          draw3DBezierFiber(ctx, mvp, cw, ch, src.p3, c1, c2, rightOrb3, src.hue.rgb, '245,158,11', s === 1 || s === 2 ? 0.48 : 0.18, s === 1 || s === 2 ? 1.6 : 0.9);
+        }
+        if (state.flowPulse) {
+          const t = (pulseT + 0.35 + i * 0.21) % 1, mt = 1 - t;
+          const c1 = [src.p3[0] + dx, src.p3[1], src.p3[2]];
+          const c2 = [rightOrb3[0] - dx, rightOrb3[1], rightOrb3[2]];
+          const sp3 = [
+            mt*mt*mt*src.p3[0] + 3*mt*mt*t*c1[0] + 3*mt*t*t*c2[0] + t*t*t*rightOrb3[0],
+            mt*mt*mt*src.p3[1] + 3*mt*mt*t*c1[1] + 3*mt*t*t*c2[1] + t*t*t*rightOrb3[1],
+            mt*mt*mt*src.p3[2] + 3*mt*mt*t*c1[2] + 3*mt*t*t*c2[2] + t*t*t*rightOrb3[2],
+          ];
+          const spr = projectFlowPt(mvp, cw, ch, sp3);
+          if (spr) {
+            const sr = Math.max(3, Math.min(8.5, 25 / spr.pw));
+            const sg = ctx.createRadialGradient(spr.x, spr.y, 0.4, spr.x, spr.y, sr);
+            sg.addColorStop(0, 'rgba(255,255,255,0.96)');
+            sg.addColorStop(0.45, 'rgba(245,158,11,0.72)');
+            sg.addColorStop(1, 'rgba(245,158,11,0)');
+            ctx.fillStyle = sg;
+            ctx.beginPath();
+            ctx.arc(spr.x, spr.y, sr, 0, Math.PI * 2);
+            ctx.fill();
+          }
+        }
       }
     }
     ctx.restore();
 
-    // 2. Draw vertical luminous glass planes (Neural Atlas vertical layer pillars)
-    for (const cp of colPositions) {
-      const barW = cp.col.role === 'input' || cp.col.role === 'output' ? 7 : 5;
-      const glow = ctx.createLinearGradient(cp.cx - 18, 0, cp.cx + 18, 0);
-      glow.addColorStop(0, 'rgba(' + cp.hue.rgb + ',0)');
-      glow.addColorStop(0.5, 'rgba(' + cp.hue.rgb + ',0.18)');
-      glow.addColorStop(1, 'rgba(' + cp.hue.rgb + ',0)');
-      ctx.fillStyle = glow;
-      ctx.fillRect(cp.cx - 18, cp.planeTop - 6, 36, (cp.planeBot - cp.planeTop) + 12);
-
-      const pillar = ctx.createLinearGradient(0, cp.planeTop, 0, cp.planeBot);
-      pillar.addColorStop(0, 'rgba(' + cp.hue.rgb + ',0.12)');
-      pillar.addColorStop(0.5, 'rgba(' + cp.hue.rgb + ',0.78)');
-      pillar.addColorStop(1, 'rgba(' + cp.hue.rgb + ',0.12)');
-      ctx.fillStyle = pillar;
-      ctx.fillRect(cp.cx - barW / 2, cp.planeTop, barW, cp.planeBot - cp.planeTop);
-
-      // Column header & footer labels
-      ctx.font = '600 11px ui-monospace, SFMono-Regular, Menlo, monospace';
-      ctx.fillStyle = cp.hue.hex;
-      ctx.textAlign = 'center';
-      ctx.fillText(cp.col.title, cp.cx, cp.planeTop - 16);
-      ctx.font = '10px ui-monospace, SFMono-Regular, Menlo, monospace';
-      ctx.fillStyle = '#64748b';
-      ctx.fillText(cp.col.subtitle, cp.cx, cp.planeBot + 18);
+    // 3. Draw uncluttered 3D slab landmark headers (plus active hovered/pinned slab)
+    const midIdx = Math.floor(nCols / 2);
+    for (const s of sortedSlabs) {
+      const isFocusedSlab = focusNode && focusNode.colIdx === s.ci;
+      const isLandmark = s.ci === 0 || s.ci === nCols - 1 || isFocusedSlab || nCols <= 5 || s.ci === midIdx;
+      if (!isLandmark) continue;
+      const topPr = projectFlowPt(mvp, cw, ch, [s.sx, s.halfH + 0.14, 0]);
+      const botPr = projectFlowPt(mvp, cw, ch, [s.sx, -s.halfH - 0.14, 0]);
+      if (topPr) {
+        ctx.font = (isFocusedSlab ? '700 ' : '600 ') + '10.5px ui-monospace, SFMono-Regular, Menlo, monospace';
+        ctx.fillStyle = isFocusedSlab ? '#ffffff' : s.hue.hex;
+        ctx.textAlign = 'center';
+        ctx.fillText('● ' + s.col.title, topPr.x, topPr.y);
+      }
+      if (botPr) {
+        ctx.font = '10px ui-monospace, SFMono-Regular, Menlo, monospace';
+        ctx.fillStyle = '#64748b';
+        ctx.textAlign = 'center';
+        const sub = (s.ci === midIdx && nCols > 5 && !isFocusedSlab)
+          ? (nCols - 2) + ' rule & gate slabs'
+          : s.col.subtitle;
+        ctx.fillText(sub, botPr.x, botPr.y);
+      }
     }
 
-    // 3. Draw glowing node orbs and labels
-    for (const n of flowHitBoxes) {
+    // 4. Draw depth-sorted glowing 3D node ports
+    const sortedPorts = flowHitBoxes.slice().sort((a, b) => b.pw - a.pw);
+    for (const n of sortedPorts) {
+      if (n.x < -50 || n.x > cw + 50 || n.y < -50 || n.y > ch + 50) continue;
       const isFocus = focusNode && focusNode.key === n.key;
-      const r = isFocus ? 7.5 : (n.active ? 5.2 : 3.8);
-      const halo = ctx.createRadialGradient(n.x, n.y, 1, n.x, n.y, isFocus ? 20 : 12);
-      halo.addColorStop(0, 'rgba(' + n.hue.rgb + ',' + (n.active ? 0.95 : 0.25) + ')');
+      const depthScale = Math.max(0.65, Math.min(1.55, 4.8 / n.pw));
+      const r = (isFocus ? 7.2 : (n.active ? 4.6 : 3.2)) * depthScale;
+      const haloR = (isFocus ? 22 : (n.active ? 13 : 7)) * depthScale;
+      const halo = ctx.createRadialGradient(n.x, n.y, 0.8, n.x, n.y, haloR);
+      halo.addColorStop(0, 'rgba(' + n.hue.rgb + ',' + (n.active ? 0.95 : 0.22) + ')');
       halo.addColorStop(1, 'rgba(' + n.hue.rgb + ',0)');
       ctx.fillStyle = halo;
       ctx.beginPath();
-      ctx.arc(n.x, n.y, isFocus ? 20 : 12, 0, Math.PI * 2);
+      ctx.arc(n.x, n.y, haloR, 0, Math.PI * 2);
       ctx.fill();
 
       ctx.fillStyle = isFocus ? '#ffffff' : (n.active ? n.hue.hex : '#334155');
@@ -959,44 +1421,95 @@
       ctx.arc(n.x, n.y, r, 0, Math.PI * 2);
       ctx.fill();
 
-      // Clean compact label next to inputs / outputs / focused node
-      const showLabel = n.colIdx === 0 || n.colIdx === nCols - 1 || isFocus || flowHitBoxes.length <= 16;
+      const showLabel = isFocus || (n.colIdx === nCols - 1 && nCols > 1 && state.topology.columns[nCols - 1].items.length <= 4);
       if (showLabel) {
-        ctx.font = (isFocus ? '600 ' : '') + '11px ui-monospace, SFMono-Regular, Menlo, monospace';
-        ctx.fillStyle = isFocus ? '#f8fafc' : (n.active ? '#cbd5e1' : '#475569');
+        ctx.font = (isFocus ? '600 ' : '') + '10.5px ui-monospace, SFMono-Regular, Menlo, monospace';
+        ctx.fillStyle = isFocus ? '#f8fafc' : (n.active ? '#e2e8f0' : '#475569');
         const rightSide = n.colIdx === nCols - 1 && nCols > 1;
         const leftSide = n.colIdx === 0;
-        ctx.textAlign = leftSide ? 'right' : (rightSide ? 'left' : 'left');
-        const lx = leftSide ? n.x - 12 : n.x + 11;
-        let lbl = n.item.id;
+        ctx.textAlign = leftSide ? 'right' : 'left';
+        const lx = leftSide ? n.x - 10 : n.x + 10;
+        let lbl = n.item.label || n.item.id;
         if (n.item.kind === 'node' && state.evalRes && state.evalRes.outputs && state.evalRes.outputs[n.item.id]) {
           const val = formatOutcome(state.evalRes.outputs[n.item.id]).text;
           if (rightSide || isFocus) lbl = n.item.id + ' = ' + val;
-        } else if (n.item.kind === 'param') {
-          const pv = state.params[n.item.id];
-          lbl = n.item.id + '=' + (pv === null ? 'missing' : (pv !== undefined ? pv : 'def'));
         }
         ctx.fillText(lbl, lx, n.y + 3.5);
       }
     }
 
-    // Update floating glass callout card if hovering/pinning a node
-    updateFlowCallout(focusNode, cw, ch);
+    // 5. Draw luminous 3D Input Orb (left) and Output Verdict Orb (right) with Neural-Atlas pill boxes
+    const drawEndpointOrb = (pr, rgb, hex, tagText, subText) => {
+      if (!pr) return;
+      const g = ctx.createRadialGradient(pr.x, pr.y, 1, pr.x, pr.y, 32);
+      g.addColorStop(0, 'rgba(255,255,255,0.98)');
+      g.addColorStop(0.28, 'rgba(' + rgb + ',0.85)');
+      g.addColorStop(1, 'rgba(' + rgb + ',0)');
+      ctx.fillStyle = g;
+      ctx.beginPath();
+      ctx.arc(pr.x, pr.y, 32, 0, Math.PI * 2);
+      ctx.fill();
+
+      ctx.font = '700 11.5px ui-monospace, SFMono-Regular, Menlo, monospace';
+      const tw = Math.min(180, Math.max(66, ctx.measureText(tagText).width + 20));
+      const bx = pr.x - tw / 2, by = pr.y + 18;
+      ctx.fillStyle = 'rgba(7, 13, 27, 0.88)';
+      ctx.strokeStyle = 'rgba(' + rgb + ',0.68)';
+      ctx.lineWidth = 1.2;
+      ctx.beginPath();
+      if (typeof ctx.roundRect === 'function') ctx.roundRect(bx, by, tw, 24, 6);
+      else ctx.rect(bx, by, tw, 24);
+      ctx.fill();
+      ctx.stroke();
+      ctx.fillStyle = hex;
+      ctx.textAlign = 'center';
+      ctx.fillText(tagText.length > 22 ? tagText.slice(0, 20) + '…' : tagText, pr.x, by + 16);
+      ctx.font = '10px ui-monospace, SFMono-Regular, Menlo, monospace';
+      ctx.fillStyle = '#64748b';
+      ctx.fillText(subText, pr.x, by + 37);
+    };
+
+    const curRec = state.scrubberMode === 'records' && state.records[state.recordIdx];
+    const inTag = (curRec && curRec.id) ? curRec.id : (state.sweepAxis ? state.sweepAxis + '=' + (state.params[state.sweepAxis] || '') : 'state');
+    drawEndpointOrb(leftOrbPr, '34,211,238', '#67e8f9', inTag, 'Input state');
+
+    const primOut = state.evalRes && state.evalRes.outputs && (state.evalRes.outputs[state.primaryOutput] || Object.values(state.evalRes.outputs)[0]);
+    const primFmt = formatOutcome(primOut);
+    const outRgb = primFmt.status === 'determined' ? '245,158,11' : '244,63,94';
+    const outHex = primFmt.status === 'determined' ? '#fcd34d' : '#fda4af';
+    drawEndpointOrb(rightOrbPr, outRgb, outHex, primFmt.text, state.primaryOutput || 'Decision');
+
+    // 6. Crisp leader line from focused 3D node to glass callout card
+    const calloutPos = updateFlowCallout(focusNode, cw, ch);
+    if (focusNode && calloutPos) {
+      ctx.save();
+      ctx.strokeStyle = 'rgba(34, 211, 238, 0.72)';
+      ctx.lineWidth = 1.2;
+      ctx.beginPath();
+      ctx.moveTo(focusNode.x, focusNode.y);
+      ctx.lineTo(calloutPos.anchorX, calloutPos.anchorY);
+      ctx.stroke();
+      ctx.restore();
+    }
   }
 
   function updateFlowCallout(node, cw, ch) {
     const el = document.getElementById('flow-callout');
     if (!node) {
       el.classList.add('hidden');
-      return;
+      return null;
     }
     el.classList.remove('hidden');
     let eyebrow = 'INPUT SIGNAL';
     let desc = '';
     let metric = '';
 
-    if (node.item.kind === 'node') {
-      eyebrow = 'NODE VIEW · ' + String(node.item.op).toUpperCase();
+    if (node.item.kind === 'gate') {
+      eyebrow = 'BRANCH GATE · ' + String(node.item.op || 'gate').toUpperCase();
+      desc = node.item.description || 'AST decision gate inside ' + node.item.parentNode + '.';
+      metric = 'Status: ' + (node.active ? 'ACTIVE (fired on current state)' : 'dormant / bypassed') + ' · parent: ' + node.item.parentNode;
+    } else if (node.item.kind === 'node') {
+      eyebrow = 'RULE VIEW · ' + String(node.item.op).toUpperCase();
       desc = node.item.description || 'Exact piecewise formula node in graphula/v1 DAG.';
       const out = state.evalRes && state.evalRes.outputs && state.evalRes.outputs[node.item.id];
       const fmt = formatOutcome(out);
@@ -1018,14 +1531,15 @@
 
     el.innerHTML =
       '<div class="callout-eyebrow">' + esc(eyebrow) + '</div>' +
-      '<div class="callout-title">' + esc(node.item.id) + '</div>' +
+      '<div class="callout-title">' + esc(node.item.label || node.item.id) + '</div>' +
       '<div class="callout-desc">' + esc(desc) + '</div>' +
       '<div class="callout-metric">' + esc(metric) + '</div>';
 
-    const left = Math.min(Math.max(14, node.x + 18), Math.max(14, cw - 286));
-    const top = Math.min(Math.max(14, node.y - 54), Math.max(14, ch - 160));
+    const left = Math.min(Math.max(14, node.x + 24), Math.max(14, cw - 286));
+    const top = Math.min(Math.max(14, node.y - 68), Math.max(14, ch - 165));
     el.style.left = left + 'px';
     el.style.top = top + 'px';
+    return { anchorX: left > node.x ? left : left + 270, anchorY: top + 32 };
   }
 
   // --- View 2: Live WebGL2 3D Engine (with 2D Canvas Fallback) ---
@@ -1036,7 +1550,7 @@
     const v = parseInt(hex.replace('#', ''), 16);
     return [((v >> 16) & 255) / 255, ((v >> 8) & 255) / 255, (v & 255) / 255, a];
   }
-  function toWorld(p) { return [p[0], p[2], -p[1]]; }
+  function toWorld(p) { return [p[0], p[2] * state.zScale, -p[1]]; }
 
   function matMul(a, b) {
     const out = new Float32Array(16);
@@ -1087,7 +1601,7 @@
     const cam = state.cam;
     const cp = Math.cos(cam.pitch), sp = Math.sin(cam.pitch);
     const cy = Math.cos(cam.yaw), sy = Math.sin(cam.yaw);
-    const tx = cam.panX, ty = 0.25 + cam.panY, tz = 0;
+    const tx = cam.panX, ty = 0.34 * state.zScale + cam.panY, tz = 0;
     const eye = [tx + cam.dist * cp * sy, ty + cam.dist * sp, tz + cam.dist * cp * cy];
     return { mvp: matMul(perspective(Math.PI / 4, Math.max(w, 1) / Math.max(h, 1), 0.1, 40), lookAt(eye, [tx, ty, tz], [0, 1, 0])), eye };
   }
@@ -1132,12 +1646,17 @@
         out vec4 outColor;
         void main() {
           vec3 n = normalize(vNorm);
-          float d1 = max(dot(n, normalize(vec3(0.55, 0.95, 0.45))), 0.0);
-          float d2 = max(dot(n, normalize(vec3(-0.65, 0.40, -0.55))), 0.0);
+          vec3 l1 = normalize(vec3(0.55, 0.95, 0.45));
+          vec3 l2 = normalize(vec3(-0.65, 0.40, -0.55));
+          float d1 = max(dot(n, l1), 0.0);
+          float d2 = max(dot(n, l2), 0.0);
           vec3 v = normalize(uEye - vPos);
           float ndv = clamp(dot(n, v), 0.0, 1.0);
-          float rim = pow(1.0 - ndv, 2.5) * 0.30;
-          vec3 lit = vCol.rgb * (0.42 + 0.56 * d1 + 0.22 * d2) + vec3(0.13, 0.80, 0.95) * rim;
+          float rim = pow(1.0 - ndv, 2.5) * 0.34;
+          vec3 h1 = normalize(l1 + v);
+          float spec = pow(clamp(dot(n, h1), 0.0, 1.0), 32.0) * 0.30;
+          float ao = 0.66 + 0.34 * smoothstep(0.0, 0.55, max(vPos.y, 0.0));
+          vec3 lit = vCol.rgb * ao * (0.40 + 0.58 * d1 + 0.24 * d2) + vec3(0.13, 0.80, 0.95) * rim + vec3(0.88, 0.95, 1.0) * spec;
           outColor = vec4(lit, vCol.a);
         }`;
       const vsLine = `#version 300 es
@@ -1184,31 +1703,66 @@
     }
   }
 
+  function pushLitTri(triPos, triNorm, triCol, a, b, c, col) {
+    const ux = b[0] - a[0], uy = b[1] - a[1], uz = b[2] - a[2];
+    const vx = c[0] - a[0], vy = c[1] - a[1], vz = c[2] - a[2];
+    let nx = uy * vz - uz * vy, ny = uz * vx - ux * vz, nz = ux * vy - uy * vx;
+    const nl = Math.hypot(nx, ny, nz) || 1;
+    nx /= nl; ny /= nl; nz /= nl;
+    triPos.push(...a, ...b, ...c);
+    triNorm.push(nx, ny, nz, nx, ny, nz, nx, ny, nz);
+    triCol.push(...col, ...col, ...col);
+  }
+
   function buildSceneBuffers(scene) {
     const triPos = [], triNorm = [], triCol = [];
     const linePos = [], lineCol = [];
-    const gridCol = [0.14, 0.24, 0.40, 0.55];
+    const zTop = Math.max(1.15, state.zScale * 1.08);
+
+    // Sculpted obsidian 3D stage plinth beneath the exact plane (y in [-0.08, -0.004])
+    const ps = 1.06, py0 = -0.08, py1 = -0.004;
+    const plinthTop = [0.05, 0.09, 0.17, 0.96];
+    const plinthSide = [0.03, 0.06, 0.12, 0.98];
+    const pt = [[-ps, py1, -ps], [ps, py1, -ps], [ps, py1, ps], [-ps, py1, ps]];
+    const pb = [[-ps, py0, -ps], [ps, py0, -ps], [ps, py0, ps], [-ps, py0, ps]];
+    triPos.push(...pt[0], ...pt[2], ...pt[1], ...pt[0], ...pt[3], ...pt[2]);
+    for (let k = 0; k < 6; k++) { triNorm.push(0, 1, 0); triCol.push(...plinthTop); }
+    const pNorms = [[0, 0, -1], [1, 0, 0], [0, 0, 1], [-1, 0, 0]];
+    for (let i = 0; i < 4; i++) {
+      const j = (i + 1) % 4;
+      triPos.push(...pb[i], ...pb[j], ...pt[j], ...pb[i], ...pt[j], ...pt[i]);
+      for (let k = 0; k < 6; k++) { triNorm.push(...pNorms[i]); triCol.push(...plinthSide); }
+      linePos.push(...pt[i], ...pt[j]);
+      lineCol.push(0.18, 0.44, 0.68, 0.65, 0.18, 0.44, 0.68, 0.65);
+    }
+
+    const gridCol = [0.16, 0.30, 0.48, 0.60];
     for (let k = -4; k <= 4; k++) {
       const t = k / 4;
-      linePos.push(-1, 0, t, 1, 0, t, t, 0, -1, t, 0, 1);
+      linePos.push(-1, 0.001, t, 1, 0.001, t, t, 0.001, -1, t, 0.001, 1);
       lineCol.push(...gridCol, ...gridCol, ...gridCol, ...gridCol);
     }
-    // Axis guides: X cyan, Y violet, Z amber
-    linePos.push(-1.08, 0, 1.06, 1.08, 0, 1.06);
-    lineCol.push(0.13, 0.83, 0.93, 0.95, 0.13, 0.83, 0.93, 0.95);
-    linePos.push(-1.06, 0, 1.08, -1.06, 0, -1.08);
-    lineCol.push(0.65, 0.55, 0.98, 0.95, 0.65, 0.55, 0.98, 0.95);
-    linePos.push(-1.06, 0, 1.06, -1.06, 1.08, 1.06);
-    lineCol.push(0.96, 0.62, 0.04, 0.95, 0.96, 0.62, 0.04, 0.95);
+    // Luminous 3D Axis guides: X cyan, Y violet, Z amber (scaled with zScale)
+    linePos.push(-1.08, 0.002, 1.06, 1.12, 0.002, 1.06);
+    lineCol.push(0.13, 0.83, 0.93, 0.98, 0.13, 0.83, 0.93, 0.98);
+    linePos.push(-1.06, 0.002, 1.08, -1.06, 0.002, -1.12);
+    lineCol.push(0.65, 0.55, 0.98, 0.98, 0.65, 0.55, 0.98, 0.98);
+    linePos.push(-1.06, 0.002, 1.06, -1.06, zTop, 1.06);
+    lineCol.push(0.96, 0.62, 0.04, 0.98, 0.96, 0.62, 0.04, 0.98);
+    for (let t = 1; t <= 4; t++) {
+      const ty = (t / 4) * state.zScale;
+      linePos.push(-1.06, ty, 1.06, -1.01, ty, 1.06);
+      lineCol.push(0.96, 0.62, 0.04, 0.65, 0.96, 0.62, 0.04, 0.65);
+    }
 
     if (scene && Array.isArray(scene.cells)) {
       for (let ci = 0; ci < scene.cells.length; ci++) {
         const c = scene.cells[ci];
         const isSel = ci === state.selectedCellIdx;
         const isHov = ci === state.hoveredCellIdx;
-        const alpha = c.role === 'infeasible' ? 0.54 : (isSel ? 0.95 : (isHov ? 0.90 : 0.78));
+        const alpha = c.role === 'infeasible' ? 0.56 : (isSel ? 0.96 : (isHov ? 0.92 : 0.84));
         const col = hexToRgba(c.color, alpha);
-        const wall = [col[0] * 0.66, col[1] * 0.66, col[2] * 0.76, alpha * 0.92];
+        const wall = [col[0] * 0.68, col[1] * 0.68, col[2] * 0.80, alpha * 0.94];
         const top = c.pts.map(toWorld);
         const n = top.length;
         if (n < 3) continue;
@@ -1231,7 +1785,7 @@
           ? [1, 1, 1, 1]
           : (c.role === 'optimal' || c.role === 'plateau'
             ? [0.98, 0.80, 0.08, 0.98]
-            : (c.role === 'pareto' ? [0.75, 0.58, 0.99, 0.92] : [0.32, 0.82, 0.96, 0.54]));
+            : (c.role === 'pareto' ? [0.75, 0.58, 0.99, 0.92] : [0.32, 0.82, 0.96, 0.58]));
 
         for (let i = 0; i < n; i++) {
           const a = top[i], b = top[(i + 1) % n];
@@ -1247,7 +1801,7 @@
           }
           if (state.showWire || isSel || isHov || c.role === 'optimal' || c.role === 'plateau') {
             linePos.push(...a, ...b, ...a0, ...a);
-            lineCol.push(...edgeCol, ...edgeCol, edgeCol[0]*0.55, edgeCol[1]*0.55, edgeCol[2]*0.55, edgeCol[3]*0.5, edgeCol[0]*0.55, edgeCol[1]*0.55, edgeCol[2]*0.55, edgeCol[3]*0.5);
+            lineCol.push(...edgeCol, ...edgeCol, edgeCol[0]*0.55, edgeCol[1]*0.55, edgeCol[2]*0.55, edgeCol[3]*0.55, edgeCol[0]*0.55, edgeCol[1]*0.55, edgeCol[2]*0.55, edgeCol[3]*0.55);
           }
         }
       }
@@ -1259,42 +1813,70 @@
           toWorld([mb.x0, mb.y0, y]), toWorld([mb.x1, mb.y0, y]),
           toWorld([mb.x1, mb.y1, y]), toWorld([mb.x0, mb.y1, y]),
         ];
-        const mc = [0.22, 0.82, 0.98, 1.0];
+        const mc = [0.22, 0.88, 1.0, 1.0];
         for (let i = 0; i < 4; i++) {
           linePos.push(...cs[i], ...cs[(i + 1) % 4]);
           lineCol.push(...mc, ...mc);
         }
       }
 
+      // True 3D Volumetric Octahedral Crystal Beacons + Vertical Light Shafts
       for (const b of scene.beacons || []) {
         const w = toWorld(b.pos);
-        const topY = w[1] + 0.36;
-        const c = hexToRgba(b.color, 1.0);
-        linePos.push(w[0], w[1], w[2], w[0], topY, w[2]);
+        const shaftH = 0.42;
+        const cy = w[1] + shaftH;
+        const cr = 0.055, ch = 0.085;
+        const c = hexToRgba(b.color, 0.96);
+        const topV = [w[0], cy + ch, w[2]];
+        const botV = [w[0], cy - ch, w[2]];
+        const ring = [
+          [w[0] + cr, cy, w[2]],
+          [w[0], cy, w[2] + cr],
+          [w[0] - cr, cy, w[2]],
+          [w[0], cy, w[2] - cr],
+        ];
+        for (let s = 0; s < 4; s++) {
+          const r0 = ring[s], r1 = ring[(s + 1) % 4];
+          pushLitTri(triPos, triNorm, triCol, topV, r0, r1, c);
+          pushLitTri(triPos, triNorm, triCol, botV, r1, r0, [c[0]*0.75, c[1]*0.75, c[2]*0.75, c[3]]);
+        }
+        // Luminous vertical beacon stem + roof target ring
+        linePos.push(w[0], w[1], w[2], w[0], cy - ch, w[2]);
         lineCol.push(...c, 1, 1, 1, 1);
-        const segs = 16, r = 0.045;
+        const segs = 18, rr = 0.065;
         for (let s = 0; s < segs; s++) {
           const a0 = (s / segs) * Math.PI * 2;
           const a1 = ((s + 1) / segs) * Math.PI * 2;
-          linePos.push(w[0] + Math.cos(a0)*r, topY, w[2] + Math.sin(a0)*r, w[0] + Math.cos(a1)*r, topY, w[2] + Math.sin(a1)*r);
+          linePos.push(w[0] + Math.cos(a0)*rr, w[1] + 0.012, w[2] + Math.sin(a0)*rr, w[0] + Math.cos(a1)*rr, w[1] + 0.012, w[2] + Math.sin(a1)*rr);
           lineCol.push(...c, ...c);
         }
       }
 
+      // True 3D Extruded Parabolic Flip Arch Ribbon
       if (scene.flipArc) {
         const p0 = toWorld(scene.flipArc.from);
         const p1 = toWorld(scene.flipArc.to);
-        const peak = Math.max(p0[1], p1[1]) + 0.44;
+        const peak = Math.max(p0[1], p1[1]) + 0.56;
         const steps = 28;
+        const dx = p1[0] - p0[0], dz = p1[2] - p0[2];
+        const plen = Math.hypot(dx, dz) || 1;
+        const px = (-dz / plen) * 0.022, pz = (dx / plen) * 0.022;
+        const q = (t) => [
+          p0[0] + dx * t,
+          (1 - t)*(1 - t)*p0[1] + 2*(1 - t)*t*peak + t*t*p1[1],
+          p0[2] + dz * t,
+        ];
         for (let s = 0; s < steps; s++) {
           const t0 = s / steps, t1 = (s + 1) / steps;
-          const q = (t) => [
-            p0[0] + (p1[0] - p0[0]) * t,
-            (1 - t)*(1 - t)*p0[1] + 2*(1 - t)*t*peak + t*t*p1[1],
-            p0[2] + (p1[2] - p0[2]) * t,
-          ];
-          linePos.push(...q(t0), ...q(t1));
-          lineCol.push(0.13 + 0.83*t0, 0.83 - 0.21*t0, 0.93 - 0.89*t0, 1, 0.13 + 0.83*t1, 0.83 - 0.21*t1, 0.93 - 0.89*t1, 1);
+          const a = q(t0), b = q(t1);
+          const colA = [0.13 + 0.83*t0, 0.83 - 0.21*t0, 0.93 - 0.89*t0, 0.92];
+          const colB = [0.13 + 0.83*t1, 0.83 - 0.21*t1, 0.93 - 0.89*t1, 0.92];
+          const aL = [a[0] - px, a[1], a[2] - pz], aR = [a[0] + px, a[1], a[2] + pz];
+          const bL = [b[0] - px, b[1], b[2] - pz], bR = [b[0] + px, b[1], b[2] + pz];
+          pushLitTri(triPos, triNorm, triCol, aL, bL, bR, colA);
+          pushLitTri(triPos, triNorm, triCol, aL, bR, aR, colB);
+          linePos.push(...a, ...b);
+          lineCol.push(...colA, ...colB);
         }
       }
     }
@@ -1306,6 +1888,22 @@
       linePos: new Float32Array(linePos),
       lineCol: new Float32Array(lineCol),
     };
+  }
+
+  function updateGLAxisLabels(mvp, cssW, cssH) {
+    const host = document.getElementById('gl-axis-labels');
+    if (!host || !state.scene3d) return;
+    const zTop = Math.max(1.15, state.zScale * 1.08) + 0.08;
+    const pts = [
+      { cls: 'ax-x', text: 'X · ' + state.scene3d.axisX, p: projectPt(mvp, cssW, cssH, [1.18, 0.02, 1.08]) },
+      { cls: 'ax-y', text: 'Y · ' + state.scene3d.axisY, p: projectPt(mvp, cssW, cssH, [-1.08, 0.02, -1.18]) },
+      { cls: 'ax-z', text: 'Z · ' + state.scene3d.axisZ, p: projectPt(mvp, cssW, cssH, [-1.06, zTop, 1.06]) },
+    ];
+    host.innerHTML = pts
+      .filter((item) => item.p && item.p[0] > 10 && item.p[0] < cssW - 10 && item.p[1] > 10 && item.p[1] < cssH - 10)
+      .map((item) =>
+        '<div class="gl-axis-tag ' + item.cls + '" style="left:' + item.p[0].toFixed(1) + 'px;top:' + item.p[1].toFixed(1) + 'px">' + esc(item.text) + '</div>'
+      ).join('');
   }
 
   function redrawWebGL() {
@@ -1389,9 +1987,10 @@
         ctx.globalAlpha = 1;
         ctx.strokeStyle = f.i === state.selectedCellIdx ? '#ffffff' : '#38bdf8';
         ctx.lineWidth = f.i === state.selectedCellIdx ? 2.4 * dpr : 1 * dpr;
-        ctx.stroke();
+      ctx.stroke();
       }
     }
+    updateGLAxisLabels(mvp, rect.width, rect.height);
   }
 
   function pickCell3D(clientX, clientY) {
@@ -1411,6 +2010,517 @@
       }
     }
     return best;
+  }
+
+  // --- View 3: Live Cadence Compare (Traditional Grid / Page-Skip vs Graphula Exact Wall-Walk) ---
+  function findCellAtNorm2D(cells, x, y) {
+    for (let i = 0; i < cells.length; i++) {
+      const poly = cells[i].pts;
+      if (poly && poly.length >= 3 && pointInPoly2D(x, y, poly)) return i;
+    }
+    return -1;
+  }
+
+  function buildCadencePlan(scene) {
+    if (!scene || !Array.isArray(scene.cells) || scene.cells.length === 0) return null;
+    const cells = scene.cells;
+    const nCells = cells.length;
+    const recMult = scene.mode === 'tune2d' ? Math.max(1, state.records.length) : 1;
+
+    // 1. Extract real interior hyperplane walls & exact dual-graph shared borders from WASM polygons
+    const eps = 2e-3;
+    const onBox = (a, b) =>
+      (Math.abs(a[0] + 1) < eps && Math.abs(b[0] + 1) < eps) ||
+      (Math.abs(a[0] - 1) < eps && Math.abs(b[0] - 1) < eps) ||
+      (Math.abs(a[1] + 1) < eps && Math.abs(b[1] + 1) < eps) ||
+      (Math.abs(a[1] - 1) < eps && Math.abs(b[1] - 1) < eps);
+    const ptNear = (p, q) => Math.hypot(p[0] - q[0], p[1] - q[1]) < 4e-3;
+
+    const adj = Array.from({ length: nCells }, () => []);
+    const sharedWalls = [];
+    const seenPair = new Set();
+    const cellEdges = cells.map((c) => {
+      const es = [];
+      const pts = c.pts || [];
+      for (let k = 0; k < pts.length; k++) {
+        const a = pts[k], b = pts[(k + 1) % pts.length];
+        if (!onBox(a, b)) es.push([a, b]);
+      }
+      return es;
+    });
+
+    for (let i = 0; i < nCells; i++) {
+      for (let j = i + 1; j < nCells; j++) {
+        let matched = null;
+        for (const e1 of cellEdges[i]) {
+          for (const e2 of cellEdges[j]) {
+            if ((ptNear(e1[0], e2[1]) && ptNear(e1[1], e2[0])) || (ptNear(e1[0], e2[0]) && ptNear(e1[1], e2[1]))) {
+              matched = e1;
+              break;
+            }
+          }
+          if (matched) break;
+        }
+        if (matched && !seenPair.has(i + ':' + j)) {
+          seenPair.add(i + ':' + j);
+          const wall = {
+            u: i,
+            v: j,
+            a: [matched[0][0], matched[0][1]],
+            b: [matched[1][0], matched[1][1]],
+            mid: [(matched[0][0] + matched[1][0]) * 0.5, (matched[0][1] + matched[1][1]) * 0.5],
+          };
+          sharedWalls.push(wall);
+          adj[i].push({ to: j, wall });
+          adj[j].push({ to: i, wall });
+        }
+      }
+    }
+
+    // BFS dual-graph spanning walk across shared borders (pure O(1) wall crossings!)
+    const visited = new Set();
+    const walkSteps = [];
+    const startIdx = 0;
+    const runBfsFrom = (root) => {
+      const q = [root];
+      visited.add(root);
+      walkSteps.push({ from: -1, to: root, wall: null });
+      while (q.length > 0) {
+        const cur = q.shift();
+        for (const nb of adj[cur]) {
+          if (!visited.has(nb.to)) {
+            visited.add(nb.to);
+            walkSteps.push({ from: cur, to: nb.to, wall: nb.wall });
+            q.push(nb.to);
+          }
+        }
+      }
+    };
+    runBfsFrom(startIdx);
+    for (let i = 0; i < nCells; i++) {
+      if (!visited.has(i)) runBfsFrom(i);
+    }
+
+    // 2. Build real traditional probes (Page-Skip Stride, Grid 16x16, or Dense 40x40)
+    const mode = state.cadenceMode || 'skip';
+    const probes = [];
+    const skipArcs = [];
+    const seenCells = new Set();
+
+    if (mode === 'skip') {
+      // Coarse 8x8 stride probes; skip interiors whenever adjacent endpoints hit the same cell!
+      const N = 8;
+      const gridCell = [];
+      for (let r = 0; r < N; r++) {
+        const row = [];
+        const y = -0.92 + (r / (N - 1)) * 1.84;
+        for (let c = 0; c < N; c++) {
+          const x = -0.92 + (c / (N - 1)) * 1.84;
+          const ci = findCellAtNorm2D(cells, x, y);
+          const firstHit = ci >= 0 && !seenCells.has(ci);
+          if (ci >= 0) seenCells.add(ci);
+          probes.push({ x, y, cell: ci, redundant: !firstHit, kind: 'stride' });
+          row.push({ x, y, cell: ci });
+
+          if (c > 0) {
+            const prev = row[c - 1];
+            if (prev.cell === ci && ci >= 0) {
+              // Page-skip assumes nothing sits between prev and cur — check if it jumped over another cell!
+              let jumped = -1;
+              for (let s = 1; s <= 5; s++) {
+                const t = s / 6;
+                const midC = findCellAtNorm2D(cells, prev.x + (x - prev.x) * t, y);
+                if (midC >= 0 && midC !== ci) { jumped = midC; break; }
+              }
+              skipArcs.push({ a: [prev.x, prev.y], b: [x, y], probeIdx: probes.length - 1, jumped });
+            } else if (prev.cell !== ci) {
+              // Adaptive local refinement probe on detected edge change
+              const mx = (prev.x + x) * 0.5;
+              const mc = findCellAtNorm2D(cells, mx, y);
+              const mf = mc >= 0 && !seenCells.has(mc);
+              if (mc >= 0) seenCells.add(mc);
+              probes.push({ x: mx, y, cell: mc, redundant: !mf, kind: 'refine' });
+            }
+          }
+        }
+        gridCell.push(row);
+        if (r > 0) {
+          for (let c = 0; c < N; c++) {
+            const up = gridCell[r - 1][c];
+            const cur = row[c];
+            if (up.cell === cur.cell && cur.cell >= 0) {
+              let jumped = -1;
+              for (let s = 1; s <= 5; s++) {
+                const t = s / 6;
+                const midC = findCellAtNorm2D(cells, cur.x, up.y + (cur.y - up.y) * t);
+                if (midC >= 0 && midC !== cur.cell) { jumped = midC; break; }
+              }
+              if (jumped >= 0) {
+                skipArcs.push({ a: [up.x, up.y], b: [cur.x, cur.y], probeIdx: probes.length - 1, jumped });
+              }
+            }
+          }
+        }
+      }
+    } else {
+      const N = mode === 'dense' ? 40 : 16;
+      for (let r = 0; r < N; r++) {
+        const y = -0.96 + (r / (N - 1)) * 1.92;
+        for (let c = 0; c < N; c++) {
+          const x = -0.96 + (c / (N - 1)) * 1.92;
+          const ci = findCellAtNorm2D(cells, x, y);
+          const firstHit = ci >= 0 && !seenCells.has(ci);
+          if (ci >= 0) seenCells.add(ci);
+          probes.push({ x, y, cell: ci, redundant: !firstHit, kind: 'grid' });
+        }
+      }
+    }
+
+    const missedCells = new Set();
+    for (let i = 0; i < nCells; i++) {
+      if (!seenCells.has(i)) missedCells.add(i);
+    }
+
+    // In Page-Skip mode, mark every coarse 8x8 stride box whose skipped interior hides a missed exact witness!
+    if (mode === 'skip' && missedCells.size > 0) {
+      const N = 8;
+      const step = 1.84 / (N - 1);
+      for (const mi of missedCells) {
+        const w = cells[mi].witness;
+        if (!w) continue;
+        const c = Math.max(0, Math.min(N - 2, Math.floor((w[0] + 0.92) / step)));
+        const r = Math.max(0, Math.min(N - 2, Math.floor((w[1] + 0.92) / step)));
+        const x0 = -0.92 + c * step, x1 = x0 + step;
+        const y0 = -0.92 + r * step, y1 = y0 + step;
+        skipArcs.push({ a: [x0, y0], b: [x1, y1], probeIdx: Math.min(probes.length - 1, (r + 1) * N + c), jumped: mi });
+      }
+    }
+
+    return {
+      mode,
+      scene,
+      cells,
+      nCells,
+      recMult,
+      sharedWalls,
+      walkSteps,
+      probes,
+      skipArcs,
+      missedCells,
+      hitTotal: seenCells.size,
+      totalEvals: probes.length * recMult,
+    };
+  }
+
+  function cadenceProject(x, y, z, cw, ch, tilt) {
+    if (!tilt) {
+      const pad = 26;
+      const side = Math.min(cw - pad * 2, ch - pad * 2);
+      const ox = (cw - side) * 0.5, oy = (ch - side) * 0.5;
+      return [ox + ((x + 1) * 0.5) * side, oy + ((1 - y) * 0.5) * side];
+    }
+    const camDist = 3.55, yaw = -0.38, pitch = 0.78;
+    const cp = Math.cos(pitch), sp = Math.sin(pitch);
+    const cy = Math.cos(yaw), sy = Math.sin(yaw);
+    const eye = [camDist * cp * sy, 0.14 + camDist * sp, camDist * cp * cy];
+    const mvp = matMul(perspective(Math.PI / 4.2, Math.max(cw, 1) / Math.max(ch, 1), 0.1, 40), lookAt(eye, [0, 0.12, 0], [0, 1, 0]));
+    const pr = projectPt(mvp, cw, ch, [x, z, -y]);
+    return pr ? [pr[0], pr[1]] : null;
+  }
+
+  function drawCadenceCompare() {
+    const plan = state.cadencePlan || (state.cadencePlan = buildCadencePlan(state.scene3d));
+    const leftCanvas = document.getElementById('cadence-left-canvas');
+    const rightCanvas = document.getElementById('cadence-right-canvas');
+    if (!plan || !leftCanvas || !rightCanvas) return;
+
+    const prep = (canvas) => {
+      const rect = canvas.getBoundingClientRect();
+      if (rect.width < 10 || rect.height < 10) return null;
+      const dpr = Math.min(window.devicePixelRatio || 1, 2);
+      const w = Math.round(rect.width * dpr), h = Math.round(rect.height * dpr);
+      if (canvas.width !== w || canvas.height !== h) { canvas.width = w; canvas.height = h; }
+      const ctx = canvas.getContext('2d');
+      ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+      return { ctx, cw: rect.width, ch: rect.height };
+    };
+    const L = prep(leftCanvas), R = prep(rightCanvas);
+    if (!L || !R) return;
+
+    const tilt = state.cadenceTilt;
+    const t = Math.max(0, Math.min(1, state.cadenceT));
+
+    const drawBackdrop = (ctx, cw, ch) => {
+      const bg = ctx.createRadialGradient(cw * 0.5, ch * 0.5, 16, cw * 0.5, ch * 0.5, Math.max(cw, ch) * 0.72);
+      bg.addColorStop(0, '#0d1a34');
+      bg.addColorStop(0.65, '#070d1b');
+      bg.addColorStop(1, '#03060e');
+      ctx.fillStyle = bg;
+      ctx.fillRect(0, 0, cw, ch);
+
+      // Plane bounding box frame
+      const corners = [[-1, -1], [1, -1], [1, 1], [-1, 1]].map((c) => cadenceProject(c[0], c[1], 0, cw, ch, tilt));
+      if (corners.every(Boolean)) {
+        ctx.fillStyle = 'rgba(10, 18, 36, 0.72)';
+        ctx.strokeStyle = 'rgba(56, 189, 248, 0.32)';
+        ctx.lineWidth = 1.2;
+        ctx.beginPath();
+        ctx.moveTo(corners[0][0], corners[0][1]);
+        for (let k = 1; k < 4; k++) ctx.lineTo(corners[k][0], corners[k][1]);
+        ctx.closePath();
+        ctx.fill();
+        ctx.stroke();
+      }
+    };
+
+    const drawPoly = (ctx, pts, z, cw, ch, fill, stroke, lw) => {
+      const proj = pts.map((p) => cadenceProject(p[0], p[1], z, cw, ch, tilt));
+      if (proj.some((p) => !p)) return null;
+      ctx.beginPath();
+      ctx.moveTo(proj[0][0], proj[0][1]);
+      for (let k = 1; k < proj.length; k++) ctx.lineTo(proj[k][0], proj[k][1]);
+      ctx.closePath();
+      if (fill) { ctx.fillStyle = fill; ctx.fill(); }
+      if (stroke) { ctx.strokeStyle = stroke; ctx.lineWidth = lw || 1; ctx.stroke(); }
+      return proj;
+    };
+
+    // === LEFT PANE: Traditional Cadence (Page-Skip Stride / Fixed Grid) ===
+    drawBackdrop(L.ctx, L.cw, L.ch);
+    const doneProbes = Math.min(plan.probes.length, Math.max(1, Math.floor(t * plan.probes.length)));
+    const hitSoFar = new Set();
+    let redundantSoFar = 0;
+    for (let i = 0; i < doneProbes; i++) {
+      const pr = plan.probes[i];
+      if (pr.cell >= 0) hitSoFar.add(pr.cell);
+      if (pr.redundant) redundantSoFar++;
+    }
+
+    // Draw true polygons faintly underneath; highlight missed cells in flashing crimson as race finishes
+    const placedMissedLabels = [];
+    for (let i = 0; i < plan.nCells; i++) {
+      const c = plan.cells[i];
+      const wasHit = hitSoFar.has(i);
+      const isMissedEnd = t > 0.88 && plan.missedCells.has(i);
+      const fill = isMissedEnd
+        ? 'rgba(244, 63, 94, 0.44)'
+        : (wasHit ? 'rgba(56, 189, 248, 0.12)' : 'rgba(30, 41, 59, 0.28)');
+      const stroke = isMissedEnd ? '#fb7185' : 'rgba(71, 85, 105, 0.35)';
+      drawPoly(L.ctx, c.pts, 0.005, L.cw, L.ch, fill, stroke, isMissedEnd ? 2.0 : 0.7);
+      if (isMissedEnd) {
+        const w = cadenceProject(c.witness[0], c.witness[1], 0.04, L.cw, L.ch, tilt);
+        if (w && placedMissedLabels.every((p) => Math.hypot(p[0] - w[0], p[1] - w[1]) > 28)) {
+          placedMissedLabels.push(w);
+          L.ctx.font = '700 9.5px ui-monospace, SFMono-Regular, Menlo, monospace';
+          L.ctx.fillStyle = '#fda4af';
+          L.ctx.textAlign = 'center';
+          L.ctx.fillText('MISSED', w[0], w[1]);
+        }
+      }
+    }
+
+    // Draw page-skip leap arcs (showing spans jumped blindly because endpoints matched!)
+    if (plan.mode === 'skip') {
+      for (const arc of plan.skipArcs) {
+        if (arc.probeIdx >= doneProbes) continue;
+        const p0 = cadenceProject(arc.a[0], arc.a[1], 0.02, L.cw, L.ch, tilt);
+        const p1 = cadenceProject(arc.b[0], arc.b[1], 0.02, L.cw, L.ch, tilt);
+        const pm = cadenceProject((arc.a[0] + arc.b[0]) * 0.5, (arc.a[1] + arc.b[1]) * 0.5, arc.jumped >= 0 ? 0.16 : 0.08, L.cw, L.ch, tilt);
+        if (!p0 || !p1 || !pm) continue;
+        L.ctx.save();
+        L.ctx.setLineDash([4, 3]);
+        L.ctx.strokeStyle = arc.jumped >= 0 ? 'rgba(244, 63, 94, 0.85)' : 'rgba(148, 163, 184, 0.30)';
+        L.ctx.lineWidth = arc.jumped >= 0 ? 1.8 : 0.9;
+        L.ctx.beginPath();
+        L.ctx.moveTo(p0[0], p0[1]);
+        L.ctx.quadraticCurveTo(pm[0], pm[1], p1[0], p1[1]);
+        L.ctx.stroke();
+        L.ctx.restore();
+      }
+    }
+
+    // Draw executed probe dots (dim gray = redundant interior eval, bright cyan = first discovery)
+    const dotR = plan.mode === 'dense' ? 1.6 : (plan.mode === 'grid' ? 2.6 : 3.4);
+    for (let i = 0; i < doneProbes; i++) {
+      const pr = plan.probes[i];
+      const pt = cadenceProject(pr.x, pr.y, 0.015, L.cw, L.ch, tilt);
+      if (!pt) continue;
+      L.ctx.fillStyle = pr.redundant ? 'rgba(148, 163, 184, 0.48)' : '#22d3ee';
+      L.ctx.beginPath();
+      L.ctx.arc(pt[0], pt[1], pr.redundant ? dotR * 0.8 : dotR * 1.25, 0, Math.PI * 2);
+      L.ctx.fill();
+    }
+    // Active scanning laser head on Left
+    const lastP = plan.probes[doneProbes - 1];
+    if (lastP && t < 0.99) {
+      const lp = cadenceProject(lastP.x, lastP.y, 0.03, L.cw, L.ch, tilt);
+      if (lp) {
+        const g = L.ctx.createRadialGradient(lp[0], lp[1], 1, lp[0], lp[1], 14);
+        g.addColorStop(0, 'rgba(255,255,255,0.95)');
+        g.addColorStop(0.45, 'rgba(244,63,94,0.75)');
+        g.addColorStop(1, 'rgba(244,63,94,0)');
+        L.ctx.fillStyle = g;
+        L.ctx.beginPath();
+        L.ctx.arc(lp[0], lp[1], 14, 0, Math.PI * 2);
+        L.ctx.fill();
+      }
+    }
+
+    // === RIGHT PANE: Graphula Exact Cadence (Symbolic Hyperplanes -> Dual-Graph Wall Walk) ===
+    drawBackdrop(R.ctx, R.cw, R.ch);
+    const phase1 = Math.min(1, t / 0.28);
+    const phase2 = Math.max(0, Math.min(1, (t - 0.28) / 0.14));
+    const phase3 = Math.max(0, Math.min(1, (t - 0.42) / 0.54));
+
+    const stepsDone = phase3 > 0 ? Math.min(plan.walkSteps.length, Math.max(1, Math.floor(phase3 * plan.walkSteps.length))) : 0;
+    const walkedCells = new Set();
+    const crossedWalls = new Set();
+    for (let s = 0; s < stepsDone; s++) {
+      walkedCells.add(plan.walkSteps[s].to);
+      if (plan.walkSteps[s].wall) crossedWalls.add(plan.walkSteps[s].wall);
+    }
+
+    // Phase 2 & 3: Exact proven convex polytopes (extruded slightly in 3D when tilted!)
+    if (phase2 > 0) {
+      for (let i = 0; i < plan.nCells; i++) {
+        const c = plan.cells[i];
+        const isWalked = walkedCells.has(i);
+        const isOpt = c.role === 'optimal' || c.role === 'plateau';
+        const hLift = tilt ? ((isWalked ? (c.witness[2] || 0.25) * 0.42 : 0.04) * phase2) : 0;
+        const rgba = hexToRgba(c.color, isWalked ? 0.62 : 0.16 * phase2);
+        const fill = 'rgba(' + Math.round(rgba[0]*255) + ',' + Math.round(rgba[1]*255) + ',' + Math.round(rgba[2]*255) + ',' + rgba[3].toFixed(2) + ')';
+        const stroke = isOpt && isWalked ? '#fbbf24' : (isWalked ? '#67e8f9' : 'rgba(56, 189, 248, 0.34)');
+        // Extrude subtle side walls when tilted & walked
+        if (tilt && hLift > 0.03) {
+          for (let k = 0; k < c.pts.length; k++) {
+            const a = c.pts[k], b = c.pts[(k + 1) % c.pts.length];
+            const a0 = cadenceProject(a[0], a[1], 0, R.cw, R.ch, true);
+            const b0 = cadenceProject(b[0], b[1], 0, R.cw, R.ch, true);
+            const a1 = cadenceProject(a[0], a[1], hLift, R.cw, R.ch, true);
+            const b1 = cadenceProject(b[0], b[1], hLift, R.cw, R.ch, true);
+            if (a0 && b0 && a1 && b1) {
+              R.ctx.fillStyle = 'rgba(' + Math.round(rgba[0]*170) + ',' + Math.round(rgba[1]*170) + ',' + Math.round(rgba[2]*200) + ',0.42)';
+              R.ctx.beginPath();
+              R.ctx.moveTo(a0[0], a0[1]); R.ctx.lineTo(b0[0], b0[1]); R.ctx.lineTo(b1[0], b1[1]); R.ctx.lineTo(a1[0], a1[1]);
+              R.ctx.closePath(); R.ctx.fill();
+            }
+          }
+        }
+        drawPoly(R.ctx, c.pts, hLift, R.cw, R.ch, fill, stroke, isOpt && isWalked ? 2.1 : 1.0);
+      }
+    }
+
+    // Phase 1: Exact rational walls shooting across the plane directly from the AST (0 point samples!)
+    const wallsToShow = Math.max(1, Math.ceil(phase1 * plan.sharedWalls.length));
+    for (let wi = 0; wi < Math.min(wallsToShow, plan.sharedWalls.length); wi++) {
+      const w = plan.sharedWalls[wi];
+      const frac = wi === wallsToShow - 1 ? Math.min(1, (phase1 * plan.sharedWalls.length) - wi) : 1;
+      const bx = w.a[0] + (w.b[0] - w.a[0]) * frac;
+      const by = w.a[1] + (w.b[1] - w.a[1]) * frac;
+      const p0 = cadenceProject(w.a[0], w.a[1], 0.02, R.cw, R.ch, tilt);
+      const p1 = cadenceProject(bx, by, 0.02, R.cw, R.ch, tilt);
+      if (!p0 || !p1) continue;
+      const isCrossed = crossedWalls.has(w);
+      R.ctx.strokeStyle = isCrossed ? '#fbbf24' : 'rgba(34, 211, 238, 0.85)';
+      R.ctx.lineWidth = isCrossed ? 2.4 : 1.5;
+      R.ctx.beginPath();
+      R.ctx.moveTo(p0[0], p0[1]);
+      R.ctx.lineTo(p1[0], p1[1]);
+      R.ctx.stroke();
+    }
+
+    // Phase 3: Dual-graph wall-crossing hops connecting exact witnesses across shared borders!
+    R.ctx.save();
+    for (let s = 1; s < stepsDone; s++) {
+      const st = plan.walkSteps[s];
+      const u = plan.cells[st.from], v = plan.cells[st.to];
+      if (!u || !v) continue;
+      const uz = tilt ? (u.witness[2] || 0.25) * 0.42 + 0.03 : 0.03;
+      const vz = tilt ? (v.witness[2] || 0.25) * 0.42 + 0.03 : 0.03;
+      const pu = cadenceProject(u.witness[0], u.witness[1], uz, R.cw, R.ch, tilt);
+      const pv = cadenceProject(v.witness[0], v.witness[1], vz, R.cw, R.ch, tilt);
+      if (!pu || !pv) continue;
+      R.ctx.strokeStyle = s === stepsDone - 1 ? '#ffffff' : 'rgba(251, 191, 36, 0.72)';
+      R.ctx.lineWidth = s === stepsDone - 1 ? 2.4 : 1.4;
+      R.ctx.beginPath();
+      R.ctx.moveTo(pu[0], pu[1]);
+      if (st.wall) {
+        const pm = cadenceProject(st.wall.mid[0], st.wall.mid[1], Math.max(uz, vz) + 0.06, R.cw, R.ch, tilt);
+        if (pm) R.ctx.quadraticCurveTo(pm[0], pm[1], pv[0], pv[1]);
+        else R.ctx.lineTo(pv[0], pv[1]);
+      } else {
+        R.ctx.lineTo(pv[0], pv[1]);
+      }
+      R.ctx.stroke();
+    }
+    R.ctx.restore();
+
+    // Active dual-graph cursor orb + final max-margin gold target diamond
+    if (stepsDone > 0) {
+      const curCell = plan.cells[plan.walkSteps[stepsDone - 1].to];
+      const cz = tilt ? (curCell.witness[2] || 0.25) * 0.42 + 0.05 : 0.04;
+      const cp = cadenceProject(curCell.witness[0], curCell.witness[1], cz, R.cw, R.ch, tilt);
+      if (cp) {
+        const g = R.ctx.createRadialGradient(cp[0], cp[1], 1, cp[0], cp[1], 16);
+        g.addColorStop(0, 'rgba(255,255,255,0.98)');
+        g.addColorStop(0.45, 'rgba(34,211,238,0.85)');
+        g.addColorStop(1, 'rgba(34,211,238,0)');
+        R.ctx.fillStyle = g;
+        R.ctx.beginPath();
+        R.ctx.arc(cp[0], cp[1], 16, 0, Math.PI * 2);
+        R.ctx.fill();
+      }
+    }
+    if (phase3 >= 0.98 && plan.scene.beacons && plan.scene.beacons.length > 0) {
+      const optB = plan.scene.beacons.find((b) => b.kind === 'optimum') || plan.scene.beacons[0];
+      const bz = tilt ? (optB.pos[2] || 0.4) * 0.42 + 0.08 : 0.04;
+      const bp = cadenceProject(optB.pos[0], optB.pos[1], bz, R.cw, R.ch, tilt);
+      if (bp) {
+        R.ctx.fillStyle = '#fbbf24';
+        R.ctx.strokeStyle = '#ffffff';
+        R.ctx.lineWidth = 1.6;
+        R.ctx.beginPath();
+        R.ctx.moveTo(bp[0], bp[1] - 7); R.ctx.lineTo(bp[0] + 6, bp[1]); R.ctx.lineTo(bp[0], bp[1] + 7); R.ctx.lineTo(bp[0] - 6, bp[1]);
+        R.ctx.closePath(); R.ctx.fill(); R.ctx.stroke();
+      }
+    }
+
+    // Update Live HUD cards & plain-English contrast bar
+    const modeLabel = plan.mode === 'skip' ? 'PAGE-SKIP STRIDE' : (plan.mode === 'dense' ? 'DENSE 40×40 GRID' : 'GRID 16×16');
+    const leftEvals = doneProbes * plan.recMult;
+    const wastedPct = doneProbes > 0 ? Math.round((redundantSoFar / doneProbes) * 100) : 0;
+    const missedNow = plan.nCells - hitSoFar.size;
+    const jumpedCount = plan.mode === 'skip' ? plan.skipArcs.filter((a) => a.probeIdx < doneProbes && a.jumped >= 0).length : 0;
+
+    document.getElementById('cad-left-title').textContent = 'TRADITIONAL · ' + modeLabel;
+    document.getElementById('cad-left-stat').textContent = leftEvals.toLocaleString() + ' full evals';
+    document.getElementById('cad-left-hud').innerHTML =
+      '<div class="chud-item"><span class="chud-k">Full DAG Evals</span><span class="chud-v bad">' + leftEvals.toLocaleString() + '</span></div>' +
+      '<div class="chud-item"><span class="chud-k">Wasted Interior</span><span class="chud-v amber">' + wastedPct + '%</span></div>' +
+      '<div class="chud-item"><span class="chud-k">Cells Hit</span><span class="chud-v ' + (missedNow > 0 ? 'bad' : 'amber') + '">' + hitSoFar.size + ' / ' + plan.nCells + (missedNow > 0 ? ' (' + missedNow + ' missed)' : ' (unproven)') + '</span></div>';
+
+    const phaseTxt = t < 0.28 ? '1. Extracting exact walls' : (t < 0.42 ? '2. Locking exact cells' : '3. Dual-graph wall walk');
+    const crossingsDone = crossedWalls.size;
+    document.getElementById('cad-right-stat').textContent = phaseTxt;
+    document.getElementById('cad-right-hud').innerHTML =
+      '<div class="chud-item"><span class="chud-k">Symbolic Pass</span><span class="chud-v good">1 pass (' + plan.recMult + (plan.recMult === 1 ? ' graph' : ' recs') + ')</span></div>' +
+      '<div class="chud-item"><span class="chud-k">Border Hops</span><span class="chud-v">' + crossingsDone + ' hops (' + plan.sharedWalls.length + ' walls)</span></div>' +
+      '<div class="chud-item"><span class="chud-k">Cells Proven</span><span class="chud-v good">' + (phase2 > 0.5 ? plan.nCells : walkedCells.size) + ' / ' + plan.nCells + ' (100%)</span></div>';
+
+    const sumEl = document.getElementById('cadence-summary');
+    if (plan.mode === 'skip') {
+      sumEl.innerHTML =
+        '<strong>Why Graphula is not page skipping:</strong> Page-skipping leaps between matching endpoints and ' +
+        (plan.missedCells.size > 0
+          ? '<span class="warn-txt">blindly jumped over ' + plan.missedCells.size + ' of ' + plan.nCells + ' exact regimes</span> (' + jumpedCount + ' blind span skips, ' + plan.totalEvals.toLocaleString() + ' evals). '
+          : 'still burned <strong>' + plan.totalEvals.toLocaleString() + '</strong> blind evals with zero proof that no narrow cliff hides between probes. ') +
+        'Graphula reads the AST once (<strong>1 pass, 0 grid samples</strong>) to extract all <strong>' + plan.sharedWalls.length + '</strong> exact i128 shared walls, then walks cell-to-cell across borders updating O(1) per crossing — proving <strong>' + plan.nCells + '/' + plan.nCells + '</strong> regimes.';
+    } else {
+      sumEl.innerHTML =
+        '<strong>Fixed-cadence grid vs. Graphula:</strong> ' + esc(modeLabel) + ' executes <strong>' + plan.totalEvals.toLocaleString() + '</strong> full evaluations (' + wastedPct + '% redundant interior repeats' +
+        (plan.missedCells.size > 0 ? ', <span class="warn-txt">missing ' + plan.missedCells.size + ' exact cell(s)</span>' : ', still with zero exact wall proof') +
+        '). Graphula slices the plane in <strong>1 symbolic pass</strong> (' + plan.sharedWalls.length + ' exact borders) and proves all <strong>' + plan.nCells + '/' + plan.nCells + '</strong> polytopes with exact i128 margins.';
+    }
   }
 
   // --- Right Floating Decision Inspector & Sensitivity Spectrum ---
@@ -1860,7 +2970,38 @@
     document.querySelectorAll('.tab-btn').forEach((btn) => {
       btn.addEventListener('click', () => switchView(btn.dataset.view));
     });
+    document.getElementById('btn-flow-cadence').addEventListener('click', () => switchView('cadence'));
     document.getElementById('btn-flow-jump3d').addEventListener('click', () => switchView('plane3d'));
+
+    // Cadence Compare controls
+    const setCadMode = (mode, activeId) => {
+      state.cadenceMode = mode;
+      state.cadenceT = 0;
+      state.cadencePlan = buildCadencePlan(state.scene3d);
+      ['cad-mode-skip', 'cad-mode-grid', 'cad-mode-dense'].forEach((id) => document.getElementById(id).classList.toggle('active', id === activeId));
+      drawCadenceCompare();
+    };
+    document.getElementById('cad-mode-skip').addEventListener('click', () => setCadMode('skip', 'cad-mode-skip'));
+    document.getElementById('cad-mode-grid').addEventListener('click', () => setCadMode('grid', 'cad-mode-grid'));
+    document.getElementById('cad-mode-dense').addEventListener('click', () => setCadMode('dense', 'cad-mode-dense'));
+    document.getElementById('cad-tilt').addEventListener('click', (e) => {
+      state.cadenceTilt = !state.cadenceTilt;
+      e.currentTarget.classList.toggle('active', state.cadenceTilt);
+      drawCadenceCompare();
+    });
+    document.getElementById('cad-play').addEventListener('click', (e) => {
+      state.cadencePlaying = !state.cadencePlaying;
+      e.currentTarget.textContent = state.cadencePlaying ? 'Pause' : 'Play';
+      e.currentTarget.classList.toggle('active', state.cadencePlaying);
+    });
+    document.getElementById('cad-replay').addEventListener('click', () => {
+      state.cadenceT = 0;
+      state.cadencePlaying = true;
+      const pb = document.getElementById('cad-play');
+      pb.textContent = 'Pause';
+      pb.classList.add('active');
+      drawCadenceCompare();
+    });
 
     // Preset selector
     const presetSel = document.getElementById('preset-select');
@@ -1907,13 +3048,21 @@
 
     // Camera presets
     const setCam = (yaw, pitch, dist, activeId) => {
-      state.cam = { yaw, pitch, dist, panX: 0, panY: -0.18 };
+      state.cam = { yaw, pitch, dist, panX: 0, panY: 0.04 };
       ['cam-orbit', 'cam-top', 'cam-side'].forEach((id) => document.getElementById(id).classList.toggle('active', id === activeId));
       redrawWebGL();
     };
-    document.getElementById('cam-orbit').addEventListener('click', () => setCam(-0.68, 0.58, 3.3, 'cam-orbit'));
-    document.getElementById('cam-top').addEventListener('click', () => setCam(0.0, 1.50, 3.1, 'cam-top'));
-    document.getElementById('cam-side').addEventListener('click', () => setCam(-0.08, 0.16, 3.2, 'cam-side'));
+    document.getElementById('cam-orbit').addEventListener('click', () => setCam(-0.72, 0.46, 4.15, 'cam-orbit'));
+    document.getElementById('cam-top').addEventListener('click', () => setCam(0.0, 1.50, 3.65, 'cam-top'));
+    document.getElementById('cam-side').addEventListener('click', () => setCam(-0.12, 0.16, 3.95, 'cam-side'));
+    document.getElementById('cam-spin').addEventListener('click', (e) => {
+      state.camSpin = !state.camSpin;
+      e.currentTarget.classList.toggle('active', state.camSpin);
+    });
+    document.getElementById('rng-z-scale').addEventListener('input', (e) => {
+      state.zScale = Math.max(0.5, Math.min(3.0, Number(e.target.value) || 1.65));
+      redrawWebGL();
+    });
     document.getElementById('cam-wire').addEventListener('click', (e) => {
       state.showWire = !state.showWire;
       e.currentTarget.classList.toggle('active', state.showWire);
@@ -1930,8 +3079,9 @@
       recomputePlane3D();
     });
 
-    // Flow canvas hover & click pin
+    // Flow canvas 3D orbit / pan / zoom + hover & click pin
     const flowCanvas = document.getElementById('flow-canvas');
+    let flowDrag = null;
     const findHit = (e) => {
       const rect = flowCanvas.getBoundingClientRect();
       const mx = e.clientX - rect.left, my = e.clientY - rect.top;
@@ -1942,18 +3092,56 @@
       }
       return best;
     };
+    flowCanvas.addEventListener('pointerdown', (e) => {
+      flowCanvas.setPointerCapture(e.pointerId);
+      flowDrag = { x: e.clientX, y: e.clientY, sx: e.clientX, sy: e.clientY, pan: e.shiftKey || e.button === 2 };
+    });
+    flowCanvas.addEventListener('contextmenu', (e) => e.preventDefault());
     flowCanvas.addEventListener('pointermove', (e) => {
-      const hit = findHit(e);
-      if ((hit && hit.key) !== (state.hoveredFlowNode && state.hoveredFlowNode.key)) {
-        state.hoveredFlowNode = hit;
-        flowCanvas.style.cursor = hit ? 'pointer' : 'default';
+      if (flowDrag) {
+        const dx = e.clientX - flowDrag.x, dy = e.clientY - flowDrag.y;
+        flowDrag.x = e.clientX; flowDrag.y = e.clientY;
+        if (flowDrag.pan) {
+          state.flowCam.panX -= dx * 0.005;
+          state.flowCam.panY += dy * 0.005;
+        } else {
+          state.flowCam.yaw -= dx * 0.007;
+          state.flowCam.pitch = Math.max(-0.85, Math.min(0.95, state.flowCam.pitch + dy * 0.007));
+        }
         drawRuleFlow(performance.now());
+      } else {
+        const hit = findHit(e);
+        if ((hit && hit.key) !== (state.hoveredFlowNode && state.hoveredFlowNode.key)) {
+          state.hoveredFlowNode = hit;
+          flowCanvas.style.cursor = hit ? 'pointer' : 'grab';
+          drawRuleFlow(performance.now());
+        }
       }
     });
-    flowCanvas.addEventListener('click', (e) => {
-      const hit = findHit(e);
-      state.pinnedFlowNode = (hit && state.pinnedFlowNode && hit.key === state.pinnedFlowNode.key) ? null : hit;
+    flowCanvas.addEventListener('pointerup', (e) => {
+      if (flowDrag && Math.hypot(e.clientX - flowDrag.sx, e.clientY - flowDrag.sy) < 5) {
+        const hit = findHit(e);
+        state.pinnedFlowNode = (hit && state.pinnedFlowNode && hit.key === state.pinnedFlowNode.key) ? null : hit;
+        drawRuleFlow(performance.now());
+      }
+      flowDrag = null;
+    });
+    flowCanvas.addEventListener('wheel', (e) => {
+      e.preventDefault();
+      state.flowCam.dist = Math.max(2.4, Math.min(9.5, state.flowCam.dist * (1 + e.deltaY * 0.0012)));
       drawRuleFlow(performance.now());
+    }, { passive: false });
+    const setFlowView = (yaw, pitch, dist, activeId) => {
+      state.flowCam.yaw = yaw; state.flowCam.pitch = pitch; state.flowCam.dist = dist;
+      state.flowCam.panX = 0; state.flowCam.panY = -0.02;
+      ['btn-flow-3d', 'btn-flow-front'].forEach((id) => document.getElementById(id).classList.toggle('active', id === activeId));
+      drawRuleFlow(performance.now());
+    };
+    document.getElementById('btn-flow-3d').addEventListener('click', () => setFlowView(-0.34, 0.16, 5.45, 'btn-flow-3d'));
+    document.getElementById('btn-flow-front').addEventListener('click', () => setFlowView(0.0, 0.03, 5.15, 'btn-flow-front'));
+    document.getElementById('btn-flow-spin').addEventListener('click', (e) => {
+      state.flowCam.spin = !state.flowCam.spin;
+      e.currentTarget.classList.toggle('active', state.flowCam.spin);
     });
     document.getElementById('btn-flow-pulse').addEventListener('click', (e) => {
       state.flowPulse = !state.flowPulse;
@@ -2179,6 +3367,7 @@
     window.addEventListener('resize', () => {
       drawRuleFlow(performance.now());
       redrawWebGL();
+      if (state.activeView === 'cadence') drawCadenceCompare();
     });
   }
 
@@ -2196,12 +3385,38 @@
       if (!state.scene3d) recomputePlane3D();
       requestAnimationFrame(redrawWebGL);
     }
+    if (view === 'cadence') {
+      if (!state.scene3d) recomputePlane3D();
+      state.cadencePlan = buildCadencePlan(state.scene3d);
+      state.cadenceT = 0;
+      requestAnimationFrame(drawCadenceCompare);
+    }
   }
 
-  // Smooth animation loop for Rule Flow signal pulses
+  // Smooth animation loop for 3D Rule Flow pulses/orbit, Plane 3D turntable, and Cadence Compare
+  let lastTickTs = 0;
+  let cadenceHold = 0;
   function tick(ts) {
-    if (state.activeView === 'flow' && state.flowPulse && state.topology) {
-      drawRuleFlow(ts);
+    const dt = lastTickTs ? Math.min(0.05, (ts - lastTickTs) * 0.001) : 0.016;
+    lastTickTs = ts;
+    if (state.activeView === 'flow' && state.topology) {
+      if (state.flowCam.spin) state.flowCam.yaw += dt * 0.28;
+      if (state.flowPulse || state.flowCam.spin) drawRuleFlow(ts);
+    } else if (state.activeView === 'plane3d' && state.camSpin) {
+      state.cam.yaw += dt * 0.35;
+      redrawWebGL();
+    } else if (state.activeView === 'cadence' && state.cadencePlaying && state.scene3d) {
+      if (state.cadenceT < 1) {
+        state.cadenceT = Math.min(1, state.cadenceT + dt * 0.11);
+        cadenceHold = 0;
+        drawCadenceCompare();
+      } else {
+        cadenceHold += dt;
+        if (cadenceHold > 3.2) {
+          state.cadenceT = 0;
+          cadenceHold = 0;
+        }
+      }
     }
     requestAnimationFrame(tick);
   }
@@ -2215,6 +3430,8 @@
       const presets = window.GRAPHULA_PRESETS || [];
       if (ok && presets.length > 0) {
         loadGraphIntoStudio(presets[0].graph, presets[0]);
+        const h = (window.location && window.location.hash || '').replace('#', '');
+        if (['flow', 'plane3d', 'cadence', 'params'].includes(h)) switchView(h);
       }
       requestAnimationFrame(tick);
     });
@@ -2227,6 +3444,7 @@
       numericNodeIds,
       buildAtlas2DScene,
       buildTune2DScene,
+      buildCadencePlan,
       state,
     };
   }
