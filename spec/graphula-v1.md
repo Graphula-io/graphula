@@ -72,7 +72,7 @@ Every formula evaluation yields one of three disjoint variants:
 
 ### Defaults and Missing Inputs
 
-A declared `"default"` on a `param` or `circumstance` is an **evaluation and sweep fallback**:
+A declared `"default"` on a `param` or `circumstance` is an **evaluation and sweep fallback**. Each entry in `"circumstances"` defaults to `"kind": "scalar"` (single string value); `"kind": "set"` declares a multi-select fact over the declared `"values"` universe whose optional `"default"` must be a deduplicated array of declared values (`[]` is a valid empty-set default, distinct from omitted or `null`):
 
 - **Standard mode (default):** When a caller omits an input key that declares `"default"`, the engine fills that input from `"default"` and records the input's name in `"defaulted"` (`eval`, `atlas`, `atlas2d`, `batch`, and `explain`). Explicitly supplying the same value as `"default"` produces the same outputs with that input absent from `"defaulted"`, keeping *"omitted and defaulted"* distinct from *"explicitly stated as the default value"*.
 - **Inputs with no `"default"`:** Omitting a `param` with no `"default"` resolves to missing (`unresolved(<name>)` wherever read). Omitting a `circumstance` with no `"default"` under standard mode fails closed with an invalid-input error.
@@ -130,7 +130,7 @@ Two operators need their arithmetic stated:
 | `circumstance_eq` | `name`, `value` | True when scalar discrete circumstance equals `value`; returns `unresolved(name)` when circumstance is missing |
 | `circumstance_in` | `name`, `values: [...]` | True when scalar discrete circumstance is in `values`; returns `unresolved(name)` when circumstance is missing |
 | `set_intersects` | `name`, `values: [...]` | True when set-valued circumstance (`kind: "set"`) shares at least one member with `values`; returns `unresolved(name)` when missing |
-| `set_contains` | `name`, `value` or `values: [...]` | True when set-valued circumstance contains `value` (or every member in `values`); returns `unresolved(name)` when missing |
+| `set_contains` | `name`, `value` XOR `values: [...]` | True when set-valued circumstance contains `value` (or every member in `values`); exactly one of `value` or `values` is required; returns `unresolved(name)` when missing |
 | `set_subset` | `name`, `values: [...]` | True when every member of set-valued circumstance belongs to `values`; returns `unresolved(name)` when missing |
 | `param_missing` | `name` | True when ordered parameter `name` is missing (explicitly missing, omitted with no `default`, or omitted under `--strict-missing`) |
 | `and` / `or` | `args: [cond, ...]` | Boolean conjunction / disjunction |
