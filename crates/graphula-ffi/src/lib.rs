@@ -1,12 +1,13 @@
 mod m4;
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::ffi::{CStr, CString};
 use std::os::raw::c_char;
 
 use graphula_core::{
-    discretize_1d, eval_point, flip_2d, optimize_1d, rank_axes, CellFormula, Constraint,
-    OptDirection, Point2D, ScalarValue, StateInput, DEFAULT_MAX_CELLS_2D,
+    discretize_1d, discretize_set_axis, eval_point, flip_2d, optimize_1d, rank_axes,
+    set_atlas_json, set_axis_sensitivity_json, CellFormula, Constraint, OptDirection, Point2D,
+    ScalarValue, StateInput, DEFAULT_MAX_CELLS_2D, DEFAULT_MAX_SET_BITS,
 };
 use graphula_ir::{parse_json, FormulaGraph, JsonValue, Outcome, Rational};
 
@@ -87,18 +88,44 @@ pub(crate) fn set_json(set: &std::collections::BTreeSet<String>) -> JsonValue {
 
 pub(crate) fn parse_state_values(obj: &BTreeMap<String, JsonValue>) -> Result<StateInput, String> {
     let mut state = StateInput::default();
-    if let Some(JsonValue::Object(cm)) = obj.get("circumstances") {
-        for (k, v) in cm {
-            match v {
-                JsonValue::Null => {
-                    state.missing_circumstances.insert(k.clone());
+    match obj.get("circumstances") {
+        None | Some(JsonValue::Null) => {}
+        Some(JsonValue::Object(cm)) => {
+            for (k, v) in cm {
+                match v {
+                    JsonValue::Null => {
+                        state.missing_circumstances.insert(k.clone());
+                    }
+                    JsonValue::Str(s) => {
+                        state.circumstances.insert(k.clone(), s.clone());
+                    }
+                    JsonValue::Array(arr) => {
+                        let mut set = BTreeSet::new();
+                        for (idx, item) in arr.iter().enumerate() {
+                            match item {
+                                JsonValue::Str(s) => {
+                                    set.insert(s.clone());
+                                }
+                                _ => {
+                                    return Err(format!(
+                                        "set circumstance '{}'[{}] must be a string",
+                                        k, idx
+                                    ))
+                                }
+                            }
+                        }
+                        state.set_circumstances.insert(k.clone(), set);
+                    }
+                    _ => {
+                        return Err(format!(
+                            "circumstance '{}' must be a string, string array, or null",
+                            k
+                        ))
+                    }
                 }
-                JsonValue::Str(s) => {
-                    state.circumstances.insert(k.clone(), s.clone());
-                }
-                _ => return Err(format!("circumstance '{}' must be a string or null", k)),
             }
         }
+        Some(_) => return Err("'circumstances' must be a JSON object".to_string()),
     }
     if let Some(JsonValue::Object(pm)) = obj.get("params") {
         for (k, v) in pm {
@@ -274,14 +301,29 @@ pub fn dispatch_atlas(req_json: &str) -> String {
         };
         let graph = parse_graph_field(obj)?;
         let axis = get_req_str(obj, "axis")?;
+        let state = parse_state(obj)?;
+        let outputs = parse_string_list(obj, "outputs")?;
+        if graph.circumstance_def(axis).is_some_and(|c| c.is_set()) {
+            if get_opt_rat(obj, "min")?.is_some() || get_opt_rat(obj, "max")?.is_some() {
+                return Err(format!(
+                    "'min'/'max' do not apply to discrete set-circumstance axis '{}'",
+                    axis
+                ));
+            }
+            let atlas = discretize_set_axis(&graph, axis, &state, &outputs, DEFAULT_MAX_SET_BITS)
+                .map_err(|e| e.to_string())?;
+            let JsonValue::Object(mut out) = set_atlas_json(&atlas) else {
+                unreachable!("set_atlas_json returns JsonValue::Object");
+            };
+            out.insert("ok".to_string(), JsonValue::Bool(true));
+            return Ok(JsonValue::Object(out));
+        }
         let (lo, hi) = resolve_bounds(
             &graph,
             axis,
             get_opt_rat(obj, "min")?,
             get_opt_rat(obj, "max")?,
         )?;
-        let state = parse_state(obj)?;
-        let outputs = parse_string_list(obj, "outputs")?;
         let atlas =
             discretize_1d(&graph, axis, lo, hi, &state, &outputs).map_err(|e| e.to_string())?;
 
@@ -602,6 +644,10 @@ pub fn dispatch_rank_axes(req_json: &str) -> String {
         out.insert("ok".to_string(), JsonValue::Bool(true));
         out.insert("graph_id".to_string(), JsonValue::Str(rep.graph_id));
         out.insert("axes".to_string(), JsonValue::Array(axes));
+        out.insert(
+            "set_axes".to_string(),
+            JsonValue::Array(rep.set_axes.iter().map(set_axis_sensitivity_json).collect()),
+        );
         Ok(JsonValue::Object(out))
     };
     match run() {
@@ -2153,5 +2199,115 @@ mod tests {
             g
         );
         assert!(call_json(graphula_omissions_json, &both_inputs).contains("\"ok\":false"));
+    }
+
+    #[test]
+    fn ffi_supports_set_circumstances_across_eval_atlas_transition_rank_and_batch() {
+        let v1 = r#"{
+            "schema": "graphula/v1",
+            "id": "ffi-set-v1",
+            "title": "FFI Set v1",
+            "circumstances": [
+                {"name": "surface", "kind": "set", "values": ["web", "database", "payment", "unused"], "default": ["web"]}
+            ],
+            "nodes": [
+                {
+                    "id": "controls",
+                    "expr": {
+                        "op": "set_union",
+                        "args": [
+                            {"op": "tag_if", "cond": {"op": "set_intersects", "name": "surface", "values": ["payment"]}, "tag": "encrypt"},
+                            {"op": "tag_if", "cond": {"op": "set_contains", "name": "surface", "values": ["web", "database"]}, "tag": "segment"}
+                        ]
+                    }
+                }
+            ]
+        }"#;
+        let v2 = r#"{
+            "schema": "graphula/v1",
+            "id": "ffi-set-v2",
+            "title": "FFI Set v2",
+            "circumstances": [
+                {"name": "surface", "kind": "set", "values": ["web", "database", "payment", "unused"], "default": ["web"]}
+            ],
+            "nodes": [
+                {
+                    "id": "controls",
+                    "expr": {
+                        "op": "set_union",
+                        "args": [
+                            {"op": "tag_if", "cond": {"op": "set_intersects", "name": "surface", "values": ["payment"]}, "tag": "encrypt"},
+                            {"op": "tag_if", "cond": {"op": "set_contains", "name": "surface", "values": ["web", "database"]}, "tag": "segment"},
+                            {"op": "tag_if", "cond": {"op": "set_contains", "name": "surface", "value": "web"}, "tag": "waf"}
+                        ]
+                    }
+                }
+            ]
+        }"#;
+
+        let ev = call_json(
+            graphula_eval_json,
+            &format!(
+                r#"{{"graph":{},"circumstances":{{"surface":["web","database","payment"]}},"outputs":["controls"]}}"#,
+                v1
+            ),
+        );
+        assert!(
+            ev.contains("\"ok\":true") && ev.contains("\"encrypt\"") && ev.contains("\"segment\""),
+            "got: {}",
+            ev
+        );
+
+        let atlas = call_json(
+            graphula_atlas_json,
+            &format!(
+                r#"{{"graph":{},"axis":"surface","outputs":["controls"]}}"#,
+                v1
+            ),
+        );
+        assert!(
+            atlas.contains("\"ok\":true")
+                && atlas.contains("\"axis_kind\":\"set\"")
+                && atlas.contains("\"pruned_members\":[\"unused\"]"),
+            "got: {}",
+            atlas
+        );
+
+        let tr = call_json(
+            graphula_transition_json,
+            &format!(
+                r#"{{"graph_a":{},"graph_b":{},"axis":"surface","outputs":["controls"]}}"#,
+                v1, v2
+            ),
+        );
+        assert!(
+            tr.contains("\"ok\":true")
+                && tr.contains("\"axis_kind\":\"set\"")
+                && tr.contains("\"changed_fraction\":\"0.5\""),
+            "got: {}",
+            tr
+        );
+
+        let rk = call_json(
+            graphula_rank_axes_json,
+            &format!(
+                r#"{{"graph":{},"circumstances":{{"surface":["web"]}},"outputs":["controls"]}}"#,
+                v1
+            ),
+        );
+        assert!(
+            rk.contains("\"ok\":true") && rk.contains("\"min_flip_distance\":1"),
+            "got: {}",
+            rk
+        );
+
+        let bad_elem = call_json(
+            graphula_eval_json,
+            &format!(
+                r#"{{"graph":{},"circumstances":{{"surface":["web",123]}},"outputs":["controls"]}}"#,
+                v1
+            ),
+        );
+        assert!(bad_elem.contains("\"ok\":false"), "got: {}", bad_elem);
     }
 }

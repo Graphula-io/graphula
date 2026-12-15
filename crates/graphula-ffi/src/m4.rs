@@ -7,11 +7,12 @@ use graphula_core::{
     kfold_2d_json, kfold_tune_1d, kfold_tune_2d, kfold_tune_line, omissions_report_json,
     optimize_1d, optimize_2d, parse_batch_jsonl, parse_labeled_jsonl, point_map_json,
     render_atlas_1d_html, render_atlas_2d_html, render_tune_2d_html, render_tune_html,
-    resolve_param_bounds, resolve_param_line, transition_1d, tune_1d, tune_2d, tune_line,
-    BatchRecord, BinaryMetrics, CellFormula2D, Constraint, DescentConfig, DirectionPreset,
-    LabeledRecord, OmissionConfig, OptDirection, Point2D, SingleCalibration, StateInput,
-    TuneCell2D, TuneConstraints, TuneInterval, TuneObjective, DEFAULT_DESCENT_ITERS,
-    DEFAULT_DESCENT_RESTARTS, DEFAULT_MAX_CELLS_2D, DEFAULT_MAX_TUNE_CELLS_2D,
+    resolve_param_bounds, resolve_param_line, set_transition_json, transition_1d,
+    transition_set_axis, tune_1d, tune_2d, tune_line, BatchRecord, BinaryMetrics, CellFormula2D,
+    Constraint, DescentConfig, DirectionPreset, LabeledRecord, OmissionConfig, OptDirection,
+    Point2D, SingleCalibration, StateInput, TuneCell2D, TuneConstraints, TuneInterval,
+    TuneObjective, DEFAULT_DESCENT_ITERS, DEFAULT_DESCENT_RESTARTS, DEFAULT_MAX_CELLS_2D,
+    DEFAULT_MAX_SET_BITS, DEFAULT_MAX_TUNE_CELLS_2D,
 };
 use graphula_ir::{parse_json, FormulaGraph, JsonValue, Outcome, Rational};
 
@@ -33,10 +34,17 @@ fn parse_opt_graph_named(
 fn merge_state_override(base: &mut StateInput, extra: StateInput) {
     for (k, v) in extra.circumstances {
         base.missing_circumstances.remove(&k);
+        base.set_circumstances.remove(&k);
         base.circumstances.insert(k, v);
+    }
+    for (k, v) in extra.set_circumstances {
+        base.missing_circumstances.remove(&k);
+        base.circumstances.remove(&k);
+        base.set_circumstances.insert(k, v);
     }
     for k in extra.missing_circumstances {
         base.circumstances.remove(&k);
+        base.set_circumstances.remove(&k);
         base.missing_circumstances.insert(k);
     }
     for (k, v) in extra.params {
@@ -508,12 +516,6 @@ pub fn dispatch_transition(req_json: &str) -> String {
         let graph_a = parse_graph_named(obj, "graph_a")?;
         let graph_b = parse_graph_named(obj, "graph_b")?;
         let axis = get_req_str(obj, "axis")?;
-        let (lo, hi) = resolve_bounds(
-            &graph_a,
-            axis,
-            get_opt_rat(obj, "min")?,
-            get_opt_rat(obj, "max")?,
-        )?;
         let shared = parse_state(obj)?;
         let mut state_a = shared.clone();
         let mut state_b = shared;
@@ -522,6 +524,37 @@ pub fn dispatch_transition(req_json: &str) -> String {
         merge_state_override(&mut state_a, extra_a);
         merge_state_override(&mut state_b, extra_b);
         let outputs = parse_string_list(obj, "outputs")?;
+        if graph_a.circumstance_def(axis).is_some_and(|c| c.is_set())
+            || graph_b.circumstance_def(axis).is_some_and(|c| c.is_set())
+        {
+            if get_opt_rat(obj, "min")?.is_some() || get_opt_rat(obj, "max")?.is_some() {
+                return Err(format!(
+                    "'min'/'max' do not apply to discrete set-circumstance transition axis '{}'",
+                    axis
+                ));
+            }
+            let tr = transition_set_axis(
+                &graph_a,
+                &graph_b,
+                axis,
+                &state_a,
+                &state_b,
+                &outputs,
+                DEFAULT_MAX_SET_BITS,
+            )
+            .map_err(|e| e.to_string())?;
+            let JsonValue::Object(mut out) = set_transition_json(&tr) else {
+                unreachable!("set_transition_json returns JsonValue::Object");
+            };
+            out.insert("ok".to_string(), JsonValue::Bool(true));
+            return Ok(JsonValue::Object(out));
+        }
+        let (lo, hi) = resolve_bounds(
+            &graph_a,
+            axis,
+            get_opt_rat(obj, "min")?,
+            get_opt_rat(obj, "max")?,
+        )?;
         let tr = transition_1d(
             &graph_a, &graph_b, axis, lo, hi, &state_a, &state_b, &outputs,
         )
