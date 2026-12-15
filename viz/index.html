@@ -35,6 +35,9 @@
         <button type="button" class="tab-btn" data-view="plane3d" role="tab" aria-selected="false">
           <span class="tab-dot dot-violet"></span>Plane 3D
         </button>
+        <button type="button" class="tab-btn" data-view="cadence" role="tab" aria-selected="false">
+          <span class="tab-dot dot-emerald"></span>Cadence Compare
+        </button>
         <button type="button" class="tab-btn" data-view="params" role="tab" aria-selected="false">
           <span class="tab-dot dot-amber"></span>Parameters &amp; IR
         </button>
@@ -66,14 +69,18 @@
             <canvas id="flow-canvas" aria-label="Interactive luminous rule flow DAG"></canvas>
             <div class="flow-callout hidden" id="flow-callout"></div>
             <div class="stage-hints">
-              <span>Hover layer to inspect</span>
+              <span>Drag orbit</span>
               <span>&middot;</span>
-              <span>Click node to pin</span>
+              <span>Scroll zoom</span>
               <span>&middot;</span>
-              <span>Scrub below to cross exact cliffs</span>
+              <span>Click to inspect</span>
             </div>
             <div class="stage-mini-tools">
+              <button type="button" id="btn-flow-3d" class="mini-btn active">3D Orbit</button>
+              <button type="button" id="btn-flow-front" class="mini-btn">Front</button>
+              <button type="button" id="btn-flow-spin" class="mini-btn">Spin</button>
               <button type="button" id="btn-flow-pulse" class="mini-btn active">Live Pulse</button>
+              <button type="button" id="btn-flow-cadence" class="mini-btn">Compare Cadence</button>
               <button type="button" id="btn-flow-jump3d" class="mini-btn">Open Plane 3D &rarr;</button>
             </div>
           </div>
@@ -99,11 +106,15 @@
                   <option value="accuracy">Accuracy</option>
                 </select>
               </label>
+              <label class="relief-wrap" title="Vertical 3D height relief">Relief
+                <input id="rng-z-scale" type="range" min="0.6" max="2.6" step="0.05" value="1.45"/>
+              </label>
             </div>
             <div class="plane-cam-group">
               <button type="button" id="cam-orbit" class="mini-btn active">Orbit</button>
               <button type="button" id="cam-top" class="mini-btn">Top</button>
               <button type="button" id="cam-side" class="mini-btn">Cliff</button>
+              <button type="button" id="cam-spin" class="mini-btn">Spin</button>
               <button type="button" id="cam-wire" class="mini-btn active">Wire</button>
               <button type="button" id="cam-opt" class="mini-btn active">Opt Beacon</button>
               <button type="button" id="cam-flip" class="mini-btn active">Flip Arc</button>
@@ -111,12 +122,51 @@
           </div>
           <div class="gl-stage">
             <canvas id="gl-canvas" aria-label="Interactive WebGL2 3D exact polytope plane"></canvas>
+            <div class="gl-axis-labels" id="gl-axis-labels" aria-hidden="true"></div>
             <div class="stage-hints" id="gl-hints">Drag orbit &middot; Shift+drag pan &middot; Scroll zoom &middot; Click prism to inspect</div>
             <div class="gl-pill" id="gl-renderer-pill">WebGL2 Ready</div>
           </div>
         </div>
 
-        <!-- View 3: Parameters, Circumstances & Live graphula/v1 JSON Editor -->
+        <!-- View 3: Cadence Compare (Traditional Grid / Page-Skip vs Graphula Exact Wall-Walk) -->
+        <div class="view-pane" id="view-cadence">
+          <div class="cadence-toolbar">
+            <div class="cadence-mode-group">
+              <span class="cadence-label">Traditional cadence:</span>
+              <button type="button" id="cad-mode-skip" class="mini-btn active">Page-Skip Stride</button>
+              <button type="button" id="cad-mode-grid" class="mini-btn">Grid 16&times;16</button>
+              <button type="button" id="cad-mode-dense" class="mini-btn">Dense 40&times;40</button>
+            </div>
+            <div class="cadence-ctrl-group">
+              <button type="button" id="cad-tilt" class="mini-btn active">3D Tilt</button>
+              <button type="button" id="cad-play" class="mini-btn active">Pause</button>
+              <button type="button" id="cad-replay" class="mini-btn">Replay Race</button>
+            </div>
+          </div>
+          <div class="cadence-split">
+            <div class="cadence-card">
+              <div class="cadence-card-head">
+                <span class="cadence-badge badge-rose" id="cad-left-title">TRADITIONAL · PAGE-SKIP STRIDE</span>
+                <span class="cadence-stat" id="cad-left-stat">0 evals</span>
+              </div>
+              <canvas id="cadence-left-canvas" aria-label="Traditional grid or page-skip traversal simulation"></canvas>
+              <div class="cadence-hud" id="cad-left-hud"></div>
+            </div>
+            <div class="cadence-card">
+              <div class="cadence-card-head">
+                <span class="cadence-badge badge-cyan">GRAPHULA · SYMBOLIC WALL-WALK</span>
+                <span class="cadence-stat" id="cad-right-stat">1 pass</span>
+              </div>
+              <canvas id="cadence-right-canvas" aria-label="Graphula exact symbolic hyperplane extraction and dual-graph wall walk"></canvas>
+              <div class="cadence-hud" id="cad-right-hud"></div>
+            </div>
+          </div>
+          <div class="cadence-summary" id="cadence-summary">
+            Comparing live exact WASM polytopes against blind sampling and stride skipping...
+          </div>
+        </div>
+
+        <!-- View 4: Parameters, Circumstances & Live graphula/v1 JSON Editor -->
         <div class="view-pane" id="view-params">
           <div class="params-grid">
             <div class="glass-card params-controls">
