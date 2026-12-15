@@ -28,10 +28,11 @@ use std::process;
 use std::sync::atomic::{AtomicBool, Ordering};
 
 use graphula_core::{
-    analyze_cliffs, diff_scenarios, discretize_1d, discretize_2d, eval_point, format_pct,
-    probe_oracle_1d, verify_against_oracle, Atlas, Atlas2D, Boundary, CellFormula, CellFormula2D,
-    CliffReport, Interval, Point2D, PointEval, ProbeReport, ProbedModel, ScalarValue, ScenarioDiff,
-    StateInput, VerifyReport, DEFAULT_MAX_CELLS_2D, MAX_PROBE_DEPTH,
+    analyze_cliffs, diff_scenarios, discretize_1d, discretize_2d, discretize_set_axis, eval_point,
+    format_pct, probe_oracle_1d, set_atlas_json, verify_against_oracle, Atlas, Atlas2D, Boundary,
+    CellFormula, CellFormula2D, CliffReport, Interval, Point2D, PointEval, ProbeReport,
+    ProbedModel, ScalarValue, ScenarioDiff, SetAtlas, StateInput, VerifyReport,
+    DEFAULT_MAX_CELLS_2D, DEFAULT_MAX_SET_BITS, MAX_PROBE_DEPTH,
 };
 use graphula_ir::{FormulaGraph, JsonValue, Outcome, Rational, SCHEMA_V1, WITNESS_SCHEMA_V1};
 
@@ -248,12 +249,48 @@ pub(crate) fn apply_circumstance_args(
     raw_circs: &[(String, String)],
 ) {
     for (k, v) in raw_circs {
-        let is_declared_val = graph
-            .circumstance_def(k)
-            .is_some_and(|c| c.values.contains(v));
-        if !is_declared_val && (v.eq_ignore_ascii_case("missing") || v.eq_ignore_ascii_case("null"))
-        {
+        if let Some(cdef) = graph.circumstance_def(k) {
+            if cdef.is_set() {
+                let is_declared_val = cdef.values.contains(v);
+                if !is_declared_val
+                    && (v.eq_ignore_ascii_case("missing") || v.eq_ignore_ascii_case("null"))
+                {
+                    state.circumstances.remove(k);
+                    state.set_circumstances.remove(k);
+                    state.missing_circumstances.insert(k.clone());
+                } else {
+                    state.missing_circumstances.remove(k);
+                    state.circumstances.remove(k);
+                    let trimmed = v.trim();
+                    let set = if !is_declared_val
+                        && (trimmed.is_empty() || trimmed == "[]" || trimmed == "{}")
+                    {
+                        BTreeSet::new()
+                    } else {
+                        trimmed
+                            .split(',')
+                            .map(|part| part.trim().to_string())
+                            .collect()
+                    };
+                    state.set_circumstances.insert(k.clone(), set);
+                }
+                continue;
+            }
+            let is_declared_val = cdef.values.contains(v);
+            if !is_declared_val
+                && (v.eq_ignore_ascii_case("missing") || v.eq_ignore_ascii_case("null"))
+            {
+                state.circumstances.remove(k);
+                state.set_circumstances.remove(k);
+                state.missing_circumstances.insert(k.clone());
+            } else {
+                state.missing_circumstances.remove(k);
+                state.set_circumstances.remove(k);
+                state.circumstances.insert(k.clone(), v.clone());
+            }
+        } else if v.eq_ignore_ascii_case("missing") || v.eq_ignore_ascii_case("null") {
             state.circumstances.remove(k);
+            state.set_circumstances.remove(k);
             state.missing_circumstances.insert(k.clone());
         } else {
             state.missing_circumstances.remove(k);
@@ -264,11 +301,15 @@ pub(crate) fn apply_circumstance_args(
 
 fn circumstances_to_json(
     present: &BTreeMap<String, String>,
+    present_sets: &BTreeMap<String, BTreeSet<String>>,
     missing: &BTreeSet<String>,
 ) -> JsonValue {
     let mut map = BTreeMap::new();
     for (k, v) in present {
         map.insert(k.clone(), JsonValue::Str(v.clone()));
+    }
+    for (k, v) in present_sets {
+        map.insert(k.clone(), set_to_json(v));
     }
     for k in missing {
         map.insert(k.clone(), JsonValue::Null);
@@ -278,11 +319,16 @@ fn circumstances_to_json(
 
 fn format_circumstance_list(
     present: &BTreeMap<String, String>,
+    present_sets: &BTreeMap<String, BTreeSet<String>>,
     missing: &BTreeSet<String>,
 ) -> Vec<String> {
     let mut entries: BTreeMap<&str, String> = BTreeMap::new();
     for (k, v) in present {
         entries.insert(k.as_str(), format!("{}={}", k, v));
+    }
+    for (k, v) in present_sets {
+        let joined: Vec<&str> = v.iter().map(String::as_str).collect();
+        entries.insert(k.as_str(), format!("{}=[{}]", k, joined.join(",")));
     }
     for k in missing {
         entries.insert(k.as_str(), format!("{}=missing", k));
@@ -554,9 +600,25 @@ fn cmd_atlas(args: &[String]) -> Result<(), String> {
     }
 
     let path = path.ok_or_else(|| "atlas requires <graph.json>".to_string())?;
-    let axis = axis.ok_or_else(|| "atlas requires --axis <param>".to_string())?;
+    let axis = axis.ok_or_else(|| "atlas requires --axis <param|set_circumstance>".to_string())?;
     let graph = load_graph(&path)?;
     apply_circumstance_args(&graph, &mut state, &raw_circs);
+    if graph.circumstance_def(&axis).is_some_and(|c| c.is_set()) {
+        if min_val.is_some() || max_val.is_some() {
+            return Err(format!(
+                "--min/--max do not apply to discrete set-circumstance axis '{}'",
+                axis
+            ));
+        }
+        let atlas = discretize_set_axis(&graph, &axis, &state, &outputs, DEFAULT_MAX_SET_BITS)
+            .map_err(|e| e.to_string())?;
+        if json {
+            outln!("{}", set_atlas_json(&atlas).to_pretty_string());
+        } else {
+            print_set_atlas(&atlas);
+        }
+        return Ok(());
+    }
     let (lo, hi) = resolve_axis_bounds(&graph, &axis, min_val, max_val)?;
     let atlas =
         discretize_1d(&graph, &axis, lo, hi, &state, &outputs).map_err(|e| e.to_string())?;
@@ -1305,7 +1367,11 @@ fn atlas_to_json(a: &Atlas) -> JsonValue {
     );
     root.insert(
         "circumstances".to_string(),
-        circumstances_to_json(&a.circumstances, &a.missing_circumstances),
+        circumstances_to_json(
+            &a.circumstances,
+            &a.set_circumstances,
+            &a.missing_circumstances,
+        ),
     );
     root.insert("defaulted".to_string(), set_to_json(&a.defaulted));
     root.insert(
@@ -1379,7 +1445,11 @@ fn atlas2d_to_json(a: &Atlas2D) -> JsonValue {
     );
     root.insert(
         "circumstances".to_string(),
-        circumstances_to_json(&a.circumstances, &a.missing_circumstances),
+        circumstances_to_json(
+            &a.circumstances,
+            &a.set_circumstances,
+            &a.missing_circumstances,
+        ),
     );
     root.insert("defaulted".to_string(), set_to_json(&a.defaulted));
     let regimes = a
@@ -1487,7 +1557,11 @@ fn point_eval_to_json(p: &PointEval) -> JsonValue {
     obj.insert("graph_id".to_string(), JsonValue::Str(p.graph_id.clone()));
     obj.insert(
         "circumstances".to_string(),
-        circumstances_to_json(&p.circumstances, &p.missing_circumstances),
+        circumstances_to_json(
+            &p.circumstances,
+            &p.set_circumstances,
+            &p.missing_circumstances,
+        ),
     );
     obj.insert("defaulted".to_string(), set_to_json(&p.defaulted));
     obj.insert(
@@ -1773,7 +1847,11 @@ fn probe_report_to_json(r: &ProbeReport) -> JsonValue {
 
 fn print_point_eval(p: &PointEval) {
     outln!("Graph: {}", p.graph_id);
-    let cs = format_circumstance_list(&p.circumstances, &p.missing_circumstances);
+    let cs = format_circumstance_list(
+        &p.circumstances,
+        &p.set_circumstances,
+        &p.missing_circumstances,
+    );
     if !cs.is_empty() {
         outln!("Circumstances: {}", cs.join(", "));
     }
@@ -1811,7 +1889,11 @@ fn print_atlas(a: &Atlas) {
         a.lo,
         a.hi
     );
-    let cs = format_circumstance_list(&a.circumstances, &a.missing_circumstances);
+    let cs = format_circumstance_list(
+        &a.circumstances,
+        &a.set_circumstances,
+        &a.missing_circumstances,
+    );
     if !cs.is_empty() {
         outln!("Stratum: {}", cs.join(", "));
     }
@@ -1859,6 +1941,62 @@ fn print_atlas(a: &Atlas) {
     }
 }
 
+fn print_set_atlas(a: &SetAtlas) {
+    outln!(
+        "Graphula Set-Axis Regime Atlas — {} (set axis: {}, universe: {})",
+        a.graph_id,
+        a.axis,
+        a.universe.len()
+    );
+    outln!(
+        "Active members ({}): {}",
+        a.active_members.len(),
+        if a.active_members.is_empty() {
+            "(none)".to_string()
+        } else {
+            a.active_members.join(", ")
+        }
+    );
+    if !a.pruned_members.is_empty() {
+        outln!(
+            "Pruned members (zero influence, {}): {}",
+            a.pruned_members.len(),
+            a.pruned_members.join(", ")
+        );
+    }
+    let cs = format_circumstance_list(
+        &a.circumstances,
+        &a.set_circumstances,
+        &a.missing_circumstances,
+    );
+    if !cs.is_empty() {
+        outln!("Stratum: {}", cs.join(", "));
+    }
+    outln!(
+        "Regimes: {} | Subsets: {} | Single-member transitions: {}\n",
+        a.regimes.len(),
+        a.total_subsets,
+        a.transitions.len()
+    );
+    for r in &a.regimes {
+        let wit: Vec<&str> = r.witness.iter().map(String::as_str).collect();
+        let req: Vec<&str> = r.must_include.iter().map(String::as_str).collect();
+        let exc: Vec<&str> = r.must_exclude.iter().map(String::as_str).collect();
+        outln!(
+            "Regime #{}: {} subsets ({}) | witness=[{}] | must_include=[{}] | must_exclude=[{}]",
+            r.index,
+            r.subset_count,
+            format_pct(r.coverage_fraction),
+            wit.join(", "),
+            req.join(", "),
+            exc.join(", ")
+        );
+        for (oid, val) in &r.outputs {
+            outln!("  {:22} = {}", oid, val);
+        }
+    }
+}
+
 fn print_atlas2d(a: &Atlas2D) {
     outln!(
         "Graphula 2D Regime Atlas — {} ({} in [{}, {}] x {} in [{}, {}])",
@@ -1870,7 +2008,11 @@ fn print_atlas2d(a: &Atlas2D) {
         a.y_lo,
         a.y_hi
     );
-    let cs = format_circumstance_list(&a.circumstances, &a.missing_circumstances);
+    let cs = format_circumstance_list(
+        &a.circumstances,
+        &a.set_circumstances,
+        &a.missing_circumstances,
+    );
     if !cs.is_empty() {
         outln!("Stratum: {}", cs.join(", "));
     }

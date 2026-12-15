@@ -1,8 +1,8 @@
 use std::collections::BTreeMap;
 
 use graphula_core::{
-    batch_eval, format_human_rational, format_pct, parse_batch_jsonl, rank_axes, BatchReport,
-    BoundaryJumpInfo, RankAxesReport, StateInput,
+    batch_eval, format_human_rational, format_pct, parse_batch_jsonl, rank_axes,
+    set_axis_sensitivity_json, BatchReport, BoundaryJumpInfo, RankAxesReport, StateInput,
 };
 use graphula_ir::{JsonValue, Outcome, Rational, SCHEMA_V1};
 
@@ -245,6 +245,10 @@ fn rank_axes_to_json(rep: &RankAxesReport) -> JsonValue {
         .collect();
     root.insert("axes".to_string(), JsonValue::Array(axes));
     root.insert(
+        "set_axes".to_string(),
+        JsonValue::Array(rep.set_axes.iter().map(set_axis_sensitivity_json).collect()),
+    );
+    root.insert(
         "skipped_unbounded_axes".to_string(),
         JsonValue::Array(
             rep.skipped_unbounded_axes
@@ -449,6 +453,44 @@ fn print_rank_axes(rep: &RankAxesReport) {
             a.regimes_count,
             details.join(" | ")
         );
+    }
+    if !rep.set_axes.is_empty() {
+        outln!("\nSet-Valued Circumstance Axes:");
+        for (rank, sa) in rep.set_axes.iter().enumerate() {
+            let cur: Vec<&str> = sa.current_set.iter().map(String::as_str).collect();
+            if sa.pruned_zero_influence {
+                outln!(
+                    "  #{:<2} {:<22} = [{}] [PRUNED / zero influence]",
+                    rank + 1,
+                    sa.axis,
+                    cur.join(", ")
+                );
+                continue;
+            }
+            let flip_desc = match &sa.nearest_flip {
+                Some(f) => {
+                    let mut edits = Vec::new();
+                    for a in &f.add {
+                        edits.push(format!("+{}", a));
+                    }
+                    for r in &f.remove {
+                        edits.push(format!("-{}", r));
+                    }
+                    format!("min edit dist={} ({})", f.distance, edits.join(", "))
+                }
+                None if sa.search_truncated => "no 1-edit flip (multi-edit truncated)".to_string(),
+                None => "no flip".to_string(),
+            };
+            outln!(
+                "  #{:<2} {:<22} = [{}] ({} active, {} pruned)  {}",
+                rank + 1,
+                sa.axis,
+                cur.join(", "),
+                sa.active_members.len(),
+                sa.pruned_members.len(),
+                flip_desc
+            );
+        }
     }
 }
 
