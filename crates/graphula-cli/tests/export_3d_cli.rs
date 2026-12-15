@@ -100,46 +100,58 @@ fn cli_export_html_3d_and_tune2d_html_3d_emit_zero_cdn_webgl2() {
     assert!(tune_html.contains("\"margin_box\":{"));
 
     // 3. Negative checks: --3d on 1D axis, --z-output without --3d, non-numeric --z-output, unknown --z-output
-    for bad_args in [
-        vec![
-            "export-html",
-            derived.to_str().unwrap(),
-            "--axis",
-            "anomaly_score",
-            "--3d",
-        ],
-        vec![
-            "export-html",
-            derived.to_str().unwrap(),
-            "--axis-x",
-            "anomaly_score",
-            "--axis-y",
-            "trust_score",
-            "--z-output",
-            "composite_risk",
-        ],
-        vec![
-            "export-html",
-            derived.to_str().unwrap(),
-            "--axis-x",
-            "anomaly_score",
-            "--axis-y",
-            "trust_score",
-            "--3d",
-            "--z-output",
-            "verdict",
-        ],
-        vec![
-            "export-html",
-            derived.to_str().unwrap(),
-            "--axis-x",
-            "anomaly_score",
-            "--axis-y",
-            "trust_score",
-            "--3d",
-            "--z-output",
-            "no_such_node",
-        ],
+    for (bad_args, expected_stderr) in [
+        (
+            vec![
+                "export-html",
+                derived.to_str().unwrap(),
+                "--axis",
+                "anomaly_score",
+                "--3d",
+            ],
+            "--3d requires 2D mode",
+        ),
+        (
+            vec![
+                "export-html",
+                derived.to_str().unwrap(),
+                "--axis-x",
+                "anomaly_score",
+                "--axis-y",
+                "trust_score",
+                "--z-output",
+                "composite_risk",
+            ],
+            "--z-output requires --3d",
+        ),
+        (
+            vec![
+                "export-html",
+                derived.to_str().unwrap(),
+                "--axis-x",
+                "anomaly_score",
+                "--axis-y",
+                "trust_score",
+                "--3d",
+                "--z-output",
+                "verdict",
+            ],
+            "has non-numeric type",
+        ),
+        (
+            vec![
+                "export-html",
+                derived.to_str().unwrap(),
+                "--axis-x",
+                "anomaly_score",
+                "--axis-y",
+                "trust_score",
+                "--3d",
+                "--z-output",
+                "no_such_node",
+            ],
+            "unknown --z-output node 'no_such_node'",
+        ),
     ] {
         let bad = Command::new(bin()).args(&bad_args).output().unwrap();
         assert_eq!(
@@ -147,6 +159,14 @@ fn cli_export_html_3d_and_tune2d_html_3d_emit_zero_cdn_webgl2() {
             Some(1),
             "expected failure for {:?}",
             bad_args
+        );
+        let stderr = String::from_utf8_lossy(&bad.stderr);
+        assert!(
+            stderr.contains(expected_stderr),
+            "expected stderr containing '{}' for {:?}, got: {}",
+            expected_stderr,
+            bad_args,
+            stderr
         );
     }
 
