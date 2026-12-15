@@ -273,7 +273,7 @@ fn diff_output_maps(
     a: &BTreeMap<String, Outcome<ScalarValue>>,
     b: &BTreeMap<String, Outcome<ScalarValue>>,
     out_ids: &[String],
-) -> OutputDiffs {
+) -> Result<OutputDiffs, CoreError> {
     let mut value_jumps = BTreeMap::new();
     let mut label_flips = BTreeMap::new();
     let mut tag_flips = BTreeMap::new();
@@ -283,9 +283,8 @@ fn diff_output_maps(
                 Some(Outcome::Determined(ScalarValue::Num(va))),
                 Some(Outcome::Determined(ScalarValue::Num(vb))),
             ) if va != vb => {
-                if let Ok(d) = vb.checked_sub(*va) {
-                    value_jumps.insert(oid.clone(), d);
-                }
+                let d = vb.checked_sub(*va)?;
+                value_jumps.insert(oid.clone(), d);
             }
             (
                 Some(Outcome::Determined(ScalarValue::Sym(sa))),
@@ -304,7 +303,7 @@ fn diff_output_maps(
             _ => {}
         }
     }
-    (value_jumps, label_flips, tag_flips)
+    Ok((value_jumps, label_flips, tag_flips))
 }
 
 /// One distinct output/provenance regime over a set-valued circumstance axis.
@@ -449,7 +448,17 @@ pub fn discretize_set_axis(
     );
     let mut sigs: Vec<EvalSig> = Vec::with_capacity(total_raw);
     let mut evals: Vec<EvalTuple> = Vec::with_capacity(total_raw);
-    for mask in 0..total_raw {
+    sigs.push(make_sig(
+        &base_check.outputs,
+        &base_check.active_branches,
+        &base_check.citations,
+    ));
+    evals.push((
+        base_check.outputs,
+        base_check.active_branches,
+        base_check.citations,
+    ));
+    for mask in 1..total_raw {
         sweep_state
             .set_circumstances
             .insert(axis.to_string(), mask_to_set(&read_members, mask));
@@ -594,7 +603,7 @@ pub fn discretize_set_axis(
         let a = &regimes[from_regime];
         let b = &regimes[to_regime];
         let (value_jumps, label_flips, tag_flips) =
-            diff_output_maps(&a.outputs, &b.outputs, &out_ids);
+            diff_output_maps(&a.outputs, &b.outputs, &out_ids)?;
         let activated_branches = b
             .active_branches
             .difference(&a.active_branches)
@@ -847,7 +856,7 @@ pub fn transition_set_axis(
         let fraction = Rational::new(subset_count as i128, total_subsets as i128)?;
         let oa = outs_a[sample_orig].clone();
         let ob = outs_b[sample_orig].clone();
-        let (value_jumps, label_flips, tag_flips) = diff_output_maps(&oa, &ob, &out_ids);
+        let (value_jumps, label_flips, tag_flips) = diff_output_maps(&oa, &ob, &out_ids)?;
         migrations.push(SetMigration {
             subset_count,
             fraction,
@@ -992,8 +1001,10 @@ pub fn flip_set_axis(
         )));
     }
 
+    let mut target_node_set: BTreeSet<String> = BTreeSet::new();
     let mut req_nodes: BTreeSet<String> = BTreeSet::new();
     for t in targets {
+        target_node_set.insert(t.node_id().to_string());
         req_nodes.insert(t.node_id().to_string());
     }
     for o in extra_outputs {
@@ -1005,6 +1016,7 @@ pub fn flip_set_axis(
         }
         req_nodes.insert(o.clone());
     }
+    let target_nodes: Vec<String> = target_node_set.into_iter().collect();
     let node_list: Vec<String> = req_nodes.into_iter().collect();
 
     let start_eval = eval_point(graph, state, None, &node_list)?;
@@ -1019,7 +1031,7 @@ pub fn flip_set_axis(
             ))
         })?;
 
-    let read_set = collect_read_set_members(graph, axis, &node_list)?;
+    let read_set = collect_read_set_members(graph, axis, &target_nodes)?;
     let read_members: Vec<String> = read_set.iter().cloned().collect();
     let pruned_members: Vec<String> = cdef
         .values
@@ -1186,7 +1198,7 @@ pub fn analyze_set_axis_sensitivity(
         {
             let action = if add.is_empty() { "remove" } else { "add" }.to_string();
             let (value_jumps, label_flips, tag_flips) =
-                diff_output_maps(base_outputs, &ev.outputs, out_ids);
+                diff_output_maps(base_outputs, &ev.outputs, out_ids)?;
             single_member_flips.push(SetMemberFlip {
                 member: member.clone(),
                 action,
@@ -2181,5 +2193,280 @@ mod tests {
             "got {:?}",
             err
         );
+    }
+
+    #[test]
+    fn set_axis_diff_overflow_fails_closed() {
+        let big = (1i128 << 126).to_string();
+        let neg_big = (-(1i128 << 126)).to_string();
+        let mk_graph = |id: &str, when_then: &str, when_else: &str| {
+            FormulaGraph::from_json_str(&format!(
+                r#"{{
+                  "schema": "graphula/v1",
+                  "id": "{id}",
+                  "title": "Overflow",
+                  "params": [],
+                  "circumstances": [
+                    {{"name": "flags", "kind": "set", "values": ["a"], "default": []}}
+                  ],
+                  "nodes": [
+                    {{
+                      "id": "score",
+                      "expr": {{
+                        "op": "when",
+                        "cond": {{"op": "set_contains", "name": "flags", "value": "a"}},
+                        "then": {{"op": "const", "value": "{when_then}"}},
+                        "else": {{"op": "const", "value": "{when_else}"}}
+                      }}
+                    }}
+                  ]
+                }}"#
+            ))
+            .expect("valid overflow graph")
+        };
+
+        let g_a = mk_graph("ov-a", &big, &neg_big);
+        let g_b = mk_graph("ov-b", &neg_big, &big);
+
+        let err_atlas = discretize_set_axis(
+            &g_a,
+            "flags",
+            &StateInput::default(),
+            &["score".into()],
+            DEFAULT_MAX_SET_BITS,
+        )
+        .unwrap_err();
+        assert!(
+            matches!(
+                err_atlas,
+                CoreError::Rational(graphula_ir::RationalError::Overflow)
+            ),
+            "atlas expected overflow, got {:?}",
+            err_atlas
+        );
+
+        let err_trans = transition_set_axis(
+            &g_a,
+            &g_b,
+            "flags",
+            &StateInput::default(),
+            &StateInput::default(),
+            &["score".into()],
+            DEFAULT_MAX_SET_BITS,
+        )
+        .unwrap_err();
+        assert!(
+            matches!(
+                err_trans,
+                CoreError::Rational(graphula_ir::RationalError::Overflow)
+            ),
+            "transition expected overflow, got {:?}",
+            err_trans
+        );
+
+        let err_rank = crate::analysis::rank_axes(&g_a, &StateInput::default(), &["score".into()])
+            .unwrap_err();
+        assert!(
+            matches!(
+                err_rank,
+                CoreError::Rational(graphula_ir::RationalError::Overflow)
+            ),
+            "rank_axes expected overflow, got {:?}",
+            err_rank
+        );
+    }
+
+    #[test]
+    fn flip_set_axis_ignores_extra_output_members_in_search_budget_and_preserves_pruned() {
+        let members: Vec<String> = (0..18).map(|i| format!("\"m{}\"", i)).collect();
+        let audit_members: Vec<String> = (1..18).map(|i| format!("\"m{}\"", i)).collect();
+        let g = FormulaGraph::from_json_str(&format!(
+            r#"{{
+              "schema": "graphula/v1",
+              "id": "flip-budget",
+              "title": "Flip Budget Isolation",
+              "params": [{{"name": "x", "min": "0", "max": "10", "default": "5"}}],
+              "circumstances": [
+                {{"name": "flags", "kind": "set", "values": [{members}], "default": ["m5"]}}
+              ],
+              "nodes": [
+                {{
+                  "id": "decision",
+                  "expr": {{
+                    "op": "when",
+                    "cond": {{"op": "set_contains", "name": "flags", "value": "m0"}},
+                    "then": {{"op": "sym", "value": "allow"}},
+                    "else": {{"op": "sym", "value": "deny"}}
+                  }}
+                }},
+                {{
+                  "id": "audit_tags",
+                  "expr": {{
+                    "op": "when",
+                    "cond": {{"op": "set_intersects", "name": "flags", "values": [{audit_members}]}},
+                    "then": {{"op": "sym", "value": "audited"}},
+                    "else": {{"op": "sym", "value": "plain"}}
+                  }}
+                }}
+              ]
+            }}"#,
+            members = members.join(", "),
+            audit_members = audit_members.join(", "),
+        ))
+        .expect("valid graph");
+
+        let target = Constraint::parse_for_graph("decision==allow", &g).expect("constraint");
+        let rep = flip_set_axis(
+            &g,
+            "flags",
+            &StateInput::default(),
+            std::slice::from_ref(&target),
+            &["audit_tags".into()],
+            DEFAULT_MAX_SET_BITS,
+        )
+        .expect("flip should ignore extra_outputs in search budget");
+        assert_eq!(rep.active_members, vec!["m0".to_string()]);
+        let best = rep.best.expect("best candidate");
+        assert_eq!(best.distance, 1);
+        assert_eq!(best.add, vec!["m0".to_string()]);
+        assert!(best.remove.is_empty());
+        // Pruned member "m5" from start_set is preserved, and extra_output is populated.
+        assert!(best.target_set.contains("m5"));
+        assert!(best.target_set.contains("m0"));
+        assert_eq!(
+            best.outputs_at_target.get("audit_tags"),
+            Some(&Outcome::Determined(ScalarValue::Sym(
+                "audited".to_string()
+            )))
+        );
+
+        // Missing starting set must fail closed.
+        let mut missing_st = StateInput::default();
+        missing_st.missing_circumstances.insert("flags".into());
+        let err = flip_set_axis(
+            &g,
+            "flags",
+            &missing_st,
+            &[target],
+            &[],
+            DEFAULT_MAX_SET_BITS,
+        )
+        .unwrap_err();
+        assert!(
+            matches!(err, CoreError::InvalidInput(_)),
+            "expected invalid input for missing start set, got {:?}",
+            err
+        );
+
+        // rank_axes finds distance-1 flips even above 16 read members, and truncates >=2 search
+        // honestly when no distance-1 flip exists.
+        let rank_d1 = crate::analysis::rank_axes(
+            &g,
+            &StateInput::default(),
+            &["decision".into(), "audit_tags".into()],
+        )
+        .expect("rank_axes distance-1");
+        assert_eq!(rank_d1.set_axes.len(), 1);
+        assert!(!rank_d1.set_axes[0].search_truncated);
+        assert!(rank_d1.set_axes[0].nearest_flip.is_some());
+
+        let mut st_two = StateInput::default();
+        st_two.set_circumstances.insert(
+            "flags".into(),
+            ["m5".to_string(), "m6".to_string()].into_iter().collect(),
+        );
+        let rank_trunc =
+            crate::analysis::rank_axes(&g, &st_two, &["audit_tags".into()]).expect("rank_axes");
+        assert_eq!(rank_trunc.set_axes.len(), 1);
+        assert!(rank_trunc.set_axes[0].search_truncated);
+        assert!(!rank_trunc.set_axes[0].pruned_zero_influence);
+        assert!(rank_trunc.set_axes[0].nearest_flip.is_none());
+
+        // omissions records set_domain_limit_exceeded above 16 members.
+        let rec = crate::analysis::BatchRecord {
+            id: "r1".into(),
+            state: StateInput::default(),
+        };
+        let om = crate::omissions::audit_omissions(
+            &g,
+            &[rec],
+            &["audit_tags".into()],
+            crate::omissions::OmissionConfig::default(),
+        )
+        .expect("omissions");
+        assert!(om.items[0]
+            .unproven_inputs
+            .iter()
+            .any(|u| u.input == "flags" && u.reason == "set_domain_limit_exceeded"));
+
+        // verify_against_oracle fails closed on graphs with set circumstances.
+        let oracle_err = crate::oracle::verify_against_oracle(
+            &g,
+            "/nonexistent-oracle",
+            "rule",
+            "x",
+            Rational::ZERO,
+            Rational::from_int(10),
+            &StateInput::default(),
+            "decision",
+            "score",
+            &BTreeMap::new(),
+            None,
+        )
+        .unwrap_err();
+        assert!(
+            matches!(oracle_err, CoreError::InvalidInput(ref msg) if msg.contains("set-valued circumstances")),
+            "expected set-circumstance oracle error, got {:?}",
+            oracle_err
+        );
+    }
+
+    #[test]
+    fn omissions_joint_unresolved_catches_mutually_pruning_set_defaults() {
+        let g = FormulaGraph::from_json_str(
+            r#"{
+              "schema": "graphula/v1",
+              "id": "joint-sets",
+              "title": "Mutually Pruning Set Defaults",
+              "params": [],
+              "circumstances": [
+                {"name": "s1", "kind": "set", "values": ["a"], "default": []},
+                {"name": "s2", "kind": "set", "values": ["b"], "default": []}
+              ],
+              "nodes": [
+                {
+                  "id": "flag",
+                  "expr": {
+                    "op": "when",
+                    "cond": {
+                      "op": "and",
+                      "args": [
+                        {"op": "set_contains", "name": "s1", "value": "a"},
+                        {"op": "set_contains", "name": "s2", "value": "b"}
+                      ]
+                    },
+                    "then": {"op": "sym", "value": "hit"},
+                    "else": {"op": "sym", "value": "miss"}
+                  }
+                }
+              ]
+            }"#,
+        )
+        .expect("valid");
+        let rec = crate::analysis::BatchRecord {
+            id: "r1".into(),
+            state: StateInput::default(),
+        };
+        let om = crate::omissions::audit_omissions(
+            &g,
+            &[rec],
+            &["flag".into()],
+            crate::omissions::OmissionConfig::default(),
+        )
+        .expect("omissions");
+        // Each single set default is masked by the other false default, so the joint-unresolved
+        // check must catch them and move both into unproven_inputs (never falsely claiming safe).
+        assert!(om.items[0].safe_inputs.is_empty());
+        assert_eq!(om.items[0].unproven_inputs.len(), 2);
     }
 }

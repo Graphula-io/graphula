@@ -237,7 +237,8 @@ impl StateInput {
     }
 
     /// Resolves all declared scalar circumstances to concrete string values, failing closed if any
-    /// circumstance is marked missing or omitted under `strict_missing`.
+    /// scalar circumstance is marked missing or omitted under `strict_missing`. Set-valued
+    /// circumstances are not returned by this scalar-only helper.
     pub fn resolve_circumstances(
         &self,
         graph: &FormulaGraph,
