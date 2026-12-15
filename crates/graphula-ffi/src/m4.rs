@@ -104,17 +104,30 @@ fn opt_rat_json(r: Option<Rational>) -> JsonValue {
 
 fn parse_records_batch(obj: &BTreeMap<String, JsonValue>) -> Result<Vec<BatchRecord>, String> {
     let strict_missing = get_opt_bool(obj, "strict_missing")?;
-    let mut records = if let Some(JsonValue::Str(jsonl)) = obj.get("jsonl") {
-        parse_batch_jsonl(jsonl).map_err(|e| e.to_string())?
-    } else if let Some(JsonValue::Array(arr)) = obj.get("records") {
-        let mut lines = Vec::with_capacity(arr.len());
-        for (idx, item) in arr.iter().enumerate() {
-            if !matches!(item, JsonValue::Object(_)) {
-                return Err(format!("records[{}]: expected JSON object", idx));
-            }
-            lines.push(item.to_compact_string());
+    let has_jsonl = matches!(obj.get("jsonl"), Some(v) if !matches!(v, JsonValue::Null));
+    let has_records = matches!(obj.get("records"), Some(v) if !matches!(v, JsonValue::Null));
+    if has_jsonl && has_records {
+        return Err("provide either 'records' or 'jsonl', not both".to_string());
+    }
+    let mut records = if has_jsonl {
+        match obj.get("jsonl") {
+            Some(JsonValue::Str(jsonl)) => parse_batch_jsonl(jsonl).map_err(|e| e.to_string())?,
+            _ => return Err("'jsonl' must be a JSONL string".to_string()),
         }
-        parse_batch_jsonl(&lines.join("\n")).map_err(|e| e.to_string())?
+    } else if has_records {
+        match obj.get("records") {
+            Some(JsonValue::Array(arr)) => {
+                let mut lines = Vec::with_capacity(arr.len());
+                for (idx, item) in arr.iter().enumerate() {
+                    if !matches!(item, JsonValue::Object(_)) {
+                        return Err(format!("records[{}]: expected JSON object", idx));
+                    }
+                    lines.push(item.to_compact_string());
+                }
+                parse_batch_jsonl(&lines.join("\n")).map_err(|e| e.to_string())?
+            }
+            _ => return Err("'records' must be an array of record objects".to_string()),
+        }
     } else {
         return Err("expected 'records' (array) or 'jsonl' (string)".to_string());
     };
@@ -1731,11 +1744,20 @@ pub fn dispatch_omissions(req_json: &str) -> String {
             _ => return Err("request must be a JSON object".to_string()),
         };
         let graph = parse_graph_field(obj)?;
+        let strict_missing = get_opt_bool(obj, "strict_missing")?;
         let records = parse_records_batch(obj)?;
         let outputs = parse_string_list(obj, "outputs")?;
         let absent_only = get_opt_bool(obj, "absent_only")?;
-        let rep = audit_omissions(&graph, &records, &outputs, OmissionConfig { absent_only })
-            .map_err(|e| e.to_string())?;
+        let rep = audit_omissions(
+            &graph,
+            &records,
+            &outputs,
+            OmissionConfig {
+                absent_only,
+                strict_missing,
+            },
+        )
+        .map_err(|e| e.to_string())?;
         let JsonValue::Object(mut out) = omissions_report_json(&rep) else {
             unreachable!("omissions_report_json returns JsonValue::Object");
         };

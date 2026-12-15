@@ -2128,5 +2128,30 @@ mod tests {
             g
         );
         assert!(call_json(graphula_omissions_json, &bad_float).contains("\"ok\":false"));
+
+        // Empty corpus preserves strict_missing: true; non-bool strict_missing fails closed.
+        let empty_strict = format!(r#"{{"graph":{},"records":[],"strict_missing":true}}"#, g);
+        let out_empty_strict = call_json(graphula_omissions_json, &empty_strict);
+        assert!(
+            out_empty_strict.contains("\"ok\":true")
+                && out_empty_strict.contains("\"strict_missing\":true"),
+            "got: {}",
+            out_empty_strict
+        );
+        let bad_strict = format!(r#"{{"graph":{},"records":[],"strict_missing":"yes"}}"#, g);
+        assert!(call_json(graphula_omissions_json, &bad_strict).contains("\"ok\":false"));
+
+        // Non-object record entry, wrong-typed sibling fields, and dual records+jsonl fail closed.
+        let non_obj_rec = format!(r#"{{"graph":{},"records":[123]}}"#, g);
+        assert!(call_json(graphula_omissions_json, &non_obj_rec).contains("\"ok\":false"));
+        let bad_jsonl_sibling = format!(r#"{{"graph":{},"jsonl":123,"records":[]}}"#, g);
+        assert!(call_json(graphula_omissions_json, &bad_jsonl_sibling).contains("\"ok\":false"));
+        let bad_records_sibling = format!(r#"{{"graph":{},"records":123,"jsonl":""}}"#, g);
+        assert!(call_json(graphula_omissions_json, &bad_records_sibling).contains("\"ok\":false"));
+        let both_inputs = format!(
+            r#"{{"graph":{},"jsonl":"{{\"id\":\"a\",\"params\":{{}}}}","records":[{{"id":"b","params":{{}}}}]}}"#,
+            g
+        );
+        assert!(call_json(graphula_omissions_json, &both_inputs).contains("\"ok\":false"));
     }
 }
