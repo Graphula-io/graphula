@@ -8,7 +8,7 @@ import json
 import os
 from pathlib import Path
 import sys
-from typing import Any, Dict, Iterable, List, Optional, Sequence, Tuple, Union
+from typing import AbstractSet, Any, Dict, Iterable, List, Optional, Sequence, Tuple, Union
 
 ExactScalar = Union[int, str, Decimal, Fraction]
 GraphInput = Union["GraphBuilder", Dict[str, Any], str]
@@ -48,7 +48,7 @@ def _apply_strict_missing(req: Dict[str, Any], strict_missing: bool) -> None:
         req["strict_missing"] = True
 
 
-CircumstanceValue = Union[str, Sequence[str], None]
+CircumstanceValue = Union[str, Sequence[str], AbstractSet[str], None]
 
 
 def _norm_circumstances(
@@ -70,10 +70,12 @@ def _norm_circumstances(
                         f"set circumstance {k!r} elements must be str, got {type(item).__name__}"
                     )
                 items.append(item)
+            if isinstance(v, (set, frozenset)):
+                items.sort()
             out[str(k)] = items
         else:
             raise TypeError(
-                f"circumstance {k!r} must be str, sequence of str, or None, got {type(v).__name__}"
+                f"circumstance {k!r} must be str, sequence/set of str, or None, got {type(v).__name__}"
             )
     return out
 
@@ -549,7 +551,7 @@ class GraphulaFFI:
     def eval_point(
         self,
         graph: GraphInput,
-        circumstances: Optional[Dict[str, Optional[str]]] = None,
+        circumstances: Optional[Dict[str, CircumstanceValue]] = None,
         params: Optional[Dict[str, Optional[ExactScalar]]] = None,
         outputs: Optional[List[str]] = None,
         *,
@@ -570,7 +572,7 @@ class GraphulaFFI:
         axis: str,
         min_val: Optional[ExactScalar] = None,
         max_val: Optional[ExactScalar] = None,
-        circumstances: Optional[Dict[str, Optional[str]]] = None,
+        circumstances: Optional[Dict[str, CircumstanceValue]] = None,
         params: Optional[Dict[str, Optional[ExactScalar]]] = None,
         outputs: Optional[List[str]] = None,
         *,
@@ -600,7 +602,7 @@ class GraphulaFFI:
         min_y: Optional[ExactScalar] = None,
         max_y: Optional[ExactScalar] = None,
         max_cells: Optional[int] = None,
-        circumstances: Optional[Dict[str, Optional[str]]] = None,
+        circumstances: Optional[Dict[str, CircumstanceValue]] = None,
         params: Optional[Dict[str, Optional[ExactScalar]]] = None,
         outputs: Optional[List[str]] = None,
         *,
@@ -636,7 +638,7 @@ class GraphulaFFI:
         constraints: Optional[List[str]] = None,
         min_val: Optional[ExactScalar] = None,
         max_val: Optional[ExactScalar] = None,
-        circumstances: Optional[Dict[str, Optional[str]]] = None,
+        circumstances: Optional[Dict[str, CircumstanceValue]] = None,
         params: Optional[Dict[str, Optional[ExactScalar]]] = None,
         outputs: Optional[List[str]] = None,
         *,
@@ -670,7 +672,7 @@ class GraphulaFFI:
         weight_x: ExactScalar = "1",
         weight_y: ExactScalar = "1",
         step: Optional[ExactScalar] = None,
-        circumstances: Optional[Dict[str, Optional[str]]] = None,
+        circumstances: Optional[Dict[str, CircumstanceValue]] = None,
         params: Optional[Dict[str, Optional[ExactScalar]]] = None,
         outputs: Optional[List[str]] = None,
         *,
@@ -716,7 +718,7 @@ class GraphulaFFI:
         axis: str,
         min_val: Optional[ExactScalar] = None,
         max_val: Optional[ExactScalar] = None,
-        circumstances: Optional[Dict[str, Optional[str]]] = None,
+        circumstances: Optional[Dict[str, CircumstanceValue]] = None,
         params: Optional[Dict[str, Optional[ExactScalar]]] = None,
         outputs: Optional[List[str]] = None,
         *,
@@ -740,7 +742,7 @@ class GraphulaFFI:
     def rank_axes(
         self,
         graph: GraphInput,
-        circumstances: Optional[Dict[str, Optional[str]]] = None,
+        circumstances: Optional[Dict[str, CircumstanceValue]] = None,
         params: Optional[Dict[str, Optional[ExactScalar]]] = None,
         outputs: Optional[List[str]] = None,
         *,
@@ -812,7 +814,7 @@ class GraphulaFFI:
     def explain(
         self,
         graph: GraphInput,
-        circumstances: Optional[Dict[str, Optional[str]]] = None,
+        circumstances: Optional[Dict[str, CircumstanceValue]] = None,
         params: Optional[Dict[str, Optional[ExactScalar]]] = None,
         outputs: Optional[List[str]] = None,
         targets: Optional[List[str]] = None,
