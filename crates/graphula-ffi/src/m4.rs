@@ -6,15 +6,16 @@ use graphula_core::{
     evaluate_held_out_2d, evaluate_held_out_line, explain_point, flip_2d, kfold_1d_json,
     kfold_2d_json, kfold_tune_1d, kfold_tune_2d, kfold_tune_line, omissions_report_json,
     optimize_1d, optimize_2d, parse_batch_jsonl, parse_labeled_jsonl, point_map_json,
-    render_atlas_1d_html, render_atlas_2d_html, render_tune_2d_html, render_tune_html,
-    resolve_param_bounds, resolve_param_line, set_transition_json, transition_1d,
-    transition_set_axis, tune_1d, tune_2d, tune_line, BatchRecord, BinaryMetrics, CellFormula2D,
-    Constraint, DescentConfig, DirectionPreset, LabeledRecord, OmissionConfig, OptDirection,
-    Point2D, SingleCalibration, StateInput, TuneCell2D, TuneConstraints, TuneInterval,
-    TuneObjective, DEFAULT_DESCENT_ITERS, DEFAULT_DESCENT_RESTARTS, DEFAULT_MAX_CELLS_2D,
-    DEFAULT_MAX_SET_BITS, DEFAULT_MAX_TUNE_CELLS_2D,
+    render_atlas_1d_html, render_atlas_2d_3d_html, render_atlas_2d_html, render_tune_2d_3d_html,
+    render_tune_2d_html, render_tune_html, resolve_param_bounds, resolve_param_line,
+    set_transition_json, transition_1d, transition_set_axis, tune_1d, tune_2d, tune_line,
+    BatchRecord, BinaryMetrics, CellFormula2D, Constraint, DescentConfig, DirectionPreset,
+    LabeledRecord, OmissionConfig, OptDirection, Point2D, SingleCalibration, StateInput,
+    TuneCell2D, TuneConstraints, TuneInterval, TuneObjective, DEFAULT_DESCENT_ITERS,
+    DEFAULT_DESCENT_RESTARTS, DEFAULT_MAX_CELLS_2D, DEFAULT_MAX_SET_BITS,
+    DEFAULT_MAX_TUNE_CELLS_2D,
 };
-use graphula_ir::{parse_json, FormulaGraph, JsonValue, Outcome, Rational};
+use graphula_ir::{parse_json, FormulaGraph, JsonValue, Outcome, Rational, ValueType};
 
 use crate::{
     err_json, get_opt_bool, get_opt_rat, get_req_str, outcome_scalar_json, parse_graph_field,
@@ -1594,7 +1595,28 @@ pub fn dispatch_export_html(req_json: &str) -> String {
                 };
                 render_atlas_1d_html(&atlas, opt.as_ref())
             }
-            "atlas2d" => {
+            "atlas2d" | "atlas2d_3d" => {
+                let is_3d = mode == "atlas2d_3d";
+                let z_output = match obj.get("z_output") {
+                    None | Some(JsonValue::Null) => None,
+                    Some(JsonValue::Str(s)) => {
+                        if !is_3d {
+                            return Err("z_output is only supported for mode 'atlas2d_3d'"
+                                .to_string());
+                        }
+                        let ndef = graph
+                            .node_def(s)
+                            .ok_or_else(|| format!("unknown z_output node '{}'", s))?;
+                        if matches!(ndef.value_type, ValueType::Sym | ValueType::Set) {
+                            return Err(format!(
+                                "z_output '{}' has non-numeric type ({:?}); expected a numeric node",
+                                s, ndef.value_type
+                            ));
+                        }
+                        Some(s.clone())
+                    }
+                    _ => return Err("z_output must be a string or null".to_string()),
+                };
                 let axis_x = get_req_str(obj, "axis_x")?;
                 let axis_y = get_req_str(obj, "axis_y")?;
                 let (x_lo, x_hi) = resolve_bounds(
@@ -1615,7 +1637,12 @@ pub fn dispatch_export_html(req_json: &str) -> String {
                     graphula_core::MAX_CELLS_CEILING,
                 )?;
                 let state = parse_state(obj)?;
-                let outputs = parse_string_list(obj, "outputs")?;
+                let mut outputs = parse_string_list(obj, "outputs")?;
+                if let Some(ref z_node) = z_output {
+                    if !outputs.is_empty() && !outputs.contains(z_node) {
+                        outputs.push(z_node.clone());
+                    }
+                }
                 let atlas = discretize_2d(
                     &graph, axis_x, x_lo, x_hi, axis_y, y_lo, y_hi, &state, &outputs, max_cells,
                 )
@@ -1677,7 +1704,11 @@ pub fn dispatch_export_html(req_json: &str) -> String {
                 } else {
                     None
                 };
-                render_atlas_2d_html(&atlas, opt.as_ref(), flip.as_ref())
+                if is_3d {
+                    render_atlas_2d_3d_html(&atlas, z_output.as_deref(), opt.as_ref(), flip.as_ref())
+                } else {
+                    render_atlas_2d_html(&atlas, opt.as_ref(), flip.as_ref())
+                }
             }
             "tune" => {
                 let axis = get_req_str(obj, "axis")?;
@@ -1707,7 +1738,8 @@ pub fn dispatch_export_html(req_json: &str) -> String {
                 .map_err(|e| e.to_string())?;
                 render_tune_html(&rep)
             }
-            "tune2d" => {
+            "tune2d" | "tune2d_3d" => {
+                let is_3d = mode == "tune2d_3d";
                 let axis_x = get_req_str(obj, "axis_x")?;
                 let axis_y = get_req_str(obj, "axis_y")?;
                 let (x_lo, x_hi) = resolve_bounds(
@@ -1749,11 +1781,15 @@ pub fn dispatch_export_html(req_json: &str) -> String {
                     max_cells,
                 )
                 .map_err(|e| e.to_string())?;
-                render_tune_2d_html(&rep)
+                if is_3d {
+                    render_tune_2d_3d_html(&rep)
+                } else {
+                    render_tune_2d_html(&rep)
+                }
             }
             other => {
                 return Err(format!(
-                    "unknown export_html mode '{}' (expected atlas1d, atlas2d, tune, or tune2d)",
+                    "unknown export_html mode '{}' (expected atlas1d, atlas2d, atlas2d_3d, tune, tune2d, or tune2d_3d)",
                     other
                 ))
             }

@@ -5,7 +5,7 @@ use std::ffi::{CStr, CString};
 use std::os::raw::c_char;
 
 use graphula_core::{
-    discretize_1d, discretize_set_axis, eval_point, flip_2d, optimize_1d, rank_axes,
+    discretize_1d, discretize_set_axis, eval_point, flip_2d, optimize_1d, optimize_2d, rank_axes,
     set_atlas_json, set_axis_sensitivity_json, CellFormula, Constraint, OptDirection, Point2D,
     ScalarValue, StateInput, DEFAULT_MAX_CELLS_2D, DEFAULT_MAX_SET_BITS,
 };
@@ -472,6 +472,146 @@ pub fn dispatch_optimize(req_json: &str) -> String {
     }
 }
 
+pub fn dispatch_optimize2d(req_json: &str) -> String {
+    let run = || -> Result<JsonValue, String> {
+        let root = parse_json(req_json).map_err(|e| e.to_string())?;
+        let obj = match &root {
+            JsonValue::Object(m) => m,
+            _ => return Err("request must be a JSON object".to_string()),
+        };
+        let graph = parse_graph_field(obj)?;
+        let axis_x = get_req_str(obj, "axis_x")?;
+        let axis_y = get_req_str(obj, "axis_y")?;
+        let (x_lo, x_hi) = resolve_bounds(
+            &graph,
+            axis_x,
+            get_opt_rat(obj, "min_x")?,
+            get_opt_rat(obj, "max_x")?,
+        )?;
+        let (y_lo, y_hi) = resolve_bounds(
+            &graph,
+            axis_y,
+            get_opt_rat(obj, "min_y")?,
+            get_opt_rat(obj, "max_y")?,
+        )?;
+        let objective = get_req_str(obj, "objective")?;
+        let dir = match get_req_str(obj, "direction")? {
+            "maximize" | "max" => OptDirection::Maximize,
+            "minimize" | "min" => OptDirection::Minimize,
+            other => {
+                return Err(format!(
+                    "unknown direction '{}' (expected 'maximize' or 'minimize')",
+                    other
+                ))
+            }
+        };
+        let raw_constraints = parse_string_list(obj, "constraints")?;
+        let mut constraints = Vec::with_capacity(raw_constraints.len());
+        for rc in &raw_constraints {
+            constraints.push(Constraint::parse_for_graph(rc, &graph).map_err(|e| e.to_string())?);
+        }
+        let max_cells =
+            m4::parse_opt_max_cells(obj, DEFAULT_MAX_CELLS_2D, graphula_core::MAX_CELLS_CEILING)?;
+        let state = parse_state(obj)?;
+        let outputs = parse_string_list(obj, "outputs")?;
+        let rep = optimize_2d(
+            &graph,
+            axis_x,
+            x_lo,
+            x_hi,
+            axis_y,
+            y_lo,
+            y_hi,
+            &state,
+            objective,
+            dir,
+            &constraints,
+            &outputs,
+            max_cells,
+        )
+        .map_err(|e| e.to_string())?;
+
+        let encode_regime_opt = |b: &graphula_core::RegimeOpt2D| -> JsonValue {
+            let mut bm = BTreeMap::new();
+            bm.insert(
+                "regime_index".to_string(),
+                JsonValue::Int(b.regime_index as i128),
+            );
+            bm.insert(
+                "optimal_x".to_string(),
+                JsonValue::Str(b.optimal_at.x.to_exact_string()),
+            );
+            bm.insert(
+                "optimal_y".to_string(),
+                JsonValue::Str(b.optimal_at.y.to_exact_string()),
+            );
+            bm.insert(
+                "objective_value".to_string(),
+                JsonValue::Str(b.objective_value.to_exact_string()),
+            );
+            bm.insert("attained".to_string(), JsonValue::Bool(b.attained));
+            bm.insert(
+                "formula".to_string(),
+                JsonValue::Str(b.formula.to_formula_string(&rep.axis_x, &rep.axis_y)),
+            );
+            bm.insert(
+                "outputs".to_string(),
+                JsonValue::Object(
+                    b.outputs_at_optimum
+                        .iter()
+                        .map(|(k, v)| (k.clone(), outcome_scalar_json(v)))
+                        .collect(),
+                ),
+            );
+            bm.insert("active_branches".to_string(), set_json(&b.active_branches));
+            bm.insert("citations".to_string(), set_json(&b.citations));
+            JsonValue::Object(bm)
+        };
+
+        let mut out = BTreeMap::new();
+        out.insert("ok".to_string(), JsonValue::Bool(true));
+        out.insert("graph_id".to_string(), JsonValue::Str(rep.graph_id.clone()));
+        out.insert("axis_x".to_string(), JsonValue::Str(rep.axis_x.clone()));
+        out.insert("axis_y".to_string(), JsonValue::Str(rep.axis_y.clone()));
+        out.insert(
+            "objective".to_string(),
+            JsonValue::Str(rep.objective.clone()),
+        );
+        out.insert(
+            "direction".to_string(),
+            JsonValue::Str(rep.direction.as_str().to_string()),
+        );
+        out.insert(
+            "total_regimes".to_string(),
+            JsonValue::Int(rep.total_regimes as i128),
+        );
+        out.insert(
+            "feasible_regimes".to_string(),
+            JsonValue::Int(rep.feasible_regimes as i128),
+        );
+        out.insert(
+            "infeasible_regimes".to_string(),
+            JsonValue::Int(rep.infeasible_regimes as i128),
+        );
+        out.insert(
+            "best".to_string(),
+            match &rep.best {
+                None => JsonValue::Null,
+                Some(b) => encode_regime_opt(b),
+            },
+        );
+        out.insert(
+            "per_regime".to_string(),
+            JsonValue::Array(rep.per_regime.iter().map(encode_regime_opt).collect()),
+        );
+        Ok(JsonValue::Object(out))
+    };
+    match run() {
+        Ok(v) => v.to_compact_string(),
+        Err(e) => err_json(&e),
+    }
+}
+
 pub fn dispatch_flip2d(req_json: &str) -> String {
     let run = || -> Result<JsonValue, String> {
         let root = parse_json(req_json).map_err(|e| e.to_string())?;
@@ -737,6 +877,16 @@ pub unsafe extern "C" fn graphula_atlas_json(request_json: *const c_char) -> *mu
 #[no_mangle]
 pub unsafe extern "C" fn graphula_optimize_json(request_json: *const c_char) -> *mut c_char {
     c_json_call(request_json, dispatch_optimize)
+}
+
+/// Computes an exact 2D constrained polyhedral vertex optimum.
+///
+/// # Safety
+/// `request_json` must be either null or a valid, NUL-terminated C string readable for the
+/// duration of this call. Non-null return values must be freed with [`graphula_free_string`].
+#[no_mangle]
+pub unsafe extern "C" fn graphula_optimize2d_json(request_json: *const c_char) -> *mut c_char {
+    c_json_call(request_json, dispatch_optimize2d)
 }
 
 /// Computes an exact 2D weighted-L1 minimal-perturbation counterfactual flip.
@@ -1010,6 +1160,16 @@ mod wasm_abi {
     #[no_mangle]
     pub unsafe extern "C" fn graphula_wasm_optimize(ptr: *const u8, len: usize) -> u64 {
         wasm_json_call(ptr, len, dispatch_optimize)
+    }
+
+    /// Computes a 2D constrained polyhedral optimum from a UTF-8 JSON request in linear memory.
+    ///
+    /// # Safety
+    /// If `ptr` is non-null and `len <= isize::MAX as usize`, `ptr` must be valid for reads of
+    /// `len` initialized bytes.
+    #[no_mangle]
+    pub unsafe extern "C" fn graphula_wasm_optimize2d(ptr: *const u8, len: usize) -> u64 {
+        wasm_json_call(ptr, len, dispatch_optimize2d)
     }
 
     /// Computes a 2D weighted-L1 flip from a UTF-8 JSON request in linear memory.
@@ -2309,5 +2469,110 @@ mod tests {
             ),
         );
         assert!(bad_elem.contains("\"ok\":false"), "got: {}", bad_elem);
+    }
+
+    #[test]
+    fn ffi_optimize2d_and_export_html_3d_modes_work_and_fail_closed() {
+        let derived = include_str!("../../../fixtures/derived-categorization.json");
+        let brand = include_str!("../../../fixtures/brand-impersonation.json");
+        let brand_jsonl = include_str!("../../../fixtures/brand-impersonation-labeled.jsonl");
+        let jsonl_str = JsonValue::Str(brand_jsonl.to_string()).to_compact_string();
+
+        // 1. graphula_optimize2d_json success
+        let opt_res = call_json(
+            graphula_optimize2d_json,
+            &format!(
+                r#"{{"graph":{},"axis_x":"anomaly_score","axis_y":"trust_score","objective":"composite_risk","direction":"maximize","constraints":["verdict==review"],"outputs":["composite_risk","verdict"]}}"#,
+                derived
+            ),
+        );
+        assert!(
+            opt_res.contains("\"ok\":true")
+                && opt_res.contains("\"best\":{")
+                && opt_res.contains("\"per_regime\":["),
+            "got: {}",
+            opt_res
+        );
+
+        // 2. graphula_optimize2d_json infeasible returns ok:true, best:null
+        let infeas = call_json(
+            graphula_optimize2d_json,
+            &format!(
+                r#"{{"graph":{},"axis_x":"anomaly_score","axis_y":"trust_score","objective":"composite_risk","direction":"maximize","constraints":["composite_risk>1000"]}}"#,
+                derived
+            ),
+        );
+        assert!(
+            infeas.contains("\"ok\":true") && infeas.contains("\"best\":null"),
+            "got: {}",
+            infeas
+        );
+
+        // 3. graphula_optimize2d_json rejects out-of-range max_cells and null pointer
+        let bad_cells = call_json(
+            graphula_optimize2d_json,
+            &format!(
+                r#"{{"graph":{},"axis_x":"anomaly_score","axis_y":"trust_score","objective":"composite_risk","direction":"maximize","max_cells":1000001}}"#,
+                derived
+            ),
+        );
+        assert!(bad_cells.contains("\"ok\":false"), "got: {}", bad_cells);
+
+        let null_ptr_res = unsafe {
+            let p = graphula_optimize2d_json(std::ptr::null());
+            let s = CStr::from_ptr(p).to_string_lossy().into_owned();
+            graphula_free_string(p);
+            s
+        };
+        assert!(
+            null_ptr_res.contains("\"ok\":false"),
+            "got: {}",
+            null_ptr_res
+        );
+
+        // 4. export_html mode atlas2d_3d (zero CDN, WebGL2, valid & invalid z_output)
+        let html3d = call_json(
+            graphula_export_html_json,
+            &format!(
+                r#"{{"mode":"atlas2d_3d","graph":{},"axis_x":"anomaly_score","axis_y":"trust_score","z_output":"composite_risk","outputs":["verdict"]}}"#,
+                derived
+            ),
+        );
+        assert!(
+            html3d.contains("\"ok\":true")
+                && html3d.contains("atlas2d_3d")
+                && html3d.contains("#version 300 es")
+                && !html3d.contains("http://")
+                && !html3d.contains("https://"),
+            "got len {}",
+            html3d.len()
+        );
+
+        let bad_z = call_json(
+            graphula_export_html_json,
+            &format!(
+                r#"{{"mode":"atlas2d_3d","graph":{},"axis_x":"anomaly_score","axis_y":"trust_score","z_output":"verdict"}}"#,
+                derived
+            ),
+        );
+        assert!(bad_z.contains("\"ok\":false"), "got: {}", bad_z);
+
+        // 5. export_html mode tune2d_3d (zero CDN, WebGL2)
+        let tune3d = call_json(
+            graphula_export_html_json,
+            &format!(
+                r#"{{"mode":"tune2d_3d","graph":{},"axis_x":"impersonation_threshold","axis_y":"visual_weight","output":"verdict","positive":"impersonation","jsonl":{}}}"#,
+                brand, jsonl_str
+            ),
+        );
+        assert!(
+            tune3d.contains("\"ok\":true")
+                && tune3d.contains("tune2d_3d")
+                && tune3d.contains("#version 300 es")
+                && !tune3d.contains("http://")
+                && !tune3d.contains("https://"),
+            "got len {}",
+            tune3d.len()
+        );
     }
 }

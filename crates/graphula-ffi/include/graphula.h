@@ -44,6 +44,17 @@ char *graphula_atlas_json(const char *request_json);
  * Caller MUST free the returned pointer with graphula_free_string(). */
 char *graphula_optimize_json(const char *request_json);
 
+/* Computes an exact 2D constrained polyhedral vertex optimum.
+ * request_json: {"graph": {...}, "axis_x": "...", "min_x": "...", "max_x": "...",
+ *                "axis_y": "...", "min_y": "...", "max_y": "...",
+ *                "objective": "...", "direction": "minimize"|"maximize",
+ *                "constraints": ["verdict==review"], "circumstances": {...},
+ *                "params": {...}, "outputs": [...], "max_cells": 2048}
+ * "max_cells" is optional (default 2048) and must be a non-negative integer no greater than
+ * 1000000; larger, negative, or out-of-range values return {"ok":false,"error":...}.
+ * Caller MUST free the returned pointer with graphula_free_string(). */
+char *graphula_optimize2d_json(const char *request_json);
+
 /* Computes an exact 2D weighted-L1 minimal-perturbation counterfactual flip.
  * request_json: {"graph": {...}, "axis_x": "...", "min_x": "...", "max_x": "...",
  *                "axis_y": "...", "min_y": "...", "max_y": "...",
@@ -168,9 +179,12 @@ char *graphula_tune_line_json(const char *request_json);
  * Caller MUST free the returned pointer with graphula_free_string(). */
 char *graphula_descent_json(const char *request_json);
 
-/* Renders a zero-CDN interactive HTML+SVG chart (mode: "atlas1d", "atlas2d", "tune", or "tune2d").
- * "max_cells" applies to "atlas2d" (default 2048, at most 1000000) and "tune2d" (default 1048576,
- * at most 16777216), as for graphula_atlas2d_json and graphula_tune2d_json.
+/* Renders a zero-CDN interactive HTML chart (mode: "atlas1d", "atlas2d", "atlas2d_3d",
+ * "tune", "tune2d", or "tune2d_3d"). Modes "atlas2d_3d" and "tune2d_3d" emit standalone
+ * WebGL2 3D explorers (with automatic 2D Canvas fallback); "atlas2d_3d" accepts optional
+ * "z_output" naming a numeric output node for height extrusion.
+ * "max_cells" applies to "atlas2d"/"atlas2d_3d" (default 2048, at most 1000000) and
+ * "tune2d"/"tune2d_3d" (default 1048576, at most 16777216).
  * Caller MUST free the returned pointer with graphula_free_string(). */
 char *graphula_export_html_json(const char *request_json);
 
