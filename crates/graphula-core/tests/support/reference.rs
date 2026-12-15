@@ -309,12 +309,6 @@ impl<'a> Reference<'a> {
                 let actual = self.circumstance(name)?;
                 Ok(Outcome::Determined(values.contains(actual)))
             }
-            Condition::SetIntersects { name, .. }
-            | Condition::SetContains { name, .. }
-            | Condition::SetSubset { name, .. } => Err(RefError::Malformed(format!(
-                "set circumstance '{}' is not modeled by scalar reference evaluator",
-                name
-            ))),
             Condition::ParamMissing(name) => match self.params.get(name) {
                 Some(v) => Ok(Outcome::Determined(v.is_none())),
                 None => Err(RefError::Malformed(format!(
@@ -326,6 +320,11 @@ impl<'a> Reference<'a> {
             Condition::And(args) => self.settle(args, false),
             Condition::Or(args) => self.settle(args, true),
             Condition::Not(inner) => Ok(self.cond(inner)?.map(|b| !b)),
+            #[allow(unreachable_patterns)]
+            _ => Err(RefError::Malformed(
+                "unsupported condition variant in v0.1.0-compatible scalar reference evaluator"
+                    .to_string(),
+            )),
         }
     }
 
