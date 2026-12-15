@@ -48,14 +48,33 @@ def _apply_strict_missing(req: Dict[str, Any], strict_missing: bool) -> None:
         req["strict_missing"] = True
 
 
+CircumstanceValue = Union[str, Sequence[str], None]
+
+
 def _norm_circumstances(
-    circumstances: Optional[Dict[str, Optional[str]]],
-) -> Dict[str, Optional[str]]:
+    circumstances: Optional[Dict[str, CircumstanceValue]],
+) -> Dict[str, Union[str, List[str], None]]:
     if not circumstances:
         return {}
-    out: Dict[str, Optional[str]] = {}
+    out: Dict[str, Union[str, List[str], None]] = {}
     for k, v in circumstances.items():
-        out[str(k)] = None if v is None else str(v)
+        if v is None:
+            out[str(k)] = None
+        elif isinstance(v, str):
+            out[str(k)] = v
+        elif isinstance(v, (list, tuple, set, frozenset)):
+            items: List[str] = []
+            for item in v:
+                if not isinstance(item, str):
+                    raise TypeError(
+                        f"set circumstance {k!r} elements must be str, got {type(item).__name__}"
+                    )
+                items.append(item)
+            out[str(k)] = items
+        else:
+            raise TypeError(
+                f"circumstance {k!r} must be str, sequence of str, or None, got {type(v).__name__}"
+            )
     return out
 
 
@@ -313,6 +332,26 @@ def circumstance_in(name: str, values: Sequence[str]) -> Cond:
     return Cond({"op": "circumstance_in", "name": name, "values": list(values)})
 
 
+def set_intersects(name: str, values: Sequence[str]) -> Cond:
+    if isinstance(values, (str, bytes)):
+        raise TypeError("set_intersects values must be a sequence of strings, not str/bytes")
+    return Cond({"op": "set_intersects", "name": name, "values": list(values)})
+
+
+def set_contains(name: str, values: Union[str, Sequence[str]]) -> Cond:
+    if isinstance(values, str):
+        return Cond({"op": "set_contains", "name": name, "value": values})
+    if isinstance(values, bytes):
+        raise TypeError("set_contains values must be str or sequence of str, not bytes")
+    return Cond({"op": "set_contains", "name": name, "values": list(values)})
+
+
+def set_subset(name: str, values: Sequence[str]) -> Cond:
+    if isinstance(values, (str, bytes)):
+        raise TypeError("set_subset values must be a sequence of strings, not str/bytes")
+    return Cond({"op": "set_subset", "name": name, "values": list(values)})
+
+
 def param_missing(name: str) -> Cond:
     return Cond({"op": "param_missing", "name": name})
 
@@ -374,6 +413,23 @@ class GraphBuilder:
         c: Dict[str, Any] = {"name": name, "values": list(values)}
         if default is not None:
             c["default"] = default
+        self._circumstances.append(c)
+        return name
+
+    def set_circumstance(
+        self,
+        name: str,
+        values: Sequence[str],
+        *,
+        default: Optional[Sequence[str]] = None,
+    ) -> str:
+        if isinstance(values, (str, bytes)):
+            raise TypeError("set_circumstance values must be a sequence of strings, not str/bytes")
+        c: Dict[str, Any] = {"name": name, "kind": "set", "values": list(values)}
+        if default is not None:
+            if isinstance(default, (str, bytes)):
+                raise TypeError("set_circumstance default must be a sequence of strings, not str/bytes")
+            c["default"] = list(default)
         self._circumstances.append(c)
         return name
 
