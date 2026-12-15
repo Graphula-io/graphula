@@ -447,6 +447,7 @@ class GraphulaFFI:
         "graphula_transition_json",
         "graphula_rank_axes_json",
         "graphula_batch_json",
+        "graphula_omissions_json",
         "graphula_explain_json",
         "graphula_calibrate_json",
         "graphula_tune_json",
@@ -722,6 +723,33 @@ class GraphulaFFI:
         else:
             raise ValueError("batch requires either records or jsonl")
         return self._call("graphula_batch_json", json.dumps(req, separators=(",", ":")))
+
+    def omissions(
+        self,
+        graph: GraphInput,
+        records: Optional[Sequence[Dict[str, Any]]] = None,
+        *,
+        jsonl: Optional[str] = None,
+        outputs: Optional[List[str]] = None,
+        absent_only: bool = False,
+        strict_missing: bool = False,
+    ) -> Dict[str, Any]:
+        if not isinstance(absent_only, bool):
+            raise TypeError(f"absent_only must be a bool, got {type(absent_only).__name__}")
+        req: Dict[str, Any] = {
+            "graph": _to_graph_payload(graph),
+            "outputs": outputs or [],
+        }
+        if absent_only:
+            req["absent_only"] = True
+        _apply_strict_missing(req, strict_missing)
+        if jsonl is not None:
+            req["jsonl"] = jsonl
+        elif records is not None:
+            req["records"] = _norm_records(records)
+        else:
+            raise ValueError("omissions requires either records or jsonl")
+        return self._call("graphula_omissions_json", json.dumps(req, separators=(",", ":")))
 
     def explain(
         self,
