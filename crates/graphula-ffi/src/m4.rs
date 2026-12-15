@@ -1608,6 +1608,25 @@ pub fn dispatch_export_html(req_json: &str) -> String {
         };
         let mode = get_req_str(obj, "mode")?;
         let graph = parse_graph_field(obj)?;
+        let z_output = match obj.get("z_output") {
+            None | Some(JsonValue::Null) => None,
+            Some(JsonValue::Str(s)) => {
+                if mode != "atlas2d_3d" {
+                    return Err("z_output is only supported for mode 'atlas2d_3d'".to_string());
+                }
+                let ndef = graph
+                    .node_def(s)
+                    .ok_or_else(|| format!("unknown z_output node '{}'", s))?;
+                if matches!(ndef.value_type, ValueType::Sym | ValueType::Set) {
+                    return Err(format!(
+                        "z_output '{}' has non-numeric type ({:?}); expected a numeric node",
+                        s, ndef.value_type
+                    ));
+                }
+                Some(s.clone())
+            }
+            _ => return Err("z_output must be a string or null".to_string()),
+        };
         let html = match mode {
             "atlas1d" => {
                 let axis = get_req_str(obj, "axis")?;
@@ -1642,26 +1661,6 @@ pub fn dispatch_export_html(req_json: &str) -> String {
             }
             "atlas2d" | "atlas2d_3d" => {
                 let is_3d = mode == "atlas2d_3d";
-                let z_output = match obj.get("z_output") {
-                    None | Some(JsonValue::Null) => None,
-                    Some(JsonValue::Str(s)) => {
-                        if !is_3d {
-                            return Err("z_output is only supported for mode 'atlas2d_3d'"
-                                .to_string());
-                        }
-                        let ndef = graph
-                            .node_def(s)
-                            .ok_or_else(|| format!("unknown z_output node '{}'", s))?;
-                        if matches!(ndef.value_type, ValueType::Sym | ValueType::Set) {
-                            return Err(format!(
-                                "z_output '{}' has non-numeric type ({:?}); expected a numeric node",
-                                s, ndef.value_type
-                            ));
-                        }
-                        Some(s.clone())
-                    }
-                    _ => return Err("z_output must be a string or null".to_string()),
-                };
                 let axis_x = get_req_str(obj, "axis_x")?;
                 let axis_y = get_req_str(obj, "axis_y")?;
                 let (x_lo, x_hi) = resolve_bounds(

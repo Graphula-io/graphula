@@ -2576,5 +2576,180 @@ mod tests {
             "got len {}",
             tune3d.len()
         );
+
+        // 6. graphula_optimize2d_json rejects JSON float literals in bounds and params
+        let bad_float_bound = call_json(
+            graphula_optimize2d_json,
+            &format!(
+                r#"{{"graph":{},"axis_x":"anomaly_score","min_x":0.5,"axis_y":"trust_score","objective":"composite_risk","direction":"maximize"}}"#,
+                derived
+            ),
+        );
+        assert!(
+            bad_float_bound.contains("\"ok\":false"),
+            "got: {}",
+            bad_float_bound
+        );
+
+        let bad_float_param = call_json(
+            graphula_optimize2d_json,
+            &format!(
+                r#"{{"graph":{},"axis_x":"anomaly_score","axis_y":"trust_score","params":{{"entity_age_days":1.5}},"objective":"composite_risk","direction":"maximize"}}"#,
+                derived
+            ),
+        );
+        assert!(
+            bad_float_param.contains("\"ok\":false"),
+            "got: {}",
+            bad_float_param
+        );
+
+        // 7. export_html rejects z_output on all non-atlas2d_3d modes and unknown z_output on atlas2d_3d
+        for (bad_mode_req, expected_substr) in [
+            (
+                format!(
+                    r#"{{"mode":"atlas1d","graph":{},"axis":"anomaly_score","z_output":"composite_risk"}}"#,
+                    derived
+                ),
+                "only supported for mode 'atlas2d_3d'",
+            ),
+            (
+                format!(
+                    r#"{{"mode":"atlas2d","graph":{},"axis_x":"anomaly_score","axis_y":"trust_score","z_output":"composite_risk"}}"#,
+                    derived
+                ),
+                "only supported for mode 'atlas2d_3d'",
+            ),
+            (
+                format!(
+                    r#"{{"mode":"tune2d_3d","graph":{},"axis_x":"impersonation_threshold","axis_y":"visual_weight","output":"verdict","positive":"impersonation","z_output":"composite_risk","jsonl":{}}}"#,
+                    brand, jsonl_str
+                ),
+                "only supported for mode 'atlas2d_3d'",
+            ),
+            (
+                format!(
+                    r#"{{"mode":"atlas2d_3d","graph":{},"axis_x":"anomaly_score","axis_y":"trust_score","z_output":"no_such_node"}}"#,
+                    derived
+                ),
+                "unknown z_output node",
+            ),
+        ] {
+            let r = call_json(graphula_export_html_json, &bad_mode_req);
+            assert!(
+                r.contains("\"ok\":false") && r.contains(expected_substr),
+                "expected error containing '{}', got: {}",
+                expected_substr,
+                r
+            );
+        }
+    }
+
+    #[test]
+    fn ffi_eval_and_atlas2d_emit_additive_vertices_affine_and_provenance() {
+        let derived = include_str!("../../../fixtures/derived-categorization.json");
+
+        // eval additive fields: active_branches + citations
+        let ev = call_json(
+            graphula_eval_json,
+            &format!(
+                r#"{{"graph":{},"params":{{"anomaly_score":"75","trust_score":"20","entity_age_days":"5"}},"outputs":["composite_risk","verdict"]}}"#,
+                derived
+            ),
+        );
+        let ev_v = parse_json(&ev).expect("valid eval json");
+        let ev_obj = match &ev_v {
+            JsonValue::Object(m) => m,
+            _ => panic!("expected object"),
+        };
+        assert_eq!(ev_obj.get("ok"), Some(&JsonValue::Bool(true)));
+        assert!(matches!(
+            ev_obj.get("active_branches"),
+            Some(JsonValue::Array(a)) if !a.is_empty()
+        ));
+        assert!(matches!(
+            ev_obj.get("citations"),
+            Some(JsonValue::Array(a)) if !a.is_empty()
+        ));
+
+        // atlas2d additive fields: axis_x, axis_y, x_range, y_range, per-regime vertices, outputs.{formula,at_witness,affine}, active_branches, citations
+        let a2 = call_json(
+            graphula_atlas2d_json,
+            &format!(
+                r#"{{"graph":{},"axis_x":"anomaly_score","axis_y":"trust_score","outputs":["composite_risk","verdict"]}}"#,
+                derived
+            ),
+        );
+        let a2_v = parse_json(&a2).expect("valid atlas2d json");
+        let a2_obj = match &a2_v {
+            JsonValue::Object(m) => m,
+            _ => panic!("expected object"),
+        };
+        assert_eq!(a2_obj.get("ok"), Some(&JsonValue::Bool(true)));
+        assert_eq!(
+            a2_obj.get("axis_x"),
+            Some(&JsonValue::Str("anomaly_score".to_string()))
+        );
+        assert_eq!(
+            a2_obj.get("axis_y"),
+            Some(&JsonValue::Str("trust_score".to_string()))
+        );
+        assert_eq!(
+            a2_obj.get("x_range"),
+            Some(&JsonValue::Array(vec![
+                JsonValue::Str("0".to_string()),
+                JsonValue::Str("100".to_string()),
+            ]))
+        );
+        assert_eq!(
+            a2_obj.get("y_range"),
+            Some(&JsonValue::Array(vec![
+                JsonValue::Str("0".to_string()),
+                JsonValue::Str("100".to_string()),
+            ]))
+        );
+        let regimes = match a2_obj.get("regimes") {
+            Some(JsonValue::Array(r)) if !r.is_empty() => r,
+            other => panic!("expected non-empty regimes, got {:?}", other),
+        };
+        let mut saw_affine = false;
+        for reg in regimes {
+            let robj = match reg {
+                JsonValue::Object(m) => m,
+                _ => panic!("expected regime object"),
+            };
+            // Preserve legacy fields alongside additive fields.
+            assert!(robj.contains_key("formulas"));
+            assert!(robj.contains_key("witness"));
+            assert!(matches!(
+                robj.get("vertices"),
+                Some(JsonValue::Array(vs)) if vs.len() >= 3
+            ));
+            assert!(matches!(
+                robj.get("active_branches"),
+                Some(JsonValue::Array(_))
+            ));
+            assert!(matches!(robj.get("citations"), Some(JsonValue::Array(_))));
+            let outs = match robj.get("outputs") {
+                Some(JsonValue::Object(o)) => o,
+                other => panic!("expected outputs object, got {:?}", other),
+            };
+            let cr = match outs.get("composite_risk") {
+                Some(JsonValue::Object(o)) => o,
+                other => panic!("expected composite_risk output, got {:?}", other),
+            };
+            assert!(cr.contains_key("formula"));
+            assert!(cr.contains_key("at_witness"));
+            if let Some(JsonValue::Object(aff)) = cr.get("affine") {
+                assert!(matches!(aff.get("ax"), Some(JsonValue::Str(_))));
+                assert!(matches!(aff.get("ay"), Some(JsonValue::Str(_))));
+                assert!(matches!(aff.get("c"), Some(JsonValue::Str(_))));
+                saw_affine = true;
+            }
+        }
+        assert!(
+            saw_affine,
+            "expected at least one regime with exact string affine coefficients"
+        );
     }
 }
