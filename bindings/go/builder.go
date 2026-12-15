@@ -56,6 +56,12 @@ type CircumstanceDef struct {
 // MarshalJSON encodes CircumstanceDef into graphula/v1 JSON, preserving scalar defaults
 // and emitting array defaults (including empty arrays) when Kind == "set".
 func (c CircumstanceDef) MarshalJSON() ([]byte, error) {
+	if c.Kind == "set" && c.Default != "" {
+		return nil, fmt.Errorf("graphula: set circumstance %q cannot specify scalar Default", c.Name)
+	}
+	if c.Kind != "set" && c.DefaultSet != nil {
+		return nil, fmt.Errorf("graphula: scalar circumstance %q cannot specify DefaultSet", c.Name)
+	}
 	wire := map[string]any{
 		"name":   c.Name,
 		"values": c.Values,
@@ -71,6 +77,56 @@ func (c CircumstanceDef) MarshalJSON() ([]byte, error) {
 		wire["default"] = c.Default
 	}
 	return json.Marshal(wire)
+}
+
+// UnmarshalJSON decodes graphula/v1 circumstance definitions, routing string defaults to
+// Default and array defaults (including empty arrays) to DefaultSet.
+func (c *CircumstanceDef) UnmarshalJSON(data []byte) error {
+	var raw struct {
+		Name       string          `json:"name"`
+		Kind       string          `json:"kind,omitempty"`
+		Values     []string        `json:"values"`
+		RawDefault json.RawMessage `json:"default,omitempty"`
+	}
+	if err := json.Unmarshal(data, &raw); err != nil {
+		return err
+	}
+	c.Name = raw.Name
+	c.Kind = raw.Kind
+	c.Values = raw.Values
+	c.Default = ""
+	c.DefaultSet = nil
+
+	trimmed := strings.TrimSpace(string(raw.RawDefault))
+	if trimmed == "" || trimmed == "null" {
+		return nil
+	}
+	if strings.HasPrefix(trimmed, "[") {
+		if c.Kind != "set" {
+			return fmt.Errorf("graphula: circumstance %q has array default without kind \"set\"", c.Name)
+		}
+		var arr []string
+		if err := json.Unmarshal(raw.RawDefault, &arr); err != nil {
+			return fmt.Errorf("graphula: circumstance %q default array: %w", c.Name, err)
+		}
+		if arr == nil {
+			arr = []string{}
+		}
+		c.DefaultSet = arr
+		return nil
+	}
+	if strings.HasPrefix(trimmed, "\"") {
+		if c.Kind == "set" {
+			return fmt.Errorf("graphula: set circumstance %q cannot have string default", c.Name)
+		}
+		var s string
+		if err := json.Unmarshal(raw.RawDefault, &s); err != nil {
+			return fmt.Errorf("graphula: circumstance %q default string: %w", c.Name, err)
+		}
+		c.Default = s
+		return nil
+	}
+	return fmt.Errorf("graphula: circumstance %q default must be a string, array of strings, or null", c.Name)
 }
 
 // NodeDef declares one named formula node in a graphula/v1 DAG.
