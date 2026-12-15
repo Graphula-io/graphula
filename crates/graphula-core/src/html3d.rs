@@ -325,7 +325,8 @@ pub fn render_atlas_2d_3d_html(
         };
         let _ = writeln!(
             rows_html,
-            "<tr class=\"cell-row\" data-idx=\"{idx}\"><td><span class=\"swatch\" style=\"background:{color}\"></span>R{idx}{badge}</td><td>{apct}</td><td><code>({wx}, {wy})</code></td><td><code>{ze}</code></td><td><code>{outs}</code></td></tr>",
+            "<tr class=\"cell-row\" data-idx=\"{rpos}\"><td><span class=\"swatch\" style=\"background:{color}\"></span>R{idx}{badge}</td><td>{apct}</td><td><code>({wx}, {wy})</code></td><td><code>{ze}</code></td><td><code>{outs}</code></td></tr>",
+            rpos = r_idx,
             idx = reg.index,
             color = color,
             badge = badge,
@@ -1140,7 +1141,7 @@ fn render_webgl2_page(
 const SCENE = {scene_json};
 
 (function() {{
-  const canvas = document.getElementById('gl-canvas');
+  let canvas = document.getElementById('gl-canvas');
   const pill = document.getElementById('renderer-pill');
   const axisHud = document.getElementById('axis-hud');
   axisHud.textContent = 'X: ' + SCENE.axis_x + ' [' + SCENE.x_range[0] + '..' + SCENE.x_range[1] + '] | Y: ' + SCENE.axis_y + ' [' + SCENE.y_range[0] + '..' + SCENE.y_range[1] + '] | Z: ' + SCENE.axis_z;
@@ -1348,7 +1349,9 @@ const SCENE = {scene_json};
         const a = top[i], b = top[(i + 1) % n];
         const a0 = [a[0], 0, a[2]], b0 = [b[0], 0, b[2]];
         const dx = b[0] - a[0], dz = b[2] - a[2];
-        let nx = dz, nz = -dx;
+        // Polygon vertices are CCW in (x, y) and toWorld maps [x, y, z] -> [x, z, -y]
+        // (CW in XZ from +Y), so the outward side-wall normal is (-dz, 0, dx).
+        let nx = -dz, nz = dx;
         const nl = Math.hypot(nx, nz) || 1;
         nx /= nl; nz /= nl;
         triPos.push(...a0, ...b0, ...b, ...a0, ...b, ...a);
@@ -1429,140 +1432,150 @@ const SCENE = {scene_json};
   let renderFn = null;
 
   if (gl) {{
-    pill.textContent = 'WebGL2 · Exact i128 Geometry';
-    const vsLit = `#version 300 es
-      in vec3 aPos;
-      in vec3 aNorm;
-      in vec4 aCol;
-      uniform mat4 uMVP;
-      out vec3 vNorm;
-      out vec4 vCol;
-      out vec3 vPos;
-      void main() {{
-        vNorm = aNorm;
-        vCol = aCol;
-        vPos = aPos;
-        gl_Position = uMVP * vec4(aPos, 1.0);
-      }}`;
-    const fsLit = `#version 300 es
-      precision mediump float;
-      in vec3 vNorm;
-      in vec4 vCol;
-      in vec3 vPos;
-      uniform vec3 uEye;
-      out vec4 outColor;
-      void main() {{
-        vec3 n = normalize(vNorm);
-        vec3 l1 = normalize(vec3(0.55, 0.95, 0.45));
-        vec3 l2 = normalize(vec3(-0.65, 0.40, -0.55));
-        float d1 = max(dot(n, l1), 0.0);
-        float d2 = max(dot(n, l2), 0.0);
-        vec3 v = normalize(uEye - vPos);
-        float rim = pow(1.0 - max(dot(n, v), 0.0), 2.6) * 0.28;
-        vec3 lit = vCol.rgb * (0.42 + 0.56 * d1 + 0.22 * d2) + vec3(0.14, 0.72, 0.92) * rim;
-        outColor = vec4(lit, vCol.a);
-      }}`;
-    const vsLine = `#version 300 es
-      in vec3 aPos;
-      in vec4 aCol;
-      uniform mat4 uMVP;
-      out vec4 vCol;
-      void main() {{
-        vCol = aCol;
-        gl_Position = uMVP * vec4(aPos, 1.0);
-      }}`;
-    const fsLine = `#version 300 es
-      precision mediump float;
-      in vec4 vCol;
-      out vec4 outColor;
-      void main() {{ outColor = vCol; }}`;
+    try {{
+      const vsLit = `#version 300 es
+        in vec3 aPos;
+        in vec3 aNorm;
+        in vec4 aCol;
+        uniform mat4 uMVP;
+        out vec3 vNorm;
+        out vec4 vCol;
+        out vec3 vPos;
+        void main() {{
+          vNorm = aNorm;
+          vCol = aCol;
+          vPos = aPos;
+          gl_Position = uMVP * vec4(aPos, 1.0);
+        }}`;
+      const fsLit = `#version 300 es
+        precision mediump float;
+        in vec3 vNorm;
+        in vec4 vCol;
+        in vec3 vPos;
+        uniform vec3 uEye;
+        out vec4 outColor;
+        void main() {{
+          vec3 n = normalize(vNorm);
+          vec3 l1 = normalize(vec3(0.55, 0.95, 0.45));
+          vec3 l2 = normalize(vec3(-0.65, 0.40, -0.55));
+          float d1 = max(dot(n, l1), 0.0);
+          float d2 = max(dot(n, l2), 0.0);
+          vec3 v = normalize(uEye - vPos);
+          float ndv = clamp(dot(n, v), 0.0, 1.0);
+          float rim = pow(1.0 - ndv, 2.6) * 0.28;
+          vec3 lit = vCol.rgb * (0.42 + 0.56 * d1 + 0.22 * d2) + vec3(0.14, 0.72, 0.92) * rim;
+          outColor = vec4(lit, vCol.a);
+        }}`;
+      const vsLine = `#version 300 es
+        in vec3 aPos;
+        in vec4 aCol;
+        uniform mat4 uMVP;
+        out vec4 vCol;
+        void main() {{
+          vCol = aCol;
+          gl_Position = uMVP * vec4(aPos, 1.0);
+        }}`;
+      const fsLine = `#version 300 es
+        precision mediump float;
+        in vec4 vCol;
+        out vec4 outColor;
+        void main() {{ outColor = vCol; }}`;
 
-    function compile(type, src) {{
-      const s = gl.createShader(type);
-      gl.shaderSource(s, src);
-      gl.compileShader(s);
-      if (!gl.getShaderParameter(s, gl.COMPILE_STATUS)) throw new Error(gl.getShaderInfoLog(s));
-      return s;
+      function compile(type, src) {{
+        const s = gl.createShader(type);
+        gl.shaderSource(s, src);
+        gl.compileShader(s);
+        if (!gl.getShaderParameter(s, gl.COMPILE_STATUS)) throw new Error(gl.getShaderInfoLog(s));
+        return s;
+      }}
+      function link(vs, fs) {{
+        const p = gl.createProgram();
+        gl.attachShader(p, compile(gl.VERTEX_SHADER, vs));
+        gl.attachShader(p, compile(gl.FRAGMENT_SHADER, fs));
+        gl.linkProgram(p);
+        if (!gl.getProgramParameter(p, gl.LINK_STATUS)) throw new Error(gl.getProgramInfoLog(p));
+        return p;
+      }}
+
+      const progLit = link(vsLit, fsLit);
+      const progLine = link(vsLine, fsLine);
+      const bufTriPos = gl.createBuffer(), bufTriNorm = gl.createBuffer(), bufTriCol = gl.createBuffer();
+      const bufLinePos = gl.createBuffer(), bufLineCol = gl.createBuffer();
+      pill.textContent = 'WebGL2 · Exact i128 Geometry';
+
+      renderFn = function drawWebGL() {{
+        const dpr = Math.min(window.devicePixelRatio || 1, 2);
+        const rect = canvas.getBoundingClientRect();
+        const w = Math.max(Math.round(rect.width * dpr), 1);
+        const h = Math.max(Math.round(rect.height * dpr), 1);
+        if (canvas.width !== w || canvas.height !== h) {{
+          canvas.width = w;
+          canvas.height = h;
+        }}
+        gl.viewport(0, 0, w, h);
+        gl.clearColor(0.024, 0.035, 0.067, 1.0);
+        gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
+        gl.enable(gl.DEPTH_TEST);
+        gl.enable(gl.BLEND);
+        gl.blendFunc(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA);
+
+        const geom = buildGeometry();
+        const {{ mvp, eye }} = currentMVP(w, h);
+
+        if (geom.triPos.length > 0) {{
+          gl.useProgram(progLit);
+          gl.uniformMatrix4fv(gl.getUniformLocation(progLit, 'uMVP'), false, mvp);
+          gl.uniform3fv(gl.getUniformLocation(progLit, 'uEye'), new Float32Array(eye));
+
+          const locP = gl.getAttribLocation(progLit, 'aPos');
+          gl.bindBuffer(gl.ARRAY_BUFFER, bufTriPos);
+          gl.bufferData(gl.ARRAY_BUFFER, geom.triPos, gl.DYNAMIC_DRAW);
+          gl.enableVertexAttribArray(locP);
+          gl.vertexAttribPointer(locP, 3, gl.FLOAT, false, 0, 0);
+
+          const locN = gl.getAttribLocation(progLit, 'aNorm');
+          gl.bindBuffer(gl.ARRAY_BUFFER, bufTriNorm);
+          gl.bufferData(gl.ARRAY_BUFFER, geom.triNorm, gl.DYNAMIC_DRAW);
+          gl.enableVertexAttribArray(locN);
+          gl.vertexAttribPointer(locN, 3, gl.FLOAT, false, 0, 0);
+
+          const locC = gl.getAttribLocation(progLit, 'aCol');
+          gl.bindBuffer(gl.ARRAY_BUFFER, bufTriCol);
+          gl.bufferData(gl.ARRAY_BUFFER, geom.triCol, gl.DYNAMIC_DRAW);
+          gl.enableVertexAttribArray(locC);
+          gl.vertexAttribPointer(locC, 4, gl.FLOAT, false, 0, 0);
+
+          gl.drawArrays(gl.TRIANGLES, 0, geom.triPos.length / 3);
+        }}
+
+        if (geom.linePos.length > 0) {{
+          gl.useProgram(progLine);
+          gl.uniformMatrix4fv(gl.getUniformLocation(progLine, 'uMVP'), false, mvp);
+
+          const locLP = gl.getAttribLocation(progLine, 'aPos');
+          gl.bindBuffer(gl.ARRAY_BUFFER, bufLinePos);
+          gl.bufferData(gl.ARRAY_BUFFER, geom.linePos, gl.DYNAMIC_DRAW);
+          gl.enableVertexAttribArray(locLP);
+          gl.vertexAttribPointer(locLP, 3, gl.FLOAT, false, 0, 0);
+
+          const locLC = gl.getAttribLocation(progLine, 'aCol');
+          gl.bindBuffer(gl.ARRAY_BUFFER, bufLineCol);
+          gl.bufferData(gl.ARRAY_BUFFER, geom.lineCol, gl.DYNAMIC_DRAW);
+          gl.enableVertexAttribArray(locLC);
+          gl.vertexAttribPointer(locLC, 4, gl.FLOAT, false, 0, 0);
+
+          gl.drawArrays(gl.LINES, 0, geom.linePos.length / 3);
+        }}
+      }};
+    }} catch (_glErr) {{
+      // Replace canvas before falling back so getContext('2d') succeeds cleanly.
+      const fresh = canvas.cloneNode(false);
+      if (canvas.parentNode) canvas.parentNode.replaceChild(fresh, canvas);
+      canvas = fresh;
+      renderFn = null;
     }}
-    function link(vs, fs) {{
-      const p = gl.createProgram();
-      gl.attachShader(p, compile(gl.VERTEX_SHADER, vs));
-      gl.attachShader(p, compile(gl.FRAGMENT_SHADER, fs));
-      gl.linkProgram(p);
-      if (!gl.getProgramParameter(p, gl.LINK_STATUS)) throw new Error(gl.getProgramInfoLog(p));
-      return p;
-    }}
-
-    const progLit = link(vsLit, fsLit);
-    const progLine = link(vsLine, fsLine);
-    const bufTriPos = gl.createBuffer(), bufTriNorm = gl.createBuffer(), bufTriCol = gl.createBuffer();
-    const bufLinePos = gl.createBuffer(), bufLineCol = gl.createBuffer();
-
-    renderFn = function drawWebGL() {{
-      const dpr = Math.min(window.devicePixelRatio || 1, 2);
-      const rect = canvas.getBoundingClientRect();
-      const w = Math.max(Math.round(rect.width * dpr), 1);
-      const h = Math.max(Math.round(rect.height * dpr), 1);
-      if (canvas.width !== w || canvas.height !== h) {{
-        canvas.width = w;
-        canvas.height = h;
-      }}
-      gl.viewport(0, 0, w, h);
-      gl.clearColor(0.024, 0.035, 0.067, 1.0);
-      gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
-      gl.enable(gl.DEPTH_TEST);
-      gl.enable(gl.BLEND);
-      gl.blendFunc(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA);
-
-      const geom = buildGeometry();
-      const {{ mvp, eye }} = currentMVP(w, h);
-
-      if (geom.triPos.length > 0) {{
-        gl.useProgram(progLit);
-        gl.uniformMatrix4fv(gl.getUniformLocation(progLit, 'uMVP'), false, mvp);
-        gl.uniform3fv(gl.getUniformLocation(progLit, 'uEye'), new Float32Array(eye));
-
-        const locP = gl.getAttribLocation(progLit, 'aPos');
-        gl.bindBuffer(gl.ARRAY_BUFFER, bufTriPos);
-        gl.bufferData(gl.ARRAY_BUFFER, geom.triPos, gl.DYNAMIC_DRAW);
-        gl.enableVertexAttribArray(locP);
-        gl.vertexAttribPointer(locP, 3, gl.FLOAT, false, 0, 0);
-
-        const locN = gl.getAttribLocation(progLit, 'aNorm');
-        gl.bindBuffer(gl.ARRAY_BUFFER, bufTriNorm);
-        gl.bufferData(gl.ARRAY_BUFFER, geom.triNorm, gl.DYNAMIC_DRAW);
-        gl.enableVertexAttribArray(locN);
-        gl.vertexAttribPointer(locN, 3, gl.FLOAT, false, 0, 0);
-
-        const locC = gl.getAttribLocation(progLit, 'aCol');
-        gl.bindBuffer(gl.ARRAY_BUFFER, bufTriCol);
-        gl.bufferData(gl.ARRAY_BUFFER, geom.triCol, gl.DYNAMIC_DRAW);
-        gl.enableVertexAttribArray(locC);
-        gl.vertexAttribPointer(locC, 4, gl.FLOAT, false, 0, 0);
-
-        gl.drawArrays(gl.TRIANGLES, 0, geom.triPos.length / 3);
-      }}
-
-      if (geom.linePos.length > 0) {{
-        gl.useProgram(progLine);
-        gl.uniformMatrix4fv(gl.getUniformLocation(progLine, 'uMVP'), false, mvp);
-
-        const locLP = gl.getAttribLocation(progLine, 'aPos');
-        gl.bindBuffer(gl.ARRAY_BUFFER, bufLinePos);
-        gl.bufferData(gl.ARRAY_BUFFER, geom.linePos, gl.DYNAMIC_DRAW);
-        gl.enableVertexAttribArray(locLP);
-        gl.vertexAttribPointer(locLP, 3, gl.FLOAT, false, 0, 0);
-
-        const locLC = gl.getAttribLocation(progLine, 'aCol');
-        gl.bindBuffer(gl.ARRAY_BUFFER, bufLineCol);
-        gl.bufferData(gl.ARRAY_BUFFER, geom.lineCol, gl.DYNAMIC_DRAW);
-        gl.enableVertexAttribArray(locLC);
-        gl.vertexAttribPointer(locLC, 4, gl.FLOAT, false, 0, 0);
-
-        gl.drawArrays(gl.LINES, 0, geom.linePos.length / 3);
-      }}
-    }};
-  }} else {{
+  }}
+  if (!renderFn) {{
     // Graceful 2D Canvas 3D projection fallback when WebGL2 is unavailable.
     pill.textContent = 'Canvas 2D 3D-Fallback · Exact Geometry';
     const ctx = canvas.getContext('2d');
@@ -1786,6 +1799,196 @@ mod tests {
         assert!(html.contains("\"kind\":\"optimum\""));
         assert!(html.contains("\"kind\":\"flip_target\""));
         assert!(html.contains("function esc(v)"));
+        assert!(
+            html.contains("let nx = -dz, nz = dx;"),
+            "side-wall normal must point outward after CCW (x,y) -> (x,z,-y) world mapping"
+        );
+        assert!(
+            html.contains("float ndv = clamp(dot(n, v), 0.0, 1.0);"),
+            "Fresnel pow base must clamp dot(n, v) to [0, 1] under mediump float"
+        );
+        assert!(
+            html.contains("catch (_glErr)"),
+            "WebGL2 shader setup must fall back to Canvas 2D on driver failure"
+        );
+
+        // Verify the outward normal sign formula directly on a CCW unit square mapped via toWorld.
+        let ccw_square = [(0.0_f64, 0.0_f64), (1.0, 0.0), (1.0, 1.0), (0.0, 1.0)];
+        let world: Vec<(f64, f64)> = ccw_square.iter().map(|&(x, y)| (x, -y)).collect();
+        let cx = world.iter().map(|p| p.0).sum::<f64>() / 4.0;
+        let cz = world.iter().map(|p| p.1).sum::<f64>() / 4.0;
+        for i in 0..4 {
+            let a = world[i];
+            let b = world[(i + 1) % 4];
+            let dx = b.0 - a.0;
+            let dz = b.1 - a.1;
+            let (nx, nz) = (-dz, dx);
+            let mx = (a.0 + b.0) * 0.5 - cx;
+            let mz = (a.1 + b.1) * 0.5 - cz;
+            assert!(
+                nx * mx + nz * mz > 0.0,
+                "edge {} normal ({},{}) points inward relative to centroid offset ({},{})",
+                i,
+                nx,
+                nz,
+                mx,
+                mz
+            );
+        }
+    }
+
+    #[test]
+    fn atlas_2d_3d_html_escapes_xss_and_handles_infeasible_constant_z_negative_and_refusals() {
+        let payload = "</script><img src=x onerror=alert(1)>\"'";
+        let json = format!(
+            r#"{{
+              "schema": "graphula/v1",
+              "id": {id},
+              "title": "XSS & Edge 3D Graph",
+              "params": [
+                {{"name": {ax}, "min": "-50", "max": "-10", "default": "-30"}},
+                {{"name": {ay}, "min": "-40", "max": "-5", "default": "-20"}}
+              ],
+              "circumstances": [],
+              "nodes": [
+                {{
+                  "id": {zn},
+                  "citations": [{cit}],
+                  "expr": {{
+                    "op": "when",
+                    "label": {lbl},
+                    "cond": {{"op": "cmp", "cmp": "<", "lhs": {{"op": "param", "name": {ax}}}, "rhs": {{"op": "const", "value": "-30"}}}},
+                    "then": {{"op": "outside_scope", "boundary": {bnd}}},
+                    "else": {{"op": "const", "value": "42"}}
+                  }}
+                }},
+                {{
+                  "id": "clean_gate",
+                  "expr": {{"op": "const", "value": "42"}}
+                }}
+              ]
+            }}"#,
+            id = graphula_ir::JsonValue::Str(payload.to_string()).to_compact_string(),
+            ax = graphula_ir::JsonValue::Str(format!("ax_{}", payload)).to_compact_string(),
+            ay = graphula_ir::JsonValue::Str(format!("ay_{}", payload)).to_compact_string(),
+            zn = graphula_ir::JsonValue::Str(format!("zn_{}", payload)).to_compact_string(),
+            cit = graphula_ir::JsonValue::Str(format!("cit:{}", payload)).to_compact_string(),
+            lbl = graphula_ir::JsonValue::Str(format!("lbl:{}", payload)).to_compact_string(),
+            bnd = graphula_ir::JsonValue::Str(format!("bnd:{}", payload)).to_compact_string(),
+        );
+        let g = FormulaGraph::from_json_str(&json).expect("edge graph");
+        let ax = format!("ax_{}", payload);
+        let ay = format!("ay_{}", payload);
+        let zn = format!("zn_{}", payload);
+        let st = StateInput::default();
+        let outs = vec![zn.clone()];
+
+        let atlas = discretize_2d(
+            &g,
+            &ax,
+            Rational::from_int(-50),
+            Rational::from_int(-10),
+            &ay,
+            Rational::from_int(-40),
+            Rational::from_int(-5),
+            &st,
+            &outs,
+            DEFAULT_MAX_CELLS_2D,
+        )
+        .expect("atlas2d");
+        let bad_constraint = Constraint::parse_for_graph("clean_gate>1000", &g).unwrap();
+        let opt_infeas = optimize_2d(
+            &g,
+            &ax,
+            Rational::from_int(-50),
+            Rational::from_int(-10),
+            &ay,
+            Rational::from_int(-40),
+            Rational::from_int(-5),
+            &st,
+            &zn,
+            OptDirection::Maximize,
+            std::slice::from_ref(&bad_constraint),
+            &outs,
+            DEFAULT_MAX_CELLS_2D,
+        )
+        .expect("infeasible opt2d");
+        assert!(opt_infeas.best.is_none());
+
+        let flip_infeas = flip_2d(
+            &g,
+            &ax,
+            Rational::from_int(-50),
+            Rational::from_int(-10),
+            &ay,
+            Rational::from_int(-40),
+            Rational::from_int(-5),
+            Point2D {
+                x: Rational::from_int(-20),
+                y: Rational::from_int(-20),
+            },
+            Rational::ONE,
+            Rational::ONE,
+            &st,
+            &[bad_constraint],
+            &outs,
+            DEFAULT_MAX_CELLS_2D,
+            None,
+        )
+        .expect("infeasible flip2d");
+        assert!(flip_infeas.best.is_none());
+
+        let html =
+            render_atlas_2d_3d_html(&atlas, Some(&zn), Some(&opt_infeas), Some(&flip_infeas));
+        assert!(!html.contains("<img src=x onerror=alert(1)>"));
+        assert!(!html.contains("</script><img"));
+        assert!(!html.contains("http://") && !html.contains("https://"));
+        assert!(html.contains("No feasible 2D optimum"));
+        assert!(html.contains("No feasible 2D flip"));
+        // Refusal regime pinned to flat floor 0.060000; constant numeric regime mapped to midpoint 0.520000.
+        assert!(html.contains("0.060000"), "missing flat refusal floor");
+        assert!(
+            html.contains("0.520000"),
+            "missing span==0 constant numeric Z height"
+        );
+    }
+
+    #[test]
+    fn tune_2d_3d_html_handles_cost_objective_with_zero_max_cost() {
+        let g =
+            FormulaGraph::from_json_str(include_str!("../../../fixtures/brand-impersonation.json"))
+                .expect("brand fixture");
+        let recs = parse_labeled_jsonl(include_str!(
+            "../../../fixtures/brand-impersonation-labeled.jsonl"
+        ))
+        .expect("labeled records");
+        let mut rep = tune_2d(
+            &g,
+            "impersonation_threshold",
+            Rational::from_int(20),
+            Rational::from_int(95),
+            "visual_weight",
+            Rational::ZERO,
+            Rational::from_int(100),
+            &recs,
+            "verdict",
+            "impersonation",
+            TuneObjective::Cost,
+            Rational::ZERO,
+            Rational::ZERO,
+            &TuneConstraints::default(),
+            DEFAULT_MAX_TUNE_CELLS_2D,
+        )
+        .expect("tune2d cost=0");
+        assert_eq!(rep.objective, TuneObjective::Cost);
+        // Ensure zero max_cost never panics or divides by zero.
+        for c in &mut rep.cells {
+            c.weighted_cost = Rational::ZERO;
+        }
+        let html = render_tune_2d_3d_html(&rep);
+        assert!(html.contains("\"mode\":\"tune2d_3d\""));
+        assert!(html.contains("0.920000"));
+        assert!(!html.contains("NaN"));
     }
 
     #[test]
