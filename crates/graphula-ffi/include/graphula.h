@@ -11,6 +11,8 @@ const char *graphula_version(void);
 /* Common request/response conventions for all non-validate JSON endpoints below:
  * - Every request object accepts optional "strict_missing": true|false (default false).
  *   When true, omitted parameters and circumstances stay unresolved instead of taking defaults.
+ * - "circumstances" maps circumstance names to a string (scalar kind), a JSON array of strings
+ *   (set kind, e.g. ["web","payment"] or []), or null (explicitly missing / unresolved).
  * - "eval", "atlas", "atlas2d", and "explain" responses include "defaulted": [...] listing
  *   input names filled from graph defaults; "batch" responses include "defaulted_records"
  *   (count) and per-item "defaulted": [...].
@@ -26,7 +28,9 @@ char *graphula_validate_json(const char *graph_json);
  * Caller MUST free the returned pointer with graphula_free_string(). */
 char *graphula_eval_json(const char *request_json);
 
-/* Computes an exact 1D regime atlas.
+/* Computes an exact 1D regime atlas (numeric param) or discrete set-axis atlas (kind "set").
+ * For kind "set" axes, omit "min" and "max" (the engine enumerates cone-of-influence subsets
+ * up to 16 active members and sets "axis_kind": "set").
  * request_json: {"graph": {...}, "axis": "...", "min": "...", "max": "...",
  *                "circumstances": {...}, "params": {...}, "outputs": [...]}
  * Caller MUST free the returned pointer with graphula_free_string(). */
@@ -51,7 +55,8 @@ char *graphula_optimize_json(const char *request_json);
  * Caller MUST free the returned pointer with graphula_free_string(). */
 char *graphula_flip2d_json(const char *request_json);
 
-/* Ranks every bounded numeric axis by normalized proximity to label flips & boundaries.
+/* Ranks every bounded numeric axis (in "axes") and set-valued circumstance (in "set_axes")
+ * by proximity to label/tag flips & boundaries.
  * request_json: {"graph": {...}, "circumstances": {...}, "params": {...}, "outputs": [...]}
  * Caller MUST free the returned pointer with graphula_free_string(). */
 char *graphula_rank_axes_json(const char *request_json);
@@ -66,7 +71,8 @@ char *graphula_rank_axes_json(const char *request_json);
  * Caller MUST free the returned pointer with graphula_free_string(). */
 char *graphula_atlas2d_json(const char *request_json);
 
-/* Computes exact 1D policy/period transition diff between two graphs.
+/* Computes exact 1D (numeric param) or discrete set-axis (kind "set") policy transition diff.
+ * For kind "set" axes, omit "min" and "max".
  * request_json: {"graph_a": {...}, "graph_b": {...}, "axis": "...",
  *                "min": "...", "max": "...", "circumstances": {...}, "params": {...},
  *                "outputs": [...]}
