@@ -133,9 +133,9 @@ fn usage() -> &'static str {
                       (--maximize node | --minimize node) [--where expr]...
                       [--circumstance k=v|missing]... [--param k=v|missing]... [--strict-missing]
                       [--output id]... [--json]
-  graphula flip <graph.json> --axis name [--min lo] [--max hi] --at val --target expr...
-                [--step val] [--circumstance k=v|missing]... [--param k=v|missing]...
-                [--strict-missing] [--output id]... [--json]
+  graphula flip <graph.json> --axis name [--min lo] [--max hi] [--at val] --target expr...
+                [--step val] [--circumstance k=v|missing]... [--circumstance-json k=json]...
+                [--param k=v|missing]... [--strict-missing] [--output id]... [--json]
   graphula flip2d <graph.json> --axis-x name [--min-x lo] [--max-x hi] --at-x val
                   --axis-y name [--min-y lo] [--max-y hi] --at-y val
                   [--weight-x 1] [--weight-y 1] [--step val] [--max-cells N] --target expr...
@@ -224,10 +224,22 @@ pub(crate) fn load_graph(path: &str) -> Result<FormulaGraph, String> {
     FormulaGraph::from_json_str(&text).map_err(|e| e.to_string())
 }
 
+#[derive(Debug, Clone)]
+pub(crate) enum CircArg {
+    Raw(String, String),
+    Json(String, String),
+}
+
 pub(crate) fn parse_kv(raw: &str, flag: &str) -> Result<(String, String), String> {
     raw.split_once('=')
         .map(|(k, v)| (k.trim().to_string(), v.trim().to_string()))
         .ok_or_else(|| format!("{} expects key=value, got '{}'", flag, raw))
+}
+
+pub(crate) fn parse_kv_raw(raw: &str, flag: &str) -> Result<(String, String), String> {
+    raw.split_once('=')
+        .map(|(k, v)| (k.trim().to_string(), v.to_string()))
+        .ok_or_else(|| format!("{} expects key=json, got '{}'", flag, raw))
 }
 
 pub(crate) fn parse_param_val(v: &str) -> Result<Option<Rational>, String> {
@@ -246,57 +258,104 @@ pub(crate) fn parse_param_val(v: &str) -> Result<Option<Rational>, String> {
 pub(crate) fn apply_circumstance_args(
     graph: &FormulaGraph,
     state: &mut StateInput,
-    raw_circs: &[(String, String)],
-) {
-    for (k, v) in raw_circs {
-        if let Some(cdef) = graph.circumstance_def(k) {
-            if cdef.is_set() {
-                let is_declared_val = cdef.values.contains(v);
-                if !is_declared_val
-                    && (v.eq_ignore_ascii_case("missing") || v.eq_ignore_ascii_case("null"))
-                {
+    raw_circs: &[CircArg],
+) -> Result<(), String> {
+    for arg in raw_circs {
+        match arg {
+            CircArg::Json(k, raw_json) => {
+                let parsed = graphula_ir::parse_json(raw_json).map_err(|e| {
+                    format!("--circumstance-json '{}' invalid JSON value: {}", k, e)
+                })?;
+                match parsed {
+                    JsonValue::Null => {
+                        state.circumstances.remove(k);
+                        state.set_circumstances.remove(k);
+                        state.missing_circumstances.insert(k.clone());
+                    }
+                    JsonValue::Str(s) => {
+                        state.missing_circumstances.remove(k);
+                        state.set_circumstances.remove(k);
+                        state.circumstances.insert(k.clone(), s);
+                    }
+                    JsonValue::Array(items) => {
+                        let mut set = BTreeSet::new();
+                        for item in items {
+                            match item {
+                                JsonValue::Str(s) => {
+                                    set.insert(s);
+                                }
+                                _ => {
+                                    return Err(format!(
+                                        "--circumstance-json '{}' array must contain only strings",
+                                        k
+                                    ));
+                                }
+                            }
+                        }
+                        state.missing_circumstances.remove(k);
+                        state.circumstances.remove(k);
+                        state.set_circumstances.insert(k.clone(), set);
+                    }
+                    _ => {
+                        return Err(format!(
+                            "--circumstance-json '{}' expects a JSON string, array of strings, or null",
+                            k
+                        ));
+                    }
+                }
+            }
+            CircArg::Raw(k, v) => {
+                if let Some(cdef) = graph.circumstance_def(k) {
+                    if cdef.is_set() {
+                        let is_declared_val = cdef.values.contains(v);
+                        if !is_declared_val
+                            && (v.eq_ignore_ascii_case("missing") || v.eq_ignore_ascii_case("null"))
+                        {
+                            state.circumstances.remove(k);
+                            state.set_circumstances.remove(k);
+                            state.missing_circumstances.insert(k.clone());
+                        } else {
+                            state.missing_circumstances.remove(k);
+                            state.circumstances.remove(k);
+                            let trimmed = v.trim();
+                            let set = if !is_declared_val
+                                && (trimmed.is_empty() || trimmed == "[]" || trimmed == "{}")
+                            {
+                                BTreeSet::new()
+                            } else {
+                                trimmed
+                                    .split(',')
+                                    .map(|part| part.trim().to_string())
+                                    .collect()
+                            };
+                            state.set_circumstances.insert(k.clone(), set);
+                        }
+                        continue;
+                    }
+                    let is_declared_val = cdef.values.contains(v);
+                    if !is_declared_val
+                        && (v.eq_ignore_ascii_case("missing") || v.eq_ignore_ascii_case("null"))
+                    {
+                        state.circumstances.remove(k);
+                        state.set_circumstances.remove(k);
+                        state.missing_circumstances.insert(k.clone());
+                    } else {
+                        state.missing_circumstances.remove(k);
+                        state.set_circumstances.remove(k);
+                        state.circumstances.insert(k.clone(), v.clone());
+                    }
+                } else if v.eq_ignore_ascii_case("missing") || v.eq_ignore_ascii_case("null") {
                     state.circumstances.remove(k);
                     state.set_circumstances.remove(k);
                     state.missing_circumstances.insert(k.clone());
                 } else {
                     state.missing_circumstances.remove(k);
-                    state.circumstances.remove(k);
-                    let trimmed = v.trim();
-                    let set = if !is_declared_val
-                        && (trimmed.is_empty() || trimmed == "[]" || trimmed == "{}")
-                    {
-                        BTreeSet::new()
-                    } else {
-                        trimmed
-                            .split(',')
-                            .map(|part| part.trim().to_string())
-                            .collect()
-                    };
-                    state.set_circumstances.insert(k.clone(), set);
+                    state.circumstances.insert(k.clone(), v.clone());
                 }
-                continue;
             }
-            let is_declared_val = cdef.values.contains(v);
-            if !is_declared_val
-                && (v.eq_ignore_ascii_case("missing") || v.eq_ignore_ascii_case("null"))
-            {
-                state.circumstances.remove(k);
-                state.set_circumstances.remove(k);
-                state.missing_circumstances.insert(k.clone());
-            } else {
-                state.missing_circumstances.remove(k);
-                state.set_circumstances.remove(k);
-                state.circumstances.insert(k.clone(), v.clone());
-            }
-        } else if v.eq_ignore_ascii_case("missing") || v.eq_ignore_ascii_case("null") {
-            state.circumstances.remove(k);
-            state.set_circumstances.remove(k);
-            state.missing_circumstances.insert(k.clone());
-        } else {
-            state.missing_circumstances.remove(k);
-            state.circumstances.insert(k.clone(), v.clone());
         }
     }
+    Ok(())
 }
 
 fn circumstances_to_json(
@@ -485,7 +544,7 @@ fn cmd_validate(args: &[String]) -> Result<(), String> {
 fn cmd_eval(args: &[String]) -> Result<(), String> {
     let mut path: Option<String> = None;
     let mut state = StateInput::default();
-    let mut raw_circs: Vec<(String, String)> = Vec::new();
+    let mut raw_circs: Vec<CircArg> = Vec::new();
     let mut axis: Option<String> = None;
     let mut min_val: Option<Rational> = None;
     let mut max_val: Option<Rational> = None;
@@ -497,7 +556,14 @@ fn cmd_eval(args: &[String]) -> Result<(), String> {
         match args[i].as_str() {
             "--circumstance" | "-c" => {
                 let (k, v) = parse_kv(next_arg(args, &mut i, "--circumstance")?, "--circumstance")?;
-                raw_circs.push((k, v));
+                raw_circs.push(CircArg::Raw(k, v));
+            }
+            "--circumstance-json" => {
+                let (k, v) = parse_kv_raw(
+                    next_arg(args, &mut i, "--circumstance-json")?,
+                    "--circumstance-json",
+                )?;
+                raw_circs.push(CircArg::Json(k, v));
             }
             "--param" | "-p" => {
                 let (k, v) = parse_kv(next_arg(args, &mut i, "--param")?, "--param")?;
@@ -533,7 +599,7 @@ fn cmd_eval(args: &[String]) -> Result<(), String> {
 
     let path = path.ok_or_else(|| "eval requires <graph.json>".to_string())?;
     let graph = load_graph(&path)?;
-    apply_circumstance_args(&graph, &mut state, &raw_circs);
+    apply_circumstance_args(&graph, &mut state, &raw_circs)?;
     let axis_window = match axis.as_deref() {
         Some(ax) => {
             let (lo, hi) = resolve_axis_bounds(&graph, ax, min_val, max_val)?;
@@ -553,7 +619,7 @@ fn cmd_eval(args: &[String]) -> Result<(), String> {
 fn cmd_atlas(args: &[String]) -> Result<(), String> {
     let mut path: Option<String> = None;
     let mut state = StateInput::default();
-    let mut raw_circs: Vec<(String, String)> = Vec::new();
+    let mut raw_circs: Vec<CircArg> = Vec::new();
     let mut axis: Option<String> = None;
     let mut min_val: Option<Rational> = None;
     let mut max_val: Option<Rational> = None;
@@ -565,7 +631,14 @@ fn cmd_atlas(args: &[String]) -> Result<(), String> {
         match args[i].as_str() {
             "--circumstance" | "-c" => {
                 let (k, v) = parse_kv(next_arg(args, &mut i, "--circumstance")?, "--circumstance")?;
-                raw_circs.push((k, v));
+                raw_circs.push(CircArg::Raw(k, v));
+            }
+            "--circumstance-json" => {
+                let (k, v) = parse_kv_raw(
+                    next_arg(args, &mut i, "--circumstance-json")?,
+                    "--circumstance-json",
+                )?;
+                raw_circs.push(CircArg::Json(k, v));
             }
             "--param" | "-p" => {
                 let (k, v) = parse_kv(next_arg(args, &mut i, "--param")?, "--param")?;
@@ -602,7 +675,7 @@ fn cmd_atlas(args: &[String]) -> Result<(), String> {
     let path = path.ok_or_else(|| "atlas requires <graph.json>".to_string())?;
     let axis = axis.ok_or_else(|| "atlas requires --axis <param|set_circumstance>".to_string())?;
     let graph = load_graph(&path)?;
-    apply_circumstance_args(&graph, &mut state, &raw_circs);
+    apply_circumstance_args(&graph, &mut state, &raw_circs)?;
     if graph.circumstance_def(&axis).is_some_and(|c| c.is_set()) {
         if min_val.is_some() || max_val.is_some() {
             return Err(format!(
@@ -648,7 +721,7 @@ pub(crate) fn parse_max_cells(v: &str, ceiling: usize) -> Result<usize, String> 
 fn cmd_atlas2d(args: &[String]) -> Result<(), String> {
     let mut path: Option<String> = None;
     let mut state = StateInput::default();
-    let mut raw_circs: Vec<(String, String)> = Vec::new();
+    let mut raw_circs: Vec<CircArg> = Vec::new();
     let mut axis_x: Option<String> = None;
     let mut min_x: Option<Rational> = None;
     let mut max_x: Option<Rational> = None;
@@ -664,7 +737,14 @@ fn cmd_atlas2d(args: &[String]) -> Result<(), String> {
         match args[i].as_str() {
             "--circumstance" | "-c" => {
                 let (k, v) = parse_kv(next_arg(args, &mut i, "--circumstance")?, "--circumstance")?;
-                raw_circs.push((k, v));
+                raw_circs.push(CircArg::Raw(k, v));
+            }
+            "--circumstance-json" => {
+                let (k, v) = parse_kv_raw(
+                    next_arg(args, &mut i, "--circumstance-json")?,
+                    "--circumstance-json",
+                )?;
+                raw_circs.push(CircArg::Json(k, v));
             }
             "--param" | "-p" => {
                 let (k, v) = parse_kv(next_arg(args, &mut i, "--param")?, "--param")?;
@@ -721,7 +801,7 @@ fn cmd_atlas2d(args: &[String]) -> Result<(), String> {
     let ax = axis_x.ok_or_else(|| "atlas2d requires --axis-x <param>".to_string())?;
     let ay = axis_y.ok_or_else(|| "atlas2d requires --axis-y <param>".to_string())?;
     let graph = load_graph(&path)?;
-    apply_circumstance_args(&graph, &mut state, &raw_circs);
+    apply_circumstance_args(&graph, &mut state, &raw_circs)?;
     let (x_lo, x_hi) = resolve_axis_bounds(&graph, &ax, min_x, max_x)?;
     let (y_lo, y_hi) = resolve_axis_bounds(&graph, &ay, min_y, max_y)?;
     let atlas = discretize_2d(
@@ -739,7 +819,7 @@ fn cmd_atlas2d(args: &[String]) -> Result<(), String> {
 fn cmd_cliffs(args: &[String]) -> Result<(), String> {
     let mut path: Option<String> = None;
     let mut state = StateInput::default();
-    let mut raw_circs: Vec<(String, String)> = Vec::new();
+    let mut raw_circs: Vec<CircArg> = Vec::new();
     let mut axis: Option<String> = None;
     let mut min_val: Option<Rational> = None;
     let mut max_val: Option<Rational> = None;
@@ -752,7 +832,14 @@ fn cmd_cliffs(args: &[String]) -> Result<(), String> {
         match args[i].as_str() {
             "--circumstance" | "-c" => {
                 let (k, v) = parse_kv(next_arg(args, &mut i, "--circumstance")?, "--circumstance")?;
-                raw_circs.push((k, v));
+                raw_circs.push(CircArg::Raw(k, v));
+            }
+            "--circumstance-json" => {
+                let (k, v) = parse_kv_raw(
+                    next_arg(args, &mut i, "--circumstance-json")?,
+                    "--circumstance-json",
+                )?;
+                raw_circs.push(CircArg::Json(k, v));
             }
             "--param" | "-p" => {
                 let (k, v) = parse_kv(next_arg(args, &mut i, "--param")?, "--param")?;
@@ -795,7 +882,7 @@ fn cmd_cliffs(args: &[String]) -> Result<(), String> {
     let path = path.ok_or_else(|| "cliffs requires <graph.json>".to_string())?;
     let axis = axis.ok_or_else(|| "cliffs requires --axis <param>".to_string())?;
     let graph = load_graph(&path)?;
-    apply_circumstance_args(&graph, &mut state, &raw_circs);
+    apply_circumstance_args(&graph, &mut state, &raw_circs)?;
     let (lo, hi) = resolve_axis_bounds(&graph, &axis, min_val, max_val)?;
     let report = analyze_cliffs(&graph, &axis, lo, hi, &state, at_val, &outputs)
         .map_err(|e| e.to_string())?;
@@ -811,8 +898,8 @@ fn cmd_diff(args: &[String]) -> Result<(), String> {
     let mut path: Option<String> = None;
     let mut state_a = StateInput::default();
     let mut state_b = StateInput::default();
-    let mut raw_circs_a: Vec<(String, String)> = Vec::new();
-    let mut raw_circs_b: Vec<(String, String)> = Vec::new();
+    let mut raw_circs_a: Vec<CircArg> = Vec::new();
+    let mut raw_circs_b: Vec<CircArg> = Vec::new();
     let mut axis: Option<String> = None;
     let mut min_val: Option<Rational> = None;
     let mut max_val: Option<Rational> = None;
@@ -827,7 +914,14 @@ fn cmd_diff(args: &[String]) -> Result<(), String> {
                     next_arg(args, &mut i, "--a-circumstance")?,
                     "--a-circumstance",
                 )?;
-                raw_circs_a.push((k, v));
+                raw_circs_a.push(CircArg::Raw(k, v));
+            }
+            "--a-circumstance-json" => {
+                let (k, v) = parse_kv_raw(
+                    next_arg(args, &mut i, "--a-circumstance-json")?,
+                    "--a-circumstance-json",
+                )?;
+                raw_circs_a.push(CircArg::Json(k, v));
             }
             "--a-param" => {
                 let (k, v) = parse_kv(next_arg(args, &mut i, "--a-param")?, "--a-param")?;
@@ -838,7 +932,14 @@ fn cmd_diff(args: &[String]) -> Result<(), String> {
                     next_arg(args, &mut i, "--b-circumstance")?,
                     "--b-circumstance",
                 )?;
-                raw_circs_b.push((k, v));
+                raw_circs_b.push(CircArg::Raw(k, v));
+            }
+            "--b-circumstance-json" => {
+                let (k, v) = parse_kv_raw(
+                    next_arg(args, &mut i, "--b-circumstance-json")?,
+                    "--b-circumstance-json",
+                )?;
+                raw_circs_b.push(CircArg::Json(k, v));
             }
             "--b-param" => {
                 let (k, v) = parse_kv(next_arg(args, &mut i, "--b-param")?, "--b-param")?;
@@ -877,8 +978,8 @@ fn cmd_diff(args: &[String]) -> Result<(), String> {
 
     let path = path.ok_or_else(|| "diff requires <graph.json>".to_string())?;
     let graph = load_graph(&path)?;
-    apply_circumstance_args(&graph, &mut state_a, &raw_circs_a);
-    apply_circumstance_args(&graph, &mut state_b, &raw_circs_b);
+    apply_circumstance_args(&graph, &mut state_a, &raw_circs_a)?;
+    apply_circumstance_args(&graph, &mut state_b, &raw_circs_b)?;
     let axis_window = match axis.as_deref() {
         Some(ax) => {
             let (lo, hi) = resolve_axis_bounds(&graph, ax, min_val, max_val)?;
@@ -908,7 +1009,7 @@ fn cmd_verify(args: &[String]) -> Result<i32, String> {
     let mut grid: Option<Rational> = None;
     let mut context = BTreeMap::new();
     let mut state = StateInput::default();
-    let mut raw_circs: Vec<(String, String)> = Vec::new();
+    let mut raw_circs: Vec<CircArg> = Vec::new();
     let mut json = false;
 
     let mut i = 0;
@@ -943,7 +1044,14 @@ fn cmd_verify(args: &[String]) -> Result<i32, String> {
             }
             "--circumstance" | "-c" => {
                 let (k, v) = parse_kv(next_arg(args, &mut i, "--circumstance")?, "--circumstance")?;
-                raw_circs.push((k, v));
+                raw_circs.push(CircArg::Raw(k, v));
+            }
+            "--circumstance-json" => {
+                let (k, v) = parse_kv_raw(
+                    next_arg(args, &mut i, "--circumstance-json")?,
+                    "--circumstance-json",
+                )?;
+                raw_circs.push(CircArg::Json(k, v));
             }
             "--param" | "-p" => {
                 let (k, v) = parse_kv(next_arg(args, &mut i, "--param")?, "--param")?;
@@ -969,7 +1077,7 @@ fn cmd_verify(args: &[String]) -> Result<i32, String> {
     let axis = axis.ok_or_else(|| "verify requires --axis <param>".to_string())?;
     let output = output.ok_or_else(|| "verify requires --output <node>".to_string())?;
     let graph = load_graph(&path)?;
-    apply_circumstance_args(&graph, &mut state, &raw_circs);
+    apply_circumstance_args(&graph, &mut state, &raw_circs)?;
     let (lo, hi) = resolve_axis_bounds(&graph, &axis, min_val, max_val)?;
     let report = verify_against_oracle(
         &graph,

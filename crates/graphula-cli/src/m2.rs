@@ -14,8 +14,8 @@ use graphula_ir::{JsonValue, Outcome, Rational, SCHEMA_V1};
 
 use crate::{
     apply_circumstance_args, interval_to_json, load_graph, next_arg, outcome_formula_to_json,
-    outcome_scalar_to_json, parse_kv, parse_param_val, point2d_to_json, resolve_axis_bounds,
-    set_to_json,
+    outcome_scalar_to_json, parse_kv, parse_kv_raw, parse_param_val, point2d_to_json,
+    resolve_axis_bounds, set_to_json, CircArg,
 };
 
 pub fn cmd_optimize(args: &[String]) -> Result<i32, String> {
@@ -27,7 +27,7 @@ pub fn cmd_optimize(args: &[String]) -> Result<i32, String> {
     let mut raw_constraints: Vec<String> = Vec::new();
     let mut outputs: Vec<String> = Vec::new();
     let mut state = StateInput::default();
-    let mut raw_circs: Vec<(String, String)> = Vec::new();
+    let mut raw_circs: Vec<CircArg> = Vec::new();
     let mut json = false;
 
     let mut i = 0;
@@ -63,7 +63,14 @@ pub fn cmd_optimize(args: &[String]) -> Result<i32, String> {
             }
             "--circumstance" | "-c" => {
                 let (k, v) = parse_kv(next_arg(args, &mut i, "--circumstance")?, "--circumstance")?;
-                raw_circs.push((k, v));
+                raw_circs.push(CircArg::Raw(k, v));
+            }
+            "--circumstance-json" => {
+                let (k, v) = parse_kv_raw(
+                    next_arg(args, &mut i, "--circumstance-json")?,
+                    "--circumstance-json",
+                )?;
+                raw_circs.push(CircArg::Json(k, v));
             }
             "--param" | "-p" => {
                 let (k, v) = parse_kv(next_arg(args, &mut i, "--param")?, "--param")?;
@@ -89,7 +96,7 @@ pub fn cmd_optimize(args: &[String]) -> Result<i32, String> {
     let (objective, direction) = objective
         .ok_or_else(|| "optimize requires --maximize <node> or --minimize <node>".to_string())?;
     let graph = load_graph(&path)?;
-    apply_circumstance_args(&graph, &mut state, &raw_circs);
+    apply_circumstance_args(&graph, &mut state, &raw_circs)?;
     let (lo, hi) = resolve_axis_bounds(&graph, &axis, min_val, max_val)?;
     let mut constraints = Vec::with_capacity(raw_constraints.len());
     for rc in &raw_constraints {
@@ -130,7 +137,7 @@ pub fn cmd_optimize2d(args: &[String]) -> Result<i32, String> {
     let mut raw_constraints: Vec<String> = Vec::new();
     let mut outputs: Vec<String> = Vec::new();
     let mut state = StateInput::default();
-    let mut raw_circs: Vec<(String, String)> = Vec::new();
+    let mut raw_circs: Vec<CircArg> = Vec::new();
     let mut json = false;
 
     let mut i = 0;
@@ -185,7 +192,14 @@ pub fn cmd_optimize2d(args: &[String]) -> Result<i32, String> {
             }
             "--circumstance" | "-c" => {
                 let (k, v) = parse_kv(next_arg(args, &mut i, "--circumstance")?, "--circumstance")?;
-                raw_circs.push((k, v));
+                raw_circs.push(CircArg::Raw(k, v));
+            }
+            "--circumstance-json" => {
+                let (k, v) = parse_kv_raw(
+                    next_arg(args, &mut i, "--circumstance-json")?,
+                    "--circumstance-json",
+                )?;
+                raw_circs.push(CircArg::Json(k, v));
             }
             "--param" | "-p" => {
                 let (k, v) = parse_kv(next_arg(args, &mut i, "--param")?, "--param")?;
@@ -212,7 +226,7 @@ pub fn cmd_optimize2d(args: &[String]) -> Result<i32, String> {
     let (objective, direction) = objective
         .ok_or_else(|| "optimize2d requires --maximize <node> or --minimize <node>".to_string())?;
     let graph = load_graph(&path)?;
-    apply_circumstance_args(&graph, &mut state, &raw_circs);
+    apply_circumstance_args(&graph, &mut state, &raw_circs)?;
     let (x_lo, x_hi) = resolve_axis_bounds(&graph, &axis_x, min_x, max_x)?;
     let (y_lo, y_hi) = resolve_axis_bounds(&graph, &axis_y, min_y, max_y)?;
     let mut constraints = Vec::with_capacity(raw_constraints.len());
@@ -255,7 +269,7 @@ pub fn cmd_flip(args: &[String]) -> Result<i32, String> {
     let mut raw_targets: Vec<String> = Vec::new();
     let mut outputs: Vec<String> = Vec::new();
     let mut state = StateInput::default();
-    let mut raw_circs: Vec<(String, String)> = Vec::new();
+    let mut raw_circs: Vec<CircArg> = Vec::new();
     let mut json = false;
 
     let mut i = 0;
@@ -289,7 +303,14 @@ pub fn cmd_flip(args: &[String]) -> Result<i32, String> {
             "--target" | "-t" => raw_targets.push(next_arg(args, &mut i, "--target")?.to_string()),
             "--circumstance" | "-c" => {
                 let (k, v) = parse_kv(next_arg(args, &mut i, "--circumstance")?, "--circumstance")?;
-                raw_circs.push((k, v));
+                raw_circs.push(CircArg::Raw(k, v));
+            }
+            "--circumstance-json" => {
+                let (k, v) = parse_kv_raw(
+                    next_arg(args, &mut i, "--circumstance-json")?,
+                    "--circumstance-json",
+                )?;
+                raw_circs.push(CircArg::Json(k, v));
             }
             "--param" | "-p" => {
                 let (k, v) = parse_kv(next_arg(args, &mut i, "--param")?, "--param")?;
@@ -313,7 +334,7 @@ pub fn cmd_flip(args: &[String]) -> Result<i32, String> {
     let path = path.ok_or_else(|| "flip requires <graph.json>".to_string())?;
     let axis = axis.ok_or_else(|| "flip requires --axis <param|set_circumstance>".to_string())?;
     let graph = load_graph(&path)?;
-    apply_circumstance_args(&graph, &mut state, &raw_circs);
+    apply_circumstance_args(&graph, &mut state, &raw_circs)?;
     let mut targets = Vec::with_capacity(raw_targets.len());
     for rt in &raw_targets {
         targets.push(Constraint::parse_for_graph(rt, &graph).map_err(|e| e.to_string())?);
@@ -373,7 +394,7 @@ pub fn cmd_flip2d(args: &[String]) -> Result<i32, String> {
     let mut raw_targets: Vec<String> = Vec::new();
     let mut outputs: Vec<String> = Vec::new();
     let mut state = StateInput::default();
-    let mut raw_circs: Vec<(String, String)> = Vec::new();
+    let mut raw_circs: Vec<CircArg> = Vec::new();
     let mut json = false;
 
     let mut i = 0;
@@ -440,7 +461,14 @@ pub fn cmd_flip2d(args: &[String]) -> Result<i32, String> {
             "--target" | "-t" => raw_targets.push(next_arg(args, &mut i, "--target")?.to_string()),
             "--circumstance" | "-c" => {
                 let (k, v) = parse_kv(next_arg(args, &mut i, "--circumstance")?, "--circumstance")?;
-                raw_circs.push((k, v));
+                raw_circs.push(CircArg::Raw(k, v));
+            }
+            "--circumstance-json" => {
+                let (k, v) = parse_kv_raw(
+                    next_arg(args, &mut i, "--circumstance-json")?,
+                    "--circumstance-json",
+                )?;
+                raw_circs.push(CircArg::Json(k, v));
             }
             "--param" | "-p" => {
                 let (k, v) = parse_kv(next_arg(args, &mut i, "--param")?, "--param")?;
@@ -469,7 +497,7 @@ pub fn cmd_flip2d(args: &[String]) -> Result<i32, String> {
         y: at_y.ok_or_else(|| "flip2d requires --at-y <val>".to_string())?,
     };
     let graph = load_graph(&path)?;
-    apply_circumstance_args(&graph, &mut state, &raw_circs);
+    apply_circumstance_args(&graph, &mut state, &raw_circs)?;
     let (x_lo, x_hi) = resolve_axis_bounds(&graph, &axis_x, min_x, max_x)?;
     let (y_lo, y_hi) = resolve_axis_bounds(&graph, &axis_y, min_y, max_y)?;
     let mut targets = Vec::with_capacity(raw_targets.len());
@@ -498,8 +526,8 @@ pub fn cmd_transition(args: &[String]) -> Result<(), String> {
     let mut max_val: Option<Rational> = None;
     let mut state_a = StateInput::default();
     let mut state_b = StateInput::default();
-    let mut raw_circs_a: Vec<(String, String)> = Vec::new();
-    let mut raw_circs_b: Vec<(String, String)> = Vec::new();
+    let mut raw_circs_a: Vec<CircArg> = Vec::new();
+    let mut raw_circs_b: Vec<CircArg> = Vec::new();
     let mut outputs: Vec<String> = Vec::new();
     let mut json = false;
 
@@ -521,8 +549,16 @@ pub fn cmd_transition(args: &[String]) -> Result<(), String> {
             }
             "--circumstance" | "-c" => {
                 let (k, v) = parse_kv(next_arg(args, &mut i, "--circumstance")?, "--circumstance")?;
-                raw_circs_a.push((k.clone(), v.clone()));
-                raw_circs_b.push((k, v));
+                raw_circs_a.push(CircArg::Raw(k.clone(), v.clone()));
+                raw_circs_b.push(CircArg::Raw(k, v));
+            }
+            "--circumstance-json" => {
+                let (k, v) = parse_kv_raw(
+                    next_arg(args, &mut i, "--circumstance-json")?,
+                    "--circumstance-json",
+                )?;
+                raw_circs_a.push(CircArg::Json(k.clone(), v.clone()));
+                raw_circs_b.push(CircArg::Json(k, v));
             }
             "--param" | "-p" => {
                 let (k, v) = parse_kv(next_arg(args, &mut i, "--param")?, "--param")?;
@@ -535,7 +571,14 @@ pub fn cmd_transition(args: &[String]) -> Result<(), String> {
                     next_arg(args, &mut i, "--a-circumstance")?,
                     "--a-circumstance",
                 )?;
-                raw_circs_a.push((k, v));
+                raw_circs_a.push(CircArg::Raw(k, v));
+            }
+            "--a-circumstance-json" => {
+                let (k, v) = parse_kv_raw(
+                    next_arg(args, &mut i, "--a-circumstance-json")?,
+                    "--a-circumstance-json",
+                )?;
+                raw_circs_a.push(CircArg::Json(k, v));
             }
             "--a-param" => {
                 let (k, v) = parse_kv(next_arg(args, &mut i, "--a-param")?, "--a-param")?;
@@ -546,7 +589,14 @@ pub fn cmd_transition(args: &[String]) -> Result<(), String> {
                     next_arg(args, &mut i, "--b-circumstance")?,
                     "--b-circumstance",
                 )?;
-                raw_circs_b.push((k, v));
+                raw_circs_b.push(CircArg::Raw(k, v));
+            }
+            "--b-circumstance-json" => {
+                let (k, v) = parse_kv_raw(
+                    next_arg(args, &mut i, "--b-circumstance-json")?,
+                    "--b-circumstance-json",
+                )?;
+                raw_circs_b.push(CircArg::Json(k, v));
             }
             "--b-param" => {
                 let (k, v) = parse_kv(next_arg(args, &mut i, "--b-param")?, "--b-param")?;
@@ -580,8 +630,8 @@ pub fn cmd_transition(args: &[String]) -> Result<(), String> {
         axis.ok_or_else(|| "transition requires --axis <param|set_circumstance>".to_string())?;
     let graph_a = load_graph(&path_a)?;
     let graph_b = load_graph(&path_b)?;
-    apply_circumstance_args(&graph_a, &mut state_a, &raw_circs_a);
-    apply_circumstance_args(&graph_b, &mut state_b, &raw_circs_b);
+    apply_circumstance_args(&graph_a, &mut state_a, &raw_circs_a)?;
+    apply_circumstance_args(&graph_b, &mut state_b, &raw_circs_b)?;
     if graph_a.circumstance_def(&axis).is_some_and(|c| c.is_set())
         || graph_b.circumstance_def(&axis).is_some_and(|c| c.is_set())
     {
@@ -643,7 +693,7 @@ pub fn cmd_export_html(args: &[String]) -> Result<(), String> {
     let mut raw_targets: Vec<String> = Vec::new();
     let mut outputs: Vec<String> = Vec::new();
     let mut state = StateInput::default();
-    let mut raw_circs: Vec<(String, String)> = Vec::new();
+    let mut raw_circs: Vec<CircArg> = Vec::new();
     let mut out_file: Option<String> = None;
 
     let mut i = 0;
@@ -738,7 +788,14 @@ pub fn cmd_export_html(args: &[String]) -> Result<(), String> {
             "--target" | "-t" => raw_targets.push(next_arg(args, &mut i, "--target")?.to_string()),
             "--circumstance" | "-c" => {
                 let (k, v) = parse_kv(next_arg(args, &mut i, "--circumstance")?, "--circumstance")?;
-                raw_circs.push((k, v));
+                raw_circs.push(CircArg::Raw(k, v));
+            }
+            "--circumstance-json" => {
+                let (k, v) = parse_kv_raw(
+                    next_arg(args, &mut i, "--circumstance-json")?,
+                    "--circumstance-json",
+                )?;
+                raw_circs.push(CircArg::Json(k, v));
             }
             "--param" | "-p" => {
                 let (k, v) = parse_kv(next_arg(args, &mut i, "--param")?, "--param")?;
@@ -761,7 +818,7 @@ pub fn cmd_export_html(args: &[String]) -> Result<(), String> {
 
     let path = path.ok_or_else(|| "export-html requires <graph.json>".to_string())?;
     let graph = load_graph(&path)?;
-    apply_circumstance_args(&graph, &mut state, &raw_circs);
+    apply_circumstance_args(&graph, &mut state, &raw_circs)?;
     let mut constraints = Vec::with_capacity(raw_constraints.len());
     for rc in &raw_constraints {
         constraints.push(Constraint::parse_for_graph(rc, &graph).map_err(|e| e.to_string())?);
@@ -1769,6 +1826,10 @@ fn print_set_transition(rep: &SetTransitionReport) {
         }
         for (oid, (from, to)) in &mig.label_flips {
             outln!("    {}: {} -> {}", oid, from, to);
+        }
+        for (oid, delta) in &mig.value_jumps {
+            let sign = if delta.is_negative() { "" } else { "+" };
+            outln!("    {}: {}{}", oid, sign, format_human_rational(*delta));
         }
     }
 }
