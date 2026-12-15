@@ -192,6 +192,49 @@ assert br["ok"] is True and br["drifted_records"] >= 1, br
 ht = ffi.export_html("tune", v1, axis="visual_weight", output="verdict", positive="impersonation", jsonl=jsonl_text)
 assert ht["ok"] is True and "<svg" in ht["html"] and "https://" not in ht["html"], ht
 
+derived = json.loads((root / "fixtures" / "derived-categorization.json").read_text(encoding="utf-8"))
+opt2d = ffi.optimize2d(
+    derived,
+    "anomaly_score",
+    "trust_score",
+    "composite_risk",
+    "maximize",
+    constraints=["verdict==review"],
+    outputs=["composite_risk", "verdict"],
+)
+assert opt2d["ok"] is True and opt2d["best"] is not None, opt2d
+assert Fraction(opt2d["best"]["objective_value"]) == Fraction(65), opt2d["best"]
+
+for bad_kwargs in ({"min_x": 0.5}, {"max_cells": True}, {"max_cells": "10"}):
+    try:
+        ffi.optimize2d(derived, "anomaly_score", "trust_score", "composite_risk", "maximize", **bad_kwargs)
+        raise AssertionError(f"optimize2d must reject {bad_kwargs}")
+    except TypeError:
+        pass
+
+ht3d = ffi.export_html(
+    "atlas2d_3d",
+    derived,
+    axis_x="anomaly_score",
+    axis_y="trust_score",
+    z_output="composite_risk",
+    outputs=["verdict"],
+)
+assert ht3d["ok"] is True and "#version 300 es" in ht3d["html"] and "atlas2d_3d" in ht3d["html"], ht3d
+assert "http://" not in ht3d["html"] and "https://" not in ht3d["html"]
+
+t3d = ffi.export_html(
+    "tune2d_3d",
+    v1,
+    axis_x="impersonation_threshold",
+    axis_y="visual_weight",
+    output="verdict",
+    positive="impersonation",
+    jsonl=jsonl_text,
+)
+assert t3d["ok"] is True and "#version 300 es" in t3d["html"] and "tune2d_3d" in t3d["html"], t3d
+assert "http://" not in t3d["html"] and "https://" not in t3d["html"]
+
 print("[m4] Python GraphBuilder DSL + full FFI parity verified")
 PY
 
