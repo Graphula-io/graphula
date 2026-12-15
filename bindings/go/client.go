@@ -94,7 +94,7 @@ func writeTempJSON(pattern string, data []byte) (string, func(), error) {
 	return path, cleanup, nil
 }
 
-// RecordSource supplies JSONL records to Batch, Calibrate, Tune, and Tune2D.
+// RecordSource supplies JSONL records to Batch, Omissions, Calibrate, Tune, Tune2D, TuneLine, and Descent.
 // Built-in implementations: Records, JSONLFile, and JSONLReader.
 type RecordSource interface {
 	bindInput() (inputFlag string, stdin io.Reader, err error)

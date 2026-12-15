@@ -1556,4 +1556,46 @@ func TestOmissionsAudit(t *testing.T) {
 	if cleanRep.HasUnsafeAssumptions() || !cleanRep.AbsentOnly {
 		t.Fatalf("expected clean AbsentOnly report, got %+v", cleanRep)
 	}
+
+	// Verify decoded nearest_flip metadata (FlipDistance, Attained) and StrictMissing on empty corpus
+	var foundFlip bool
+	for _, ch := range rep.Changes {
+		if ch.Input == "risk" && ch.Probe == "nearest_flip" {
+			foundFlip = true
+			if ch.FlipDistance == nil || *ch.FlipDistance != "30" {
+				t.Fatalf("expected FlipDistance 30, got %+v", ch.FlipDistance)
+			}
+			if ch.Attained == nil || !*ch.Attained {
+				t.Fatalf("expected Attained=true, got %+v", ch.Attained)
+			}
+		}
+	}
+	if !foundFlip {
+		t.Fatalf("expected nearest_flip change on risk, got %+v", rep.Changes)
+	}
+
+	emptyStrict, err := client.Omissions(context.Background(), g, graphula.Records{}, graphula.OmissionsOptions{
+		Outputs:       []string{"verdict"},
+		StrictMissing: true,
+	})
+	if err != nil {
+		t.Fatalf("empty StrictMissing Omissions failed: %v", err)
+	}
+	if !emptyStrict.StrictMissing || emptyStrict.TotalRecords != 0 {
+		t.Fatalf("expected StrictMissing=true on empty corpus, got %+v", emptyStrict)
+	}
+
+	// Unbounded parameter fails closed with UnprovenInputs + ErrUnsafeAssumptions
+	unb := graphula.NewGraph("go-omissions-unb", "Unbounded")
+	unb.Param("u", graphula.WithDefault(graphula.Int(0)))
+	unb.Node("out", graphula.Const(graphula.Int(1)))
+	unbRep, unbErr := client.Omissions(context.Background(), unb, graphula.Records{{ID: "r1"}}, graphula.OmissionsOptions{
+		FailOnAssumed: true,
+	})
+	if !errors.Is(unbErr, graphula.ErrUnsafeAssumptions) {
+		t.Fatalf("expected ErrUnsafeAssumptions for unbounded input, got %v", unbErr)
+	}
+	if unbRep == nil || unbRep.RecordsWithUnproven != 1 || len(unbRep.Items[0].UnprovenInputs) != 1 || unbRep.Items[0].UnprovenInputs[0].Reason != "unbounded" {
+		t.Fatalf("expected unproven unbounded input, got %+v", unbRep)
+	}
 }
