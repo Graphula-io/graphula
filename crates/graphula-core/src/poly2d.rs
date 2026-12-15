@@ -816,6 +816,7 @@ struct Eval2DCtx<'a> {
     domain: Polygon,
     max_cells: usize,
     circumstances: &'a BTreeMap<String, Option<String>>,
+    set_circumstances: &'a BTreeMap<String, Option<BTreeSet<String>>>,
     fixed_params: &'a BTreeMap<String, Option<Rational>>,
     node_values: BTreeMap<String, Pwa2DVal>,
 }
@@ -1051,6 +1052,60 @@ impl<'a> Eval2DCtx<'a> {
                     None => {
                         return Err(CoreError::InvalidInput(format!(
                             "missing circumstance '{}'",
+                            name
+                        )))
+                    }
+                };
+                Ok(vec![PolyCell {
+                    polygon: self.domain.clone(),
+                    value: CellVal::new(outcome),
+                }])
+            }
+            Condition::SetIntersects { name, values } => {
+                let outcome = match self.set_circumstances.get(name) {
+                    Some(Some(actual)) => {
+                        Outcome::Determined(values.iter().any(|v| actual.contains(v)))
+                    }
+                    Some(None) => Outcome::Unresolved(name.clone()),
+                    None => {
+                        return Err(CoreError::InvalidInput(format!(
+                            "missing set circumstance '{}'",
+                            name
+                        )))
+                    }
+                };
+                Ok(vec![PolyCell {
+                    polygon: self.domain.clone(),
+                    value: CellVal::new(outcome),
+                }])
+            }
+            Condition::SetContains { name, values } => {
+                let outcome = match self.set_circumstances.get(name) {
+                    Some(Some(actual)) => {
+                        Outcome::Determined(values.iter().all(|v| actual.contains(v)))
+                    }
+                    Some(None) => Outcome::Unresolved(name.clone()),
+                    None => {
+                        return Err(CoreError::InvalidInput(format!(
+                            "missing set circumstance '{}'",
+                            name
+                        )))
+                    }
+                };
+                Ok(vec![PolyCell {
+                    polygon: self.domain.clone(),
+                    value: CellVal::new(outcome),
+                }])
+            }
+            Condition::SetSubset { name, values } => {
+                let outcome = match self.set_circumstances.get(name) {
+                    Some(Some(actual)) => {
+                        Outcome::Determined(actual.iter().all(|v| values.contains(v)))
+                    }
+                    Some(None) => Outcome::Unresolved(name.clone()),
+                    None => {
+                        return Err(CoreError::InvalidInput(format!(
+                            "missing set circumstance '{}'",
                             name
                         )))
                     }
@@ -1771,6 +1826,7 @@ pub struct Atlas2D {
     pub y_hi: Rational,
     pub total_area: Rational,
     pub circumstances: BTreeMap<String, String>,
+    pub set_circumstances: BTreeMap<String, BTreeSet<String>>,
     pub missing_circumstances: BTreeSet<String>,
     pub fixed_params: BTreeMap<String, Option<Rational>>,
     pub defaulted: BTreeSet<String>,
@@ -1825,6 +1881,7 @@ fn eval_2d_graph_nodes(
         domain: domain.clone(),
         max_cells,
         circumstances: &resolved.circumstances,
+        set_circumstances: &resolved.set_circumstances,
         fixed_params: &resolved.params,
         node_values: BTreeMap::new(),
     };
@@ -2092,7 +2149,7 @@ pub fn discretize_2d(
         }
     }
 
-    let (circumstances, missing_circumstances) = resolved.split_circumstances();
+    let (circumstances, set_circumstances, missing_circumstances) = resolved.split_circumstances();
     Ok(Atlas2D {
         graph_id: graph.id.clone(),
         axis_x: axis_x.to_string(),
@@ -2103,6 +2160,7 @@ pub fn discretize_2d(
         y_hi,
         total_area,
         circumstances,
+        set_circumstances,
         missing_circumstances,
         fixed_params: resolved.params,
         defaulted: resolved.defaulted,

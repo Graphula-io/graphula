@@ -1,6 +1,8 @@
 use std::collections::{BTreeMap, BTreeSet};
 
-use graphula_ir::{CmpOp, Condition, Expr, FormulaGraph, MatchCase, Outcome, Rational};
+use graphula_ir::{
+    CircumstanceKind, CmpOp, Condition, Expr, FormulaGraph, MatchCase, Outcome, Rational,
+};
 
 use crate::pwa::{
     first_refusal, is_refusal, prunes, pwa_add, pwa_bool_and, pwa_bool_not, pwa_bool_or,
@@ -13,10 +15,12 @@ use crate::pwa::{
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct StateInput {
     pub circumstances: BTreeMap<String, String>,
+    /// Multi-select set-valued circumstance inputs (`kind: "set"`).
+    pub set_circumstances: BTreeMap<String, BTreeSet<String>>,
     /// `Some(r)` = explicit rational value, `None` = explicitly omitted (exercises `Unresolved`).
     pub params: BTreeMap<String, Option<Rational>>,
     /// Circumstances explicitly marked missing (`null` in JSON/JSONL or `--circumstance k=missing`),
-    /// which evaluate `circumstance_eq` / `circumstance_in` to `Outcome::Unresolved(name)`.
+    /// which evaluate `circumstance_eq` / `circumstance_in` / `set_*` to `Outcome::Unresolved(name)`.
     pub missing_circumstances: BTreeSet<String>,
     /// When true, omitted params (except active sweep axes) and omitted circumstances resolve
     /// to `Outcome::Unresolved(name)` instead of falling back to declared `default` values.
@@ -25,13 +29,21 @@ pub struct StateInput {
 
 pub(crate) struct ResolvedInputs {
     pub(crate) circumstances: BTreeMap<String, Option<String>>,
+    pub(crate) set_circumstances: BTreeMap<String, Option<BTreeSet<String>>>,
     pub(crate) params: BTreeMap<String, Option<Rational>>,
     pub(crate) defaulted: BTreeSet<String>,
 }
 
+type SplitCircumstances = (
+    BTreeMap<String, String>,
+    BTreeMap<String, BTreeSet<String>>,
+    BTreeSet<String>,
+);
+
 impl ResolvedInputs {
-    pub(crate) fn split_circumstances(&self) -> (BTreeMap<String, String>, BTreeSet<String>) {
+    pub(crate) fn split_circumstances(&self) -> SplitCircumstances {
         let mut present = BTreeMap::new();
+        let mut present_sets = BTreeMap::new();
         let mut missing = BTreeSet::new();
         for (k, v) in &self.circumstances {
             match v {
@@ -43,20 +55,63 @@ impl ResolvedInputs {
                 }
             }
         }
-        (present, missing)
+        for (k, v) in &self.set_circumstances {
+            match v {
+                Some(set) => {
+                    present_sets.insert(k.clone(), set.clone());
+                }
+                None => {
+                    missing.insert(k.clone());
+                }
+            }
+        }
+        (present, present_sets, missing)
     }
 }
 
 impl StateInput {
+    #[allow(clippy::type_complexity)]
     fn resolve_circumstances_inner(
         &self,
         graph: &FormulaGraph,
         defaulted: &mut BTreeSet<String>,
-    ) -> Result<BTreeMap<String, Option<String>>, CoreError> {
+    ) -> Result<
+        (
+            BTreeMap<String, Option<String>>,
+            BTreeMap<String, Option<BTreeSet<String>>>,
+        ),
+        CoreError,
+    > {
         for key in self.circumstances.keys() {
-            if graph.circumstance_def(key).is_none() {
+            let Some(cdef) = graph.circumstance_def(key) else {
                 return Err(CoreError::InvalidInput(format!(
                     "unknown circumstance '{}'",
+                    key
+                )));
+            };
+            if cdef.kind != CircumstanceKind::Scalar {
+                return Err(CoreError::InvalidInput(format!(
+                    "circumstance '{}' is set-valued; pass a list of values, not a scalar string",
+                    key
+                )));
+            }
+        }
+        for key in self.set_circumstances.keys() {
+            let Some(cdef) = graph.circumstance_def(key) else {
+                return Err(CoreError::InvalidInput(format!(
+                    "unknown circumstance '{}'",
+                    key
+                )));
+            };
+            if cdef.kind != CircumstanceKind::Set {
+                return Err(CoreError::InvalidInput(format!(
+                    "circumstance '{}' is scalar-valued; pass a single string, not a list",
+                    key
+                )));
+            }
+            if self.circumstances.contains_key(key) {
+                return Err(CoreError::InvalidInput(format!(
+                    "circumstance '{}' cannot be supplied as both scalar and set",
                     key
                 )));
             }
@@ -68,7 +123,7 @@ impl StateInput {
                     key
                 )));
             }
-            if self.circumstances.contains_key(key) {
+            if self.circumstances.contains_key(key) || self.set_circumstances.contains_key(key) {
                 return Err(CoreError::InvalidInput(format!(
                     "circumstance '{}' cannot be both set and marked missing",
                     key
@@ -77,30 +132,60 @@ impl StateInput {
         }
 
         let mut circumstances = BTreeMap::new();
+        let mut set_circumstances = BTreeMap::new();
         for c in &graph.circumstances {
-            if self.missing_circumstances.contains(&c.name) {
-                circumstances.insert(c.name.clone(), None);
-            } else if let Some(val) = self.circumstances.get(&c.name) {
-                if !c.values.contains(val) {
-                    return Err(CoreError::InvalidInput(format!(
-                        "circumstance '{}' value '{}' is not in declared domain {:?}",
-                        c.name, val, c.values
-                    )));
+            match c.kind {
+                CircumstanceKind::Scalar => {
+                    if self.missing_circumstances.contains(&c.name) {
+                        circumstances.insert(c.name.clone(), None);
+                    } else if let Some(val) = self.circumstances.get(&c.name) {
+                        if !c.values.contains(val) {
+                            return Err(CoreError::InvalidInput(format!(
+                                "circumstance '{}' value '{}' is not in declared domain {:?}",
+                                c.name, val, c.values
+                            )));
+                        }
+                        circumstances.insert(c.name.clone(), Some(val.clone()));
+                    } else if self.strict_missing {
+                        circumstances.insert(c.name.clone(), None);
+                    } else if let Some(def) = &c.default {
+                        circumstances.insert(c.name.clone(), Some(def.clone()));
+                        defaulted.insert(c.name.clone());
+                    } else {
+                        return Err(CoreError::InvalidInput(format!(
+                            "missing required circumstance '{}' (no default declared)",
+                            c.name
+                        )));
+                    }
                 }
-                circumstances.insert(c.name.clone(), Some(val.clone()));
-            } else if self.strict_missing {
-                circumstances.insert(c.name.clone(), None);
-            } else if let Some(def) = &c.default {
-                circumstances.insert(c.name.clone(), Some(def.clone()));
-                defaulted.insert(c.name.clone());
-            } else {
-                return Err(CoreError::InvalidInput(format!(
-                    "missing required circumstance '{}' (no default declared)",
-                    c.name
-                )));
+                CircumstanceKind::Set => {
+                    if self.missing_circumstances.contains(&c.name) {
+                        set_circumstances.insert(c.name.clone(), None);
+                    } else if let Some(vals) = self.set_circumstances.get(&c.name) {
+                        for val in vals {
+                            if !c.values.contains(val) {
+                                return Err(CoreError::InvalidInput(format!(
+                                    "set circumstance '{}' member '{}' is not in declared universe {:?}",
+                                    c.name, val, c.values
+                                )));
+                            }
+                        }
+                        set_circumstances.insert(c.name.clone(), Some(vals.clone()));
+                    } else if self.strict_missing {
+                        set_circumstances.insert(c.name.clone(), None);
+                    } else if let Some(def) = &c.default_set {
+                        set_circumstances.insert(c.name.clone(), Some(def.clone()));
+                        defaulted.insert(c.name.clone());
+                    } else {
+                        return Err(CoreError::InvalidInput(format!(
+                            "missing required set circumstance '{}' (no default declared)",
+                            c.name
+                        )));
+                    }
+                }
             }
         }
-        Ok(circumstances)
+        Ok((circumstances, set_circumstances))
     }
 
     fn resolve_params_inner(
@@ -140,23 +225,25 @@ impl StateInput {
         excluded_params: &[&str],
     ) -> Result<ResolvedInputs, CoreError> {
         let mut defaulted = BTreeSet::new();
-        let circumstances = self.resolve_circumstances_inner(graph, &mut defaulted)?;
+        let (circumstances, set_circumstances) =
+            self.resolve_circumstances_inner(graph, &mut defaulted)?;
         let params = self.resolve_params_inner(graph, excluded_params, &mut defaulted)?;
         Ok(ResolvedInputs {
             circumstances,
+            set_circumstances,
             params,
             defaulted,
         })
     }
 
-    /// Resolves all declared circumstances to concrete string values, failing closed if any
+    /// Resolves all declared scalar circumstances to concrete string values, failing closed if any
     /// circumstance is marked missing or omitted under `strict_missing`.
     pub fn resolve_circumstances(
         &self,
         graph: &FormulaGraph,
     ) -> Result<BTreeMap<String, String>, CoreError> {
         let mut defaulted = BTreeSet::new();
-        let resolved = self.resolve_circumstances_inner(graph, &mut defaulted)?;
+        let (resolved, _) = self.resolve_circumstances_inner(graph, &mut defaulted)?;
         let mut out = BTreeMap::new();
         for (k, v) in resolved {
             match v {
@@ -244,6 +331,7 @@ pub struct Atlas {
     pub lo: Rational,
     pub hi: Rational,
     pub circumstances: BTreeMap<String, String>,
+    pub set_circumstances: BTreeMap<String, BTreeSet<String>>,
     pub missing_circumstances: BTreeSet<String>,
     pub fixed_params: BTreeMap<String, Option<Rational>>,
     pub defaulted: BTreeSet<String>,
@@ -255,6 +343,7 @@ pub struct Atlas {
 pub struct PointEval {
     pub graph_id: String,
     pub circumstances: BTreeMap<String, String>,
+    pub set_circumstances: BTreeMap<String, BTreeSet<String>>,
     pub missing_circumstances: BTreeSet<String>,
     pub params: BTreeMap<String, Option<Rational>>,
     pub defaulted: BTreeSet<String>,
@@ -305,6 +394,7 @@ struct EvalCtx<'a> {
     lo: Rational,
     hi: Rational,
     circumstances: &'a BTreeMap<String, Option<String>>,
+    set_circumstances: &'a BTreeMap<String, Option<BTreeSet<String>>>,
     fixed_params: &'a BTreeMap<String, Option<Rational>>,
     node_values: BTreeMap<String, PwaVal>,
 }
@@ -361,6 +451,51 @@ impl<'a> EvalCtx<'a> {
                     None => {
                         return Err(CoreError::InvalidInput(format!(
                             "missing circumstance '{}'",
+                            name
+                        )))
+                    }
+                };
+                Pwa::constant_over(self.lo, self.hi, CellVal::new(outcome))
+            }
+            Condition::SetIntersects { name, values } => {
+                let outcome = match self.set_circumstances.get(name) {
+                    Some(Some(actual)) => {
+                        Outcome::Determined(values.iter().any(|v| actual.contains(v)))
+                    }
+                    Some(None) => Outcome::Unresolved(name.clone()),
+                    None => {
+                        return Err(CoreError::InvalidInput(format!(
+                            "missing set circumstance '{}'",
+                            name
+                        )))
+                    }
+                };
+                Pwa::constant_over(self.lo, self.hi, CellVal::new(outcome))
+            }
+            Condition::SetContains { name, values } => {
+                let outcome = match self.set_circumstances.get(name) {
+                    Some(Some(actual)) => {
+                        Outcome::Determined(values.iter().all(|v| actual.contains(v)))
+                    }
+                    Some(None) => Outcome::Unresolved(name.clone()),
+                    None => {
+                        return Err(CoreError::InvalidInput(format!(
+                            "missing set circumstance '{}'",
+                            name
+                        )))
+                    }
+                };
+                Pwa::constant_over(self.lo, self.hi, CellVal::new(outcome))
+            }
+            Condition::SetSubset { name, values } => {
+                let outcome = match self.set_circumstances.get(name) {
+                    Some(Some(actual)) => {
+                        Outcome::Determined(actual.iter().all(|v| values.contains(v)))
+                    }
+                    Some(None) => Outcome::Unresolved(name.clone()),
+                    None => {
+                        return Err(CoreError::InvalidInput(format!(
+                            "missing set circumstance '{}'",
                             name
                         )))
                     }
@@ -861,6 +996,7 @@ fn discretize_with_binding(
         lo,
         hi,
         circumstances: &resolved.circumstances,
+        set_circumstances: &resolved.set_circumstances,
         fixed_params: &resolved.params,
         node_values: BTreeMap::new(),
     };
@@ -1016,13 +1152,14 @@ fn discretize_with_binding(
         });
     }
 
-    let (circumstances, missing_circumstances) = resolved.split_circumstances();
+    let (circumstances, set_circumstances, missing_circumstances) = resolved.split_circumstances();
     Ok(Atlas {
         graph_id: graph.id.clone(),
         axis: axis.to_string(),
         lo,
         hi,
         circumstances,
+        set_circumstances,
         missing_circumstances,
         fixed_params: resolved.params,
         defaulted: resolved.defaulted,
@@ -1075,10 +1212,12 @@ pub fn eval_point(
                 marginal_slopes.insert(oid.clone(), s);
             }
         }
-        let (circumstances, missing_circumstances) = resolved.split_circumstances();
+        let (circumstances, set_circumstances, missing_circumstances) =
+            resolved.split_circumstances();
         return Ok(PointEval {
             graph_id: graph.id.clone(),
             circumstances,
+            set_circumstances,
             missing_circumstances,
             params: resolved.params,
             defaulted: resolved.defaulted,
@@ -1093,6 +1232,7 @@ pub fn eval_point(
     let mut ctx = PointCtx {
         graph,
         circumstances: &resolved.circumstances,
+        set_circumstances: &resolved.set_circumstances,
         params: &resolved.params,
         node_values: BTreeMap::new(),
     };
@@ -1107,10 +1247,11 @@ pub fn eval_point(
         outputs.insert(oid.clone(), cell.outcome);
     }
 
-    let (circumstances, missing_circumstances) = resolved.split_circumstances();
+    let (circumstances, set_circumstances, missing_circumstances) = resolved.split_circumstances();
     Ok(PointEval {
         graph_id: graph.id.clone(),
         circumstances,
+        set_circumstances,
         missing_circumstances,
         params: resolved.params,
         defaulted: resolved.defaulted,
@@ -1125,6 +1266,7 @@ pub fn eval_point(
 struct PointCtx<'a> {
     graph: &'a FormulaGraph,
     circumstances: &'a BTreeMap<String, Option<String>>,
+    set_circumstances: &'a BTreeMap<String, Option<BTreeSet<String>>>,
     params: &'a BTreeMap<String, Option<Rational>>,
     node_values: BTreeMap<&'a str, CellVal<ScalarValue>>,
 }
@@ -1278,6 +1420,36 @@ impl<'a> PointCtx<'a> {
                 Some(None) => Ok(CellVal::new(Outcome::Unresolved(name.clone()))),
                 None => Err(CoreError::InvalidInput(format!(
                     "missing circumstance '{}'",
+                    name
+                ))),
+            },
+            Condition::SetIntersects { name, values } => match self.set_circumstances.get(name) {
+                Some(Some(actual)) => Ok(CellVal::new(Outcome::Determined(
+                    values.iter().any(|v| actual.contains(v)),
+                ))),
+                Some(None) => Ok(CellVal::new(Outcome::Unresolved(name.clone()))),
+                None => Err(CoreError::InvalidInput(format!(
+                    "missing set circumstance '{}'",
+                    name
+                ))),
+            },
+            Condition::SetContains { name, values } => match self.set_circumstances.get(name) {
+                Some(Some(actual)) => Ok(CellVal::new(Outcome::Determined(
+                    values.iter().all(|v| actual.contains(v)),
+                ))),
+                Some(None) => Ok(CellVal::new(Outcome::Unresolved(name.clone()))),
+                None => Err(CoreError::InvalidInput(format!(
+                    "missing set circumstance '{}'",
+                    name
+                ))),
+            },
+            Condition::SetSubset { name, values } => match self.set_circumstances.get(name) {
+                Some(Some(actual)) => Ok(CellVal::new(Outcome::Determined(
+                    actual.iter().all(|v| values.contains(v)),
+                ))),
+                Some(None) => Ok(CellVal::new(Outcome::Unresolved(name.clone()))),
+                None => Err(CoreError::InvalidInput(format!(
+                    "missing set circumstance '{}'",
                     name
                 ))),
             },

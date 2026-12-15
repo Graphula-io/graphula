@@ -607,6 +607,13 @@ pub fn verify_against_oracle(
             names.join(", ")
         )));
     }
+    if !atlas.set_circumstances.is_empty() {
+        let names: Vec<&str> = atlas.set_circumstances.keys().map(|s| s.as_str()).collect();
+        return Err(CoreError::InvalidInput(format!(
+            "graphula.witness/v1 does not encode set-valued circumstances ({})",
+            names.join(", ")
+        )));
+    }
 
     // Collect deterministic witness points: every regime's lo, midpoint, and hi (deduplicated).
     let mut probe_pts: BTreeSet<Rational> = BTreeSet::new();
