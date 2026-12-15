@@ -8,13 +8,14 @@ use graphula_ir::{JsonValue, Outcome, Rational, SCHEMA_V1};
 
 use crate::{
     apply_circumstance_args, label_flips_to_json, load_graph, next_arg, outcome_scalar_to_json,
-    parse_kv, parse_param_val, read_jsonl_input, set_to_json, tag_flips_to_json,
+    parse_kv, parse_kv_raw, parse_param_val, read_jsonl_input, set_to_json, tag_flips_to_json,
+    CircArg,
 };
 
 pub fn cmd_rank_axes(args: &[String]) -> Result<(), String> {
     let mut path: Option<String> = None;
     let mut state = StateInput::default();
-    let mut raw_circs: Vec<(String, String)> = Vec::new();
+    let mut raw_circs: Vec<CircArg> = Vec::new();
     let mut outputs: Vec<String> = Vec::new();
     let mut json = false;
 
@@ -23,7 +24,14 @@ pub fn cmd_rank_axes(args: &[String]) -> Result<(), String> {
         match args[i].as_str() {
             "--circumstance" | "-c" => {
                 let (k, v) = parse_kv(next_arg(args, &mut i, "--circumstance")?, "--circumstance")?;
-                raw_circs.push((k, v));
+                raw_circs.push(CircArg::Raw(k, v));
+            }
+            "--circumstance-json" => {
+                let (k, v) = parse_kv_raw(
+                    next_arg(args, &mut i, "--circumstance-json")?,
+                    "--circumstance-json",
+                )?;
+                raw_circs.push(CircArg::Json(k, v));
             }
             "--param" | "-p" => {
                 let (k, v) = parse_kv(next_arg(args, &mut i, "--param")?, "--param")?;
@@ -46,7 +54,7 @@ pub fn cmd_rank_axes(args: &[String]) -> Result<(), String> {
 
     let path = path.ok_or_else(|| "rank-axes requires <graph.json>".to_string())?;
     let graph = load_graph(&path)?;
-    apply_circumstance_args(&graph, &mut state, &raw_circs);
+    apply_circumstance_args(&graph, &mut state, &raw_circs)?;
     let report = rank_axes(&graph, &state, &outputs).map_err(|e| e.to_string())?;
     if json {
         outln!("{}", rank_axes_to_json(&report).to_pretty_string());

@@ -278,7 +278,7 @@ fn cli_set_circumstances_end_to_end_atlas_batch_transition_rank_flip_omissions()
         .unwrap();
     assert_eq!(om_out.status.code(), Some(2));
 
-    // 8. Negative check: --min rejected on set axis
+    // 8. Negative check: --min rejected on set axis; --at/--step rejected on set-axis flip
     let bad_min = Command::new(bin())
         .args([
             "atlas",
@@ -291,6 +291,120 @@ fn cli_set_circumstances_end_to_end_atlas_batch_transition_rank_flip_omissions()
         .output()
         .unwrap();
     assert_eq!(bad_min.status.code(), Some(1));
+
+    let bad_flip_at = Command::new(bin())
+        .args([
+            "flip",
+            v1_path.to_str().unwrap(),
+            "--axis",
+            "surface",
+            "--at",
+            "0",
+            "--target",
+            "controls~segment",
+        ])
+        .output()
+        .unwrap();
+    assert_eq!(bad_flip_at.status.code(), Some(1));
+
+    let bad_flip_step = Command::new(bin())
+        .args([
+            "flip",
+            v1_path.to_str().unwrap(),
+            "--axis",
+            "surface",
+            "--step",
+            "1",
+            "--target",
+            "controls~segment",
+        ])
+        .output()
+        .unwrap();
+    assert_eq!(bad_flip_step.status.code(), Some(1));
+
+    // 9. CLI empty-set ([]), missing, and unambiguous --circumstance-json encoding
+    let empty_eval = Command::new(bin())
+        .args([
+            "eval",
+            v1_path.to_str().unwrap(),
+            "-c",
+            "surface=[]",
+            "--json",
+        ])
+        .output()
+        .unwrap();
+    assert_eq!(empty_eval.status.code(), Some(0));
+    let empty_j = parse_json(&String::from_utf8(empty_eval.stdout).unwrap()).unwrap();
+    assert_eq!(
+        json_field(json_field(&empty_j, "circumstances"), "surface"),
+        &JsonValue::Array(vec![])
+    );
+
+    let miss_eval = Command::new(bin())
+        .args([
+            "eval",
+            v1_path.to_str().unwrap(),
+            "-c",
+            "surface=missing",
+            "--json",
+        ])
+        .output()
+        .unwrap();
+    assert_eq!(miss_eval.status.code(), Some(0));
+    let miss_j = parse_json(&String::from_utf8(miss_eval.stdout).unwrap()).unwrap();
+    assert_eq!(
+        json_field(json_field(&miss_j, "circumstances"), "surface"),
+        &JsonValue::Null
+    );
+
+    // --circumstance-json preserves literal sentinels/whitespace and fails closed on undeclared values
+    for bad_json in [
+        r#"surface=["[]"]"#,
+        r#"surface=["missing"]"#,
+        r#"surface=[" web "]"#,
+    ] {
+        let out = Command::new(bin())
+            .args([
+                "eval",
+                v1_path.to_str().unwrap(),
+                "--circumstance-json",
+                bad_json,
+                "--json",
+            ])
+            .output()
+            .unwrap();
+        assert_eq!(
+            out.status.code(),
+            Some(1),
+            "expected failure for {}",
+            bad_json
+        );
+    }
+
+    let ok_json = Command::new(bin())
+        .args([
+            "eval",
+            v1_path.to_str().unwrap(),
+            "--circumstance-json",
+            r#"surface=["web","database"]"#,
+            "--json",
+        ])
+        .output()
+        .unwrap();
+    assert_eq!(ok_json.status.code(), Some(0));
+    let ok_j = parse_json(&String::from_utf8(ok_json.stdout).unwrap()).unwrap();
+    let tags_val = json_field(json_field(json_field(&ok_j, "outputs"), "controls"), "tags");
+    assert_eq!(
+        tags_val,
+        &JsonValue::Array(vec![JsonValue::Str("segment".into())])
+    );
+    assert_eq!(
+        json_field(json_field(&ok_j, "circumstances"), "surface"),
+        &JsonValue::Array(vec![
+            JsonValue::Str("database".into()),
+            JsonValue::Str("web".into()),
+        ])
+    );
 
     let _ = fs::remove_dir_all(&tmp);
 }
