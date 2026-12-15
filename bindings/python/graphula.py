@@ -743,6 +743,8 @@ class GraphulaFFI:
         if absent_only:
             req["absent_only"] = True
         _apply_strict_missing(req, strict_missing)
+        if jsonl is not None and records is not None:
+            raise ValueError("omissions accepts either records or jsonl, not both")
         if jsonl is not None:
             req["jsonl"] = jsonl
         elif records is not None:
