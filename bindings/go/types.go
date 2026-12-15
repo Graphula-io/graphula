@@ -248,6 +248,24 @@ func decodeCircumstancesMap(raw map[string]json.RawMessage) (map[string]string, 
 	return scalars, sets, nil
 }
 
+func encodeCircumstancesMap(scalars map[string]string, sets map[string][]string) (map[string]any, error) {
+	out := make(map[string]any, len(scalars)+len(sets))
+	for k, v := range scalars {
+		out[k] = v
+	}
+	for k, v := range sets {
+		if _, dup := out[k]; dup {
+			return nil, fmt.Errorf("graphula: circumstance %q present in both Circumstances and SetCircumstances", k)
+		}
+		if v == nil {
+			out[k] = []string{}
+		} else {
+			out[k] = v
+		}
+	}
+	return out, nil
+}
+
 // PointEval is returned by Client.Eval.
 type PointEval struct {
 	Schema           string                   `json:"schema"`
@@ -261,6 +279,21 @@ type PointEval struct {
 	RegimeInterval   *Interval                `json:"regime_interval"`
 	ActiveBranches   []string                 `json:"active_branches"`
 	Citations        []string                 `json:"citations"`
+}
+
+func (p PointEval) MarshalJSON() ([]byte, error) {
+	type alias PointEval
+	circs, err := encodeCircumstancesMap(p.Circumstances, p.SetCircumstances)
+	if err != nil {
+		return nil, err
+	}
+	return json.Marshal(struct {
+		alias
+		Circumstances map[string]any `json:"circumstances"`
+	}{
+		alias:         alias(p),
+		Circumstances: circs,
+	})
 }
 
 func (p *PointEval) UnmarshalJSON(data []byte) error {
@@ -311,6 +344,21 @@ type Atlas struct {
 	Defaulted        []string            `json:"defaulted,omitempty"`
 	Regimes          []AtlasRegime       `json:"regimes"`
 	Boundaries       []Boundary          `json:"boundaries"`
+}
+
+func (a Atlas) MarshalJSON() ([]byte, error) {
+	type alias Atlas
+	circs, err := encodeCircumstancesMap(a.Circumstances, a.SetCircumstances)
+	if err != nil {
+		return nil, err
+	}
+	return json.Marshal(struct {
+		alias
+		Circumstances map[string]any `json:"circumstances"`
+	}{
+		alias:         alias(a),
+		Circumstances: circs,
+	})
 }
 
 func (a *Atlas) UnmarshalJSON(data []byte) error {
@@ -375,6 +423,21 @@ type Atlas2D struct {
 	Defaulted        []string            `json:"defaulted,omitempty"`
 	Regimes          []Atlas2DRegime     `json:"regimes"`
 	Adjacencies      []Adjacency2D       `json:"adjacencies"`
+}
+
+func (a Atlas2D) MarshalJSON() ([]byte, error) {
+	type alias Atlas2D
+	circs, err := encodeCircumstancesMap(a.Circumstances, a.SetCircumstances)
+	if err != nil {
+		return nil, err
+	}
+	return json.Marshal(struct {
+		alias
+		Circumstances map[string]any `json:"circumstances"`
+	}{
+		alias:         alias(a),
+		Circumstances: circs,
+	})
 }
 
 func (a *Atlas2D) UnmarshalJSON(data []byte) error {
@@ -1379,6 +1442,21 @@ type SetAtlas struct {
 	Defaulted        []string            `json:"defaulted,omitempty"`
 	Regimes          []SetRegime         `json:"regimes"`
 	Transitions      []SetTransition     `json:"transitions"`
+}
+
+func (a SetAtlas) MarshalJSON() ([]byte, error) {
+	type alias SetAtlas
+	circs, err := encodeCircumstancesMap(a.Circumstances, a.SetCircumstances)
+	if err != nil {
+		return nil, err
+	}
+	return json.Marshal(struct {
+		alias
+		Circumstances map[string]any `json:"circumstances"`
+	}{
+		alias:         alias(a),
+		Circumstances: circs,
+	})
 }
 
 func (a *SetAtlas) UnmarshalJSON(data []byte) error {

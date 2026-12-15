@@ -412,53 +412,58 @@ type FlipSetOptions struct {
 
 // AtlasOptions configures Client.Atlas.
 type AtlasOptions struct {
-	Axis          string
-	Min           *Scalar
-	Max           *Scalar
-	Circumstances map[string]string
-	Params        map[string]Scalar
-	StrictMissing bool
-	Outputs       []string
+	Axis             string
+	Min              *Scalar
+	Max              *Scalar
+	Circumstances    map[string]string
+	SetCircumstances map[string][]string
+	Params           map[string]Scalar
+	StrictMissing    bool
+	Outputs          []string
 }
 
 // Atlas2DOptions configures Client.Atlas2D.
 type Atlas2DOptions struct {
-	AxisX         string
-	MinX          *Scalar
-	MaxX          *Scalar
-	AxisY         string
-	MinY          *Scalar
-	MaxY          *Scalar
-	MaxCells      int
-	Circumstances map[string]string
-	Params        map[string]Scalar
-	StrictMissing bool
-	Outputs       []string
+	AxisX            string
+	MinX             *Scalar
+	MaxX             *Scalar
+	AxisY            string
+	MinY             *Scalar
+	MaxY             *Scalar
+	MaxCells         int
+	Circumstances    map[string]string
+	SetCircumstances map[string][]string
+	Params           map[string]Scalar
+	StrictMissing    bool
+	Outputs          []string
 }
 
 // CliffsOptions configures Client.Cliffs.
 type CliffsOptions struct {
-	Axis          string
-	Min           *Scalar
-	Max           *Scalar
-	At            *Scalar
-	Circumstances map[string]string
-	Params        map[string]Scalar
-	StrictMissing bool
-	Outputs       []string
+	Axis             string
+	Min              *Scalar
+	Max              *Scalar
+	At               *Scalar
+	Circumstances    map[string]string
+	SetCircumstances map[string][]string
+	Params           map[string]Scalar
+	StrictMissing    bool
+	Outputs          []string
 }
 
 // DiffOptions configures Client.Diff.
 type DiffOptions struct {
-	Axis           string
-	Min            *Scalar
-	Max            *Scalar
-	ACircumstances map[string]string
-	AParams        map[string]Scalar
-	BCircumstances map[string]string
-	BParams        map[string]Scalar
-	StrictMissing  bool
-	Outputs        []string
+	Axis              string
+	Min               *Scalar
+	Max               *Scalar
+	ACircumstances    map[string]string
+	ASetCircumstances map[string][]string
+	AParams           map[string]Scalar
+	BCircumstances    map[string]string
+	BSetCircumstances map[string][]string
+	BParams           map[string]Scalar
+	StrictMissing     bool
+	Outputs           []string
 }
 
 // VerifyOptions configures Client.Verify.
@@ -505,84 +510,91 @@ type ProbeOptions struct {
 
 // OptimizeOptions configures Client.Optimize.
 type OptimizeOptions struct {
-	Axis          string
-	Min           *Scalar
-	Max           *Scalar
-	Objective     string
-	Direction     Direction
-	Constraints   []string
-	Circumstances map[string]string
-	Params        map[string]Scalar
-	StrictMissing bool
-	Outputs       []string
+	Axis             string
+	Min              *Scalar
+	Max              *Scalar
+	Objective        string
+	Direction        Direction
+	Constraints      []string
+	Circumstances    map[string]string
+	SetCircumstances map[string][]string
+	Params           map[string]Scalar
+	StrictMissing    bool
+	Outputs          []string
 }
 
 // Optimize2DOptions configures Client.Optimize2D.
 type Optimize2DOptions struct {
-	AxisX         string
-	MinX          *Scalar
-	MaxX          *Scalar
-	AxisY         string
-	MinY          *Scalar
-	MaxY          *Scalar
-	MaxCells      int
-	Objective     string
-	Direction     Direction
-	Constraints   []string
-	Circumstances map[string]string
-	Params        map[string]Scalar
-	StrictMissing bool
-	Outputs       []string
+	AxisX            string
+	MinX             *Scalar
+	MaxX             *Scalar
+	AxisY            string
+	MinY             *Scalar
+	MaxY             *Scalar
+	MaxCells         int
+	Objective        string
+	Direction        Direction
+	Constraints      []string
+	Circumstances    map[string]string
+	SetCircumstances map[string][]string
+	Params           map[string]Scalar
+	StrictMissing    bool
+	Outputs          []string
 }
 
 // FlipOptions configures Client.Flip.
 type FlipOptions struct {
-	Axis          string
-	Min           *Scalar
-	Max           *Scalar
-	At            Scalar
-	Targets       []string
-	Step          *Scalar
-	Circumstances map[string]string
-	Params        map[string]Scalar
-	StrictMissing bool
-	Outputs       []string
+	Axis             string
+	Min              *Scalar
+	Max              *Scalar
+	At               Scalar
+	Targets          []string
+	Step             *Scalar
+	Circumstances    map[string]string
+	SetCircumstances map[string][]string
+	Params           map[string]Scalar
+	StrictMissing    bool
+	Outputs          []string
 }
 
 // Flip2DOptions configures Client.Flip2D.
 type Flip2DOptions struct {
-	AxisX         string
-	MinX          *Scalar
-	MaxX          *Scalar
-	AtX           Scalar
-	AxisY         string
-	MinY          *Scalar
-	MaxY          *Scalar
-	AtY           Scalar
-	WeightX       *Scalar
-	WeightY       *Scalar
-	Step          *Scalar
-	MaxCells      int
-	Targets       []string
-	Circumstances map[string]string
-	Params        map[string]Scalar
-	StrictMissing bool
-	Outputs       []string
+	AxisX            string
+	MinX             *Scalar
+	MaxX             *Scalar
+	AtX              Scalar
+	AxisY            string
+	MinY             *Scalar
+	MaxY             *Scalar
+	AtY              Scalar
+	WeightX          *Scalar
+	WeightY          *Scalar
+	Step             *Scalar
+	MaxCells         int
+	Targets          []string
+	Circumstances    map[string]string
+	SetCircumstances map[string][]string
+	Params           map[string]Scalar
+	StrictMissing    bool
+	Outputs          []string
 }
 
 // TransitionOptions configures Client.Transition.
 type TransitionOptions struct {
-	Axis           string
-	Min            *Scalar
-	Max            *Scalar
-	Circumstances  map[string]string
-	Params         map[string]Scalar
-	ACircumstances map[string]string
-	AParams        map[string]Scalar
-	BCircumstances map[string]string
-	BParams        map[string]Scalar
-	StrictMissing  bool
-	Outputs        []string
+	Axis              string
+	Min               *Scalar
+	Max               *Scalar
+	Circumstances     map[string]string
+	SetCircumstances  map[string][]string
+	Params            map[string]Scalar
+	ACircumstances    map[string]string
+	ASetCircumstances map[string][]string
+	AParams           map[string]Scalar
+	BCircumstances    map[string]string
+	BSetCircumstances map[string][]string
+	BParams           map[string]Scalar
+	StrictMissing     bool
+	Outputs           []string
 }
 
 // RankAxesOptions configures Client.RankAxes.
@@ -614,12 +626,13 @@ type OmissionsOptions struct {
 
 // ExplainOptions configures Client.Explain.
 type ExplainOptions struct {
-	Circumstances map[string]string
-	Params        map[string]Scalar
-	StrictMissing bool
-	Outputs       []string
-	Targets       []string
-	Step          *Scalar
+	Circumstances    map[string]string
+	SetCircumstances map[string][]string
+	Params           map[string]Scalar
+	StrictMissing    bool
+	Outputs          []string
+	Targets          []string
+	Step             *Scalar
 }
 
 // CalibrateOptions configures Client.Calibrate.
@@ -721,29 +734,30 @@ type Tune2DOptions struct {
 // ExportHTMLOptions configures Client.ExportHTML.
 // Set Axis for 1D explorer HTML, or AxisX + AxisY for 2D explorer HTML.
 type ExportHTMLOptions struct {
-	Axis          string
-	Min           *Scalar
-	Max           *Scalar
-	AxisX         string
-	MinX          *Scalar
-	MaxX          *Scalar
-	AxisY         string
-	MinY          *Scalar
-	MaxY          *Scalar
-	MaxCells      int
-	Objective     string
-	Direction     Direction
-	Constraints   []string
-	FlipAtX       *Scalar
-	FlipAtY       *Scalar
-	WeightX       *Scalar
-	WeightY       *Scalar
-	Step          *Scalar
-	Targets       []string
-	Circumstances map[string]string
-	Params        map[string]Scalar
-	StrictMissing bool
-	Outputs       []string
+	Axis             string
+	Min              *Scalar
+	Max              *Scalar
+	AxisX            string
+	MinX             *Scalar
+	MaxX             *Scalar
+	AxisY            string
+	MinY             *Scalar
+	MaxY             *Scalar
+	MaxCells         int
+	Objective        string
+	Direction        Direction
+	Constraints      []string
+	FlipAtX          *Scalar
+	FlipAtY          *Scalar
+	WeightX          *Scalar
+	WeightY          *Scalar
+	Step             *Scalar
+	Targets          []string
+	Circumstances    map[string]string
+	SetCircumstances map[string][]string
+	Params           map[string]Scalar
+	StrictMissing    bool
+	Outputs          []string
 }
 
 // --- Client Methods ---
@@ -782,7 +796,7 @@ func (c *Client) Eval(ctx context.Context, graph GraphSource, opts EvalOptions) 
 	if err := appendStateFlags(&args, "--circumstance", opts.Circumstances, "--param", opts.Params); err != nil {
 		return nil, err
 	}
-	if err := appendSetCircFlags(&args, "--circumstance", opts.Circumstances, opts.SetCircumstances); err != nil {
+	if err := appendSetCircFlags(&args, "--circumstance-json", opts.Circumstances, opts.SetCircumstances); err != nil {
 		return nil, err
 	}
 	if opts.Axis != "" {
@@ -829,6 +843,9 @@ func (c *Client) Atlas(ctx context.Context, graph GraphSource, opts AtlasOptions
 	if err := appendStateFlags(&args, "--circumstance", opts.Circumstances, "--param", opts.Params); err != nil {
 		return nil, err
 	}
+	if err := appendSetCircFlags(&args, "--circumstance-json", opts.Circumstances, opts.SetCircumstances); err != nil {
+		return nil, err
+	}
 	if err := appendOutputs(&args, opts.Outputs); err != nil {
 		return nil, err
 	}
@@ -873,6 +890,9 @@ func (c *Client) Atlas2D(ctx context.Context, graph GraphSource, opts Atlas2DOpt
 	if err := appendStateFlags(&args, "--circumstance", opts.Circumstances, "--param", opts.Params); err != nil {
 		return nil, err
 	}
+	if err := appendSetCircFlags(&args, "--circumstance-json", opts.Circumstances, opts.SetCircumstances); err != nil {
+		return nil, err
+	}
 	if err := appendOutputs(&args, opts.Outputs); err != nil {
 		return nil, err
 	}
@@ -911,6 +931,9 @@ func (c *Client) Cliffs(ctx context.Context, graph GraphSource, opts CliffsOptio
 	if err := appendStateFlags(&args, "--circumstance", opts.Circumstances, "--param", opts.Params); err != nil {
 		return nil, err
 	}
+	if err := appendSetCircFlags(&args, "--circumstance-json", opts.Circumstances, opts.SetCircumstances); err != nil {
+		return nil, err
+	}
 	if err := appendOutputs(&args, opts.Outputs); err != nil {
 		return nil, err
 	}
@@ -946,7 +969,13 @@ func (c *Client) Diff(ctx context.Context, graph GraphSource, opts DiffOptions) 
 	if err := appendStateFlags(&args, "--a-circumstance", opts.ACircumstances, "--a-param", opts.AParams); err != nil {
 		return nil, err
 	}
+	if err := appendSetCircFlags(&args, "--a-circumstance-json", opts.ACircumstances, opts.ASetCircumstances); err != nil {
+		return nil, err
+	}
 	if err := appendStateFlags(&args, "--b-circumstance", opts.BCircumstances, "--b-param", opts.BParams); err != nil {
+		return nil, err
+	}
+	if err := appendSetCircFlags(&args, "--b-circumstance-json", opts.BCircumstances, opts.BSetCircumstances); err != nil {
 		return nil, err
 	}
 	if err := appendOutputs(&args, opts.Outputs); err != nil {
@@ -1092,6 +1121,9 @@ func (c *Client) Optimize(ctx context.Context, graph GraphSource, opts OptimizeO
 	if err := appendStateFlags(&args, "--circumstance", opts.Circumstances, "--param", opts.Params); err != nil {
 		return nil, err
 	}
+	if err := appendSetCircFlags(&args, "--circumstance-json", opts.Circumstances, opts.SetCircumstances); err != nil {
+		return nil, err
+	}
 	if err := appendOutputs(&args, opts.Outputs); err != nil {
 		return nil, err
 	}
@@ -1143,6 +1175,9 @@ func (c *Client) Optimize2D(ctx context.Context, graph GraphSource, opts Optimiz
 	if err := appendStateFlags(&args, "--circumstance", opts.Circumstances, "--param", opts.Params); err != nil {
 		return nil, err
 	}
+	if err := appendSetCircFlags(&args, "--circumstance-json", opts.Circumstances, opts.SetCircumstances); err != nil {
+		return nil, err
+	}
 	if err := appendOutputs(&args, opts.Outputs); err != nil {
 		return nil, err
 	}
@@ -1185,6 +1220,9 @@ func (c *Client) Flip(ctx context.Context, graph GraphSource, opts FlipOptions) 
 		return nil, err
 	}
 	if err := appendStateFlags(&args, "--circumstance", opts.Circumstances, "--param", opts.Params); err != nil {
+		return nil, err
+	}
+	if err := appendSetCircFlags(&args, "--circumstance-json", opts.Circumstances, opts.SetCircumstances); err != nil {
 		return nil, err
 	}
 	if err := appendOutputs(&args, opts.Outputs); err != nil {
@@ -1255,6 +1293,9 @@ func (c *Client) Flip2D(ctx context.Context, graph GraphSource, opts Flip2DOptio
 	if err := appendStateFlags(&args, "--circumstance", opts.Circumstances, "--param", opts.Params); err != nil {
 		return nil, err
 	}
+	if err := appendSetCircFlags(&args, "--circumstance-json", opts.Circumstances, opts.SetCircumstances); err != nil {
+		return nil, err
+	}
 	if err := appendOutputs(&args, opts.Outputs); err != nil {
 		return nil, err
 	}
@@ -1295,10 +1336,19 @@ func (c *Client) Transition(ctx context.Context, graphA, graphB GraphSource, opt
 	if err := appendStateFlags(&args, "--circumstance", opts.Circumstances, "--param", opts.Params); err != nil {
 		return nil, err
 	}
+	if err := appendSetCircFlags(&args, "--circumstance-json", opts.Circumstances, opts.SetCircumstances); err != nil {
+		return nil, err
+	}
 	if err := appendStateFlags(&args, "--a-circumstance", opts.ACircumstances, "--a-param", opts.AParams); err != nil {
 		return nil, err
 	}
+	if err := appendSetCircFlags(&args, "--a-circumstance-json", opts.ACircumstances, opts.ASetCircumstances); err != nil {
+		return nil, err
+	}
 	if err := appendStateFlags(&args, "--b-circumstance", opts.BCircumstances, "--b-param", opts.BParams); err != nil {
+		return nil, err
+	}
+	if err := appendSetCircFlags(&args, "--b-circumstance-json", opts.BCircumstances, opts.BSetCircumstances); err != nil {
 		return nil, err
 	}
 	if err := appendOutputs(&args, opts.Outputs); err != nil {
@@ -1327,7 +1377,7 @@ func (c *Client) RankAxes(ctx context.Context, graph GraphSource, opts RankAxesO
 	if err := appendStateFlags(&args, "--circumstance", opts.Circumstances, "--param", opts.Params); err != nil {
 		return nil, err
 	}
-	if err := appendSetCircFlags(&args, "--circumstance", opts.Circumstances, opts.SetCircumstances); err != nil {
+	if err := appendSetCircFlags(&args, "--circumstance-json", opts.Circumstances, opts.SetCircumstances); err != nil {
 		return nil, err
 	}
 	if err := appendOutputs(&args, opts.Outputs); err != nil {
@@ -1360,7 +1410,7 @@ func (c *Client) AtlasSet(ctx context.Context, graph GraphSource, opts AtlasSetO
 	if err := appendStateFlags(&args, "--circumstance", opts.Circumstances, "--param", opts.Params); err != nil {
 		return nil, err
 	}
-	if err := appendSetCircFlags(&args, "--circumstance", opts.Circumstances, opts.SetCircumstances); err != nil {
+	if err := appendSetCircFlags(&args, "--circumstance-json", opts.Circumstances, opts.SetCircumstances); err != nil {
 		return nil, err
 	}
 	if err := appendOutputs(&args, opts.Outputs); err != nil {
@@ -1397,19 +1447,19 @@ func (c *Client) TransitionSet(ctx context.Context, graphA, graphB GraphSource, 
 	if err := appendStateFlags(&args, "--circumstance", opts.Circumstances, "--param", opts.Params); err != nil {
 		return nil, err
 	}
-	if err := appendSetCircFlags(&args, "--circumstance", opts.Circumstances, opts.SetCircumstances); err != nil {
+	if err := appendSetCircFlags(&args, "--circumstance-json", opts.Circumstances, opts.SetCircumstances); err != nil {
 		return nil, err
 	}
 	if err := appendStateFlags(&args, "--a-circumstance", opts.ACircumstances, "--a-param", opts.AParams); err != nil {
 		return nil, err
 	}
-	if err := appendSetCircFlags(&args, "--a-circumstance", opts.ACircumstances, opts.ASetCircumstances); err != nil {
+	if err := appendSetCircFlags(&args, "--a-circumstance-json", opts.ACircumstances, opts.ASetCircumstances); err != nil {
 		return nil, err
 	}
 	if err := appendStateFlags(&args, "--b-circumstance", opts.BCircumstances, "--b-param", opts.BParams); err != nil {
 		return nil, err
 	}
-	if err := appendSetCircFlags(&args, "--b-circumstance", opts.BCircumstances, opts.BSetCircumstances); err != nil {
+	if err := appendSetCircFlags(&args, "--b-circumstance-json", opts.BCircumstances, opts.BSetCircumstances); err != nil {
 		return nil, err
 	}
 	if err := appendOutputs(&args, opts.Outputs); err != nil {
@@ -1445,7 +1495,7 @@ func (c *Client) FlipSet(ctx context.Context, graph GraphSource, opts FlipSetOpt
 	if err := appendStateFlags(&args, "--circumstance", opts.Circumstances, "--param", opts.Params); err != nil {
 		return nil, err
 	}
-	if err := appendSetCircFlags(&args, "--circumstance", opts.Circumstances, opts.SetCircumstances); err != nil {
+	if err := appendSetCircFlags(&args, "--circumstance-json", opts.Circumstances, opts.SetCircumstances); err != nil {
 		return nil, err
 	}
 	if err := appendOutputs(&args, opts.Outputs); err != nil {
@@ -1566,6 +1616,9 @@ func (c *Client) Explain(ctx context.Context, graph GraphSource, opts ExplainOpt
 	defer cleanup()
 	args := []string{"explain", path}
 	if err := appendStateFlags(&args, "--circumstance", opts.Circumstances, "--param", opts.Params); err != nil {
+		return nil, err
+	}
+	if err := appendSetCircFlags(&args, "--circumstance-json", opts.Circumstances, opts.SetCircumstances); err != nil {
 		return nil, err
 	}
 	if err := appendOutputs(&args, opts.Outputs); err != nil {
@@ -2128,6 +2181,9 @@ func (c *Client) ExportHTML(ctx context.Context, graph GraphSource, opts ExportH
 	if err := appendStateFlags(&args, "--circumstance", opts.Circumstances, "--param", opts.Params); err != nil {
 		return "", err
 	}
+	if err := appendSetCircFlags(&args, "--circumstance-json", opts.Circumstances, opts.SetCircumstances); err != nil {
+		return "", err
+	}
 	if err := appendOutputs(&args, opts.Outputs); err != nil {
 		return "", err
 	}
@@ -2351,16 +2407,14 @@ func appendSetCircFlags(args *[]string, flag string, scalarCircs map[string]stri
 	sort.Strings(keys)
 	for _, k := range keys {
 		vals := setCircs[k]
-		if len(vals) == 0 {
-			*args = append(*args, flag, k+"=[]")
-			continue
+		if vals == nil {
+			vals = []string{}
 		}
-		for _, v := range vals {
-			if strings.ContainsRune(v, ',') {
-				return fmt.Errorf("graphula: %s %q member %q cannot contain ','", flag, k, v)
-			}
+		raw, err := json.Marshal(vals)
+		if err != nil {
+			return fmt.Errorf("graphula: %s %q: %w", flag, k, err)
 		}
-		*args = append(*args, flag, k+"="+strings.Join(vals, ","))
+		*args = append(*args, flag, k+"="+string(raw))
 	}
 	return nil
 }

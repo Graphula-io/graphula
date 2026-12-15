@@ -1717,3 +1717,243 @@ func TestSetCircumstances(t *testing.T) {
 		t.Fatalf("expected nil Best on infeasible FlipSet, got %+v", infeas.Best)
 	}
 }
+
+func TestCircumstanceDefJSONRoundTrip(t *testing.T) {
+	// Scalar + set (non-empty and empty) round-trip through Graph JSON.
+	g := graphula.NewGraph("roundtrip-circs", "Roundtrip Circumstances")
+	g.Circumstance("tier", []string{"a", "b"}, "a")
+	g.SetCircumstance("tags_nonempty", []string{"x", "y"}, []string{"x"})
+	g.SetCircumstance("tags_empty", []string{"x", "y"}, []string{})
+	g.SetCircumstance("tags_required", []string{"x", "y"}, nil)
+	g.Node("out", graphula.Sym("ok"))
+
+	doc, err := g.Build()
+	if err != nil {
+		t.Fatalf("Build failed: %v", err)
+	}
+	raw, err := json.Marshal(doc)
+	if err != nil {
+		t.Fatalf("Marshal Graph failed: %v", err)
+	}
+	var decoded graphula.Graph
+	if err := json.Unmarshal(raw, &decoded); err != nil {
+		t.Fatalf("Unmarshal Graph failed: %v", err)
+	}
+	if len(decoded.Circumstances) != 4 {
+		t.Fatalf("expected 4 circumstances, got %d", len(decoded.Circumstances))
+	}
+	if decoded.Circumstances[0].Default != "a" || decoded.Circumstances[0].DefaultSet != nil {
+		t.Fatalf("scalar round-trip mismatch: %+v", decoded.Circumstances[0])
+	}
+	if decoded.Circumstances[1].Kind != "set" || len(decoded.Circumstances[1].DefaultSet) != 1 || decoded.Circumstances[1].DefaultSet[0] != "x" {
+		t.Fatalf("non-empty set default mismatch: %+v", decoded.Circumstances[1])
+	}
+	if decoded.Circumstances[2].Kind != "set" || decoded.Circumstances[2].DefaultSet == nil || len(decoded.Circumstances[2].DefaultSet) != 0 {
+		t.Fatalf("empty set default mismatch: %+v", decoded.Circumstances[2])
+	}
+	if decoded.Circumstances[3].Kind != "set" || decoded.Circumstances[3].DefaultSet != nil {
+		t.Fatalf("omitted set default mismatch: %+v", decoded.Circumstances[3])
+	}
+
+	// Mismatched Default / DefaultSet must fail closed at MarshalJSON.
+	badSet := graphula.CircumstanceDef{Name: "s", Kind: "set", Values: []string{"a"}, Default: "a"}
+	if _, err := json.Marshal(badSet); err == nil {
+		t.Fatalf("expected error marshaling set CircumstanceDef with scalar Default")
+	}
+	badScalar := graphula.CircumstanceDef{Name: "s", Values: []string{"a"}, DefaultSet: []string{"a"}}
+	if _, err := json.Marshal(badScalar); err == nil {
+		t.Fatalf("expected error marshaling scalar CircumstanceDef with DefaultSet")
+	}
+}
+
+func TestReportJSONMarshalPreservesCircumstances(t *testing.T) {
+	client := testClient(t)
+	ctx := context.Background()
+
+	g := graphula.NewGraph("marshal-reports", "Marshal Reports")
+	x := g.Param("x", graphula.WithRange(graphula.Int(0), graphula.Int(10)), graphula.WithDefault(graphula.Int(5)))
+	y := g.Param("y", graphula.WithRange(graphula.Int(0), graphula.Int(10)), graphula.WithDefault(graphula.Int(5)))
+	g.Circumstance("mode", []string{"std", "strict"}, "std")
+	g.SetCircumstance("flags", []string{"a", "b"}, []string{"a"})
+	g.Node("score", graphula.When(
+		graphula.SetContains("flags", "a"),
+		x.Add(y),
+		graphula.Const(graphula.Int(0)),
+	))
+
+	// PointEval round-trip
+	ev, err := client.Eval(ctx, g, graphula.EvalOptions{
+		Circumstances:    map[string]string{"mode": "strict"},
+		SetCircumstances: map[string][]string{"flags": {"a", "b"}},
+		Outputs:          []string{"score"},
+	})
+	if err != nil {
+		t.Fatalf("Eval failed: %v", err)
+	}
+	rawEv, err := json.Marshal(ev)
+	if err != nil {
+		t.Fatalf("Marshal PointEval failed: %v", err)
+	}
+	var ev2 graphula.PointEval
+	if err := json.Unmarshal(rawEv, &ev2); err != nil {
+		t.Fatalf("Unmarshal PointEval failed: %v", err)
+	}
+	if ev2.Circumstances["mode"] != "strict" || len(ev2.SetCircumstances["flags"]) != 2 {
+		t.Fatalf("PointEval lost circumstances across marshal/unmarshal: %+v / %+v", ev2.Circumstances, ev2.SetCircumstances)
+	}
+
+	// Atlas round-trip
+	a1, err := client.Atlas(ctx, g, graphula.AtlasOptions{
+		Axis:             "x",
+		Circumstances:    map[string]string{"mode": "strict"},
+		SetCircumstances: map[string][]string{"flags": {"a"}},
+		Outputs:          []string{"score"},
+	})
+	if err != nil {
+		t.Fatalf("Atlas failed: %v", err)
+	}
+	rawA1, err := json.Marshal(a1)
+	if err != nil {
+		t.Fatalf("Marshal Atlas failed: %v", err)
+	}
+	var a1b graphula.Atlas
+	if err := json.Unmarshal(rawA1, &a1b); err != nil {
+		t.Fatalf("Unmarshal Atlas failed: %v", err)
+	}
+	if a1b.Circumstances["mode"] != "strict" || len(a1b.SetCircumstances["flags"]) != 1 {
+		t.Fatalf("Atlas lost circumstances: %+v / %+v", a1b.Circumstances, a1b.SetCircumstances)
+	}
+
+	// Atlas2D round-trip
+	a2, err := client.Atlas2D(ctx, g, graphula.Atlas2DOptions{
+		AxisX:            "x",
+		AxisY:            "y",
+		Circumstances:    map[string]string{"mode": "strict"},
+		SetCircumstances: map[string][]string{"flags": {}},
+		Outputs:          []string{"score"},
+	})
+	if err != nil {
+		t.Fatalf("Atlas2D failed: %v", err)
+	}
+	rawA2, err := json.Marshal(a2)
+	if err != nil {
+		t.Fatalf("Marshal Atlas2D failed: %v", err)
+	}
+	var a2b graphula.Atlas2D
+	if err := json.Unmarshal(rawA2, &a2b); err != nil {
+		t.Fatalf("Unmarshal Atlas2D failed: %v", err)
+	}
+	if a2b.Circumstances["mode"] != "strict" || a2b.SetCircumstances["flags"] == nil || len(a2b.SetCircumstances["flags"]) != 0 {
+		t.Fatalf("Atlas2D lost circumstances: %+v / %+v", a2b.Circumstances, a2b.SetCircumstances)
+	}
+
+	// SetAtlas round-trip
+	sa, err := client.AtlasSet(ctx, g, graphula.AtlasSetOptions{
+		Axis:          "flags",
+		Circumstances: map[string]string{"mode": "strict"},
+		Outputs:       []string{"score"},
+	})
+	if err != nil {
+		t.Fatalf("AtlasSet failed: %v", err)
+	}
+	rawSA, err := json.Marshal(sa)
+	if err != nil {
+		t.Fatalf("Marshal SetAtlas failed: %v", err)
+	}
+	var sab graphula.SetAtlas
+	if err := json.Unmarshal(rawSA, &sab); err != nil {
+		t.Fatalf("Unmarshal SetAtlas failed: %v", err)
+	}
+	if sab.Circumstances["mode"] != "strict" {
+		t.Fatalf("SetAtlas lost circumstances: %+v", sab.Circumstances)
+	}
+
+	// Record collision must fail closed.
+	badRec := graphula.Record{
+		ID:               "dup",
+		Circumstances:    map[string]string{"flags": "a"},
+		SetCircumstances: map[string][]string{"flags": {"a"}},
+	}
+	if _, err := json.Marshal(badRec); err == nil {
+		t.Fatalf("expected error on Record scalar+set circumstance key collision")
+	}
+}
+
+func TestSetCircumstanceSentinelAndMixedCommands(t *testing.T) {
+	client := testClient(t)
+	ctx := context.Background()
+
+	// Graph whose declared universe does NOT contain "[]", "missing", or " web ".
+	g := graphula.NewGraph("sentinel-check", "Sentinel Check")
+	x := g.Param("x", graphula.WithRange(graphula.Int(0), graphula.Int(100)), graphula.WithDefault(graphula.Int(50)))
+	g.SetCircumstance("surface", []string{"web", "db"}, nil) // required, no default
+	g.Node("verdict", graphula.When(
+		graphula.SetContains("surface", "web").And(x.Ge(graphula.Const(graphula.Int(40)))),
+		graphula.Sym("allow"),
+		graphula.Sym("deny"),
+	))
+
+	// Undeclared sentinel values and whitespace-padded values must fail closed in Client.Eval.
+	for _, bad := range [][]string{{"[]"}, {"{}"}, {""}, {"missing"}, {"null"}, {" web "}} {
+		if _, err := client.Eval(ctx, g, graphula.EvalOptions{
+			SetCircumstances: map[string][]string{"surface": bad},
+			Outputs:          []string{"verdict"},
+		}); err == nil {
+			t.Fatalf("Eval unexpectedly accepted undeclared SetCircumstances %q", bad)
+		}
+	}
+
+	// Graph where literal "[]" IS a declared member: empty slice must evaluate as empty set, NOT {"[]"}.
+	gLit := graphula.NewGraph("literal-brackets", "Literal Brackets")
+	gLit.SetCircumstance("surface", []string{"[]", "web"}, nil)
+	gLit.Node("has_brackets", graphula.When(
+		graphula.SetContains("surface", "[]"),
+		graphula.Sym("yes"),
+		graphula.Sym("no"),
+	))
+	evEmpty, err := client.Eval(ctx, gLit, graphula.EvalOptions{
+		SetCircumstances: map[string][]string{"surface": {}},
+		Outputs:          []string{"has_brackets"},
+	})
+	if err != nil {
+		t.Fatalf("Eval with empty set on literal-brackets graph failed: %v", err)
+	}
+	if evEmpty.Outputs["has_brackets"].Sym != "no" {
+		t.Fatalf("empty set misparsed as literal [\"[]\"]: got %+v", evEmpty.Outputs["has_brackets"])
+	}
+	evLit, err := client.Eval(ctx, gLit, graphula.EvalOptions{
+		SetCircumstances: map[string][]string{"surface": {"[]"}},
+		Outputs:          []string{"has_brackets"},
+	})
+	if err != nil {
+		t.Fatalf("Eval with literal [\"[]\"] failed: %v", err)
+	}
+	if evLit.Outputs["has_brackets"].Sym != "yes" {
+		t.Fatalf("literal [\"[]\"] did not match: got %+v", evLit.Outputs["has_brackets"])
+	}
+
+	// Mixed graph numeric Atlas & Diff supply required set circumstance via SetCircumstances.
+	a, err := client.Atlas(ctx, g, graphula.AtlasOptions{
+		Axis:             "x",
+		SetCircumstances: map[string][]string{"surface": {"web"}},
+		Outputs:          []string{"verdict"},
+	})
+	if err != nil {
+		t.Fatalf("Atlas on mixed graph with SetCircumstances failed: %v", err)
+	}
+	if len(a.Regimes) != 2 {
+		t.Fatalf("expected 2 numeric regimes when surface=[web], got %d", len(a.Regimes))
+	}
+
+	diff, err := client.Diff(ctx, g, graphula.DiffOptions{
+		ASetCircumstances: map[string][]string{"surface": {"web"}},
+		BSetCircumstances: map[string][]string{"surface": {"db"}},
+		Outputs:           []string{"verdict"},
+	})
+	if err != nil {
+		t.Fatalf("Diff with ASetCircumstances/BSetCircumstances failed: %v", err)
+	}
+	if diff.A.Outputs["verdict"].Sym != "allow" || diff.B.Outputs["verdict"].Sym != "deny" {
+		t.Fatalf("unexpected Diff verdicts: A=%+v B=%+v", diff.A.Outputs["verdict"], diff.B.Outputs["verdict"])
+	}
+}
