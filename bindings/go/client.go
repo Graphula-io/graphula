@@ -729,6 +729,7 @@ type Tune2DOptions struct {
 	Folds         int
 	StrictMissing bool
 	HTMLOut       string
+	HTML3DOut     string
 }
 
 // ExportHTMLOptions configures Client.ExportHTML.
@@ -757,6 +758,8 @@ type ExportHTMLOptions struct {
 	SetCircumstances map[string][]string
 	Params           map[string]Scalar
 	StrictMissing    bool
+	ThreeD           bool
+	ZOutput          string
 	Outputs          []string
 }
 
@@ -1835,6 +1838,9 @@ func (c *Client) Tune2D(ctx context.Context, graph GraphSource, records RecordSo
 	if opts.HTMLOut != "" {
 		args = append(args, "--html", opts.HTMLOut)
 	}
+	if opts.HTML3DOut != "" {
+		args = append(args, "--html-3d", opts.HTML3DOut)
+	}
 	args = append(args, "--json")
 
 	var out TuneReport2D
@@ -2115,6 +2121,12 @@ func (c *Client) ExportHTML(ctx context.Context, graph GraphSource, opts ExportH
 	if !has1D && !is2D {
 		return "", fmt.Errorf("graphula: ExportHTML requires Axis (1D) or AxisX and AxisY (2D)")
 	}
+	if opts.ZOutput != "" && !opts.ThreeD {
+		return "", fmt.Errorf("graphula: ExportHTML ZOutput requires ThreeD")
+	}
+	if opts.ThreeD && !is2D {
+		return "", fmt.Errorf("graphula: ExportHTML ThreeD requires 2D mode (AxisX and AxisY)")
+	}
 	path, cleanup, err := materializeRequiredGraph(graph)
 	if err != nil {
 		return "", err
@@ -2189,6 +2201,12 @@ func (c *Client) ExportHTML(ctx context.Context, graph GraphSource, opts ExportH
 	}
 	if opts.StrictMissing {
 		args = append(args, "--strict-missing")
+	}
+	if opts.ThreeD {
+		args = append(args, "--3d")
+	}
+	if opts.ZOutput != "" {
+		args = append(args, "--z-output", opts.ZOutput)
 	}
 
 	stdout, stderr, exitCode, runErr := c.execCLI(ctx, args, nil)

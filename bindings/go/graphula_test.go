@@ -1957,3 +1957,66 @@ func TestSetCircumstanceSentinelAndMixedCommands(t *testing.T) {
 		t.Fatalf("unexpected Diff verdicts: A=%+v B=%+v", diff.A.Outputs["verdict"], diff.B.Outputs["verdict"])
 	}
 }
+
+func TestExportHTML3DAndTune2D3D(t *testing.T) {
+	client := testClient(t)
+	ctx := context.Background()
+
+	derived := filepath.Join("..", "..", "fixtures", "derived-categorization.json")
+	html, err := client.ExportHTML(ctx, graphula.GraphFile(derived), graphula.ExportHTMLOptions{
+		AxisX:   "anomaly_score",
+		AxisY:   "trust_score",
+		ThreeD:  true,
+		ZOutput: "composite_risk",
+		Outputs: []string{"verdict"},
+	})
+	if err != nil {
+		t.Fatalf("ExportHTML 3D failed: %v", err)
+	}
+	if strings.Contains(html, "http://") || strings.Contains(html, "https://") {
+		t.Fatalf("3D ExportHTML unexpectedly contains external URL")
+	}
+	if !strings.Contains(html, `"mode":"atlas2d_3d"`) || !strings.Contains(html, "#version 300 es") {
+		t.Fatalf("3D ExportHTML missing WebGL2 3D markers")
+	}
+
+	// Negative option validation
+	if _, err := client.ExportHTML(ctx, graphula.GraphFile(derived), graphula.ExportHTMLOptions{
+		Axis:   "anomaly_score",
+		ThreeD: true,
+	}); err == nil {
+		t.Fatalf("expected error for ThreeD in 1D mode")
+	}
+	if _, err := client.ExportHTML(ctx, graphula.GraphFile(derived), graphula.ExportHTMLOptions{
+		AxisX:   "anomaly_score",
+		AxisY:   "trust_score",
+		ZOutput: "composite_risk",
+	}); err == nil {
+		t.Fatalf("expected error for ZOutput without ThreeD")
+	}
+
+	// Tune2D --html-3d
+	brand := filepath.Join("..", "..", "fixtures", "brand-impersonation.json")
+	brandJSONL := filepath.Join("..", "..", "fixtures", "brand-impersonation-labeled.jsonl")
+	out3D := filepath.Join(t.TempDir(), "tune2d-3d.html")
+	if _, err := client.Tune2D(ctx, graphula.GraphFile(brand), graphula.JSONLFile(brandJSONL), graphula.Tune2DOptions{
+		ParamX:    "impersonation_threshold",
+		ParamY:    "visual_weight",
+		Output:    "verdict",
+		Positive:  "impersonation",
+		HTML3DOut: out3D,
+	}); err != nil {
+		t.Fatalf("Tune2D HTML3DOut failed: %v", err)
+	}
+	raw, err := os.ReadFile(out3D)
+	if err != nil {
+		t.Fatalf("read tune2d-3d.html: %v", err)
+	}
+	content := string(raw)
+	if strings.Contains(content, "http://") || strings.Contains(content, "https://") {
+		t.Fatalf("Tune2D 3D HTML unexpectedly contains external URL")
+	}
+	if !strings.Contains(content, `"mode":"tune2d_3d"`) || !strings.Contains(content, "#version 300 es") {
+		t.Fatalf("Tune2D 3D HTML missing WebGL2 3D markers")
+	}
+}
