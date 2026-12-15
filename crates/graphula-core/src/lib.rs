@@ -4,6 +4,7 @@ pub mod descent;
 pub mod engine;
 pub mod html;
 pub mod margin;
+pub mod omissions;
 pub mod optimize;
 pub mod oracle;
 pub mod poly2d;
@@ -44,6 +45,10 @@ pub use margin::{
     cell_bbox_margin_upper_bound, coalesce_intervals, intersect_interval, intersect_interval_sets,
     intersect_intervals, intersect_polygon_sets, interval_margin, point_margin_in_region,
     poly_intersect, region_max_margin, RegionMargin2D,
+};
+pub use omissions::{
+    audit_omissions, omissions_report_json, OmissionChange, OmissionConfig, OmissionInputKind,
+    OmissionProbeKind, OmissionRecordReport, OmissionSource, OmissionsReport, UnprovenInput,
 };
 pub use optimize::{
     flip_1d, flip_2d, optimize_1d, optimize_2d, transition_1d, ActionableFlip1D, ActionableFlip2D,
