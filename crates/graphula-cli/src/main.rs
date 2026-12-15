@@ -18,6 +18,7 @@ mod m3;
 mod m4;
 mod m5;
 mod m9;
+mod omissions;
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::env;
@@ -148,6 +149,8 @@ fn usage() -> &'static str {
                      [--strict-missing] [--output id]... [--json]
   graphula batch <graph.json> --input <file.jsonl|-> [--compare <graph_b.json>]
                  [--output id]... [--drifted-only] [--strict-missing] [--json]
+  graphula omissions <graph.json> --input <file.jsonl|-> [--output id]...
+                     [--absent-only] [--strict-missing] [--fail-on-assumed] [--json]
   graphula explain <graph.json> [--circumstance k=v|missing]... [--param k=v|missing]...
                    [--strict-missing] [--output id]... [--target expr]... [--step val] [--json]
   graphula calibrate <graph.json> --input <file.jsonl|-> --output <node>
@@ -204,6 +207,7 @@ fn run(args: &[String]) -> Result<i32, String> {
         "transition" => m2::cmd_transition(&args[1..]).map(|()| 0),
         "rank-axes" => m3::cmd_rank_axes(&args[1..]).map(|()| 0),
         "batch" => m3::cmd_batch(&args[1..]).map(|()| 0),
+        "omissions" => omissions::cmd_omissions(&args[1..]),
         "explain" => m4::cmd_explain(&args[1..]).map(|()| 0),
         "calibrate" => m4::cmd_calibrate(&args[1..]).map(|()| 0),
         "tune" => m4::cmd_tune(&args[1..]),
