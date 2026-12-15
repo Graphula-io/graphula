@@ -334,5 +334,64 @@ mod tests {
             .unwrap_err()
             .to_string()
             .contains("not both"));
+
+        // Empty array default [] is distinct from omitted/null and accepted
+        let empty_default = r#"{
+            "schema": "graphula/v1",
+            "id": "empty-def",
+            "title": "Empty Default",
+            "circumstances": [{"name": "d", "kind": "set", "values": ["a", "b"], "default": []}],
+            "nodes": [{"id": "n", "expr": {"op": "const", "value": "1"}}]
+        }"#;
+        let g_empty = FormulaGraph::from_json_str(empty_default).expect("empty set default valid");
+        let d_empty = g_empty.circumstance_def("d").unwrap();
+        assert_eq!(d_empty.default_set, Some(std::collections::BTreeSet::new()));
+
+        // Negative cases: duplicate default, unknown kind, array default on scalar, undeclared
+        // predicate values, circumstance_in on set, set_contains/set_subset on scalar.
+        for (label, doc) in [
+            (
+                "duplicate default",
+                r#"{"schema":"graphula/v1","id":"e1","title":"E1","circumstances":[{"name":"d","kind":"set","values":["a"],"default":["a","a"]}],"nodes":[{"id":"n","expr":{"op":"const","value":"1"}}]}"#,
+            ),
+            (
+                "unknown kind",
+                r#"{"schema":"graphula/v1","id":"e2","title":"E2","circumstances":[{"name":"d","kind":"map","values":["a"]}],"nodes":[{"id":"n","expr":{"op":"const","value":"1"}}]}"#,
+            ),
+            (
+                "array default on scalar",
+                r#"{"schema":"graphula/v1","id":"e3","title":"E3","circumstances":[{"name":"s","values":["a"],"default":["a"]}],"nodes":[{"id":"n","expr":{"op":"const","value":"1"}}]}"#,
+            ),
+            (
+                "undeclared set_intersects member",
+                r#"{"schema":"graphula/v1","id":"e4","title":"E4","circumstances":[{"name":"d","kind":"set","values":["a"]}],"nodes":[{"id":"n","expr":{"op":"when","cond":{"op":"set_intersects","name":"d","values":["bogus"]},"then":{"op":"const","value":"1"},"else":{"op":"const","value":"0"}}}]}"#,
+            ),
+            (
+                "undeclared set_contains member",
+                r#"{"schema":"graphula/v1","id":"e5","title":"E5","circumstances":[{"name":"d","kind":"set","values":["a"]}],"nodes":[{"id":"n","expr":{"op":"when","cond":{"op":"set_contains","name":"d","value":"bogus"},"then":{"op":"const","value":"1"},"else":{"op":"const","value":"0"}}}]}"#,
+            ),
+            (
+                "undeclared set_subset member",
+                r#"{"schema":"graphula/v1","id":"e6","title":"E6","circumstances":[{"name":"d","kind":"set","values":["a"]}],"nodes":[{"id":"n","expr":{"op":"when","cond":{"op":"set_subset","name":"d","values":["bogus"]},"then":{"op":"const","value":"1"},"else":{"op":"const","value":"0"}}}]}"#,
+            ),
+            (
+                "circumstance_in on set",
+                r#"{"schema":"graphula/v1","id":"e7","title":"E7","circumstances":[{"name":"d","kind":"set","values":["a"]}],"nodes":[{"id":"n","expr":{"op":"when","cond":{"op":"circumstance_in","name":"d","values":["a"]},"then":{"op":"const","value":"1"},"else":{"op":"const","value":"0"}}}]}"#,
+            ),
+            (
+                "set_contains on scalar",
+                r#"{"schema":"graphula/v1","id":"e8","title":"E8","circumstances":[{"name":"s","values":["a"]}],"nodes":[{"id":"n","expr":{"op":"when","cond":{"op":"set_contains","name":"s","value":"a"},"then":{"op":"const","value":"1"},"else":{"op":"const","value":"0"}}}]}"#,
+            ),
+            (
+                "set_subset on scalar",
+                r#"{"schema":"graphula/v1","id":"e9","title":"E9","circumstances":[{"name":"s","values":["a"]}],"nodes":[{"id":"n","expr":{"op":"when","cond":{"op":"set_subset","name":"s","values":["a"]},"then":{"op":"const","value":"1"},"else":{"op":"const","value":"0"}}}]}"#,
+            ),
+        ] {
+            assert!(
+                FormulaGraph::from_json_str(doc).is_err(),
+                "expected error for {}",
+                label
+            );
+        }
     }
 }
