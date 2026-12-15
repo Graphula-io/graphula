@@ -170,7 +170,7 @@ fn usage() -> &'static str {
                   [--objective f1|cost|recall|precision|accuracy]
                   [--fp-cost 1] [--fn-cost 1] [--max-fpr q] [--min-precision q] [--min-recall q]
                   [--min-margin q] [--held-out <file.jsonl|->] [--folds k]
-                  [--strict-missing] [--html file.html] [--json]
+                  [--strict-missing] [--html file.html] [--html-3d file.html] [--json]
   graphula descent <graph.json> --input <file.jsonl|-> --params <p1,p2,...>
                    --output <node> --positive <label>
                    [--bounds <p=lo:hi,...>] [--directions coordinate|coordinate+diagonal | --direction <p1=d1,...>...]
@@ -183,7 +183,7 @@ fn usage() -> &'static str {
                        [--maximize node | --minimize node] [--where expr]...
                        [--flip-at-x val --flip-at-y val --target expr... [--step val]]
                        [--circumstance k=v|missing]... [--param k=v|missing]... [--strict-missing]
-                       [--output id]... [--out file.html]"
+                       [--3d [--z-output node]] [--output id]... [--out file.html]"
 }
 
 fn run(args: &[String]) -> Result<i32, String> {
