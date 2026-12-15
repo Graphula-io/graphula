@@ -246,7 +246,7 @@ Four clean-room domain pack groups ship in [`fixtures/`](fixtures/) to demonstra
 | `graphula diff <graph.json> ...` | Compare two parameter/circumstance scenarios with exact deltas, label/tag flips, and rule diffs |
 | `graphula transition <a.json> <b.json> ...` | Exact common-refinement policy/period transition diff with max-divergence witnesses & flip fractions |
 | `graphula batch <graph.json> --input ...` | Deterministic JSONL batch evaluator with `--compare <b.json>` category migration matrix and drift ledger |
-| `graphula omissions <graph.json> --input ...` | Omission & default-sensitivity audit across JSONL records with cone-of-influence safety proofs and `--fail-on-assumed` gating |
+| `graphula omissions <graph.json> --input ...` | Omission & default-sensitivity audit across JSONL records with single-input invariance proofs, joint-unresolved guard, and `--fail-on-assumed` gating |
 | `graphula calibrate <graph.json> --input ...` | Ground-truth JSONL confusion matrix, branch FP/FN blame, error-margin forensics, and `--compare` diff |
 | `graphula tune <graph.json> --input ...` | Exact continuous 1D sweep over any threshold or weight for optimal safe intervals, Pareto frontier & `--html` |
 | `graphula tune2d <graph.json> --input ...` | Exact 2D joint parameter arrangement (e.g. threshold × weight) with optimal safe polygons, the regions they form and the records that change class at each border, Pareto frontier & `--html` heatmap |
