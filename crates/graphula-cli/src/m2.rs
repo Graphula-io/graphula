@@ -4,13 +4,13 @@ use std::fs;
 use graphula_core::{
     discretize_1d, discretize_2d, flip_1d, flip_2d, flip_set_axis, flip_set_json,
     format_human_rational, format_pct, optimize_1d, optimize_2d, render_atlas_1d_html,
-    render_atlas_2d_html, set_transition_json, transition_1d, transition_set_axis, Constraint,
-    FlipCandidate1D, FlipCandidate2D, FlipReport1D, FlipReport2D, FlipSetReport, OptDirection,
-    OptimizeReport1D, OptimizeReport2D, OutputTransition, Point2D, RegimeOpt1D, RegimeOpt2D,
-    ScalarValue, SetTransitionReport, StateInput, TransitionReport1D, DEFAULT_MAX_CELLS_2D,
-    DEFAULT_MAX_SET_BITS,
+    render_atlas_2d_3d_html, render_atlas_2d_html, set_transition_json, transition_1d,
+    transition_set_axis, Constraint, FlipCandidate1D, FlipCandidate2D, FlipReport1D, FlipReport2D,
+    FlipSetReport, OptDirection, OptimizeReport1D, OptimizeReport2D, OutputTransition, Point2D,
+    RegimeOpt1D, RegimeOpt2D, ScalarValue, SetTransitionReport, StateInput, TransitionReport1D,
+    DEFAULT_MAX_CELLS_2D, DEFAULT_MAX_SET_BITS,
 };
-use graphula_ir::{JsonValue, Outcome, Rational, SCHEMA_V1};
+use graphula_ir::{JsonValue, Outcome, Rational, ValueType, SCHEMA_V1};
 
 use crate::{
     apply_circumstance_args, interval_to_json, load_graph, next_arg, outcome_formula_to_json,
@@ -694,6 +694,8 @@ pub fn cmd_export_html(args: &[String]) -> Result<(), String> {
     let mut outputs: Vec<String> = Vec::new();
     let mut state = StateInput::default();
     let mut raw_circs: Vec<CircArg> = Vec::new();
+    let mut three_d = false;
+    let mut z_output: Option<String> = None;
     let mut out_file: Option<String> = None;
 
     let mut i = 0;
@@ -802,6 +804,8 @@ pub fn cmd_export_html(args: &[String]) -> Result<(), String> {
                 state.params.insert(k, parse_param_val(&v)?);
             }
             "--strict-missing" => state.strict_missing = true,
+            "--3d" => three_d = true,
+            "--z-output" => z_output = Some(next_arg(args, &mut i, "--z-output")?.to_string()),
             "--output" | "-o" => outputs.push(next_arg(args, &mut i, "--output")?.to_string()),
             "--out" => out_file = Some(next_arg(args, &mut i, "--out")?.to_string()),
             a if a.starts_with('-') => return Err(format!("unknown flag '{}'", a)),
@@ -817,8 +821,25 @@ pub fn cmd_export_html(args: &[String]) -> Result<(), String> {
     }
 
     let path = path.ok_or_else(|| "export-html requires <graph.json>".to_string())?;
+    if z_output.is_some() && !three_d {
+        return Err("--z-output requires --3d".to_string());
+    }
     let graph = load_graph(&path)?;
     apply_circumstance_args(&graph, &mut state, &raw_circs)?;
+    if let Some(ref z_node) = z_output {
+        let ndef = graph
+            .node_def(z_node)
+            .ok_or_else(|| format!("unknown --z-output node '{}'", z_node))?;
+        if matches!(ndef.value_type, ValueType::Sym | ValueType::Set) {
+            return Err(format!(
+                "--z-output '{}' has non-numeric type ({:?}); expected a numeric node",
+                z_node, ndef.value_type
+            ));
+        }
+        if !outputs.is_empty() && !outputs.contains(z_node) {
+            outputs.push(z_node.clone());
+        }
+    }
     let mut constraints = Vec::with_capacity(raw_constraints.len());
     for rc in &raw_constraints {
         constraints.push(Constraint::parse_for_graph(rc, &graph).map_err(|e| e.to_string())?);
@@ -879,8 +900,15 @@ pub fn cmd_export_html(args: &[String]) -> Result<(), String> {
             ),
             _ => None,
         };
-        render_atlas_2d_html(&atlas, opt.as_ref(), flip.as_ref())
+        if three_d {
+            render_atlas_2d_3d_html(&atlas, z_output.as_deref(), opt.as_ref(), flip.as_ref())
+        } else {
+            render_atlas_2d_html(&atlas, opt.as_ref(), flip.as_ref())
+        }
     } else if let Some(ax) = axis {
+        if three_d {
+            return Err("--3d requires 2D mode (--axis-x and --axis-y)".to_string());
+        }
         let (lo, hi) = resolve_axis_bounds(&graph, &ax, min_val, max_val)?;
         let atlas =
             discretize_1d(&graph, &ax, lo, hi, &state, &outputs).map_err(|e| e.to_string())?;

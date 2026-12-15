@@ -3,9 +3,9 @@ use std::fs;
 
 use graphula_core::{
     eval_summary_json, evaluate_held_out_2d, format_human_rational, format_pct_wide, kfold_2d_json,
-    kfold_tune_2d, parse_labeled_jsonl, render_tune_2d_html, tune_2d, tune_regions_2d_json,
-    EvalSummary, KFoldReport2D, TuneCell2D, TuneConstraints, TuneObjective, TuneReport2D,
-    DEFAULT_MAX_TUNE_CELLS_2D, MAX_LISTED_TUNE_CELLS_2D,
+    kfold_tune_2d, parse_labeled_jsonl, render_tune_2d_3d_html, render_tune_2d_html, tune_2d,
+    tune_regions_2d_json, EvalSummary, KFoldReport2D, TuneCell2D, TuneConstraints, TuneObjective,
+    TuneReport2D, DEFAULT_MAX_TUNE_CELLS_2D, MAX_LISTED_TUNE_CELLS_2D,
 };
 use graphula_ir::{JsonValue, Rational, SCHEMA_V1};
 
@@ -34,6 +34,7 @@ pub fn cmd_tune2d(args: &[String]) -> Result<i32, String> {
     let mut folds: Option<usize> = None;
     let mut strict_missing = false;
     let mut html_out: Option<String> = None;
+    let mut html_3d_out: Option<String> = None;
     let mut json = false;
 
     let mut i = 0;
@@ -129,6 +130,7 @@ pub fn cmd_tune2d(args: &[String]) -> Result<i32, String> {
             }
             "--strict-missing" => strict_missing = true,
             "--html" => html_out = Some(next_arg(args, &mut i, "--html")?.to_string()),
+            "--html-3d" => html_3d_out = Some(next_arg(args, &mut i, "--html-3d")?.to_string()),
             "--json" => json = true,
             a if a.starts_with('-') => return Err(format!("unknown flag '{}'", a)),
             a => {
@@ -248,6 +250,15 @@ pub fn cmd_tune2d(args: &[String]) -> Result<i32, String> {
             .map_err(|e| format!("failed to write '{}': {}", html_path, e))?;
         if !json {
             outln!("Wrote interactive 2D tuning heatmap to {}", html_path);
+        }
+    }
+
+    if let Some(html_path) = &html_3d_out {
+        let html = render_tune_2d_3d_html(&report);
+        fs::write(html_path, html)
+            .map_err(|e| format!("failed to write '{}': {}", html_path, e))?;
+        if !json {
+            outln!("Wrote interactive 3D tuning relief to {}", html_path);
         }
     }
 
