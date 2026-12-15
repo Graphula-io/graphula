@@ -13,7 +13,7 @@
 </p>
 
 <p align="center">
-  <picture><source media="(prefers-color-scheme: dark)" srcset="./brand/readme/stats.svg"/><source media="(prefers-color-scheme: light)" srcset="./brand/readme/stats-light.svg"/><img src="./brand/readme/stats.svg" width="100%" alt="VERIFIED ACROSS LINUX, MACOS &amp; WASM32 · SH HACK/CI.SH -- RUNTIME DEPS: 0, ARITHMETIC: i128, CLI SURFACE: 22, MILESTONES: M0-M11"/></picture>
+  <picture><source media="(prefers-color-scheme: dark)" srcset="./brand/readme/stats.svg"/><source media="(prefers-color-scheme: light)" srcset="./brand/readme/stats-light.svg"/><img src="./brand/readme/stats.svg" width="100%" alt="VERIFIED ACROSS LINUX, MACOS &amp; WASM32 · SH HACK/CI.SH -- RUNTIME DEPS: 0, ARITHMETIC: i128, CLI SURFACE: 23, MILESTONES: M0-M11"/></picture>
 </p>
 
 ---
@@ -61,7 +61,7 @@ Most calculators and rule engines are black boxes that only score one row at a t
 |---|---|---|
 | **Why did this case get flagged?** | Plain-English decision card with stability verdict (`LOCKED BY POLICY OVERRIDE` / `BORDERLINE` / `MODERATE MARGIN` / `STABLE`), closest tipping point, active rule citations, and smallest verified flip | `explain`, `rank-axes`, `flip`, `flip2d` |
 | **Where are the hidden cliffs & best levers?** | Exact 1D intervals & 2D Sutherland-Hodgman convex polygons, exact marginal slopes, discontinuous cliff jumps, and global non-convex constrained optima | `atlas`, `atlas2d`, `cliffs`, `optimize`, `optimize2d` |
-| **Which rule causes false alarms — and what fixes it?** | Exact rational confusion matrices, active-branch FP/FN blame, near-miss vs. override-locked forensics, and continuous 1D/2D sweeps over thresholds & signal weights | `calibrate`, `tune`, `tune2d`, `batch`, `transition` |
+| **Which rule causes false alarms — and what fixes it?** | Exact rational confusion matrices, active-branch FP/FN blame, near-miss vs. override-locked forensics, omission/default sensitivity audits, and continuous 1D/2D sweeps over thresholds & signal weights | `calibrate`, `tune`, `tune2d`, `batch`, `omissions`, `transition` |
 | **Does our rule graph match a formal verifier?** | Batch JSONL differential verification and adaptive black-box bisection over [`graphula.witness/v1`](spec/graphula-witness-v1.md) (aligned with [`craneq-io/engine`](https://github.com/craneq-io/engine)) | `verify`, `probe` |
 
 <!-- markframe:block:sec-tour:start -->
@@ -246,6 +246,7 @@ Four clean-room domain pack groups ship in [`fixtures/`](fixtures/) to demonstra
 | `graphula diff <graph.json> ...` | Compare two parameter/circumstance scenarios with exact deltas, label/tag flips, and rule diffs |
 | `graphula transition <a.json> <b.json> ...` | Exact common-refinement policy/period transition diff with max-divergence witnesses & flip fractions |
 | `graphula batch <graph.json> --input ...` | Deterministic JSONL batch evaluator with `--compare <b.json>` category migration matrix and drift ledger |
+| `graphula omissions <graph.json> --input ...` | Omission & default-sensitivity audit across JSONL records with cone-of-influence safety proofs and `--fail-on-assumed` gating |
 | `graphula calibrate <graph.json> --input ...` | Ground-truth JSONL confusion matrix, branch FP/FN blame, error-margin forensics, and `--compare` diff |
 | `graphula tune <graph.json> --input ...` | Exact continuous 1D sweep over any threshold or weight for optimal safe intervals, Pareto frontier & `--html` |
 | `graphula tune2d <graph.json> --input ...` | Exact 2D joint parameter arrangement (e.g. threshold × weight) with optimal safe polygons, the regions they form and the records that change class at each border, Pareto frontier & `--html` heatmap |
@@ -278,9 +279,9 @@ Four clean-room domain pack groups ship in [`fixtures/`](fixtures/) to demonstra
 | [`spec/graphula-witness-v1.md`](spec/graphula-witness-v1.md) | Decoupled JSONL differential witness & oracle protocol |
 | `crates/graphula-ir/` | Zero-dependency exact `i128` rational arithmetic, exact sums of any size (`WideSum`), 3-valued `Outcome`, IR types, validator, JSON codec |
 | `crates/graphula-core/` | 1D & 2D piecewise-affine discretizer, optimizer, counterfactuals, transitions, calibration, tuning, oracle client, HTML export |
-| `crates/graphula-cli/` | `graphula` CLI binary (22 commands, human decimal+exact formatting, canonical `--json`) |
-| [`bindings/go/`](bindings/go/README.md) | **Primary SDK:** zero-dependency, `CGO_ENABLED=0` Go `GraphBuilder` DSL + CLI client across all 22 commands |
-| `crates/graphula-ffi/` | Zero-dependency C ABI (`include/graphula.h`) and `wasm32` linear-memory exports across 16 JSON endpoints |
+| `crates/graphula-cli/` | `graphula` CLI binary (23 commands, human decimal+exact formatting, canonical `--json`) |
+| [`bindings/go/`](bindings/go/README.md) | **Primary SDK:** zero-dependency, `CGO_ENABLED=0` Go `GraphBuilder` DSL + CLI client across all 23 commands |
+| `crates/graphula-ffi/` | Zero-dependency C ABI (`include/graphula.h`) and `wasm32` linear-memory exports across 17 JSON endpoints |
 | `bindings/python/` | Secondary/optional stdlib Python 3 `GraphBuilder` DSL + `ctypes` FFI wrapper (`graphula.py`) |
 | `fixtures/` | Clean-room reference domain packs (tax/CraneQ parity, cited 2024 statutory pack, 8-signal web categorization, brand impersonation, 4-parameter multi-signal scoring) |
 | [`docs/`](docs/user/README.md) | [Pareto-Wall Case Study](docs/case-study-pareto-wall.md), user guides ([quickstart](docs/user/quickstart.md), [concepts](docs/user/concepts.md), [limitations](docs/user/limitations.md)), [lineage](docs/lineage.md), [DESIGN.md](docs/DESIGN.md), and [PHASES.md](docs/PHASES.md) |

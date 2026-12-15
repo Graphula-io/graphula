@@ -28,7 +28,7 @@
       "left": { "title": "RULES", "sub": "graphula/v1" },
       "center": { "title": "DISCRETIZE", "sub1": "i128 rational", "sub2": "1D + 2D exact" },
       "right": { "title": "PROOFS", "sub": "exact" },
-      "status": "22 CLI cmds · C/WASM · Python",
+      "status": "23 CLI cmds · C/WASM · Python",
       "status_accent": "teal",
       "status_pulse": true
     }
@@ -59,7 +59,7 @@
       },
       {
         "label": "CLI SURFACE",
-        "value": "22",
+        "value": "23",
         "detail": "Canonical JSON & JSONL",
         "accent": "blue"
       },
@@ -153,7 +153,7 @@
       "level": 2,
       "anchor": "cli-reference",
       "index": "07",
-      "eyebrow": "22 COMMANDS · --JSON",
+      "eyebrow": "23 COMMANDS · --JSON",
       "title": "CLI Reference",
       "meta": "GRAPHULA-CLI",
       "accent": "blue"

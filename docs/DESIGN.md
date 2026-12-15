@@ -83,7 +83,7 @@ Challenged assumptions and observed evidence:
 | IR & Arithmetic | Exact `i128` `Rational`, 3-valued `Outcome`, AST/DAG types, validator, zero-dep JSON codec | `crates/graphula-ir` |
 | Discretization Core | Exact 1D piecewise-affine (`Pwa`) and 2D convex-cell discretization, graph adaptation, boundary classification, optimization, counterfactuals, calibration, tuning, oracle verification | `crates/graphula-core` |
 | CLI | User-facing binary with human tables and canonical `--json` output | `crates/graphula-cli` |
-| Primary SDK (Go) | Zero-dependency, `CGO_ENABLED=0` Go `GraphBuilder` DSL and CLI client across all 22 commands | `bindings/go/` |
+| Primary SDK (Go) | Zero-dependency, `CGO_ENABLED=0` Go `GraphBuilder` DSL and CLI client across all 23 commands | `bindings/go/` |
 | Native ABI & Secondary Bindings | C ABI, `wasm32` exports, and an optional stdlib Python wrapper over the same core | `crates/graphula-ffi`, `bindings/python/graphula.py` |
 | Reference Fixtures | Clean-room domain packs: tax and finance, cited 2024 statutory pack, derived categorization, web categorization, brand impersonation, multi-signal scoring | `fixtures/` |
 | Gate & Acceptance | Local commit gate, manifest validation, and one acceptance gate per milestone (`m0.sh`–`m11.sh` all run; `M10.2` remains blocked) | `hack/ci.sh`, `hack/acceptance/` |
