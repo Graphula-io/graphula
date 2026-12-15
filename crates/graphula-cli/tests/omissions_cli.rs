@@ -111,7 +111,7 @@ fn cli_omissions_json_text_and_fail_on_assumed_exit_codes() {
     let human = String::from_utf8(fail_out.stdout).unwrap();
     assert!(human.contains("Omission Audit: omissions-policy"));
     assert!(human.contains("CHANGE risk"));
-    assert!(human.contains("SAFE (proven invariant):"));
+    assert!(human.contains("SAFE (single-input invariant):"));
 
     // 3. Safe-only corpus passes --fail-on-assumed with exit 0
     let safe_jsonl = tmp.join("safe.jsonl");
@@ -206,6 +206,111 @@ fn cli_omissions_json_text_and_fail_on_assumed_exit_codes() {
         json_field(&unb_json, "records_with_unproven"),
         &JsonValue::Int(1)
     );
+
+    // 6. --strict-missing preserves strict_missing=true even on an empty corpus
+    let mut empty_child = Command::new(bin())
+        .args([
+            "omissions",
+            graph_path.to_str().unwrap(),
+            "--input",
+            "-",
+            "--strict-missing",
+            "--json",
+        ])
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    drop(empty_child.stdin.take());
+    let empty_out = empty_child.wait_with_output().unwrap();
+    assert_eq!(empty_out.status.code(), Some(0));
+    let empty_json = parse_json(&String::from_utf8(empty_out.stdout).unwrap()).unwrap();
+    assert_eq!(
+        json_field(&empty_json, "strict_missing"),
+        &JsonValue::Bool(true)
+    );
+
+    // 7. --strict-missing on a record treats omitted inputs as unresolved
+    let strict_out = Command::new(bin())
+        .args([
+            "omissions",
+            graph_path.to_str().unwrap(),
+            "--input",
+            sensitive_jsonl.to_str().unwrap(),
+            "--strict-missing",
+            "--fail-on-assumed",
+            "--json",
+        ])
+        .output()
+        .unwrap();
+    assert_eq!(strict_out.status.code(), Some(2));
+    let strict_json = parse_json(&String::from_utf8(strict_out.stdout).unwrap()).unwrap();
+    assert_eq!(
+        json_field(&strict_json, "strict_missing"),
+        &JsonValue::Bool(true)
+    );
+
+    // 8. BrokenPipe on stdout preserves exit code 2 for --fail-on-assumed without panicking
+    #[cfg(unix)]
+    {
+        let mut child = Command::new(bin())
+            .args([
+                "omissions",
+                graph_path.to_str().unwrap(),
+                "--input",
+                sensitive_jsonl.to_str().unwrap(),
+                "--fail-on-assumed",
+                "--json",
+            ])
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .unwrap();
+        drop(child.stdout.take());
+        let bp_out = child.wait_with_output().unwrap();
+        assert_eq!(bp_out.status.code(), Some(2));
+        assert!(
+            bp_out.stderr.is_empty(),
+            "unexpected stderr on BrokenPipe: {}",
+            String::from_utf8_lossy(&bp_out.stderr)
+        );
+    }
+
+    // 9. Negative checks: invalid flag, missing --input, and float literal fail closed with exit 1
+    let bad_flag = Command::new(bin())
+        .args([
+            "omissions",
+            graph_path.to_str().unwrap(),
+            "--input",
+            sensitive_jsonl.to_str().unwrap(),
+            "--bogus",
+        ])
+        .output()
+        .unwrap();
+    assert_eq!(bad_flag.status.code(), Some(1));
+
+    let missing_input = Command::new(bin())
+        .args(["omissions", graph_path.to_str().unwrap()])
+        .output()
+        .unwrap();
+    assert_eq!(missing_input.status.code(), Some(1));
+
+    let mut float_child = Command::new(bin())
+        .args(["omissions", graph_path.to_str().unwrap(), "--input", "-"])
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    float_child
+        .stdin
+        .as_mut()
+        .unwrap()
+        .write_all(b"{\"id\":\"r-float\",\"params\":{\"risk\":40.5}}\n")
+        .unwrap();
+    let float_out = float_child.wait_with_output().unwrap();
+    assert_eq!(float_out.status.code(), Some(1));
 
     let _ = fs::remove_dir_all(&tmp);
 }

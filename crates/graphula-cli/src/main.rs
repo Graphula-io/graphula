@@ -42,8 +42,8 @@ static STDOUT_BROKEN: AtomicBool = AtomicBool::new(false);
 /// Writes formatted text to stdout without panicking on `BrokenPipe`
 /// (e.g. `graphula ... | head`). Records broken-pipe state instead of
 /// exiting immediately so commands returning non-zero domain status codes
-/// (`1` on `verify` mismatch, `2` on infeasible `optimize`/`flip`/`tune`)
-/// still propagate their exit status. Keeps `SIGPIPE` ignored so child
+/// (`1` on `verify` mismatch, `2` on infeasible `optimize`/`flip`/`tune`
+/// or `omissions --fail-on-assumed`) still propagate their exit status. Keeps `SIGPIPE` ignored so child
 /// stdin writes in `graphula_core::oracle` still observe `BrokenPipe`.
 pub(crate) fn write_stdout(args: std::fmt::Arguments<'_>, newline: bool) {
     if STDOUT_BROKEN.load(Ordering::Relaxed) {
