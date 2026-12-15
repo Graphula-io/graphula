@@ -2,11 +2,13 @@ use std::collections::BTreeMap;
 use std::fs;
 
 use graphula_core::{
-    discretize_1d, discretize_2d, flip_1d, flip_2d, format_human_rational, optimize_1d,
-    optimize_2d, render_atlas_1d_html, render_atlas_2d_html, transition_1d, Constraint,
-    FlipCandidate1D, FlipCandidate2D, FlipReport1D, FlipReport2D, OptDirection, OptimizeReport1D,
-    OptimizeReport2D, OutputTransition, Point2D, RegimeOpt1D, RegimeOpt2D, ScalarValue, StateInput,
-    TransitionReport1D, DEFAULT_MAX_CELLS_2D,
+    discretize_1d, discretize_2d, flip_1d, flip_2d, flip_set_axis, flip_set_json,
+    format_human_rational, format_pct, optimize_1d, optimize_2d, render_atlas_1d_html,
+    render_atlas_2d_html, set_transition_json, transition_1d, transition_set_axis, Constraint,
+    FlipCandidate1D, FlipCandidate2D, FlipReport1D, FlipReport2D, FlipSetReport, OptDirection,
+    OptimizeReport1D, OptimizeReport2D, OutputTransition, Point2D, RegimeOpt1D, RegimeOpt2D,
+    ScalarValue, SetTransitionReport, StateInput, TransitionReport1D, DEFAULT_MAX_CELLS_2D,
+    DEFAULT_MAX_SET_BITS,
 };
 use graphula_ir::{JsonValue, Outcome, Rational, SCHEMA_V1};
 
@@ -309,15 +311,38 @@ pub fn cmd_flip(args: &[String]) -> Result<i32, String> {
     }
 
     let path = path.ok_or_else(|| "flip requires <graph.json>".to_string())?;
-    let axis = axis.ok_or_else(|| "flip requires --axis <param>".to_string())?;
-    let start_at = at_val.ok_or_else(|| "flip requires --at <val>".to_string())?;
+    let axis = axis.ok_or_else(|| "flip requires --axis <param|set_circumstance>".to_string())?;
     let graph = load_graph(&path)?;
     apply_circumstance_args(&graph, &mut state, &raw_circs);
-    let (lo, hi) = resolve_axis_bounds(&graph, &axis, min_val, max_val)?;
     let mut targets = Vec::with_capacity(raw_targets.len());
     for rt in &raw_targets {
         targets.push(Constraint::parse_for_graph(rt, &graph).map_err(|e| e.to_string())?);
     }
+    if graph.circumstance_def(&axis).is_some_and(|c| c.is_set()) {
+        if at_val.is_some() || min_val.is_some() || max_val.is_some() || step_val.is_some() {
+            return Err(format!(
+                "--at/--min/--max/--step do not apply to set-circumstance flip axis '{}'; pass the starting set via --circumstance",
+                axis
+            ));
+        }
+        let report = flip_set_axis(
+            &graph,
+            &axis,
+            &state,
+            &targets,
+            &outputs,
+            DEFAULT_MAX_SET_BITS,
+        )
+        .map_err(|e| e.to_string())?;
+        if json {
+            outln!("{}", flip_set_json(&report).to_pretty_string());
+        } else {
+            print_flip_set(&report);
+        }
+        return Ok(if report.best.is_some() { 0 } else { 2 });
+    }
+    let start_at = at_val.ok_or_else(|| "flip requires --at <val>".to_string())?;
+    let (lo, hi) = resolve_axis_bounds(&graph, &axis, min_val, max_val)?;
 
     let report = flip_1d(
         &graph, &axis, lo, hi, start_at, &state, &targets, &outputs, step_val,
@@ -551,11 +576,38 @@ pub fn cmd_transition(args: &[String]) -> Result<(), String> {
         path_a.ok_or_else(|| "transition requires <graph_a.json> <graph_b.json>".to_string())?;
     let path_b =
         path_b.ok_or_else(|| "transition requires <graph_a.json> <graph_b.json>".to_string())?;
-    let axis = axis.ok_or_else(|| "transition requires --axis <param>".to_string())?;
+    let axis =
+        axis.ok_or_else(|| "transition requires --axis <param|set_circumstance>".to_string())?;
     let graph_a = load_graph(&path_a)?;
     let graph_b = load_graph(&path_b)?;
     apply_circumstance_args(&graph_a, &mut state_a, &raw_circs_a);
     apply_circumstance_args(&graph_b, &mut state_b, &raw_circs_b);
+    if graph_a.circumstance_def(&axis).is_some_and(|c| c.is_set())
+        || graph_b.circumstance_def(&axis).is_some_and(|c| c.is_set())
+    {
+        if min_val.is_some() || max_val.is_some() {
+            return Err(format!(
+                "--min/--max do not apply to discrete set-circumstance transition axis '{}'",
+                axis
+            ));
+        }
+        let report = transition_set_axis(
+            &graph_a,
+            &graph_b,
+            &axis,
+            &state_a,
+            &state_b,
+            &outputs,
+            DEFAULT_MAX_SET_BITS,
+        )
+        .map_err(|e| e.to_string())?;
+        if json {
+            outln!("{}", set_transition_json(&report).to_pretty_string());
+        } else {
+            print_set_transition(&report);
+        }
+        return Ok(());
+    }
     let (lo, hi) = resolve_axis_bounds(&graph_a, &axis, min_val, max_val)?;
     let report = transition_1d(
         &graph_a, &graph_b, &axis, lo, hi, &state_a, &state_b, &outputs,
@@ -1624,5 +1676,99 @@ fn print_transition1d(rep: &TransitionReport1D) {
                 parts.join(", ")
             }
         );
+    }
+}
+
+fn print_flip_set(rep: &FlipSetReport) {
+    let start: Vec<&str> = rep.start_set.iter().map(String::as_str).collect();
+    outln!(
+        "Graphula Minimal Set-Edit Flip — {} (set axis: {}, start=[{}])",
+        rep.graph_id,
+        rep.axis,
+        start.join(", ")
+    );
+    let tstrs: Vec<String> = rep.targets.iter().map(|t| t.to_expr_string()).collect();
+    outln!("Targets: {}", tstrs.join(" AND "));
+    if !rep.pruned_members.is_empty() {
+        outln!("Pruned members: {}", rep.pruned_members.join(", "));
+    }
+    if rep.already_satisfied {
+        outln!("Already satisfied at starting set (edit distance 0).");
+        return;
+    }
+    match &rep.best {
+        None => outln!(
+            "INFEASIBLE: no subset of '{}' satisfies all targets.",
+            rep.axis
+        ),
+        Some(best) => {
+            let mut edits = Vec::new();
+            for a in &best.add {
+                edits.push(format!("+{}", a));
+            }
+            for r in &best.remove {
+                edits.push(format!("-{}", r));
+            }
+            let target: Vec<&str> = best.target_set.iter().map(String::as_str).collect();
+            outln!(
+                "MINIMAL SET EDIT (distance {}): {} -> [{}]",
+                best.distance,
+                edits.join(", "),
+                target.join(", ")
+            );
+            for (oid, val) in &best.outputs_at_target {
+                outln!("  {:22} = {}", oid, val);
+            }
+        }
+    }
+}
+
+fn print_set_transition(rep: &SetTransitionReport) {
+    outln!(
+        "Graphula Set-Axis Transition — {} -> {} (set axis: {})",
+        rep.graph_a_id,
+        rep.graph_b_id,
+        rep.axis
+    );
+    outln!(
+        "Active members ({}): {} | Pruned ({}): {}",
+        rep.active_members.len(),
+        rep.active_members.join(", "),
+        rep.pruned_members.len(),
+        if rep.pruned_members.is_empty() {
+            "(none)".to_string()
+        } else {
+            rep.pruned_members.join(", ")
+        }
+    );
+    outln!(
+        "Changed subsets: {}/{} ({}) | Migration groups: {}",
+        rep.changed_subsets,
+        rep.total_subsets,
+        format_pct(rep.changed_fraction),
+        rep.migrations.len()
+    );
+    for (idx, mig) in rep.migrations.iter().enumerate() {
+        let wit: Vec<&str> = mig.witness.iter().map(String::as_str).collect();
+        outln!(
+            "  M{:<2} {} subsets ({}) | witness=[{}]",
+            idx,
+            mig.subset_count,
+            format_pct(mig.fraction),
+            wit.join(", ")
+        );
+        for (oid, (added, removed)) in &mig.tag_flips {
+            let add_v: Vec<&str> = added.iter().map(String::as_str).collect();
+            let rem_v: Vec<&str> = removed.iter().map(String::as_str).collect();
+            outln!(
+                "    {}: +[{}] -[{}]",
+                oid,
+                add_v.join(", "),
+                rem_v.join(", ")
+            );
+        }
+        for (oid, (from, to)) in &mig.label_flips {
+            outln!("    {}: {} -> {}", oid, from, to);
+        }
     }
 }

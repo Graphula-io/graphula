@@ -1,0 +1,296 @@
+use std::fs;
+use std::process::Command;
+
+use graphula_ir::{parse_json, JsonValue};
+
+fn bin() -> &'static str {
+    env!("CARGO_BIN_EXE_graphula")
+}
+
+fn json_field<'a>(v: &'a JsonValue, key: &str) -> &'a JsonValue {
+    match v {
+        JsonValue::Object(m) => m
+            .get(key)
+            .unwrap_or_else(|| panic!("missing key '{}' in {:?}", key, v)),
+        other => panic!("expected object for key '{}', got {:?}", key, other),
+    }
+}
+
+#[test]
+fn cli_set_circumstances_end_to_end_atlas_batch_transition_rank_flip_omissions() {
+    let tmp = std::env::temp_dir().join(format!("graphula-set-circ-cli-{}", std::process::id()));
+    let _ = fs::remove_dir_all(&tmp);
+    fs::create_dir_all(&tmp).unwrap();
+
+    let v1_path = tmp.join("policy-v1.json");
+    let v2_path = tmp.join("policy-v2.json");
+    let records_path = tmp.join("records.jsonl");
+
+    fs::write(
+        &v1_path,
+        r#"{
+  "schema": "graphula/v1",
+  "id": "controls-v1",
+  "title": "Controls v1",
+  "circumstances": [
+    {"name": "override", "values": ["none", "exempt"], "default": "none"},
+    {"name": "surface", "kind": "set", "values": ["web", "database", "payment", "personal", "batch"], "default": ["web"]}
+  ],
+  "nodes": [
+    {
+      "id": "controls",
+      "expr": {
+        "op": "when",
+        "label": "exempt_gate",
+        "cond": {"op": "circumstance_eq", "name": "override", "value": "exempt"},
+        "then": {"op": "tags", "values": ["exempt_audit"]},
+        "else": {
+          "op": "set_union",
+          "args": [
+            {"op": "tag_if", "label": "sens", "cond": {"op": "set_intersects", "name": "surface", "values": ["payment", "personal"]}, "tag": "encrypt"},
+            {"op": "tag_if", "label": "tier", "cond": {"op": "set_contains", "name": "surface", "values": ["web", "database"]}, "tag": "segment"},
+            {"op": "tag_if", "label": "web_only", "cond": {"op": "set_subset", "name": "surface", "values": ["web", "batch"]}, "tag": "low_risk"}
+          ]
+        }
+      }
+    }
+  ]
+}"#,
+    )
+    .unwrap();
+
+    fs::write(
+        &v2_path,
+        r#"{
+  "schema": "graphula/v1",
+  "id": "controls-v2",
+  "title": "Controls v2",
+  "circumstances": [
+    {"name": "override", "values": ["none", "exempt"], "default": "none"},
+    {"name": "surface", "kind": "set", "values": ["web", "database", "payment", "personal", "batch"], "default": ["web"]}
+  ],
+  "nodes": [
+    {
+      "id": "controls",
+      "expr": {
+        "op": "when",
+        "label": "exempt_gate",
+        "cond": {"op": "circumstance_eq", "name": "override", "value": "exempt"},
+        "then": {"op": "tags", "values": ["exempt_audit"]},
+        "else": {
+          "op": "set_union",
+          "args": [
+            {"op": "tag_if", "label": "sens", "cond": {"op": "set_intersects", "name": "surface", "values": ["payment", "personal"]}, "tag": "encrypt"},
+            {"op": "tag_if", "label": "tier", "cond": {"op": "set_contains", "name": "surface", "values": ["web", "database"]}, "tag": "segment"},
+            {"op": "tag_if", "label": "waf", "cond": {"op": "set_contains", "name": "surface", "value": "web"}, "tag": "waf"},
+            {"op": "tag_if", "label": "web_only", "cond": {"op": "set_subset", "name": "surface", "values": ["web", "batch"]}, "tag": "low_risk"}
+          ]
+        }
+      }
+    }
+  ]
+}"#,
+    )
+    .unwrap();
+
+    fs::write(
+        &records_path,
+        "{\"id\":\"svc-1\",\"circumstances\":{\"surface\":[\"web\",\"payment\"]}}\n{\"id\":\"svc-2\",\"circumstances\":{\"surface\":[\"database\"]}}\n{\"id\":\"svc-default\",\"circumstances\":{}}\n",
+    )
+    .unwrap();
+
+    // 1. eval with comma-separated set circumstance
+    let eval_out = Command::new(bin())
+        .args([
+            "eval",
+            v1_path.to_str().unwrap(),
+            "-c",
+            "surface=web,database,payment",
+            "--json",
+        ])
+        .output()
+        .unwrap();
+    assert!(
+        eval_out.status.success(),
+        "stderr={}",
+        String::from_utf8_lossy(&eval_out.stderr)
+    );
+    let eval_j = parse_json(&String::from_utf8(eval_out.stdout).unwrap()).unwrap();
+    let tags = json_field(
+        json_field(json_field(&eval_j, "outputs"), "controls"),
+        "tags",
+    );
+    assert_eq!(
+        tags,
+        &JsonValue::Array(vec![
+            JsonValue::Str("encrypt".into()),
+            JsonValue::Str("segment".into()),
+        ])
+    );
+
+    // 2. atlas on set axis prunes unread "batch"
+    let atlas_out = Command::new(bin())
+        .args([
+            "atlas",
+            v1_path.to_str().unwrap(),
+            "--axis",
+            "surface",
+            "--json",
+        ])
+        .output()
+        .unwrap();
+    assert!(
+        atlas_out.status.success(),
+        "stderr={}",
+        String::from_utf8_lossy(&atlas_out.stderr)
+    );
+    let atlas_j = parse_json(&String::from_utf8(atlas_out.stdout).unwrap()).unwrap();
+    assert_eq!(
+        json_field(&atlas_j, "axis_kind"),
+        &JsonValue::Str("set".into())
+    );
+    assert_eq!(
+        json_field(&atlas_j, "pruned_members"),
+        &JsonValue::Array(vec![JsonValue::Str("batch".into())])
+    );
+
+    // 3. transition v1 -> v2 on set axis
+    let tr_out = Command::new(bin())
+        .args([
+            "transition",
+            v1_path.to_str().unwrap(),
+            v2_path.to_str().unwrap(),
+            "--axis",
+            "surface",
+            "--json",
+        ])
+        .output()
+        .unwrap();
+    assert!(
+        tr_out.status.success(),
+        "stderr={}",
+        String::from_utf8_lossy(&tr_out.stderr)
+    );
+    let tr_j = parse_json(&String::from_utf8(tr_out.stdout).unwrap()).unwrap();
+    assert_eq!(
+        json_field(&tr_j, "changed_fraction"),
+        &JsonValue::Str("0.5".into())
+    );
+
+    // 4. batch --compare over list-valued JSONL records
+    let batch_out = Command::new(bin())
+        .args([
+            "batch",
+            v1_path.to_str().unwrap(),
+            "--input",
+            records_path.to_str().unwrap(),
+            "--compare",
+            v2_path.to_str().unwrap(),
+            "--json",
+        ])
+        .output()
+        .unwrap();
+    assert!(
+        batch_out.status.success(),
+        "stderr={}",
+        String::from_utf8_lossy(&batch_out.stderr)
+    );
+    let batch_j = parse_json(&String::from_utf8(batch_out.stdout).unwrap()).unwrap();
+    assert_eq!(json_field(&batch_j, "drifted_records"), &JsonValue::Int(2));
+
+    // 5. rank-axes reports set_axes
+    let rank_out = Command::new(bin())
+        .args([
+            "rank-axes",
+            v1_path.to_str().unwrap(),
+            "-c",
+            "surface=web",
+            "--json",
+        ])
+        .output()
+        .unwrap();
+    assert!(
+        rank_out.status.success(),
+        "stderr={}",
+        String::from_utf8_lossy(&rank_out.stderr)
+    );
+    let rank_j = parse_json(&String::from_utf8(rank_out.stdout).unwrap()).unwrap();
+    let JsonValue::Array(set_axes) = json_field(&rank_j, "set_axes") else {
+        panic!("expected set_axes array");
+    };
+    assert_eq!(set_axes.len(), 1);
+    assert_eq!(
+        json_field(&set_axes[0], "min_flip_distance"),
+        &JsonValue::Int(1)
+    );
+
+    // 6. flip on set axis finds exact minimal edit (+database) and exits 2 when infeasible
+    let flip_out = Command::new(bin())
+        .args([
+            "flip",
+            v1_path.to_str().unwrap(),
+            "--axis",
+            "surface",
+            "-c",
+            "surface=web",
+            "--target",
+            "controls~segment",
+            "--json",
+        ])
+        .output()
+        .unwrap();
+    assert_eq!(flip_out.status.code(), Some(0));
+    let flip_j = parse_json(&String::from_utf8(flip_out.stdout).unwrap()).unwrap();
+    let best = json_field(&flip_j, "best");
+    assert_eq!(json_field(best, "distance"), &JsonValue::Int(1));
+    assert_eq!(
+        json_field(best, "add"),
+        &JsonValue::Array(vec![JsonValue::Str("database".into())])
+    );
+
+    let infeas_flip = Command::new(bin())
+        .args([
+            "flip",
+            v1_path.to_str().unwrap(),
+            "--axis",
+            "surface",
+            "-c",
+            "override=exempt",
+            "--target",
+            "controls~segment",
+            "--json",
+        ])
+        .output()
+        .unwrap();
+    assert_eq!(infeas_flip.status.code(), Some(2));
+
+    // 7. omissions audits omitted set circumstance default and gates via --fail-on-assumed
+    let om_out = Command::new(bin())
+        .args([
+            "omissions",
+            v1_path.to_str().unwrap(),
+            "--input",
+            records_path.to_str().unwrap(),
+            "--fail-on-assumed",
+            "--json",
+        ])
+        .output()
+        .unwrap();
+    assert_eq!(om_out.status.code(), Some(2));
+
+    // 8. Negative check: --min rejected on set axis
+    let bad_min = Command::new(bin())
+        .args([
+            "atlas",
+            v1_path.to_str().unwrap(),
+            "--axis",
+            "surface",
+            "--min",
+            "0",
+        ])
+        .output()
+        .unwrap();
+    assert_eq!(bad_min.status.code(), Some(1));
+
+    let _ = fs::remove_dir_all(&tmp);
+}
