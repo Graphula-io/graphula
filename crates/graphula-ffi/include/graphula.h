@@ -80,9 +80,10 @@ char *graphula_transition_json(const char *request_json);
 char *graphula_batch_json(const char *request_json);
 
 /* Audits omitted, missing, and default-valued inputs across a batch of records.
- * Probes unresolved, every alternative circumstance value, declared parameter bounds, and exact
- * 1D discretization across [min, max], proving cone-of-influence safety only when invariant and
- * failing closed into unproven_inputs for unbounded or non-affine inputs.
+ * Probes each audited input one at a time (unresolved, every alternative circumstance value,
+ * declared parameter bounds, and exact 1D discretization across [min, max]) plus a joint
+ * unresolved check across safe candidates to catch mutually-pruning defaults; fails closed into
+ * unproven_inputs for unbounded, non-affine, overflowing, or jointly-interacting inputs.
  * request_json: {"graph": {...}, "records": [...] | "jsonl": "...", "outputs": [...],
  *                "absent_only": false, "strict_missing": false}
  * Caller MUST free the returned pointer with graphula_free_string(). */
