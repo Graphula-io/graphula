@@ -326,6 +326,45 @@
   .stack-layer .io { font-family: var(--mono); font-size: 0.76rem; color: var(--ink-mid); background: #0E1525; padding: 8px 10px; border-radius: 8px; border: 1px solid var(--border); }
   .stack-arrow { font-family: var(--mono); font-size: 1.4rem; color: var(--teal); font-weight: 800; padding: 0 4px; }
 
+  /* Two Kinds of Messy Data Split */
+  .messy-grid {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 16px;
+    margin-bottom: 22px;
+  }
+  @media (max-width: 780px) { .messy-grid { grid-template-columns: 1fr; } }
+  .messy-card {
+    background: var(--bg-card);
+    border: 1.2px solid var(--border);
+    border-radius: 16px;
+    padding: 20px 22px;
+  }
+  .messy-card.native {
+    border-color: rgba(56, 189, 248, 0.42);
+    background: linear-gradient(180deg, rgba(56, 189, 248, 0.07), var(--bg-card));
+  }
+  .messy-card .kicker {
+    font-family: var(--mono);
+    font-size: 0.72rem;
+    font-weight: 700;
+    letter-spacing: 0.06em;
+    text-transform: uppercase;
+    margin-bottom: 6px;
+  }
+  .messy-card h3 { margin: 0 0 8px; font-size: 1.04rem; font-weight: 750; }
+  .messy-card p { margin: 0 0 10px; font-size: 0.87rem; color: var(--ink-dim); line-height: 1.54; }
+  .messy-card ul { margin: 0; padding-left: 18px; font-size: 0.85rem; color: var(--ink-mid); line-height: 1.55; }
+  .messy-card li + li { margin-top: 4px; }
+  .messy-card a { color: var(--teal); text-decoration: none; }
+  .messy-card a:hover { text-decoration: underline; }
+
+  /* Problem -> Command Cookbook */
+  table.cmp td.cmd-col { font-family: var(--mono); font-size: 0.78rem; color: var(--teal); white-space: nowrap; }
+  table.cmp td.repo-col { font-family: var(--mono); font-size: 0.76rem; white-space: nowrap; }
+  table.cmp td.repo-col a { color: var(--indigo); text-decoration: none; }
+  table.cmp td.repo-col a:hover { text-decoration: underline; }
+
   /* Comparison Table */
   .table-wrap {
     overflow-x: auto;
@@ -477,6 +516,7 @@
     <nav class="nav">
       <a class="nav-link" href="#use-cases">Use Cases</a>
       <a class="nav-link" href="#fit">Where It Fits</a>
+      <a class="nav-link" href="#cookbook">Cookbook</a>
       <a class="nav-link" href="#live-demos">Live Maps</a>
       <a class="nav-link" href="#faq">FAQ</a>
       <a class="nav-link" href="https://github.com/Graphula-io/graphula/blob/main/docs/case-study-pareto-wall.md">Case Study</a>
@@ -504,9 +544,9 @@
     <!-- Receipts Strip -->
     <div class="receipts">
       <div class="receipt c-teal">
-        <div class="val">~51.6k/sec</div>
-        <div class="lbl">Local batch throughput</div>
-        <div class="sub">CLI &amp; FFI · sh hack/bench.sh</div>
+        <div class="val">~271k q/s</div>
+        <div class="lbl">O(1) KV tile cache hits</div>
+        <div class="sub">6.5 MB RSS @ 100k&times;50D · ~51.6k/s batch</div>
       </div>
       <div class="receipt c-amber">
         <div class="val">$0.00 / 1M</div>
@@ -516,12 +556,12 @@
       <div class="receipt c-indigo">
         <div class="val">0 floats</div>
         <div class="lbl">Checked i128 + WideRational</div>
-        <div class="sub">Exact margins &amp; region sums</div>
+        <div class="sub">Exact margins &amp; 250D solid cores</div>
       </div>
       <div class="receipt c-crimson">
         <div class="val">0 deps</div>
         <div class="lbl">Zero crates, Go or pip deps</div>
-        <div class="sub">Apache-2.0 · 22 CLI cmds</div>
+        <div class="sub">Apache-2.0 · 24 CLI cmds</div>
       </div>
     </div>
   </header>
@@ -686,10 +726,34 @@
       <div class="stack-arrow">&rarr;</div>
       <div class="stack-layer g-layer">
         <div class="kicker" style="color: var(--teal);">Layer 2 · Signals &rarr; Provable Decision</div>
-        <h3>Graphula (Exact Rule Engine)</h3>
-        <p>Combines those signals with your written rules, overrides, and thresholds — and proves every boundary and reason.</p>
-        <div class="io">output: exact verdict + status + citations + smallest flip + safe tuning zone</div>
+        <h3>Graphula + Graphula-Lookup</h3>
+        <p>Combines those signals with your written rules, overrides, and thresholds — proves every boundary and margin, and serves certified O(1) KV-cached verdicts.</p>
+        <div class="io">output: exact verdict + status + citations + smallest flip + O(1) KV tile cache</div>
       </div>
+    </div>
+
+    <!-- Two Kinds of Messy Data -->
+    <div class="messy-grid" id="messy-data">
+      <article class="messy-card">
+        <div class="kicker" style="color: var(--indigo);">Messy Type 1 · Raw Unstructured Chaos (Use ML / LLMs)</div>
+        <h3>Free-form text, blurry images, raw audio, unlabeled logs</h3>
+        <p><strong>Graphula does not replace PyTorch, vision models, or LLMs here.</strong> Let probabilistic models read unstructured chaos and emit scores, probabilities, tags, or trained trees — then bridge them into Graphula via <a href="https://github.com/Graphula-io/graphula-ml">graphula-ml</a>.</p>
+        <ul>
+          <li>Audit RLVR &amp; LLM-judge reward rubrics for hidden cliffs (<code>audit-reward</code>)</li>
+          <li>Compile decision trees &amp; GBDT ensembles into exact rules (<code>compile-ensemble</code>)</li>
+          <li>Mine exact minimal-perturbation hard negatives back into training (<code>mine-boundary</code>)</li>
+        </ul>
+      </article>
+      <article class="messy-card native">
+        <div class="kicker" style="color: var(--teal);">Messy Type 2 · Structured Production Mess (Graphula Native)</div>
+        <h3>Missing/null fields, noisy uncertainty boxes, drifting thresholds</h3>
+        <p><strong>Graphula handles messy structured inputs more strictly than standard rule code or ML.</strong> Instead of coercing <code>null</code> to <code>0</code> or guessing near a threshold, it fails closed and proves safety margins exactly.</p>
+        <ul>
+          <li>Refuses silent coercion with 3-valued <code>outsideScope &gt; unresolved &gt; determined</code></li>
+          <li>Audits whether omitted defaults can flip live verdicts (<code>graphula omissions</code>)</li>
+          <li>Proves invariance across noisy input ranges &amp; confidence boxes (<code>box-query</code>, <code>uncertainty</code>, <code>local-cell</code>)</li>
+        </ul>
+      </article>
     </div>
 
     <div class="table-wrap">
@@ -699,27 +763,27 @@
             <th>Dimension</th>
             <th>Hand-coded <code>if / else</code></th>
             <th>Probabilistic AI / LLMs</th>
-            <th class="col-g">Graphula (Exact Rule Engine)</th>
+            <th class="col-g">Graphula + Lookup (Exact Policy Layer)</th>
           </tr>
         </thead>
         <tbody>
           <tr>
             <td>Best for</td>
             <td>Simple one-off checks that never need tuning</td>
-            <td>Reading messy text, intent, screenshots, nuance</td>
-            <td class="col-g">Combining signals, thresholds, tiers, cliffs &amp; overrides</td>
+            <td>Reading raw text, intent, screenshots, nuance</td>
+            <td class="col-g">Thresholds, weighted blends, trees, tiers, cliffs, overrides &amp; escalation gates</td>
           </tr>
           <tr>
             <td>Latency &amp; cost</td>
             <td>Instant, $0</td>
-            <td>70–500ms API call, fractions of a cent</td>
-            <td class="col-g">~0.02ms local (~51.6k rows/sec), $0.00 API cost</td>
+            <td>70–500ms API call, variable bill</td>
+            <td class="col-g">~51.6k/s batch; <strong>~271k q/s</strong> via O(1) KV tile cache (6.5 MB RSS @ 100k&times;50D), $0.00 API cost</td>
           </tr>
           <tr>
             <td>Explains "why?" &amp; flips</td>
             <td>Only if you hand-build logging per branch</td>
             <td>Probabilistic score, no exact counterfactual</td>
-            <td class="col-g">Automatic plain-English card, citations &amp; smallest flip</td>
+            <td class="col-g">Automatic plain-English card, citations, 1D/2D/high-D margins &amp; smallest flip</td>
           </tr>
           <tr>
             <td>Threshold &amp; weight tuning</td>
@@ -728,10 +792,77 @@
             <td class="col-g">Exact 1D lines, 2D max-margin regions &amp; directional descent (zero grid blind spots)</td>
           </tr>
           <tr>
-            <td>Determinism &amp; audit</td>
-            <td>Float rounding drift on edge cases</td>
-            <td>Stochastic / opaque weights</td>
-            <td class="col-g">100% deterministic checked <code>i128</code> &amp; <code>WideRational</code> arithmetic</td>
+            <td>High-D &amp; messy inputs</td>
+            <td>Silent null coercion &amp; float drift</td>
+            <td>Stochastic / opaque near borders</td>
+            <td class="col-g">Exact <code>local-cell</code> solid cores (7.4ms @ 250D), fail-closed <code>unresolved</code>, zero floats</td>
+          </tr>
+        </tbody>
+      </table>
+    </div>
+  </section>
+
+  <!-- Section 2B: Problem -> Command Handholding Cookbook -->
+  <section id="cookbook" class="block">
+    <div class="sec-head">
+      <div>
+        <div class="sec-kicker">02B · Problem &rarr; Command Cookbook</div>
+        <h2>"I have this problem — which command do I run?"</h2>
+        <p class="sec-sub">Start from the headache you actually have today. Every tool below is open-source Apache-2.0 with zero external dependencies.</p>
+      </div>
+    </div>
+    <div class="table-wrap">
+      <table class="cmp">
+        <thead>
+          <tr>
+            <th>Your day-job headache</th>
+            <th>What to run</th>
+            <th>Repo</th>
+            <th class="col-g">What it proves</th>
+          </tr>
+        </thead>
+        <tbody>
+          <tr>
+            <td>"I'm tuning alert, fraud, or guardrail cutoffs with GridSearch/Optuna and landing near cliffs."</td>
+            <td class="cmd-col"><code>graphula tune</code> · <code>tune2d</code> · <code>descent</code></td>
+            <td class="repo-col"><a href="https://github.com/Graphula-io/graphula">graphula</a></td>
+            <td class="col-g">Exact optimal intervals &amp; max-margin 2D regions with <code>--held-out</code> &amp; <code>--folds</code> consensus — zero grid blind spots.</td>
+          </tr>
+          <tr>
+            <td>"My policy has 10–250 knobs — how close is this live case to flipping, and which rule breaks first?"</td>
+            <td class="cmd-col"><code>graphula local-cell --step-wall</code></td>
+            <td class="repo-col"><a href="https://github.com/Graphula-io/graphula">graphula</a></td>
+            <td class="col-g">Extracts only the active cell &amp; exact L<sub>&infin;</sub> solid core (7.4ms @ 250D) plus 1-hop neighbor verdict — no O(n<sup>d</sup>) blowup.</td>
+          </tr>
+          <tr>
+            <td>"Missing or null fields might be silently hitting graph defaults and flipping verdicts."</td>
+            <td class="cmd-col"><code>graphula omissions --fail-on-assumed</code></td>
+            <td class="repo-col"><a href="https://github.com/Graphula-io/graphula">graphula</a></td>
+            <td class="col-g">Proves which omitted inputs cannot change the answer vs. exact counterfactual witnesses where an assumed default breaks it.</td>
+          </tr>
+          <tr>
+            <td>"Calling my LLM or model on every request is too slow/expensive — skip obvious safe cases."</td>
+            <td class="cmd-col"><code>graphula-lookup partial</code> · <code>box-query</code> · <code>convex-query</code></td>
+            <td class="repo-col"><a href="https://github.com/Graphula-io/graphula-lookup">graphula-lookup</a></td>
+            <td class="col-g">Proves invariance across missing axes or conformal uncertainty shapes in microseconds — escalates only cliff-straddling cases.</td>
+          </tr>
+          <tr>
+            <td>"Serve a high-D rule policy at 150k–270k q/s without precomputing a huge atlas."</td>
+            <td class="cmd-col"><code>graphula-lookup molecule-eval --tile-width</code></td>
+            <td class="repo-col"><a href="https://github.com/Graphula-io/graphula-lookup">graphula-lookup</a></td>
+            <td class="col-g">Streams JSONL in ~4–7 MB RAM with O(1) interval-certified KV tiles (flat ~271k q/s independent of cache size K) &amp; pluggable KV trait.</td>
+          </tr>
+          <tr>
+            <td>"Audit my RLVR reward rubric, trained tree ensemble, or noisy classifier confidence histograms."</td>
+            <td class="cmd-col"><code>graphula-ml audit-reward</code> · <code>uncertainty</code> · <code>mine-boundary</code></td>
+            <td class="repo-col"><a href="https://github.com/Graphula-io/graphula-ml">graphula-ml</a></td>
+            <td class="col-g">Exact reward cliffs, zero-Monte-Carlo flip probabilities, conformal sets, &amp; minimal-perturbation hard negatives for retraining.</td>
+          </tr>
+          <tr>
+            <td>"We're shipping policy v2 — show every customer who flips before we deploy."</td>
+            <td class="cmd-col"><code>graphula batch --compare</code> · <code>graphula-lookup diff-atlas</code></td>
+            <td class="repo-col"><a href="https://github.com/Graphula-io/graphula">graphula</a> · <a href="https://github.com/Graphula-io/graphula-lookup">lookup</a></td>
+            <td class="col-g">Deterministic migration matrix, newly fragile near-cliff records, and worst-case continuous divergence witnesses.</td>
           </tr>
         </tbody>
       </table>
@@ -809,26 +940,26 @@
     </div>
     <div class="faq-grid">
       <article class="faq-card">
-        <h3>Is Graphula similar to Jev or an LLM?</h3>
-        <p><strong>Graphula makes the opposite trade.</strong> Fast decision models like Jev read language and return a judgment with a probability — which is why they can take almost any question, while each answer stays thin.</p>
-        <p>Graphula cannot read text or images at all — only numbers and categories — so every answer is rich and exact. They fit end to end: probabilistic judgments become the signals going in, and Graphula combines them by written rules and explains the result.</p>
+        <h3>Is Graphula a replacement for ML or an LLM?</h3>
+        <p><strong>No — it makes the opposite trade and sits right behind them.</strong> Probabilistic models read raw language, pixels, or audio and return a judgment with uncertainty — which is why they handle unstructured chaos while each decision remains opaque.</p>
+        <p>Graphula never reads raw text or images — only exact numbers, categories, and sets — so every policy boundary is provable. They pair end to end: ML produces the signals and scores, and Graphula proves, tunes, and serves the policy acting on them.</p>
       </article>
 
       <article class="faq-card">
-        <h3>What can Graphula not do?</h3>
-        <p><strong>Its limit is the mirror of its strength:</strong> it answers only what the rules define — no free text, no images, and no opinion on anything not written down.</p>
-        <p>Exact sweeps cover 1D lines (including multi-parameter <code>--direction</code>) and 2D piecewise-affine slices (multiplying two swept axes fails closed with <code>NonAffineSweep</code>). Full 3D+ arrangements scale as O(n<sup>d</sup>) and are intentionally out of scope: <code>graphula descent</code> certifies optimality along the searched directions only. See <a href="https://github.com/Graphula-io/graphula/blob/main/docs/user/limitations.md" style="color: var(--teal);">limitations</a> and <a href="https://github.com/Graphula-io/graphula/blob/main/docs/lineage.md" style="color: var(--teal);">prior-art lineage</a>.</p>
+        <h3>Can Graphula handle messy data?</h3>
+        <p><strong>Raw unstructured mess</strong> (free-form prose, blurry images, raw audio) belongs in ML/LLMs first, connected through <a href="https://github.com/Graphula-io/graphula-ml" style="color: var(--teal);">graphula-ml</a>.</p>
+        <p><strong>Structured production mess</strong> (missing/null fields, noisy uncertainty boxes, conflicting extracted facts, and uncertain classifier histograms) is handled natively and fail-closed via 3-valued <code>unresolved</code> / <code>outsideScope</code>, <code>omissions</code>, <code>box-query</code> / <code>convex-query</code>, and zero-Monte-Carlo <code>uncertainty</code>.</p>
       </article>
 
       <article class="faq-card">
-        <h3>What happens when an input fact is missing?</h3>
-        <p>Every output carries an explicit 3-valued status: <code>outsideScope</code> &gt; <code>unresolved</code> &gt; <code>determined</code>, with order-independent <code>and</code>/<code>or</code> semantics.</p>
-        <p>Missing facts never silently coerce to <code>0</code> — pass <code>--strict-missing</code> to reject omitted defaults fail-closed or audit which facts fell back to graph defaults.</p>
+        <h3>Does exact geometry explode in high dimensions (10D–250D)?</h3>
+        <p><strong>Global enumeration scales as O(n<sup>d</sup>) — so we don't do it past 2D.</strong> Exact global arrangements cover 1D lines and 2D slices (and multiplying two active axes fails closed with <code>NonAffineSweep</code>).</p>
+        <p>Above 2D, <code>graphula local-cell</code> extracts only the exact cell around live traffic plus its inscribed L<sub>&infin;</sub> solid core (7.4ms at 250D), and <a href="https://github.com/Graphula-io/graphula-lookup" style="color: var(--teal);">graphula-lookup</a> caches visited cells behind an O(1) interval-certified KV tile index (~271k q/s flat from K=16 to K=512; degrades gracefully to bounded-RAM extraction on uniform noise). See <a href="https://github.com/Graphula-io/graphula/blob/main/docs/user/limitations.md" style="color: var(--teal);">limitations</a> and <a href="https://github.com/Graphula-io/graphula/blob/main/docs/lineage.md" style="color: var(--teal);">prior-art lineage</a>.</p>
       </article>
 
       <article class="faq-card">
         <h3>Why exact fractions instead of floating point?</h3>
-        <p>IEEE-754 floats silently drift across sharp thresholds and tax/pricing cliffs. Graphula represents constants, slopes, and vertices as checked <code>i128</code> rationals — widening to arbitrary-precision <code>WideRational</code> for 2D plateau sums and box margins — and rejects raw floats fail-closed in the Go SDK, JSONL, and Python FFI.</p>
+        <p>IEEE-754 floats silently drift across sharp thresholds and tax/pricing cliffs. Graphula represents constants, slopes, and vertices as checked <code>i128</code> rationals — widening to arbitrary-precision <code>WideRational</code> / <code>BigRat</code> for 2D plateau sums and high-D dot products — and rejects raw floats fail-closed in the Go SDK, JSONL, and FFI.</p>
       </article>
     </div>
   </section>
@@ -856,7 +987,7 @@ cd graphula &amp;&amp; cargo build --release --workspace
       </div>
       <div class="qs-card">
         <h3>Or drive it from the Go SDK (<code>CGO_ENABLED=0</code>, zero deps)</h3>
-        <p>Author exact <code>graphula/v1</code> rules with <code>GraphBuilder</code> across all 22 commands (no <code>float64</code> constructor; C/WASM &amp; stdlib Python bindings also included):</p>
+        <p>Author exact <code>graphula/v1</code> rules with <code>GraphBuilder</code> across the CLI surface (no <code>float64</code> constructor; C/WASM &amp; stdlib Python bindings also included):</p>
 <pre>g := graphula.NewGraph("guardrail", "Agent Tool Guardrail")
 risk := g.Param("risk_score", graphula.WithRange(graphula.Int(0), graphula.Int(100)), graphula.WithDefault(graphula.Int(50)))
 cut  := g.Param("block_cut",  graphula.WithRange(graphula.Int(20), graphula.Int(95)), graphula.WithDefault(graphula.Int(65)))
@@ -876,11 +1007,13 @@ fmt.Println(best.Best.Interval, best.Best.Margin, *best.Best.F1)</pre>
   <footer>
     <span>Graphula v0.2.0 · Apache-2.0 · Zero external dependencies · 0 floats</span>
     <span>
-      <a href="https://github.com/Graphula-io/graphula">GitHub</a> ·
+      <a href="https://github.com/Graphula-io/graphula">graphula</a> ·
+      <a href="https://github.com/Graphula-io/graphula-lookup">graphula-lookup</a> ·
+      <a href="https://github.com/Graphula-io/graphula-ml">graphula-ml</a> ·
+      <a href="https://github.com/Graphula-io/graphula-examples">graphula-examples</a> ·
       <a href="https://github.com/Graphula-io/graphula/blob/main/docs/case-study-pareto-wall.md">Case Study</a> ·
       <a href="https://github.com/Graphula-io/graphula/blob/main/docs/lineage.md">Lineage</a> ·
-      <a href="https://github.com/Graphula-io/graphula/blob/main/docs/user/limitations.md">Limitations</a> ·
-      <a href="https://github.com/Graphula-io/graphula/releases/tag/v0.2.0">v0.2.0 Release</a>
+      <a href="https://github.com/Graphula-io/graphula/blob/main/docs/user/limitations.md">Limitations</a>
     </span>
   </footer>
 </div>
