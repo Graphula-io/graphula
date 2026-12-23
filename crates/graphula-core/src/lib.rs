@@ -4,6 +4,7 @@ pub mod descent;
 pub mod engine;
 pub mod html;
 pub mod html3d;
+pub mod local_cell;
 pub mod margin;
 pub mod omissions;
 pub mod optimize;
@@ -44,6 +45,12 @@ pub use html::{
     render_tune_html,
 };
 pub use html3d::{render_atlas_2d_3d_html, render_tune_2d_3d_html};
+pub use local_cell::{
+    extract_local_cell, local_cell_contains, local_cell_report_json, solid_core_contains,
+    step_across_wall, wall_step_report_json, AxisReach, AxisWallClearance, HalfSpaceOp,
+    HalfSpaceWall, LocalCellConfig, LocalCellReport, LocalFormula, LocalOutput, MultiAffine,
+    SolidCore, WallKind, WallSource, WallStepReport,
+};
 pub use margin::{
     cell_bbox_margin_upper_bound, coalesce_intervals, intersect_interval, intersect_interval_sets,
     intersect_intervals, intersect_polygon_sets, interval_margin, point_margin_in_region,
