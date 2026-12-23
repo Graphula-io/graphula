@@ -46,10 +46,11 @@ pub use html::{
 };
 pub use html3d::{render_atlas_2d_3d_html, render_tune_2d_3d_html};
 pub use local_cell::{
-    extract_local_cell, local_cell_contains, local_cell_report_json, solid_core_contains,
-    step_across_wall, wall_step_report_json, AxisReach, AxisWallClearance, HalfSpaceOp,
-    HalfSpaceWall, LocalCellConfig, LocalCellReport, LocalFormula, LocalOutput, MultiAffine,
-    SolidCore, WallKind, WallSource, WallStepReport,
+    extract_local_cell, extract_local_cell_compact, local_cell_contains,
+    local_cell_report_compact_json, local_cell_report_json, solid_core_contains, step_across_wall,
+    wall_step_report_json, AxisReach, AxisWallClearance, HalfSpaceOp, HalfSpaceWall,
+    LocalCellConfig, LocalCellReport, LocalFormula, LocalOutput, MultiAffine, SolidCore, WallKind,
+    WallSource, WallStepReport,
 };
 pub use margin::{
     cell_bbox_margin_upper_bound, coalesce_intervals, intersect_interval, intersect_interval_sets,

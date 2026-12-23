@@ -1699,6 +1699,28 @@ pub fn extract_local_cell(
     config: &LocalCellConfig,
     requested_outputs: &[String],
 ) -> Result<LocalCellReport, CoreError> {
+    extract_local_cell_inner(graph, state, config, requested_outputs, false)
+}
+
+/// Compact variant of `extract_local_cell` for high-dimensional wire consumers: skips O(d^2)
+/// dense per-wall `touch_point`, `axis_clearances`, and `axis_reaches` allocations while
+/// preserving exact walls, `SolidCore`, output formulas, and canonical `cell_id`.
+pub fn extract_local_cell_compact(
+    graph: &FormulaGraph,
+    state: &StateInput,
+    config: &LocalCellConfig,
+    requested_outputs: &[String],
+) -> Result<LocalCellReport, CoreError> {
+    extract_local_cell_inner(graph, state, config, requested_outputs, true)
+}
+
+fn extract_local_cell_inner(
+    graph: &FormulaGraph,
+    state: &StateInput,
+    config: &LocalCellConfig,
+    requested_outputs: &[String],
+    compact: bool,
+) -> Result<LocalCellReport, CoreError> {
     let output_ids = select_outputs(graph, requested_outputs)?;
     let (active_axes, point, fixed_params, resolved) = resolve_active_axes(graph, state, config)?;
 
@@ -1832,52 +1854,59 @@ pub fn extract_local_cell(
             slack.checked_div(l1_norm)?
         };
 
-        let mut touch_point = point.clone();
-        for (axis, &c) in &coeffs {
-            let delta = if c.is_positive() {
-                linf_clearance
-            } else if c.is_negative() {
-                linf_clearance.checked_neg()?
-            } else {
-                Rational::ZERO
-            };
-            let next = point[axis].checked_add(delta)?;
-            touch_point.insert(axis.clone(), next);
-        }
+        let touch_point = if compact {
+            BTreeMap::new()
+        } else {
+            let mut tp = point.clone();
+            for (axis, &c) in &coeffs {
+                let delta = if c.is_positive() {
+                    linf_clearance
+                } else if c.is_negative() {
+                    linf_clearance.checked_neg()?
+                } else {
+                    Rational::ZERO
+                };
+                let next = point[axis].checked_add(delta)?;
+                tp.insert(axis.clone(), next);
+            }
+            tp
+        };
 
         let mut axis_clearances = BTreeMap::new();
-        for (axis, &c) in &coeffs {
-            if op == HalfSpaceOp::Eq {
-                axis_clearances.insert(
-                    axis.clone(),
-                    AxisWallClearance {
-                        direction: 0,
-                        distance: Rational::ZERO,
-                        hit_value: point[axis],
-                    },
-                );
-            } else if c.is_positive() {
-                let dist = slack.checked_div(c)?;
-                let hit = point[axis].checked_add(dist)?;
-                axis_clearances.insert(
-                    axis.clone(),
-                    AxisWallClearance {
-                        direction: 1,
-                        distance: dist,
-                        hit_value: hit,
-                    },
-                );
-            } else if c.is_negative() {
-                let dist = slack.checked_div(c.checked_abs()?)?;
-                let hit = point[axis].checked_sub(dist)?;
-                axis_clearances.insert(
-                    axis.clone(),
-                    AxisWallClearance {
-                        direction: -1,
-                        distance: dist,
-                        hit_value: hit,
-                    },
-                );
+        if !compact {
+            for (axis, &c) in &coeffs {
+                if op == HalfSpaceOp::Eq {
+                    axis_clearances.insert(
+                        axis.clone(),
+                        AxisWallClearance {
+                            direction: 0,
+                            distance: Rational::ZERO,
+                            hit_value: point[axis],
+                        },
+                    );
+                } else if c.is_positive() {
+                    let dist = slack.checked_div(c)?;
+                    let hit = point[axis].checked_add(dist)?;
+                    axis_clearances.insert(
+                        axis.clone(),
+                        AxisWallClearance {
+                            direction: 1,
+                            distance: dist,
+                            hit_value: hit,
+                        },
+                    );
+                } else if c.is_negative() {
+                    let dist = slack.checked_div(c.checked_abs()?)?;
+                    let hit = point[axis].checked_sub(dist)?;
+                    axis_clearances.insert(
+                        axis.clone(),
+                        AxisWallClearance {
+                            direction: -1,
+                            distance: dist,
+                            hit_value: hit,
+                        },
+                    );
+                }
             }
         }
 
@@ -1899,8 +1928,12 @@ pub fn extract_local_cell(
         });
     }
 
-    let solid_core = build_solid_core(&point, &walls)?;
-    let axis_reaches = build_axis_reaches(&active_axes, &point, &walls)?;
+    let solid_core = build_solid_core(&point, &walls, compact)?;
+    let axis_reaches = if compact {
+        BTreeMap::new()
+    } else {
+        build_axis_reaches(&active_axes, &point, &walls)?
+    };
 
     let (circumstances, set_circumstances, missing_circumstances) = resolved.split_circumstances();
     let cell_id = compute_cell_id(
@@ -1938,6 +1971,7 @@ pub fn extract_local_cell(
 fn build_solid_core(
     point: &BTreeMap<String, Rational>,
     walls: &[HalfSpaceWall],
+    compact: bool,
 ) -> Result<SolidCore, CoreError> {
     let mut linf_radius: Option<Rational> = None;
     for w in walls {
@@ -1961,11 +1995,13 @@ fn build_solid_core(
     let on_boundary = linf_radius == Some(Rational::ZERO);
 
     let mut box_bounds = BTreeMap::new();
-    if let Some(r) = linf_radius {
-        for (axis, &v) in point {
-            let lo = v.checked_sub(r)?;
-            let hi = v.checked_add(r)?;
-            box_bounds.insert(axis.clone(), (lo, hi));
+    if !compact {
+        if let Some(r) = linf_radius {
+            for (axis, &v) in point {
+                let lo = v.checked_sub(r)?;
+                let hi = v.checked_add(r)?;
+                box_bounds.insert(axis.clone(), (lo, hi));
+            }
         }
     }
 
@@ -2842,8 +2878,61 @@ fn axis_reach_to_json(ar: &AxisReach) -> JsonValue {
     JsonValue::Object(m)
 }
 
+fn wall_to_compact_json(w: &HalfSpaceWall) -> JsonValue {
+    let mut m = BTreeMap::new();
+    m.insert("id".to_string(), JsonValue::Int(w.id as i128));
+    m.insert("formula".to_string(), JsonValue::Str(w.formula_string()));
+    m.insert("coeffs".to_string(), point_map_json(&w.coeffs));
+    m.insert("op".to_string(), JsonValue::Str(w.op.as_str().to_string()));
+    m.insert("rhs".to_string(), JsonValue::Str(w.rhs.to_exact_string()));
+    m.insert(
+        "is_param_bound".to_string(),
+        JsonValue::Bool(w.is_param_bound),
+    );
+    JsonValue::Object(m)
+}
+
+fn solid_core_to_compact_json(sc: &SolidCore) -> JsonValue {
+    let mut m = BTreeMap::new();
+    m.insert("center".to_string(), point_map_json(&sc.center));
+    m.insert(
+        "linf_radius".to_string(),
+        match sc.linf_radius {
+            Some(r) => JsonValue::Str(r.to_exact_string()),
+            None => JsonValue::Null,
+        },
+    );
+    m.insert(
+        "unbounded".to_string(),
+        JsonValue::Bool(sc.linf_radius.is_none()),
+    );
+    m.insert("closed".to_string(), JsonValue::Bool(sc.closed));
+    m.insert("on_boundary".to_string(), JsonValue::Bool(sc.on_boundary));
+    m.insert(
+        "tightest_walls".to_string(),
+        JsonValue::Array(
+            sc.tightest_walls
+                .iter()
+                .map(|&id| JsonValue::Int(id as i128))
+                .collect(),
+        ),
+    );
+    JsonValue::Object(m)
+}
+
 /// Canonical JSON serialization for `LocalCellReport`.
 pub fn local_cell_report_json(rep: &LocalCellReport) -> JsonValue {
+    local_cell_report_json_inner(rep, false)
+}
+
+/// Compact canonical JSON serialization omitting dense O(d^2) `touch_point`, `axis_clearances`,
+/// `box_bounds`, and `axis_reaches` fields while preserving exact walls, `solid_core`,
+/// formulas, and canonical `cell_id`.
+pub fn local_cell_report_compact_json(rep: &LocalCellReport) -> JsonValue {
+    local_cell_report_json_inner(rep, true)
+}
+
+fn local_cell_report_json_inner(rep: &LocalCellReport, compact: bool) -> JsonValue {
     let mut root = BTreeMap::new();
     root.insert("schema".to_string(), JsonValue::Str(SCHEMA_V1.to_string()));
     root.insert("kind".to_string(), JsonValue::Str("local_cell".to_string()));
@@ -2938,18 +3027,33 @@ pub fn local_cell_report_json(rep: &LocalCellReport) -> JsonValue {
     );
     root.insert(
         "walls".to_string(),
-        JsonValue::Array(rep.walls.iter().map(wall_to_json).collect()),
+        JsonValue::Array(
+            rep.walls
+                .iter()
+                .map(if compact {
+                    wall_to_compact_json
+                } else {
+                    wall_to_json
+                })
+                .collect(),
+        ),
     );
     root.insert(
         "solid_core".to_string(),
-        solid_core_to_json(&rep.solid_core),
+        if compact {
+            solid_core_to_compact_json(&rep.solid_core)
+        } else {
+            solid_core_to_json(&rep.solid_core)
+        },
     );
 
-    let mut reaches = BTreeMap::new();
-    for (axis, ar) in &rep.axis_reaches {
-        reaches.insert(axis.clone(), axis_reach_to_json(ar));
+    if !compact {
+        let mut reaches = BTreeMap::new();
+        for (axis, ar) in &rep.axis_reaches {
+            reaches.insert(axis.clone(), axis_reach_to_json(ar));
+        }
+        root.insert("axis_reaches".to_string(), JsonValue::Object(reaches));
     }
-    root.insert("axis_reaches".to_string(), JsonValue::Object(reaches));
 
     JsonValue::Object(root)
 }
