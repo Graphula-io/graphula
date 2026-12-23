@@ -13,6 +13,7 @@ macro_rules! out {
     };
 }
 
+mod local_cell;
 mod m2;
 mod m3;
 mod m4;
@@ -104,6 +105,10 @@ fn usage() -> &'static str {
   graphula validate <graph.json> [--json]
   graphula eval <graph.json> [--circumstance k=v|missing]... [--param k=v|missing]...
                 [--strict-missing] [--axis name [--min lo] [--max hi]] [--output id]... [--json]
+  graphula local-cell <graph.json> [--axes p1,p2,...] [--axis name]...
+                      [--circumstance k=v|missing]... [--circumstance-json k=json]...
+                      [--param k=v|missing]... [--strict-missing] [--no-param-bounds]
+                      [--step-wall N [--nudge q]] [--output id]... [--json]
   graphula atlas <graph.json> --axis name [--min lo] [--max hi]
                  [--circumstance k=v|missing]... [--param k=v|missing]... [--strict-missing]
                  [--output id]... [--json]
@@ -195,6 +200,7 @@ fn run(args: &[String]) -> Result<i32, String> {
         "version" => cmd_version(&args[1..]).map(|()| 0),
         "validate" => cmd_validate(&args[1..]).map(|()| 0),
         "eval" => cmd_eval(&args[1..]).map(|()| 0),
+        "local-cell" => local_cell::cmd_local_cell(&args[1..]).map(|()| 0),
         "atlas" => cmd_atlas(&args[1..]).map(|()| 0),
         "atlas2d" => cmd_atlas2d(&args[1..]).map(|()| 0),
         "cliffs" => cmd_cliffs(&args[1..]).map(|()| 0),
