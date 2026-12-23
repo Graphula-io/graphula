@@ -180,4 +180,44 @@ fn local_cell_cli_rejects_non_affine_axes_and_invalid_flags() {
         "expected --step-wall error, got: {}",
         stderr2
     );
+
+    // --compact emits exact cell_id and walls in compact single-line JSON without dense touch_point.
+    let compact_out = Command::new(graphula_bin())
+        .args([
+            "local-cell",
+            fx.to_str().unwrap(),
+            "--axes",
+            "weight_a,weight_b,weight_c,alert_threshold",
+            "--param",
+            "signal_a=80",
+            "--param",
+            "signal_b=40",
+            "--param",
+            "signal_c=20",
+            "--param",
+            "signal_d=10",
+            "--param",
+            "weight_a=30",
+            "--param",
+            "weight_b=25",
+            "--param",
+            "weight_c=15",
+            "--param",
+            "alert_threshold=50",
+            "--output",
+            "verdict",
+            "--compact",
+            "--json",
+        ])
+        .output()
+        .expect("run compact local-cell");
+    assert!(compact_out.status.success());
+    let compact_raw = String::from_utf8(compact_out.stdout).unwrap();
+    assert_eq!(compact_raw.trim().lines().count(), 1);
+    let compact_parsed = parse_json(&compact_raw).expect("valid compact JSON");
+    assert_eq!(
+        json_field(json_field(&compact_parsed, "solid_core"), "linf_radius"),
+        &JsonValue::Str("4".to_string())
+    );
+    assert!(matches!(compact_parsed, JsonValue::Object(ref m) if !m.contains_key("axis_reaches")));
 }

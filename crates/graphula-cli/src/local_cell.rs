@@ -1,6 +1,7 @@
 use graphula_core::{
-    extract_local_cell, local_cell_report_json, step_across_wall, wall_step_report_json,
-    LocalCellConfig, LocalCellReport, LocalFormula, ScalarValue, StateInput, WallStepReport,
+    extract_local_cell, extract_local_cell_compact, local_cell_report_compact_json,
+    local_cell_report_json, step_across_wall, wall_step_report_json, LocalCellConfig,
+    LocalCellReport, LocalFormula, ScalarValue, StateInput, WallStepReport,
 };
 use graphula_ir::{Outcome, Rational};
 
@@ -18,6 +19,7 @@ pub fn cmd_local_cell(args: &[String]) -> Result<(), String> {
     let mut step_wall: Option<usize> = None;
     let mut nudge: Option<Rational> = None;
     let mut json = false;
+    let mut compact = false;
 
     let mut i = 0;
     while i < args.len() {
@@ -69,6 +71,7 @@ pub fn cmd_local_cell(args: &[String]) -> Result<(), String> {
             }
             "--output" | "-o" => outputs.push(next_arg(args, &mut i, "--output")?.to_string()),
             "--json" => json = true,
+            "--compact" => compact = true,
             a if a.starts_with('-') => return Err(format!("unknown flag '{}'", a)),
             a => {
                 if path.is_none() {
@@ -84,6 +87,9 @@ pub fn cmd_local_cell(args: &[String]) -> Result<(), String> {
     if nudge.is_some() && step_wall.is_none() {
         return Err("--nudge requires --step-wall <wall_id>".to_string());
     }
+    if compact && step_wall.is_some() {
+        return Err("--compact cannot be combined with --step-wall".to_string());
+    }
 
     let path = path.ok_or_else(|| "local-cell requires <graph.json>".to_string())?;
     let graph = load_graph(&path)?;
@@ -93,6 +99,21 @@ pub fn cmd_local_cell(args: &[String]) -> Result<(), String> {
         active_axes,
         include_param_bounds,
     };
+
+    if compact {
+        let report = extract_local_cell_compact(&graph, &state, &config, &outputs)
+            .map_err(|e| e.to_string())?;
+        if json {
+            outln!(
+                "{}",
+                local_cell_report_compact_json(&report).to_compact_string()
+            );
+        } else {
+            print_local_cell(&report);
+        }
+        return Ok(());
+    }
+
     let report =
         extract_local_cell(&graph, &state, &config, &outputs).map_err(|e| e.to_string())?;
 

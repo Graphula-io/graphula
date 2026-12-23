@@ -108,7 +108,7 @@ fn usage() -> &'static str {
   graphula local-cell <graph.json> [--axes p1,p2,...] [--axis name]...
                       [--circumstance k=v|missing]... [--circumstance-json k=json]...
                       [--param k=v|missing]... [--strict-missing] [--no-param-bounds]
-                      [--step-wall N [--nudge q]] [--output id]... [--json]
+                      [--step-wall N [--nudge q]] [--output id]... [--compact] [--json]
   graphula atlas <graph.json> --axis name [--min lo] [--max hi]
                  [--circumstance k=v|missing]... [--param k=v|missing]... [--strict-missing]
                  [--output id]... [--json]
