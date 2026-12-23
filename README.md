@@ -23,6 +23,8 @@ Graphula reads a set of if-then rules and shows the exact ranges of inputs where
 
 **Graphula** reads the rules inside tax engines, policy classifiers, and risk scorers and gives you **exact answers** — where every cliff sits, which rule branch caused a false alarm, what input change flips a verdict, and what exact threshold or signal weight maximizes accuracy — **without guessing on a grid or losing precision to floating-point rounding.**
 
+**When to use Graphula (and when not to):** Graphula does not read raw unstructured text, images, or audio. Keep ML/LLMs for turning raw chaos into scores and tags (bridged via [Graphula-ML](https://github.com/Graphula-io/graphula-ml)). Use Graphula for the **exact policy layer** acting on those numbers and categories (including messy *structured* inputs like missing/null fields and uncertainty ranges). See the hosted **[Use Cases](https://graphula-io.github.io/graphula/#use-cases)**, **[Two Kinds of Messy Data](https://graphula-io.github.io/graphula/#messy-data)**, and **[Problem → Command Cookbook](https://graphula-io.github.io/graphula/#cookbook)** on the website.
+
 Most calculators and rule engines are black boxes that only score one row at a time. Graphula parses your piecewise formula graph directly and carves continuous and categorical input spaces into **exact 1D intervals and 2D convex polygons** using checked `i128` rational math — written in **zero-dependency Rust** with a first-class stdlib **Go SDK (`CGO_ENABLED=0`)**, a C/WebAssembly ABI, and optional Python bindings.
 
 <!-- markframe:block:try-browser:start -->
@@ -224,6 +226,7 @@ Four clean-room domain pack groups ship in [`fixtures/`](fixtures/) to demonstra
 |---|---|
 | `graphula validate <graph.json>` | Validate `graphula/v1` schema, DAG acyclicity, static `Num`/`Sym`/`Set` types, and exact rationals |
 | `graphula eval <graph.json> ...` | Evaluate one state with active regime bounds, marginal slope, active branches, and citations |
+| `graphula local-cell <graph.json> ...` | Extract the exact active multi-D half-space cell, inscribed `L∞` solid core (`--compact` for high-D wire), and 1-hop `--step-wall` neighbor without `O(n^d)` enumeration |
 | `graphula explain <graph.json> ...` | Plain-English decision card: stability verdict, closest tipping point, active rules, and `--target` flip plan |
 | `graphula atlas <graph.json> ...` | Exact 1D structural discretization across `[min, max]` for a circumstance stratum |
 | `graphula atlas2d <graph.json> ...` | Exact 2D convex-polygon discretization across `[x_min, x_max] × [y_min, y_max]` with exact areas & adjacency |
@@ -285,7 +288,7 @@ Four clean-room domain pack groups ship in [`fixtures/`](fixtures/) to demonstra
 | [`spec/graphula-witness-v1.md`](spec/graphula-witness-v1.md) | Decoupled JSONL differential witness & oracle protocol |
 | `crates/graphula-ir/` | Zero-dependency exact `i128` rational arithmetic, exact sums of any size (`WideSum`), 3-valued `Outcome`, IR types, validator, JSON codec |
 | `crates/graphula-core/` | 1D & 2D piecewise-affine discretizer, optimizer, counterfactuals, transitions, calibration, tuning, oracle client, 2D SVG & 3D WebGL2 HTML export |
-| `crates/graphula-cli/` | `graphula` CLI binary (23 commands, human decimal+exact formatting, canonical `--json`) |
+| `crates/graphula-cli/` | `graphula` CLI binary (24 commands, human decimal+exact formatting, canonical `--json`) |
 | [`bindings/go/`](bindings/go/README.md) | **Primary SDK:** zero-dependency, `CGO_ENABLED=0` Go `GraphBuilder` DSL + CLI client across all 23 commands |
 | `crates/graphula-ffi/` | Zero-dependency C ABI (`include/graphula.h`) and `wasm32` linear-memory exports across 18 JSON endpoints |
 | `bindings/python/` | Secondary/optional stdlib Python 3 `GraphBuilder` DSL + `ctypes` FFI wrapper (`graphula.py`) |
