@@ -1,0 +1,2342 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>Graphula — Interactive 3D Decision Geometry &amp; Ecosystem Showcase</title>
+<meta name="description" content="Explore Graphula interactively in 3D: watch 3D decision polytopes collapse to 2D polygons, 1D cliffs, and 0D verdicts, and trace multipath workflows across Open Core and Premium tiers." />
+<meta property="og:title" content="Graphula — Interactive 3D Decision Geometry Showcase" />
+<meta property="og:description" content="Exact rational decision geometry from 0D to 4D+. Interactive 3D dimensional collapse, exact clipped polygons, conformal AI skipping, and high-D wall runway." />
+<meta property="og:image" content="https://graphula-io.github.io/graphula/assets/social-preview.png" />
+<meta property="og:type" content="website" />
+<meta name="twitter:card" content="summary_large_image" />
+<link rel="icon" type="image/svg+xml" href="assets/logo-mark.svg" />
+<style>
+  :root {
+    --bg-deep: #040711;
+    --bg-mid: #081022;
+    --glass: rgba(11, 18, 34, 0.68);
+    --glass-strong: rgba(12, 20, 38, 0.86);
+    --border: rgba(148, 184, 232, 0.16);
+    --border-hi: rgba(56, 189, 248, 0.48);
+    --text: #f1f6ff;
+    --muted: #95a8c6;
+    --dim: #607596;
+    --sky: #38bdf8;
+    --cyan: #22d3ee;
+    --cobalt: #3b82f6;
+    --emerald: #34d399;
+    --amber: #fbbf24;
+    --rose: #fb7185;
+    --violet: #a78bfa;
+    --mono: ui-monospace, "SF Mono", Menlo, Consolas, monospace;
+    --sans: -apple-system, BlinkMacSystemFont, "Inter", "Segoe UI", Roboto, sans-serif;
+  }
+
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  html { scroll-behavior: smooth; }
+  body {
+    background: var(--bg-deep);
+    color: var(--text);
+    font-family: var(--sans);
+    overflow-x: hidden;
+    -webkit-font-smoothing: antialiased;
+  }
+
+  /* Atmospheric Spectral Pure Background */
+  .ambient {
+    position: fixed;
+    inset: 0;
+    pointer-events: none;
+    z-index: 0;
+    background:
+      radial-gradient(1100px 620px at 50% 18%, rgba(14, 165, 233, 0.16), transparent 65%),
+      radial-gradient(820px 540px at 18% 42%, rgba(29, 78, 216, 0.14), transparent 62%),
+      radial-gradient(760px 520px at 84% 38%, rgba(34, 211, 238, 0.11), transparent 60%),
+      radial-gradient(960px 640px at 50% 82%, rgba(99, 102, 241, 0.10), transparent 68%),
+      linear-gradient(180deg, #050915 0%, #071022 45%, #040812 100%);
+  }
+  .ambient::after {
+    content: "";
+    position: absolute;
+    inset: 0;
+    background-image: radial-gradient(rgba(148, 184, 232, 0.12) 1px, transparent 1px);
+    background-size: 32px 32px;
+    mask-image: radial-gradient(ellipse 78% 60% at 50% 25%, #000 10%, transparent 80%);
+    -webkit-mask-image: radial-gradient(ellipse 78% 60% at 50% 25%, #000 10%, transparent 80%);
+  }
+
+  .page { position: relative; z-index: 1; }
+
+  /* Floating Glass Navigation */
+  nav.top-nav {
+    position: sticky;
+    top: 0;
+    z-index: 50;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    padding: 14px 32px;
+    background: rgba(5, 9, 21, 0.72);
+    backdrop-filter: blur(18px);
+    -webkit-backdrop-filter: blur(18px);
+    border-bottom: 1px solid rgba(148, 184, 232, 0.10);
+  }
+  .nav-brand {
+    display: flex;
+    align-items: center;
+    gap: 11px;
+    text-decoration: none;
+    color: var(--text);
+  }
+  .nav-brand span {
+    font-size: 16px;
+    font-weight: 700;
+    letter-spacing: -0.02em;
+  }
+  .nav-links {
+    display: flex;
+    align-items: center;
+    gap: 26px;
+  }
+  .nav-links a {
+    color: var(--muted);
+    text-decoration: none;
+    font-size: 13.5px;
+    font-weight: 500;
+    transition: color 0.16s;
+  }
+  .nav-links a:hover { color: var(--text); }
+
+  .scope-switch {
+    display: inline-flex;
+    background: rgba(8, 15, 30, 0.85);
+    border: 1px solid var(--border);
+    border-radius: 999px;
+    padding: 3px;
+    gap: 2px;
+  }
+  .scope-switch button {
+    border: none;
+    background: transparent;
+    color: var(--muted);
+    font-size: 11.5px;
+    font-weight: 600;
+    padding: 5px 12px;
+    border-radius: 999px;
+    cursor: pointer;
+    transition: all 0.18s;
+  }
+  .scope-switch button.on-all {
+    background: rgba(251, 191, 36, 0.16);
+    color: #fde68a;
+    box-shadow: inset 0 0 0 1px rgba(251, 191, 36, 0.36);
+  }
+  .scope-switch button.on-pub {
+    background: rgba(52, 211, 153, 0.16);
+    color: #a7f3d0;
+    box-shadow: inset 0 0 0 1px rgba(52, 211, 153, 0.38);
+  }
+
+  /* Container */
+  .wrap {
+    max-width: 1260px;
+    margin: 0 auto;
+    padding: 0 28px;
+  }
+
+  /* HERO FLOW HUB */
+  section.hero {
+    padding: 46px 0 56px;
+    text-align: center;
+  }
+  .eyebrow {
+    display: inline-flex;
+    align-items: center;
+    gap: 8px;
+    font-family: var(--mono);
+    font-size: 11px;
+    font-weight: 600;
+    letter-spacing: 0.1em;
+    text-transform: uppercase;
+    color: var(--sky);
+    background: rgba(56, 189, 248, 0.10);
+    border: 1px solid rgba(56, 189, 248, 0.28);
+    padding: 6px 14px;
+    border-radius: 999px;
+    margin-bottom: 18px;
+  }
+  .hero h1 {
+    font-size: clamp(32px, 4.6vw, 56px);
+    font-weight: 750;
+    letter-spacing: -0.035em;
+    line-height: 1.08;
+    background: linear-gradient(180deg, #ffffff 15%, #b6d8f8 100%);
+    -webkit-background-clip: text;
+    -webkit-text-fill-color: transparent;
+    max-width: 820px;
+    margin: 0 auto;
+  }
+  .hero p.lead {
+    margin: 14px auto 26px;
+    max-width: 640px;
+    font-size: 16px;
+    line-height: 1.55;
+    color: var(--muted);
+  }
+
+  /* Journey Pill Bar */
+  .journey-pills {
+    display: flex;
+    justify-content: center;
+    flex-wrap: wrap;
+    gap: 8px;
+    margin-bottom: 22px;
+  }
+  .j-pill {
+    border: 1px solid var(--border);
+    background: var(--glass);
+    color: var(--muted);
+    font-size: 12.5px;
+    font-weight: 560;
+    padding: 8px 15px;
+    border-radius: 999px;
+    cursor: pointer;
+    backdrop-filter: blur(10px);
+    transition: all 0.18s ease;
+    display: inline-flex;
+    align-items: center;
+    gap: 7px;
+  }
+  .j-pill:hover {
+    color: #fff;
+    border-color: rgba(56, 189, 248, 0.45);
+    transform: translateY(-1px);
+  }
+  .j-pill.active {
+    color: #fff;
+    background: linear-gradient(135deg, rgba(56, 189, 248, 0.22), rgba(29, 78, 216, 0.26));
+    border-color: var(--sky);
+    box-shadow: 0 0 28px rgba(56, 189, 248, 0.22);
+  }
+  .j-dot { width: 7px; height: 7px; border-radius: 50%; }
+
+  /* Full-bleed Bat Flow Stage */
+  .hub-stage {
+    position: relative;
+    border-radius: 24px;
+    border: 1px solid rgba(56, 189, 248, 0.18);
+    background:
+      radial-gradient(540px 340px at 50% 50%, rgba(14, 165, 233, 0.14), transparent 70%),
+      linear-gradient(180deg, rgba(9, 16, 33, 0.78) 0%, rgba(5, 10, 22, 0.88) 100%);
+    box-shadow:
+      0 28px 80px rgba(0, 0, 0, 0.55),
+      inset 0 1px 0 rgba(255, 255, 255, 0.06);
+    overflow: hidden;
+  }
+  .hub-stage svg {
+    width: 100%;
+    height: auto;
+    display: block;
+    user-select: none;
+  }
+
+  /* Floating Spotlight Glass Strip under Hub */
+  .spotlight {
+    margin-top: 18px;
+    text-align: left;
+    border-radius: 18px;
+    border: 1px solid var(--border);
+    background: var(--glass-strong);
+    backdrop-filter: blur(16px);
+    padding: 20px 24px;
+    display: grid;
+    grid-template-columns: 1.35fr 1fr auto;
+    gap: 24px;
+    align-items: center;
+    box-shadow: 0 16px 40px rgba(0, 0, 0, 0.35);
+  }
+  .spot-meta {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    margin-bottom: 6px;
+  }
+  .pill-tag {
+    font-family: var(--mono);
+    font-size: 10px;
+    font-weight: 700;
+    letter-spacing: 0.06em;
+    text-transform: uppercase;
+    padding: 3px 8px;
+    border-radius: 6px;
+    border: 1px solid;
+  }
+  .pill-tag.open    { color: #6ee7b7; border-color: rgba(52, 211, 153, 0.36); background: rgba(52, 211, 153, 0.10); }
+  .pill-tag.premium { color: #fde68a; border-color: rgba(251, 191, 36, 0.42); background: rgba(251, 191, 36, 0.12); }
+  .pill-tag.preview { color: #c4b5fd; border-color: rgba(167, 139, 250, 0.36); background: rgba(167, 139, 250, 0.10); }
+  .pill-tag.sky     { color: #7dd3fc; border-color: rgba(56, 189, 248, 0.36); background: rgba(56, 189, 248, 0.10); }
+
+  .spot-title { font-size: 19px; font-weight: 700; letter-spacing: -0.02em; }
+  .spot-desc { font-size: 13.5px; color: var(--muted); line-height: 1.5; margin-top: 4px; }
+  .spot-metrics {
+    display: grid;
+    grid-template-columns: repeat(3, 1fr);
+    gap: 10px;
+  }
+  .sm-card {
+    background: rgba(4, 8, 18, 0.65);
+    border: 1px solid rgba(148, 184, 232, 0.12);
+    border-radius: 11px;
+    padding: 10px 12px;
+  }
+  .sm-val { font-family: var(--mono); font-size: 14.5px; font-weight: 750; color: var(--cyan); }
+  .sm-lbl { font-size: 11px; color: var(--muted); margin-top: 2px; line-height: 1.3; }
+
+  .cta-btn {
+    border: none;
+    background: linear-gradient(135deg, #0ea5e9, #2563eb);
+    color: #fff;
+    font-size: 13px;
+    font-weight: 650;
+    padding: 11px 18px;
+    border-radius: 11px;
+    cursor: pointer;
+    white-space: nowrap;
+    box-shadow: 0 8px 24px rgba(14, 165, 233, 0.28);
+    transition: transform 0.16s, box-shadow 0.16s;
+  }
+  .cta-btn:hover { transform: translateY(-1px); box-shadow: 0 12px 30px rgba(56, 189, 248, 0.38); }
+
+  /* SECTION 2: TRUE INTERACTIVE 3D DIMENSION STAGE */
+  section.stage3d-section {
+    padding: 54px 0 64px;
+  }
+  .sec-header {
+    display: flex;
+    align-items: flex-end;
+    justify-content: space-between;
+    gap: 20px;
+    margin-bottom: 22px;
+    flex-wrap: wrap;
+  }
+  .sec-header h2 {
+    font-size: clamp(24px, 3vw, 36px);
+    font-weight: 750;
+    letter-spacing: -0.03em;
+    margin-top: 6px;
+  }
+  .sec-header p {
+    color: var(--muted);
+    font-size: 14.5px;
+    max-width: 520px;
+    line-height: 1.5;
+  }
+
+  /* Integrated 3D Stage Shell + Fused Dimensional Spine Bar (zero loose tags!) */
+  .stage-shell {
+    border-radius: 24px;
+    border: 1px solid rgba(56, 189, 248, 0.22);
+    background:
+      radial-gradient(720px 440px at 50% 52%, rgba(14, 165, 233, 0.13), transparent 72%),
+      linear-gradient(180deg, rgba(7, 13, 27, 0.94), rgba(4, 7, 16, 0.98));
+    box-shadow: 0 32px 84px rgba(0, 0, 0, 0.58), inset 0 1px 0 rgba(255, 255, 255, 0.06);
+    overflow: hidden;
+  }
+  .dim-spine-bar {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 20px;
+    padding: 14px 24px;
+    background: rgba(6, 12, 26, 0.78);
+    backdrop-filter: blur(16px);
+    -webkit-backdrop-filter: blur(16px);
+    border-bottom: 1px solid rgba(148, 184, 232, 0.13);
+  }
+  .dim-spine-wrap {
+    flex: 1;
+    position: relative;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    max-width: 780px;
+    padding: 2px 6px;
+  }
+  /* Continuous glowing dimensional axis line behind the stations */
+  .dim-spine-track {
+    position: absolute;
+    left: 28px;
+    right: 28px;
+    top: 13px;
+    height: 2px;
+    background: linear-gradient(90deg, rgba(167,139,250,0.30), rgba(56,189,248,0.42) 55%, rgba(251,191,36,0.32));
+    z-index: 0;
+  }
+  .spine-node {
+    position: relative;
+    z-index: 1;
+    border: none;
+    background: transparent;
+    color: var(--muted);
+    cursor: pointer;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 5px;
+    padding: 0 10px;
+    transition: transform 0.16s ease, color 0.16s ease;
+  }
+  .spine-node:hover { color: #fff; transform: translateY(-1px); }
+  .spine-dot {
+    width: 24px;
+    height: 24px;
+    border-radius: 999px;
+    background: #071022;
+    border: 1.5px solid rgba(148, 184, 232, 0.38);
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    transition: all 0.2s ease;
+  }
+  .spine-dot::after {
+    content: "";
+    width: 7px;
+    height: 7px;
+    border-radius: 50%;
+    background: rgba(148, 184, 232, 0.48);
+    transition: all 0.2s ease;
+  }
+  .spine-node.preview .spine-dot { border-color: rgba(167, 139, 250, 0.50); }
+  .spine-node.preview .spine-dot::after { background: rgba(167, 139, 250, 0.75); }
+  .spine-node.premium .spine-dot { border-color: rgba(251, 191, 36, 0.55); }
+  .spine-node.premium .spine-dot::after { background: rgba(251, 191, 36, 0.85); }
+
+  .spine-node.active .spine-dot,
+  .spine-node.tour-hit .spine-dot {
+    border-color: var(--cyan);
+    background: rgba(14, 165, 233, 0.22);
+    box-shadow: 0 0 18px rgba(34, 211, 238, 0.55);
+    transform: scale(1.12);
+  }
+  .spine-node.active .spine-dot::after,
+  .spine-node.tour-hit .spine-dot::after {
+    background: #ffffff;
+    box-shadow: 0 0 8px #22d3ee;
+  }
+  .spine-node.premium.active .spine-dot {
+    border-color: var(--amber);
+    background: rgba(251, 191, 36, 0.22);
+    box-shadow: 0 0 18px rgba(251, 191, 36, 0.48);
+  }
+  .spine-node.tour-path .spine-dot {
+    border-color: rgba(34, 211, 238, 0.65);
+  }
+  .spine-code {
+    font-family: var(--mono);
+    font-size: 12.5px;
+    font-weight: 800;
+    letter-spacing: -0.01em;
+    color: var(--muted);
+    transition: color 0.16s;
+  }
+  .spine-sub {
+    font-size: 10.5px;
+    color: var(--dim);
+    letter-spacing: 0.01em;
+    transition: color 0.16s;
+  }
+  .spine-node.active .spine-code,
+  .spine-node.tour-hit .spine-code { color: #ffffff; }
+  .spine-node.active .spine-sub,
+  .spine-node.tour-hit .spine-sub { color: #7dd3fc; }
+  .spine-node.premium.active .spine-sub { color: #fde68a; }
+
+  .spine-divider {
+    width: 1px;
+    height: 36px;
+    background: rgba(148, 184, 232, 0.16);
+    flex-shrink: 0;
+  }
+  .tour-pill {
+    border: 1px solid rgba(56, 189, 248, 0.36);
+    background: rgba(14, 165, 233, 0.10);
+    color: #bae6fd;
+    font-size: 12.5px;
+    font-weight: 650;
+    padding: 10px 16px;
+    border-radius: 12px;
+    cursor: pointer;
+    display: inline-flex;
+    align-items: center;
+    gap: 9px;
+    white-space: nowrap;
+    transition: all 0.2s ease;
+    flex-shrink: 0;
+  }
+  .tour-pill:hover {
+    color: #fff;
+    border-color: var(--cyan);
+    background: rgba(14, 165, 233, 0.20);
+  }
+  .tour-pill.active {
+    color: #fff;
+    background: linear-gradient(135deg, rgba(14, 165, 233, 0.32), rgba(37, 99, 235, 0.34));
+    border-color: var(--cyan);
+    box-shadow: 0 0 26px rgba(34, 211, 238, 0.26);
+  }
+  .tour-dot {
+    width: 8px;
+    height: 8px;
+    border-radius: 50%;
+    background: var(--cyan);
+    box-shadow: 0 0 10px var(--cyan);
+  }
+  @keyframes livePulse {
+    0%, 100% { opacity: 1; transform: scale(1); }
+    50% { opacity: 0.45; transform: scale(0.8); }
+  }
+  .tour-pill.active .tour-dot { animation: livePulse 1.5s ease-in-out infinite; }
+
+  .canvas-viewport {
+    position: relative;
+    height: 540px;
+    overflow: hidden;
+  }
+  canvas#scene3d {
+    width: 100%;
+    height: 100%;
+    display: block;
+    cursor: grab;
+  }
+  canvas#scene3d:active { cursor: grabbing; }
+
+  /* Floating HUD over 3D Canvas */
+  .hud-top-left {
+    position: absolute;
+    top: 18px;
+    left: 20px;
+    pointer-events: none;
+    max-width: 440px;
+  }
+  .hud-kicker {
+    font-family: var(--mono);
+    font-size: 10.5px;
+    font-weight: 700;
+    letter-spacing: 0.09em;
+    text-transform: uppercase;
+    color: var(--cyan);
+  }
+  .hud-title {
+    font-size: 21px;
+    font-weight: 750;
+    letter-spacing: -0.02em;
+    margin-top: 3px;
+  }
+  .hud-sub {
+    font-size: 13px;
+    color: var(--muted);
+    margin-top: 4px;
+    line-height: 1.45;
+  }
+
+  .hud-top-right {
+    position: absolute;
+    top: 18px;
+    right: 20px;
+    display: flex;
+    gap: 10px;
+    pointer-events: none;
+  }
+  .hud-stat {
+    background: rgba(6, 11, 24, 0.78);
+    backdrop-filter: blur(12px);
+    border: 1px solid var(--border);
+    border-radius: 12px;
+    padding: 9px 13px;
+    min-width: 118px;
+  }
+  .hud-stat .hk { font-family: var(--mono); font-size: 9.5px; text-transform: uppercase; letter-spacing: 0.07em; color: var(--dim); }
+  .hud-stat .hv { font-family: var(--mono); font-size: 13.5px; font-weight: 750; margin-top: 2px; color: #fff; }
+
+  .hud-bottom {
+    position: absolute;
+    left: 20px;
+    right: 20px;
+    bottom: 18px;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 16px;
+    flex-wrap: wrap;
+    background: rgba(7, 13, 27, 0.80);
+    backdrop-filter: blur(14px);
+    border: 1px solid var(--border);
+    border-radius: 14px;
+    padding: 11px 16px;
+  }
+  .hud-sliders {
+    display: flex;
+    align-items: center;
+    gap: 18px;
+    flex-wrap: wrap;
+    flex: 1;
+  }
+  .hs {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    font-family: var(--mono);
+    font-size: 11.5px;
+    color: var(--muted);
+  }
+  .hs input[type="range"] {
+    width: 130px;
+    accent-color: var(--sky);
+    cursor: pointer;
+  }
+  .hs strong { color: #fff; min-width: 58px; }
+
+  .mini-toggle {
+    display: inline-flex;
+    background: rgba(4, 8, 18, 0.85);
+    border: 1px solid var(--border);
+    border-radius: 8px;
+    padding: 2px;
+    gap: 2px;
+  }
+  .mini-toggle button {
+    border: none;
+    background: transparent;
+    color: var(--muted);
+    font-family: var(--mono);
+    font-size: 11px;
+    font-weight: 600;
+    padding: 5px 10px;
+    border-radius: 6px;
+    cursor: pointer;
+  }
+  .mini-toggle button.active {
+    background: rgba(56, 189, 248, 0.22);
+    color: #fff;
+  }
+  .orbit-hint {
+    font-family: var(--mono);
+    font-size: 10.5px;
+    color: var(--dim);
+    white-space: nowrap;
+  }
+  .play-btn {
+    border: 1px solid rgba(56, 189, 248, 0.45);
+    background: linear-gradient(135deg, rgba(14, 165, 233, 0.24), rgba(37, 99, 235, 0.28));
+    color: #fff;
+    font-family: var(--mono);
+    font-size: 11px;
+    font-weight: 700;
+    padding: 6px 12px;
+    border-radius: 8px;
+    cursor: pointer;
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    transition: all 0.16s;
+  }
+  .play-btn:hover {
+    border-color: var(--cyan);
+    box-shadow: 0 0 18px rgba(34, 211, 238, 0.28);
+  }
+  .play-btn.playing {
+    background: linear-gradient(135deg, rgba(52, 211, 153, 0.26), rgba(14, 165, 233, 0.26));
+    border-color: var(--emerald);
+    color: #ecfdf5;
+  }
+  .unfold-pill {
+    cursor: pointer;
+    transition: all 0.18s ease;
+  }
+  .unfold-pill:hover rect {
+    stroke: #22d3ee;
+    fill: rgba(14, 165, 233, 0.22);
+  }
+  .step-chip {
+    cursor: pointer;
+  }
+  .step-chip:hover rect {
+    stroke: #38bdf8;
+  }
+
+  /* SECTION 3: USE CASE BENTO GRID */
+  section.bento-section {
+    padding: 12px 0 88px;
+  }
+  .bento {
+    display: grid;
+    grid-template-columns: repeat(3, 1fr);
+    gap: 16px;
+  }
+  .b-card {
+    border-radius: 18px;
+    border: 1px solid var(--border);
+    background: var(--glass);
+    backdrop-filter: blur(12px);
+    padding: 20px;
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+    transition: border-color 0.18s, transform 0.18s;
+  }
+  .b-card:hover {
+    border-color: rgba(56, 189, 248, 0.42);
+    transform: translateY(-2px);
+  }
+  .b-top { display: flex; justify-content: space-between; align-items: center; }
+  .b-card h3 { font-size: 16px; font-weight: 700; letter-spacing: -0.015em; }
+  .b-card p { font-size: 13px; color: var(--muted); line-height: 1.5; flex: 1; }
+  .b-cmd {
+    font-family: var(--mono);
+    font-size: 10.8px;
+    color: #a5f3fc;
+    background: rgba(4, 8, 18, 0.72);
+    border: 1px solid rgba(56, 189, 248, 0.16);
+    border-radius: 8px;
+    padding: 8px 10px;
+    overflow-x: auto;
+    white-space: nowrap;
+  }
+  .b-cmd.premium-strip {
+    color: #fde68a;
+    background: linear-gradient(135deg, rgba(251, 191, 36, 0.10), rgba(180, 83, 9, 0.10));
+    border-color: rgba(251, 191, 36, 0.34);
+  }
+  .b-actions { display: flex; gap: 8px; margin-top: 2px; }
+  .b-link {
+    border: 1px solid var(--border);
+    background: rgba(255, 255, 255, 0.03);
+    color: var(--text);
+    font-size: 11.5px;
+    font-weight: 600;
+    padding: 6px 11px;
+    border-radius: 8px;
+    cursor: pointer;
+    transition: all 0.15s;
+  }
+  .b-link:hover { border-color: var(--sky); background: rgba(56, 189, 248, 0.12); }
+
+  /* Hub SVG node interaction */
+  .hub-node { cursor: pointer; transition: opacity 0.25s ease; }
+  .hub-node.dim { opacity: 0.22; }
+  .hub-edge { fill: none; transition: opacity 0.25s ease, stroke-width 0.25s ease; }
+  .hub-edge.dim { opacity: 0.10; }
+  @keyframes pulseRing {
+    0%, 100% { transform: scale(1); opacity: 0.35; }
+    50% { transform: scale(1.06); opacity: 0.65; }
+  }
+  .bat-ring { transform-origin: 600px 265px; animation: pulseRing 4.2s ease-in-out infinite; }
+
+  footer.site-footer {
+    max-width: 1260px;
+    margin: 0 auto;
+    padding: 26px 28px 46px;
+    border-top: 1px solid rgba(148, 184, 232, 0.14);
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 14px;
+    font-family: var(--mono);
+    font-size: 12px;
+    color: var(--dim);
+  }
+  footer.site-footer a {
+    color: var(--sky);
+    text-decoration: none;
+  }
+  footer.site-footer a:hover { text-decoration: underline; }
+  .nav-back {
+    color: var(--sky) !important;
+    font-weight: 600 !important;
+  }
+
+  @media (max-width: 980px) {
+    .spotlight { grid-template-columns: 1fr; }
+    .bento { grid-template-columns: 1fr; }
+    .nav-links { display: none; }
+    .dim-spine-bar { flex-direction: column; align-items: stretch; gap: 14px; }
+    .spine-divider { display: none; }
+    .tour-pill { justify-content: center; }
+  }
+</style>
+</head>
+<body>
+<div class="ambient"></div>
+<div class="page">
+  <nav class="top-nav">
+    <a class="nav-brand" href="./">
+      <svg width="28" height="28" viewBox="0 0 256 256">
+        <rect x="6" y="6" width="244" height="244" rx="56" fill="#0B1326" stroke="#38BDF8" stroke-width="6"/>
+        <polygon points="22,134 62,68 102,118 62,168" fill="#38BDF8"/>
+        <polygon points="234,134 194,68 154,118 194,168" fill="#22D3EE"/>
+        <polygon points="102,118 112,72 128,102 128,190" fill="#1E293B"/>
+        <polygon points="128,102 144,72 154,118 128,190" fill="#0F172A"/>
+        <polyline points="22,134 62,68 102,118 112,72 128,102 144,72 154,118 194,68 234,134" fill="none" stroke="#F0F9FF" stroke-width="6" stroke-linecap="round" stroke-linejoin="round"/>
+      </svg>
+      <span>Graphula</span>
+    </a>
+    <div class="nav-links">
+      <a class="nav-back" href="./">&larr; Docs &amp; Cookbook</a>
+      <a href="#hub">Flow Hub</a>
+      <a href="#stage3d">3D Dimensions</a>
+      <a href="#usecases">Payoff Playbooks</a>
+      <a href="https://github.com/Graphula-io/graphula">GitHub &nearr;</a>
+    </div>
+    <div class="scope-switch">
+      <button id="scAll" class="on-all" onclick="setScope('all')">Open Core + Premium</button>
+      <button id="scPub" onclick="setScope('public')">Open Core Only</button>
+    </div>
+  </nav>
+
+  <!-- SECTION 1: FULL-BLEED BAT FLOW HUB -->
+  <section id="hub" class="hero">
+    <div class="wrap">
+      <div class="eyebrow">Exact Rational Decision Geometry · 0D → 4D+</div>
+      <h1>One exact core. Every dimension of decision.</h1>
+      <p class="lead">
+        Raw ML models perceive messy reality; Graphula solves the exact polytopes, cliffs, and budgets acting on top of them. Pick a multipath flow to watch signals stream through the core.
+      </p>
+
+      <div class="journey-pills" id="journeyPills"></div>
+
+      <div class="hub-stage">
+        <svg id="hubSvg" viewBox="0 0 1200 530" preserveAspectRatio="xMidYMid meet"></svg>
+      </div>
+
+      <div class="spotlight" id="spotlight"></div>
+    </div>
+  </section>
+
+  <!-- SECTION 2: TRUE INTERACTIVE 3D DIMENSION STAGE -->
+  <section id="stage3d" class="stage3d-section">
+    <div class="wrap">
+      <div class="sec-header">
+        <div>
+          <div class="eyebrow" style="margin-bottom:8px">Interactive 3D Geometry Lab</div>
+          <h2>Feel the power of each dimension in 3D</h2>
+        </div>
+        <p>Drag directly on the 3D scene to orbit any polytope, slab stack, solid core, or 4D projection. Every cut and polygon is clipped mathematically — zero floating-point blur.</p>
+      </div>
+
+      <div class="stage-shell">
+        <div class="dim-spine-bar" id="dimSpineBar"></div>
+        <div class="canvas-viewport">
+          <canvas id="scene3d"></canvas>
+          <div class="hud-top-left">
+            <div class="hud-kicker" id="hudKicker"></div>
+            <div class="hud-title" id="hudTitle"></div>
+            <div class="hud-sub" id="hudSub"></div>
+          </div>
+          <div class="hud-top-right" id="hudStats"></div>
+          <div class="hud-bottom">
+            <div class="hud-sliders" id="hudSliders"></div>
+            <span class="orbit-hint">Drag to orbit 3D · Reset double-click</span>
+          </div>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <!-- SECTION 3: PLAYBOOK BENTO -->
+  <section id="usecases" class="bento-section">
+    <div class="wrap">
+      <div class="sec-header">
+        <div>
+          <div class="eyebrow" style="margin-bottom:8px">Real-World Payoff Playbooks</div>
+          <h2>How Graphula modes compose in production</h2>
+        </div>
+        <p>Strict zero-Cargo process boundaries over canonical JSON, JSONL, and MCP. Start with one command and chain modes only as your dimensionality or latency demands.</p>
+      </div>
+      <div class="bento" id="bentoGrid"></div>
+    </div>
+  </section>
+
+  <footer class="site-footer">
+    <span>Graphula v0.2.0 · Open Core (Apache-2.0) + Pro &amp; Enterprise Subscriptions</span>
+    <span>
+      <a href="./">Main Site</a> ·
+      <a href="./#use-cases">Use Cases</a> ·
+      <a href="./#cookbook">Cookbook</a> ·
+      <a href="./#tiers">Plans</a> ·
+      <a href="https://github.com/Graphula-io/graphula">graphula</a> ·
+      <a href="https://github.com/Graphula-io/graphula-lookup">graphula-lookup</a> ·
+      <a href="https://github.com/Graphula-io/graphula-ml">graphula-ml</a> ·
+      <a href="https://github.com/Graphula-io/graphula-examples">graphula-examples</a>
+    </span>
+  </footer>
+</div>
+
+<script>
+// =========================================================================
+// 1. CATALOG: HUB NODES, FLOWS, JOURNEYS, PLAYBOOKS (VERIFIED NUMBERS ONLY)
+// =========================================================================
+const NODES = [
+  {
+    id: "graphula",
+    label: "Graphula Core",
+    tag: "graphula/v1 · i128",
+    tier: "public",
+    dim: "2d",
+    x: 600, y: 265, isCenter: true,
+    title: "Graphula Core — Exact i128 Rational Decision Kernel",
+    desc: "Parses piecewise rules into exact 1D intervals, 2D convex polygons, exact constrained LP vertices (optimize2d), and on-demand high-D local cells without grid search or floating-point rounding.",
+    metrics: [
+      { v: "24 cmds", l: "CLI + 24/24 Go SDK" },
+      { v: "7.42 ms", l: "250D local-cell --compact" },
+      { v: "0 deps", l: "Pure Rust stdlib + WASM" }
+    ]
+  },
+  {
+    id: "external",
+    label: "Raw ML / LLMs",
+    tag: "Text · Vision · Scores",
+    tier: "external",
+    dim: "2d",
+    x: 150, y: 120,
+    title: "External ML & LLM Perception Socket",
+    desc: "ML models and LLMs turn unstructured prose, images, and logs into typed scores, coarse tiers, intervals, or candidate rule drafts — then hand off every decision cliff to Graphula.",
+    metrics: [
+      { v: "Layer 1", l: "Unstructured -> Typed JSON" },
+      { v: "0% blur", l: "Math owns every cliff" },
+      { v: "MCP", l: "LLM drafts verified live" }
+    ]
+  },
+  {
+    id: "stream0d",
+    label: "0D Causal Streams",
+    tag: "Early Access · 0D",
+    tier: "preview",
+    dim: "0d",
+    x: 132, y: 270,
+    title: "0D Causal Streams — Zero-Lookahead Contours (Early Access)",
+    desc: "Extracts strictly causal 0D contour transitions and multi-stream alignments over live signals with zero future lookahead, feeding temporal triggers into higher-D policies.",
+    metrics: [
+      { v: "0 lookahead", l: "Strictly causal contours" },
+      { v: "Multi-stream", l: "Live alignment & trace" },
+      { v: "Early Access", l: "Graphula Pro Preview" }
+    ]
+  },
+  {
+    id: "nlcompiler",
+    label: "Semantic Compiler",
+    tag: "NL → Intervals · Pro",
+    tier: "premium",
+    dim: "1d",
+    x: 205, y: 422,
+    title: "Semantic Decision Compiler — Premium Subscription",
+    desc: "Compiles natural-language requests into exact rational intervals with optional Typed-NLI plug-ins. Settles safe cases inside cells or asks 1 surgical threshold question when a request straddles a cliff.",
+    metrics: [
+      { v: "10,000 / 0", l: "Verified diff disagreements" },
+      { v: "1 question", l: "Exact cliff clarification" },
+      { v: "Pro Tier", l: "Premium Subscription" }
+    ]
+  },
+  {
+    id: "gml",
+    label: "graphula-ml",
+    tag: "GBDT · Conformal · MCP",
+    tier: "public",
+    dim: "1d",
+    x: 600, y: 74,
+    title: "graphula-ml — Zero-Dep ML Bridge & Policy Verification MCP",
+    desc: "Imports XGBoost & LightGBM JSON with provable rounding bounds, calibrates Mondrian conformal sets with --fail-on-overlap leakage guards, and verifies LLM-drafted policies via 9-tool MCP.",
+    metrics: [
+      { v: "0 deps", l: "XGBoost + LightGBM + MCP" },
+      { v: "18/19 F1", l: "Disjoint held-out calibrate" },
+      { v: "20/20", l: "Exact Mondrian coverage" }
+    ]
+  },
+  {
+    id: "lookup",
+    label: "graphula-lookup",
+    tag: "3D Slabs · Hull Skip",
+    tier: "public",
+    dim: "3d",
+    x: 1030, y: 120,
+    title: "graphula-lookup — Sub-µs 3D Slabs & Conformal AI Skipping",
+    desc: "Serves 0%-cliff-violation k-NN, coarse-to-fine tier-eval, and calibrated 8-gon conformal hull queries that prove invariance and skip 56.2% of downstream LLM calls with zero false certainty.",
+    metrics: [
+      { v: "0.836 µs", l: "581k Covertype 3D k-NN" },
+      { v: "56.2% skip", l: "8-gon hull (0% false inv.)" },
+      { v: "5.31 ms", l: "Live diff update_spec" }
+    ]
+  },
+  {
+    id: "highd",
+    label: "Local-Cell + O(1) KV",
+    tag: "50D–250D Runway",
+    tier: "public",
+    dim: "nd",
+    x: 1058, y: 270,
+    title: "N-D Local-Cell + Molecule TileKV — Fencing O(n^d)",
+    desc: "Extracts only the active polytope + exact per-axis wall headroom (seconds before stale, errors before block) + inscribed L∞ solid core, backed by O(1) interval-certified TileKV caching.",
+    metrics: [
+      { v: "271k q/s", l: "Flat O(1) KV (K=16..512)" },
+      { v: "6.5 MB", l: "100k × 50D streaming RSS" },
+      { v: "39× wire", l: "--compact payload shrink" }
+    ]
+  },
+  {
+    id: "hyper4d",
+    label: "4D+ Solids & Wire",
+    tag: "4D+ · Enterprise",
+    tier: "premium",
+    dim: "4d",
+    x: 995, y: 422,
+    title: "4D+ Consensus Solids & Encrypted Wire — Enterprise Subscription",
+    desc: "Microsecond encrypted-wire behavior hulls (zero decryption, zero neural inference, native C99 SDK) escalating borderline multi-signal physical vectors into watertight 4D+ consensus solids.",
+    metrics: [
+      { v: "µs / 0 ML", l: "Encrypted wire C99 SDK" },
+      { v: "4D+ Solids", l: "Watertight consensus engine" },
+      { v: "Enterprise", l: "Premium Subscription" }
+    ]
+  }
+];
+
+const HUB_EDGES = [
+  { id: "e-ext-bat", from: "external",   to: "graphula",   label: "typed signals",      tier: "public" },
+  { id: "e-ext-ml",  from: "external",   to: "gml",        label: "GBDT / drafts",      tier: "public" },
+  { id: "e-ext-nl",  from: "external",   to: "nlcompiler", label: "prose / NLI",        tier: "premium" },
+  { id: "e-0d-bat",  from: "stream0d",   to: "graphula",   label: "causal contours",    tier: "preview" },
+  { id: "e-nl-bat",  from: "nlcompiler", to: "graphula",   label: "intervals [lo,hi]",  tier: "premium" },
+  { id: "e-ml-bat",  from: "gml",        to: "graphula",   label: "verify-policy",      tier: "public" },
+  { id: "e-ml-lkp",  from: "gml",        to: "lookup",     label: "conformal hull",     tier: "public" },
+  { id: "e-bat-lkp", from: "graphula",   to: "lookup",     label: "atlas2d / cond3d",   tier: "public" },
+  { id: "e-bat-nd",  from: "graphula",   to: "highd",      label: "local-cell --compact", tier: "public" },
+  { id: "e-lkp-h4",  from: "lookup",     to: "hyper4d",    label: "cliff escalation",   tier: "premium" },
+  { id: "e-bat-h4",  from: "graphula",   to: "hyper4d",    label: "measured hulls",     tier: "premium" }
+];
+
+const JOURNEYS = [
+  { id: "all", name: "Full Ecosystem", tier: "public", color: "#38bdf8", nodes: null, edges: null, focus: "graphula", dim: "collapse" },
+  { id: "j-opt", name: "Exact 2D Cliffs & Budget optimize2d", tier: "public", color: "#34d399", nodes: ["external","graphula"], edges: ["e-ext-bat"], focus: "graphula", dim: "2d" },
+  { id: "j-skip", name: "Skip 56% LLM Calls", tier: "public", color: "#22d3ee", nodes: ["external","gml","graphula","lookup"], edges: ["e-ext-ml","e-ml-bat","e-ml-lkp","e-bat-lkp"], focus: "lookup", dim: "3d" },
+  { id: "j-nd", name: "High-D Wall Runway + O(1) KV", tier: "public", color: "#38bdf8", nodes: ["external","graphula","highd"], edges: ["e-ext-bat","e-bat-nd"], focus: "highd", dim: "nd" },
+  { id: "j-nl", name: "NL Author (MCP) + Pro Clarify", tier: "premium", color: "#fbbf24", nodes: ["external","gml","nlcompiler","graphula"], edges: ["e-ext-ml","e-ml-bat","e-ext-nl","e-nl-bat"], focus: "nlcompiler", dim: "1d" },
+  { id: "j-4d", name: "0D Streams → Lookup → 4D+ Solids", tier: "premium", color: "#fbbf24", nodes: ["stream0d","graphula","lookup","hyper4d"], edges: ["e-0d-bat","e-bat-lkp","e-lkp-h4","e-bat-h4"], focus: "hyper4d", dim: "4d" }
+];
+
+const PLAYBOOKS = [
+  {
+    title: "Exact Linear Budget & Capacity LP",
+    badge: "2D · optimize2d",
+    tier: "public",
+    tierLabel: "APACHE-2.0",
+    dim: "2d",
+    opt2d: true,
+    journey: "j-opt",
+    desc: "Maximize coverage or throughput under hard linear token, budget, or schedule caps. Returns exact feasible polygon vertices and optimal rational points with zero float drift.",
+    cmd: "graphula optimize2d cap.json --axis-x modules --axis-y polls --maximize coverage --where \"tokens <= 400000\""
+  },
+  {
+    title: "Live Multi-Axis Wall Runway & O(1) KV",
+    badge: "N-D · local-cell",
+    tier: "public",
+    tierLabel: "APACHE-2.0",
+    dim: "nd",
+    journey: "j-nd",
+    desc: "Extract only the active high-D polytope around live traffic: exact headroom to every wall (e.g. +6,000s before stale, +1 err before block), inscribed L∞ solid core, and ~271k q/s TileKV.",
+    cmd: "graphula local-cell policy.json --axes active_age_s,error_count,source_age_s --step-wall 0 --json"
+  },
+  {
+    title: "Conformal 8-Gon Hull AI Skipping",
+    badge: "3D · lookup + ml",
+    tier: "public",
+    tierLabel: "APACHE-2.0",
+    dim: "3d",
+    journey: "j-skip",
+    desc: "Replace hand-guessed margins with statistically calibrated conformal hulls per model. Proves when a query cannot cross any cliff and skips 56.2% of LLM calls with 0% false invariance.",
+    cmd: "graphula-lookup convex-query --atlas atlas2d.json --hull calibrated_8gon.json --json"
+  },
+  {
+    title: "Author-Time NL → Verified Policy Loop",
+    badge: "Author · MCP",
+    tier: "public",
+    tierLabel: "APACHE-2.0",
+    dim: "1d",
+    journey: "j-skip",
+    desc: "LLMs draft candidate graphula/v1 JSON over 9-tool zero-dep MCP; verify-policy catches float leaks, uncited nodes, and silent defaults, then outputs 1 concrete human review card per cliff.",
+    cmd: "graphula-ml verify-policy draft.json --require-citations --strict-missing-guards --json"
+  },
+  {
+    title: "Runtime Prose → Exact Cliff Clarification",
+    badge: "NL · Pro",
+    tier: "premium",
+    tierLabel: "PREMIUM SUBSCRIPTION",
+    dim: "1d",
+    journey: "j-nl",
+    desc: "Deterministic symbolic parser + opt-in Typed-NLI & exact interval plug-in boundary. Settles safe intervals inside cells and asks 1 surgical threshold question when straddling a cliff.",
+    cmd: "✦ Graphula Pro Subscription · Semantic Decision Compiler + Typed-NLI"
+  },
+  {
+    title: "Encrypted Wire → 4D+ Consensus Solids",
+    badge: "4D+ · Enterprise",
+    tier: "premium",
+    tierLabel: "ENTERPRISE SUBSCRIPTION",
+    dim: "4d",
+    journey: "j-4d",
+    desc: "Zero-decryption, zero-ML microsecond wire behavior hulls in C99 escalating only borderline multi-signal physical vectors into exact watertight 4D+ consensus solids.",
+    cmd: "✦ Graphula Enterprise Subscription · 4D+ Engine + Encrypted Wire SDK"
+  }
+];
+
+let app = {
+  scope: "all",
+  journey: "all",
+  selectedNode: "graphula",
+  dim: "collapse",
+  // Bat Unfold -> Dimensional Polygon Explainer inside Hub
+  batUnfolded: false,
+  batStage: 0, // 0=3D, 1=2D, 2=1D, 3=0D
+  // Interactive 3D parameters
+  yaw: -0.58,
+  pitch: 0.48,
+  dragging: false,
+  lastX: 0, lastY: 0,
+  autoSpin: true,
+  // Continuous 3D -> 2D -> 1D -> 0D collapse state
+  collapseT: 0.0,
+  collapsePlaying: true,
+  collapseHold: 42,
+  // Dimension controls
+  d0_t: 0.65,
+  d1_w: 64.2,
+  d2_sub: "atlas",     // "atlas" | "optimize2d"
+  d2_px: 42, d2_py: 38,
+  d2_budget: 340,
+  d3_z: 50, d3_hx: 36,
+  nd_age: 3000, nd_err: 2,
+  d4_wrot: 0
+};
+
+const COLLAPSE_STAGES = [
+  {
+    code: "3D",
+    badge: "STEP 1 · FULL VOLUME",
+    title: "3D Conditional Polytope P(x, y, z) — Stacked Slabs",
+    desc: "Start with a 3D policy volume over three measured axes (e.g. signal, authority, age). Every verdict occupies an exact polyhedral chamber in rational Q³ space — zero grid approximations.",
+    eq: "P ⊂ Q³  (x, y, z)",
+    metrics: [
+      { v: "3 axes", l: "Full conditional volume" },
+      { v: "z = 50", l: "Next: slice plane z₀" },
+      { v: "0.836 µs", l: "3D Covertype k-NN" }
+    ]
+  },
+  {
+    code: "2D",
+    badge: "STEP 2 · SLICE z = z₀",
+    title: "3D → 2D Collapse — Exact Clipped Convex Polygons",
+    desc: "Bind one axis (z = 50) to slice through the 3D volume with an exact hyperplane. The cut immediately yields watertight, exact 2D convex polygons (ALLOW, REVIEW, BLOCK) with zero seam drift.",
+    eq: "P ∩ {z = 50} ⊂ Q²",
+    metrics: [
+      { v: "z = 50", l: "Plane locks 3D → 2D" },
+      { v: "3 cells", l: "Exact clipped polygons" },
+      { v: "y = 38", l: "Next: slice ray y₀" }
+    ]
+  },
+  {
+    code: "1D",
+    badge: "STEP 3 · FIX y = y₀",
+    title: "2D → 1D Collapse — Exact Rational Cliff Segments",
+    desc: "Fix a second measured axis (y = 38) to cut a horizontal ray across the 2D polygons. Every oblique wall intersects the ray at an exact rational cliff: x = 164/3 and x = 78.",
+    eq: "P ∩ {z=50, y=38} → [0, 164/3, 78, 100]",
+    metrics: [
+      { v: "164/3", l: "Exact ALLOW|REVIEW cliff" },
+      { v: "78", l: "Exact REVIEW|BLOCK cliff" },
+      { v: "x = 42", l: "Next: evaluate witness" }
+    ]
+  },
+  {
+    code: "0D",
+    badge: "STEP 4 · EVAL x = x₀",
+    title: "1D → 0D Collapse — Deterministic Verdict & Causal Pulse",
+    desc: "Evaluate the final axis (x = 42) inside [0, 164/3] → deterministic verdict ALLOW with exact +38/3 headroom to the nearest cliff. Stream those 0D point verdicts over time for zero-lookahead causal contours.",
+    eq: "P(42, 38, 50) → ALLOW (+38/3 margin)",
+    metrics: [
+      { v: "ALLOW", l: "Exact 0D point verdict" },
+      { v: "+38/3", l: "Exact cliff headroom" },
+      { v: "0 lookahead", l: "Causal 0D stream pulse" }
+    ]
+  }
+];
+
+let lastBatClickTs = 0;
+
+function handleBatClick() {
+  const now = performance.now();
+  if (now - lastBatClickTs < 420) {
+    lastBatClickTs = 0;
+    toggleBatUnfold();
+    return;
+  }
+  lastBatClickTs = now;
+  if (app.selectedNode !== "graphula") {
+    pickNode("graphula");
+  }
+}
+
+function toggleBatUnfold(forceState) {
+  app.batUnfolded = typeof forceState === "boolean" ? forceState : !app.batUnfolded;
+  if (app.batUnfolded) {
+    app.selectedNode = "graphula";
+  }
+  renderHub();
+}
+
+function pickBatStage(idx) {
+  app.batUnfolded = true;
+  app.batStage = idx;
+  app.collapseT = idx;
+  app.collapsePlaying = false;
+  renderHub();
+  if (app.dim === "collapse") {
+    renderDimUI();
+  }
+}
+
+function launchCollapse3D(stageIdx, shouldScroll = true) {
+  app.dim = "collapse";
+  if (typeof stageIdx === "number") {
+    app.collapseT = stageIdx;
+    app.collapsePlaying = false;
+  } else {
+    app.collapseT = 0;
+    app.collapsePlaying = true;
+    app.collapseHold = 36;
+  }
+  renderDimUI();
+  if (shouldScroll) {
+    document.getElementById("stage3d").scrollIntoView({ behavior: "smooth", block: "start" });
+  }
+}
+
+function toggleCollapsePlay() {
+  app.collapsePlaying = !app.collapsePlaying;
+  if (app.collapsePlaying && app.collapseT >= 2.98) {
+    app.collapseT = 0;
+    app.collapseHold = 28;
+  }
+  renderDimUI();
+}
+
+function snapCollapse(stage) {
+  app.collapseT = stage;
+  app.collapsePlaying = false;
+  app.batStage = stage;
+  renderDimUI();
+  if (app.batUnfolded) renderHub();
+}
+
+function isNodeVisible(n) {
+  if (app.scope === "public") return n.tier === "public" || n.tier === "external";
+  return true;
+}
+
+function setScope(s) {
+  app.scope = s;
+  document.getElementById("scAll").className = s === "all" ? "on-all" : "";
+  document.getElementById("scPub").className = s === "public" ? "on-pub" : "";
+  if (s === "public") {
+    const j = JOURNEYS.find(x => x.id === app.journey);
+    if (j && j.tier === "premium") app.journey = "all";
+    const n = NODES.find(x => x.id === app.selectedNode);
+    if (n && !isNodeVisible(n)) app.selectedNode = "graphula";
+    if (app.dim === "0d" || app.dim === "4d") app.dim = "2d";
+  }
+  renderAllUI();
+}
+
+function pickJourney(jid) {
+  app.journey = jid;
+  const j = JOURNEYS.find(x => x.id === jid);
+  if (j) {
+    app.selectedNode = j.focus;
+    app.dim = j.dim;
+  }
+  renderAllUI();
+}
+
+function pickNode(nid) {
+  app.selectedNode = nid;
+  const n = NODES.find(x => x.id === nid);
+  if (n && (app.scope === "all" || (n.dim !== "0d" && n.dim !== "4d"))) {
+    app.dim = n.dim;
+  }
+  renderAllUI();
+}
+
+function pickDim(d, opt2d = false) {
+  app.dim = d;
+  if (d === "2d") app.d2_sub = opt2d ? "optimize2d" : "atlas";
+  renderDimUI();
+}
+
+function jumpTo3D(d, opt2d = false) {
+  pickDim(d, opt2d);
+  document.getElementById("stage3d").scrollIntoView({ behavior: "smooth", block: "start" });
+}
+
+function jumpToHub(jid) {
+  pickJourney(jid);
+  document.getElementById("hub").scrollIntoView({ behavior: "smooth", block: "start" });
+}
+
+// =========================================================================
+// 2. RENDER BAT FLOW HUB SVG + SPOTLIGHT + BENTO
+// =========================================================================
+function renderHub() {
+  const pills = document.getElementById("journeyPills");
+  pills.innerHTML = JOURNEYS.filter(j => app.scope === "all" || j.tier === "public").map(j => `
+    <button class="j-pill ${app.journey === j.id ? 'active' : ''}" onclick="pickJourney('${j.id}')">
+      <span class="j-dot" style="background:${j.color}"></span>
+      ${j.name}
+    </button>
+  `).join("");
+
+  const svg = document.getElementById("hubSvg");
+  const j = JOURNEYS.find(x => x.id === app.journey);
+  const hasFilter = j && j.nodes !== null;
+
+  // Perspective subtle floor grid inside hero stage
+  let grid = `<g stroke="rgba(56,189,248,0.065)" stroke-width="1">`;
+  for (let gx = 100; gx <= 1100; gx += 100) {
+    grid += `<line x1="${gx}" y1="30" x2="${gx}" y2="500"/>`;
+  }
+  for (let gy = 80; gy <= 460; gy += 95) {
+    grid += `<line x1="40" y1="${gy}" x2="1160" y2="${gy}"/>`;
+  }
+  grid += `</g>`;
+
+  // Orbital rings around the central Graphula Bat
+  const rings = `
+    <circle cx="600" cy="265" r="145" fill="none" stroke="rgba(56,189,248,0.16)" stroke-dasharray="3 6" stroke-width="1.2" class="bat-ring"/>
+    <ellipse cx="600" cy="265" rx="455" ry="205" fill="none" stroke="rgba(148,184,232,0.09)" stroke-width="1"/>
+  `;
+
+  // Smooth S-curve luminous flow edges with tiny flying Graphula polytope bats!
+  let edgesSvg = "";
+  let particlesSvg = "";
+  HUB_EDGES.forEach((e, idx) => {
+    const fn = NODES.find(n => n.id === e.from);
+    const tn = NODES.find(n => n.id === e.to);
+    if (!fn || !tn || !isNodeVisible(fn) || !isNodeVisible(tn)) return;
+
+    const active = hasFilter ? j.edges.includes(e.id) : (e.from === app.selectedNode || e.to === app.selectedNode || app.selectedNode === "graphula");
+    const dim = hasFilter && !active;
+    const dx = tn.x - fn.x;
+    const c1x = fn.x + dx * 0.42, c1y = fn.y;
+    const c2x = tn.x - dx * 0.42, c2y = tn.y;
+    const pathD = `M ${fn.x} ${fn.y} C ${c1x} ${c1y}, ${c2x} ${c2y}, ${tn.x} ${tn.y}`;
+    const col = e.tier === "premium" ? "#fbbf24" : e.tier === "preview" ? "#a78bfa" : "#38bdf8";
+    const wing2 = e.tier === "premium" ? "#f59e0b" : e.tier === "preview" ? "#8b5cf6" : "#22d3ee";
+
+    edgesSvg += `
+      <path id="p-${e.id}" d="${pathD}" class="hub-edge ${dim ? 'dim' : ''}"
+        stroke="${active ? col : 'rgba(148,184,232,0.22)'}"
+        stroke-width="${active ? 2.4 : 1.25}"
+        ${active ? 'filter="url(#softGlow)"' : ''}/>
+    `;
+
+    if (active) {
+      const mx = (fn.x + tn.x) / 2;
+      const my = (fn.y + tn.y) / 2 - 12;
+      const lw = e.label.length * 6.1 + 14;
+      edgesSvg += `
+        <rect x="${mx - lw/2}" y="${my - 9}" width="${lw}" height="18" rx="9" fill="#060c1a" stroke="${col}" stroke-opacity="0.45"/>
+        <text x="${mx}" y="${my + 3.5}" text-anchor="middle" fill="#dbeafe" font-size="10" font-family="ui-monospace, Menlo, monospace">${e.label}</text>
+      `;
+
+      // Miniature Graphula Polytope Bat flying nose-first (+X) with gentle wingbeat!
+      const dur = (2.3 + (idx % 4) * 0.25).toFixed(2);
+      const count = hasFilter ? 2 : 1;
+      for (let b = 0; b < count; b++) {
+        const begin = ((idx * 0.29 + b * (parseFloat(dur) / 2)) % parseFloat(dur)).toFixed(2);
+        particlesSvg += `
+          <g>
+            <animateMotion dur="${dur}s" begin="-${begin}s" repeatCount="indefinite" rotate="auto" path="${pathD}"/>
+            <!-- Spectral wake spark -->
+            <ellipse cx="-11" cy="0" rx="6" ry="2.2" fill="${col}" fill-opacity="0.32"/>
+            <g>
+              <animateTransform attributeName="transform" type="scale" values="1 1; 1 0.64; 1 1" dur="0.44s" repeatCount="indefinite"/>
+              <!-- Mini Graphula Polytope Bat (nose toward +X) -->
+              <polygon points="1,-2 6.8,-8.5 0.5,-14 -4.8,-6.8" fill="${col}" stroke="#060b16" stroke-width="0.9" stroke-linejoin="round" filter="url(#softGlow)"/>
+              <polygon points="-4.8,-6.8 1,-2 -5,-2" fill="#1d4ed8" stroke="#060b16" stroke-width="0.8" stroke-linejoin="round"/>
+              <polygon points="1,2 6.8,8.5 0.5,14 -4.8,6.8" fill="${wing2}" stroke="#060b16" stroke-width="0.9" stroke-linejoin="round" filter="url(#softGlow)"/>
+              <polygon points="-4.8,6.8 1,2 -5,2" fill="#1e40af" stroke="#060b16" stroke-width="0.8" stroke-linejoin="round"/>
+              <polygon points="6.5,0 1,-2.2 -8.2,0 1,2.2" fill="#0f172a" stroke="${col}" stroke-width="0.8"/>
+              <polyline points="0.5,-14 6.8,-8.5 1,-2 5.4,-2.4 3.4,0 5.4,2.4 1,2 6.8,8.5 0.5,14"
+                fill="none" stroke="#f0f9ff" stroke-width="1.35" stroke-linecap="round" stroke-linejoin="round"/>
+              <circle cx="0.5" cy="-14" r="1.5" fill="#fff"/>
+              <circle cx="0.5" cy="14" r="1.5" fill="#fff"/>
+              <circle cx="6.2" cy="0" r="1.4" fill="#fff"/>
+            </g>
+          </g>
+        `;
+      }
+    }
+  });
+
+  // Render outer floating glass nodes + Official Graphula Bat Centerpiece (double-click to unfold 3D->0D!)
+  let nodesSvg = "";
+  NODES.filter(isNodeVisible).forEach(n => {
+    const active = hasFilter ? j.nodes.includes(n.id) : true;
+    const isSel = n.id === app.selectedNode;
+    const col = n.tier === "premium" ? "#fbbf24" : n.tier === "preview" ? "#a78bfa" : n.tier === "external" ? "#60a5fa" : "#38bdf8";
+
+    if (n.isCenter) {
+      if (!app.batUnfolded) {
+        nodesSvg += `
+          <g class="hub-node" onclick="handleBatClick()">
+            <title>Double-click the Graphula Bat to unfold 3D → 2D → 1D → 0D</title>
+            <circle cx="600" cy="265" r="88" fill="url(#batHalo)"/>
+            <circle cx="600" cy="265" r="76" fill="#081022" stroke="${isSel ? '#38bdf8' : 'rgba(56,189,248,0.55)'}" stroke-width="${isSel ? 2.6 : 1.8}" filter="url(#softGlow)"/>
+            <!-- Official Graphula Polytope Bat scaled cleanly to center -->
+            <g transform="translate(534, 195) scale(0.515)">
+              <polygon points="22,134 62,68 102,118 62,168" fill="url(#batL1)" stroke="#060B16" stroke-width="3" stroke-linejoin="round"/>
+              <polygon points="62,168 102,118 100,158" fill="url(#batL2)" stroke="#060B16" stroke-width="3" stroke-linejoin="round"/>
+              <polygon points="102,118 128,190 100,158" fill="#172554" stroke="#060B16" stroke-width="3" stroke-linejoin="round"/>
+              <polygon points="234,134 194,68 154,118 194,168" fill="url(#batR1)" stroke="#060B16" stroke-width="3" stroke-linejoin="round"/>
+              <polygon points="194,168 154,118 156,158" fill="url(#batR2)" stroke="#060B16" stroke-width="3" stroke-linejoin="round"/>
+              <polygon points="154,118 128,190 156,158" fill="#0F172A" stroke="#060B16" stroke-width="3" stroke-linejoin="round"/>
+              <polygon points="102,118 112,72 128,102 128,190" fill="#1E293B" stroke="#060B16" stroke-width="2.6" stroke-linejoin="round"/>
+              <polygon points="128,102 144,72 154,118 128,190" fill="#0F172A" stroke="#060B16" stroke-width="2.6" stroke-linejoin="round"/>
+              <line x1="128" y1="102" x2="128" y2="190" stroke="#7DD3FC" stroke-opacity="0.6" stroke-width="2.4"/>
+              <polyline points="22,134 62,68 102,118 112,72 128,102 144,72 154,118 194,68 234,134"
+                        fill="none" stroke="#F0F9FF" stroke-width="4.5" stroke-linecap="round" stroke-linejoin="round"/>
+              <circle cx="22" cy="134" r="7.5" fill="#0B1120" stroke="#38BDF8" stroke-width="3.8"/>
+              <circle cx="62" cy="68" r="9" fill="#0B1120" stroke="#38BDF8" stroke-width="4"/>
+              <circle cx="194" cy="68" r="9" fill="#0B1120" stroke="#22D3EE" stroke-width="4"/>
+              <circle cx="234" cy="134" r="7.5" fill="#0B1120" stroke="#22D3EE" stroke-width="3.8"/>
+              <circle cx="128" cy="102" r="5.5" fill="#F0F9FF" stroke="#060B16" stroke-width="2.5"/>
+              <circle cx="128" cy="190" r="7.5" fill="#0B1120" stroke="#38BDF8" stroke-width="3.8"/>
+            </g>
+            <rect x="530" y="346" width="140" height="24" rx="12" fill="#060c1a" stroke="#38bdf8" stroke-opacity="0.5"/>
+            <text x="600" y="362" text-anchor="middle" fill="#e0f2fe" font-size="11" font-weight="700" font-family="ui-monospace, Menlo, monospace">graphula/v1 · i128</text>
+          </g>
+          <!-- Discoverable Unfold pill beneath the bat -->
+          <g class="unfold-pill" onclick="toggleBatUnfold(true)">
+            <rect x="492" y="378" width="216" height="24" rx="12" fill="rgba(14,165,233,0.12)" stroke="rgba(56,189,248,0.42)"/>
+            <text x="600" y="394" text-anchor="middle" fill="#7dd3fc" font-size="10.5" font-weight="600" font-family="ui-monospace, Menlo, monospace">✦ Double-click bat · Unfold 3D→0D</text>
+          </g>
+        `;
+      } else {
+        // UNFOLDED MODE: The Bat morphs into an interactive 3D -> 2D -> 1D -> 0D Nested Polygon Explainer!
+        const st = app.batStage;
+        const op3 = st === 0 ? 1 : 0.28;
+        const op2 = st === 1 ? 1 : st < 1 ? 0.42 : 0.25;
+        const op1 = st === 2 ? 1 : st < 2 ? 0.45 : 0.32;
+        const op0 = st === 3 ? 1 : 0.55;
+        const chips = ["3D", "2D", "1D", "0D"].map((lbl, i) => {
+          const cx = 516 + i * 56;
+          const act = st === i;
+          return `
+            <g class="step-chip" onclick="event.stopPropagation(); pickBatStage(${i})">
+              <rect x="${cx - 22}" y="382" width="44" height="22" rx="11"
+                fill="${act ? 'rgba(34,211,238,0.28)' : '#060c1a'}"
+                stroke="${act ? '#22d3ee' : 'rgba(148,184,232,0.35)'}" stroke-width="${act ? 1.5 : 1}"/>
+              <text x="${cx}" y="397" text-anchor="middle" fill="${act ? '#fff' : '#94a3b8'}" font-size="10.5" font-weight="700" font-family="ui-monospace, Menlo, monospace">${lbl}</text>
+            </g>
+            ${i < 3 ? `<text x="${cx + 28}" y="396" text-anchor="middle" fill="#475569" font-size="10">→</text>` : ''}
+          `;
+        }).join("");
+
+        nodesSvg += `
+          <g class="hub-node" onclick="handleBatClick()">
+            <title>Double-click polygon to fold back into the Graphula Bat</title>
+            <circle cx="600" cy="265" r="118" fill="url(#batHalo)"/>
+            <circle cx="600" cy="265" r="106" fill="#060e20" stroke="#22d3ee" stroke-width="2.2" filter="url(#softGlow)"/>
+            <!-- Layer 3D: Translucent Isometric Polytope Crystal -->
+            <g opacity="${op3}">
+              <polygon points="600,174 676,214 676,304 600,346 524,304 524,214" fill="rgba(56,189,248,0.10)" stroke="#38bdf8" stroke-width="${st===0?2.4:1.2}"/>
+              <polygon points="600,174 676,214 600,252 524,214" fill="rgba(56,189,248,0.16)" stroke="#38bdf8" stroke-width="1.2"/>
+              <line x1="600" y1="252" x2="600" y2="346" stroke="#38bdf8" stroke-dasharray="3 3" stroke-width="1.2"/>
+              <line x1="524" y1="304" x2="600" y2="265" stroke="#38bdf8" stroke-opacity="0.45" stroke-width="1"/>
+              <line x1="676" y1="304" x2="600" y2="265" stroke="#38bdf8" stroke-opacity="0.45" stroke-width="1"/>
+              <text x="600" y="196" text-anchor="middle" fill="#7dd3fc" font-size="9.5" font-weight="700" font-family="ui-monospace, Menlo, monospace">3D VOLUME · Q³</text>
+            </g>
+            <!-- Layer 2D: Exact Clipped Horizontal Polygon Cross-Section (z = z0) -->
+            <g opacity="${op2}">
+              <polygon points="534,268 588,236 626,256 576,298" fill="rgba(52,211,153,0.34)" stroke="#34d399" stroke-width="${st===1?2.3:1.2}"/>
+              <polygon points="588,236 646,248 634,284 576,298" fill="rgba(251,191,36,0.28)" stroke="#fbbf24" stroke-width="${st===1?2.1:1.1}"/>
+              <polygon points="646,248 670,272 634,284" fill="rgba(244,63,94,0.36)" stroke="#fb7185" stroke-width="${st===1?2.1:1.1}"/>
+              ${st === 1 ? `<text x="600" y="226" text-anchor="middle" fill="#34d399" font-size="9.5" font-weight="700" font-family="ui-monospace, Menlo, monospace">2D SLICE z=50 · CLIPPED CELLS</text>` : ''}
+            </g>
+            <!-- Layer 1D: Exact Horizontal Ray & Rational Cliff Segments (y = y0) -->
+            <g opacity="${op1}">
+              <line x1="530" y1="274" x2="604" y2="274" stroke="#34d399" stroke-width="${st===2?4.5:2.2}" stroke-linecap="round"/>
+              <line x1="604" y1="274" x2="644" y2="274" stroke="#fbbf24" stroke-width="${st===2?4.5:2.2}" stroke-linecap="round"/>
+              <line x1="644" y1="274" x2="670" y2="274" stroke="#fb7185" stroke-width="${st===2?4.5:2.2}" stroke-linecap="round"/>
+              <circle cx="604" cy="274" r="${st===2?4.2:2.5}" fill="#060c1a" stroke="#fff" stroke-width="1.8"/>
+              <circle cx="644" cy="274" r="${st===2?4.2:2.5}" fill="#060c1a" stroke="#fff" stroke-width="1.8"/>
+              ${st === 2 ? `<text x="600" y="314" text-anchor="middle" fill="#fde68a" font-size="9.5" font-weight="700" font-family="ui-monospace, Menlo, monospace">1D RAY y=38 · CLIFFS 164/3 &amp; 78</text>` : ''}
+            </g>
+            <!-- Layer 0D: Deterministic Point Verdict Core (x = x0) -->
+            <g opacity="${op0}">
+              <circle cx="574" cy="274" r="${st===3?13:6}" fill="rgba(52,211,153,0.28)"/>
+              <circle cx="574" cy="274" r="${st===3?6.5:3.8}" fill="#34d399" stroke="#fff" stroke-width="2" filter="url(#softGlow)"/>
+              ${st === 3 ? `<text x="600" y="318" text-anchor="middle" fill="#6ee7b7" font-size="10" font-weight="700" font-family="ui-monospace, Menlo, monospace">0D POINT (42,38,50) → ALLOW</text>` : ''}
+            </g>
+            <!-- Fold Back Pill -->
+            <g class="unfold-pill" onclick="event.stopPropagation(); toggleBatUnfold(false)">
+              <rect x="530" y="132" width="140" height="22" rx="11" fill="#060c1a" stroke="rgba(56,189,248,0.5)"/>
+              <text x="600" y="146.5" text-anchor="middle" fill="#7dd3fc" font-size="10" font-weight="600" font-family="ui-monospace, Menlo, monospace">↺ Fold back to Bat</text>
+            </g>
+            ${chips}
+          </g>
+        `;
+      }
+    } else {
+      const w = 186, h = 64;
+      nodesSvg += `
+        <g class="hub-node ${!active ? 'dim' : ''}" onclick="pickNode('${n.id}')">
+          <rect x="${n.x - w/2}" y="${n.y - h/2}" width="${w}" height="${h}" rx="16"
+            fill="rgba(9, 16, 34, 0.88)"
+            stroke="${isSel ? '#38bdf8' : col}"
+            stroke-opacity="${isSel ? 1 : 0.48}"
+            stroke-width="${isSel ? 2.2 : 1.3}"
+            ${n.tier === 'external' ? 'stroke-dasharray="5 3"' : ''}
+            ${isSel ? 'filter="url(#softGlow)"' : ''}/>
+          <circle cx="${n.x - w/2 + 16}" cy="${n.y - 8}" r="4" fill="${col}"/>
+          <text x="${n.x - w/2 + 28}" y="${n.y - 4}" fill="#ffffff" font-size="13.5" font-weight="700">${n.label}</text>
+          <text x="${n.x - w/2 + 28}" y="${n.y + 15}" fill="#94a3b8" font-size="10.5" font-family="ui-monospace, Menlo, monospace">${n.tag}</text>
+        </g>
+      `;
+    }
+  });
+
+  svg.innerHTML = `
+    <defs>
+      <filter id="softGlow" x="-30%" y="-30%" width="160%" height="160%">
+        <feGaussianBlur stdDeviation="5" result="b"/>
+        <feMerge><feMergeNode in="b"/><feMergeNode in="SourceGraphic"/></feMerge>
+      </filter>
+      <radialGradient id="batHalo" cx="50%" cy="50%" r="50%">
+        <stop offset="0%" stop-color="#0ea5e9" stop-opacity="0.34"/>
+        <stop offset="100%" stop-color="#040711" stop-opacity="0"/>
+      </radialGradient>
+      <linearGradient id="batL1" x1="0" y1="0" x2="1" y2="1"><stop offset="0%" stop-color="#38BDF8"/><stop offset="100%" stop-color="#0284C7"/></linearGradient>
+      <linearGradient id="batL2" x1="0" y1="0" x2="0" y2="1"><stop offset="0%" stop-color="#1D4ED8"/><stop offset="100%" stop-color="#1E3A8A"/></linearGradient>
+      <linearGradient id="batR1" x1="0" y1="0" x2="1" y2="1"><stop offset="0%" stop-color="#22D3EE"/><stop offset="100%" stop-color="#0369A1"/></linearGradient>
+      <linearGradient id="batR2" x1="0" y1="0" x2="0" y2="1"><stop offset="0%" stop-color="#1E40AF"/><stop offset="100%" stop-color="#172554"/></linearGradient>
+    </defs>
+    ${grid}
+    ${rings}
+    ${edgesSvg}
+    ${particlesSvg}
+    ${nodesSvg}
+  `;
+
+  // Render Spotlight Glass Card (shows live Dimensional Collapse steps when Bat is unfolded!)
+  if (app.batUnfolded && app.selectedNode === "graphula") {
+    const cs = COLLAPSE_STAGES[app.batStage];
+    document.getElementById("spotlight").innerHTML = `
+      <div>
+        <div class="spot-meta">
+          <span class="pill-tag sky">${cs.badge}</span>
+          <span class="pill-tag open">${cs.eq}</span>
+        </div>
+        <div class="spot-title">${cs.title}</div>
+        <div class="spot-desc">${cs.desc}</div>
+      </div>
+      <div class="spot-metrics">
+        ${cs.metrics.map(m => `<div class="sm-card"><div class="sm-val">${m.v}</div><div class="sm-lbl">${m.l}</div></div>`).join("")}
+      </div>
+      <div style="display:flex;flex-direction:column;gap:8px">
+        <button class="cta-btn" onclick="launchCollapse3D()">Animate 3D → 0D in 3D ↓</button>
+        <button class="b-link" style="text-align:center" onclick="pickBatStage((app.batStage + 1) % 4)">Next Step (${COLLAPSE_STAGES[(app.batStage + 1) % 4].code}) →</button>
+      </div>
+    `;
+  } else {
+    const sel = NODES.find(n => n.id === app.selectedNode) || NODES[0];
+    const tcls = sel.tier === "premium" ? "premium" : sel.tier === "preview" ? "preview" : sel.tier === "external" ? "sky" : "open";
+    const tlbl = sel.tier === "premium" ? "Premium Subscription" : sel.tier === "preview" ? "Early Access Preview" : sel.tier === "external" ? "External Socket" : "Open Core · Apache-2.0";
+    document.getElementById("spotlight").innerHTML = `
+      <div>
+        <div class="spot-meta">
+          <span class="pill-tag ${tcls}">${tlbl}</span>
+          <span class="pill-tag sky">${sel.tag}</span>
+        </div>
+        <div class="spot-title">${sel.title}</div>
+        <div class="spot-desc">${sel.desc}</div>
+      </div>
+      <div class="spot-metrics">
+        ${sel.metrics.map(m => `<div class="sm-card"><div class="sm-val">${m.v}</div><div class="sm-lbl">${m.l}</div></div>`).join("")}
+      </div>
+      <button class="cta-btn" onclick="jumpTo3D('${sel.dim}')">Inspect ${sel.dim.toUpperCase()} in 3D ↓</button>
+    `;
+  }
+}
+
+function renderBento() {
+  const g = document.getElementById("bentoGrid");
+  g.innerHTML = PLAYBOOKS.filter(p => app.scope === "all" || p.tier === "public").map(p => `
+    <article class="b-card">
+      <div class="b-top">
+        <span class="pill-tag ${p.tier === 'premium' ? 'premium' : 'open'}">${p.badge}</span>
+        <span style="font-family:var(--mono);font-size:10.5px;color:${p.tier === 'premium' ? '#fbbf24' : 'var(--dim)'}">${p.tierLabel}</span>
+      </div>
+      <h3>${p.title}</h3>
+      <p>${p.desc}</p>
+      <div class="b-cmd ${p.tier === 'premium' ? 'premium-strip' : ''}">${p.cmd}</div>
+      <div class="b-actions">
+        <button class="b-link" onclick="jumpToHub('${p.journey}')">Trace in Hub ↑</button>
+        <button class="b-link" onclick="jumpTo3D('${p.dim}', ${!!p.opt2d})">Open in 3D ↑</button>
+      </div>
+    </article>
+  `).join("");
+}
+
+// =========================================================================
+// 3. TRUE 60FPS INTERACTIVE 3D ENGINE (EXACT POLYGON CLIPPING + DEPTH SORT)
+// =========================================================================
+const SPINE_STATIONS = [
+  { id: "0d", code: "0D", sub: "Stream", tier: "preview", collapseIdx: 3 },
+  { id: "1d", code: "1D", sub: "Cliffs", tier: "public",  collapseIdx: 2 },
+  { id: "2d", code: "2D", sub: "Prisms", tier: "public",  collapseIdx: 1 },
+  { id: "3d", code: "3D", sub: "Slabs",  tier: "public",  collapseIdx: 0 },
+  { id: "nd", code: "N-D", sub: "Runway", tier: "public", collapseIdx: -1 },
+  { id: "4d", code: "4D+", sub: "Solids", tier: "premium", collapseIdx: -1 }
+];
+
+function renderSpineBar() {
+  const bar = document.getElementById("dimSpineBar");
+  const isCollapse = app.dim === "collapse";
+  const cStage = Math.min(3, Math.round(app.collapseT));
+  const visible = SPINE_STATIONS.filter(d => app.scope === "all" || d.tier === "public");
+
+  const nodesHtml = visible.map(d => {
+    const isDirect = app.dim === d.id;
+    const isTourHit = isCollapse && d.collapseIdx === cStage;
+    const isTourPath = isCollapse && d.collapseIdx >= 0;
+    const cls = [
+      "spine-node",
+      d.tier === "premium" ? "premium" : d.tier === "preview" ? "preview" : "",
+      isDirect ? "active" : "",
+      isTourHit ? "tour-hit" : "",
+      isTourPath ? "tour-path" : ""
+    ].filter(Boolean).join(" ");
+    return `
+      <button class="${cls}" data-dim="${d.id}" data-cidx="${d.collapseIdx}" onclick="pickDim('${d.id}')">
+        <span class="spine-dot"></span>
+        <span class="spine-code">${d.code}</span>
+        <span class="spine-sub">${d.sub}</span>
+      </button>
+    `;
+  }).join("");
+
+  bar.innerHTML = `
+    <div class="dim-spine-wrap">
+      <div class="dim-spine-track"></div>
+      ${nodesHtml}
+    </div>
+    <div class="spine-divider"></div>
+    <button class="tour-pill ${isCollapse ? 'active' : ''}" onclick="launchCollapse3D(undefined, false)">
+      <span class="tour-dot"></span>
+      <span>${isCollapse ? 'Replay 3D → 0D Collapse' : 'Watch 3D → 0D Collapse'}</span>
+    </button>
+  `;
+}
+
+function renderDimUI() {
+  renderSpineBar();
+
+  const k = document.getElementById("hudKicker");
+  const t = document.getElementById("hudTitle");
+  const s = document.getElementById("hudSub");
+  const sl = document.getElementById("hudSliders");
+
+  if (app.dim === "collapse") {
+    const stIdx = Math.min(3, Math.round(app.collapseT));
+    const cs = COLLAPSE_STAGES[stIdx];
+    k.textContent = `3D → 2D → 1D → 0D // ${cs.badge}`;
+    t.textContent = cs.title;
+    s.textContent = cs.desc;
+    sl.innerHTML = `
+      <button class="play-btn ${app.collapsePlaying ? 'playing' : ''}" onclick="toggleCollapsePlay()">
+        ${app.collapsePlaying ? '⏸ Pause' : '▶ Play Collapse'}
+      </button>
+      <div class="mini-toggle">
+        <button class="${stIdx===0?'active':''}" onclick="snapCollapse(0)">3D</button>
+        <button class="${stIdx===1?'active':''}" onclick="snapCollapse(1)">2D</button>
+        <button class="${stIdx===2?'active':''}" onclick="snapCollapse(2)">1D</button>
+        <button class="${stIdx===3?'active':''}" onclick="snapCollapse(3)">0D</button>
+      </div>
+      <div class="hs">
+        <span>Scrub</span>
+        <input id="collapseRange" type="range" min="0" max="300" value="${Math.round(app.collapseT * 100)}"
+          oninput="app.collapsePlaying=false; app.collapseT=this.value/100; updateCollapseLabels();"/>
+        <strong id="collapseVal">${cs.code}</strong>
+      </div>
+    `;
+  } else if (app.dim === "0d") {
+    k.textContent = "0D // EARLY ACCESS · CAUSAL STREAMING";
+    t.textContent = "Causal Phase-Space Ribbon";
+    s.textContent = "Tracks live signal crossings through exact horizontal threshold planes with zero future lookahead.";
+    sl.innerHTML = `<div class="hs"><span>Causal t</span><input type="range" min="15" max="100" value="${Math.round(app.d0_t*100)}" oninput="app.d0_t=this.value/100;updateHUDStats()"/><strong>${Math.round(app.d0_t*100)} ms</strong></div>`;
+  } else if (app.dim === "1d") {
+    k.textContent = "1D // GRAPHULA ATLAS · TUNE · EXACT INTERVALS";
+    t.textContent = "Exact Rational Cliff Terrace";
+    s.textContent = "Every threshold cliff (100/3, 60, 480/7, 80) is solved in one pass. Optimal witness sits dead-center on the plateau.";
+    sl.innerHTML = `<div class="hs"><span>Probe w</span><input type="range" min="0" max="100" step="0.5" value="${app.d1_w}" oninput="app.d1_w=parseFloat(this.value);updateHUDStats()"/><strong>w = ${app.d1_w.toFixed(1)}</strong></div>`;
+  } else if (app.dim === "2d") {
+    const isOpt = app.d2_sub === "optimize2d";
+    k.textContent = isOpt ? "2D // GRAPHULA OPTIMIZE2D · CONSTRAINED LP" : "2D // GRAPHULA ATLAS2D · EXACT ARRANGEMENT";
+    t.textContent = isOpt ? "Feasible Budget Prism & Exact Optimal Vertex" : "3D Extruded Convex Decision Prisms";
+    s.textContent = isOpt
+      ? "Clips the feasible region against linear token/budget walls and pins the exact rational optimal vertex — zero float drift."
+      : "Exact slanted hyperplanes partition the plane into aligned convex prisms (ALLOW, REVIEW, BLOCK) with live wall-blame snapping.";
+    sl.innerHTML = `
+      <div class="mini-toggle">
+        <button class="${!isOpt ? 'active' : ''}" onclick="app.d2_sub='atlas';renderDimUI()">atlas2d Prisms</button>
+        <button class="${isOpt ? 'active' : ''}" onclick="app.d2_sub='optimize2d';renderDimUI()">optimize2d Budget LP</button>
+      </div>
+      ${isOpt
+        ? `<div class="hs"><span>Token cap</span><input type="range" min="140" max="480" step="10" value="${app.d2_budget}" oninput="app.d2_budget=parseInt(this.value);renderDimUI()"/><strong>${app.d2_budget}k</strong></div>`
+        : `<div class="hs"><span>x</span><input type="range" min="5" max="95" value="${app.d2_px}" oninput="app.d2_px=parseInt(this.value);updateHUDStats()"/><strong>${app.d2_px}</strong></div>
+           <div class="hs"><span>y</span><input type="range" min="5" max="95" value="${app.d2_py}" oninput="app.d2_py=parseInt(this.value);updateHUDStats()"/><strong>${app.d2_py}</strong></div>`
+      }
+    `;
+  } else if (app.dim === "3d") {
+    k.textContent = "3D // GRAPHULA-LOOKUP COND3D + M10 CONFORMAL HULL";
+    t.textContent = "Stacked (x, y) | z Slabs & 8-Gon AI Skip Hull";
+    s.textContent = "Conditional 3D glass slabs shift obliquely across z. When the calibrated 8-gon hull clears the wall, skip the LLM with 0% false invariance.";
+    sl.innerHTML = `
+      <div class="hs"><span>Slice z</span><input type="range" min="0" max="100" value="${app.d3_z}" oninput="app.d3_z=parseInt(this.value);updateHUDStats()"/><strong>z = ${app.d3_z}</strong></div>
+      <div class="hs"><span>Hull x</span><input type="range" min="18" max="82" value="${app.d3_hx}" oninput="app.d3_hx=parseInt(this.value);updateHUDStats()"/><strong>x = ${app.d3_hx}</strong></div>
+    `;
+  } else if (app.dim === "nd") {
+    k.textContent = "N-D // GRAPHULA LOCAL-CELL + MOLECULE O(1) TILE KV";
+    t.textContent = "Active Polytope, Nested L∞ Solid Core & Live Wall Runway";
+    s.textContent = "Fences O(n^d) at 50D–250D: inscribes an exact L∞ solid core cube inside the active half-space cell and reports exact headroom to every wall.";
+    sl.innerHTML = `
+      <div class="hs"><span>age_s</span><input type="range" min="0" max="9000" step="500" value="${app.nd_age}" oninput="app.nd_age=parseInt(this.value);updateHUDStats()"/><strong>${app.nd_age}s</strong></div>
+      <div class="hs"><span>errors</span><input type="range" min="0" max="3" step="1" value="${app.nd_err}" oninput="app.nd_err=parseInt(this.value);updateHUDStats()"/><strong>${app.nd_err} err</strong></div>
+    `;
+  } else {
+    k.textContent = "4D+ // GRAPHULA ENTERPRISE · PREMIUM SUBSCRIPTION";
+    t.textContent = "4D-Projected Watertight Consensus Solid";
+    s.textContent = "True 4D rotation projected into 3D over measured physical signal axes (packet size, Δt, burst geometry) — zero decryption, zero neural inference.";
+    sl.innerHTML = `<div class="hs"><span>4D plane rotation (XW / ZW)</span><strong style="color:var(--amber)">LIVE AUTO-ORBIT</strong></div>`;
+  }
+  updateHUDStats();
+}
+
+// Exact Sutherland-Hodgman 2D polygon clipper: keeps a*x + b*y + c <= 0
+function clipPoly(poly, a, b, c) {
+  const out = [];
+  const f = p => a * p[0] + b * p[1] + c;
+  for (let i = 0; i < poly.length; i++) {
+    const p1 = poly[i], p2 = poly[(i + 1) % poly.length];
+    const d1 = f(p1), d2 = f(p2);
+    if (d1 <= 1e-9) out.push(p1);
+    if ((d1 < -1e-9 && d2 > 1e-9) || (d1 > 1e-9 && d2 < -1e-9)) {
+      const t = d1 / (d1 - d2);
+      out.push([p1[0] + t * (p2[0] - p1[0]), p1[1] + t * (p2[1] - p1[1])]);
+    }
+  }
+  return out;
+}
+
+function updateCollapseLabels() {
+  if (app.dim !== "collapse") return;
+  const stIdx = Math.min(3, Math.round(app.collapseT));
+  const cs = COLLAPSE_STAGES[stIdx];
+  document.getElementById("hudKicker").textContent = `3D → 2D → 1D → 0D // ${cs.badge}`;
+  document.getElementById("hudTitle").textContent = cs.title;
+  document.getElementById("hudSub").textContent = cs.desc;
+  const rng = document.getElementById("collapseRange");
+  if (rng && document.activeElement !== rng) rng.value = Math.round(app.collapseT * 100);
+  const val = document.getElementById("collapseVal");
+  if (val) val.textContent = cs.code;
+  const btns = document.querySelectorAll("#hudSliders .mini-toggle button");
+  btns.forEach((b, i) => b.className = i === stIdx ? "active" : "");
+  // Live-sync the glowing station dot right along the Dimensional Spine!
+  document.querySelectorAll("#dimSpineBar .spine-node").forEach(el => {
+    const cidx = parseInt(el.dataset.cidx, 10);
+    el.classList.toggle("tour-hit", cidx === stIdx);
+  });
+  updateHUDStats();
+}
+
+function updateHUDStats() {
+  const el = document.getElementById("hudStats");
+  const stat = (k, v, c = "#fff") => `<div class="hud-stat"><div class="hk">${k}</div><div class="hv" style="color:${c}">${v}</div></div>`;
+  if (app.dim === "collapse") {
+    const t = app.collapseT;
+    if (t < 0.5) {
+      el.innerHTML = stat("Dimension", "3D · Q³", "#38bdf8") + stat("Operation", "Full Polytope", "#22d3ee");
+    } else if (t < 1.5) {
+      el.innerHTML = stat("Dimension", "2D · Q²", "#34d399") + stat("Slice Cut", "z = 50 (Exact)", "#38bdf8");
+    } else if (t < 2.5) {
+      el.innerHTML = stat("Dimension", "1D · Q¹", "#fbbf24") + stat("Cliffs", "164/3 · 78", "#22d3ee");
+    } else {
+      el.innerHTML = stat("Dimension", "0D · Point", "#34d399") + stat("Verdict", "ALLOW (+38/3)", "#34d399");
+    }
+  } else if (app.dim === "0d") {
+    const v = 0.25 + 0.55 * Math.sin(app.d0_t * 4.1) * 0.5 + app.d0_t * 0.45;
+    const reg = v < 0.48 ? "CALM" : v < 0.72 ? "ELEVATED" : "ALERT";
+    const col = v < 0.48 ? "#34d399" : v < 0.72 ? "#fbbf24" : "#fb7185";
+    el.innerHTML = stat("Causal Regime", reg, col) + stat("Lookahead", "0 samples", "#38bdf8");
+  } else if (app.dim === "1d") {
+    const w = app.d1_w;
+    const reg = w < 100/3 ? "FAIL" : w < 60 ? "REVIEW" : w < 480/7 ? "OPT PASS" : w < 80 ? "PASS (FP)" : "CLIFF";
+    const col = reg === "OPT PASS" ? "#34d399" : reg === "REVIEW" || reg === "PASS (FP)" ? "#fbbf24" : "#fb7185";
+    el.innerHTML = stat("Regime", reg, col) + stat("Opt Centroid", "450/7", "#38bdf8");
+  } else if (app.dim === "2d") {
+    if (app.d2_sub === "optimize2d") {
+      const box = [[10,10],[90,10],[90,85],[10,85]];
+      const feas = clipPoly(box, 1.5, 4.0, -app.d2_budget);
+      let best = null, bv = -1e9;
+      feas.forEach(p => { const o = 3*p[0] + 2*p[1]; if (o > bv) { bv = o; best = p; } });
+      el.innerHTML = stat("Opt Vertex", best ? `(${best[0].toFixed(1)}, ${best[1].toFixed(1)})` : "INFEAS", "#22d3ee")
+                   + stat("Max Score", best ? bv.toFixed(1) : "—", "#34d399");
+    } else {
+      const x = app.d2_px, y = app.d2_py;
+      const v = (y >= 75 || 0.7*x + 0.3*y >= 66) ? "BLOCK" : (0.6*x + 0.4*y >= 48) ? "REVIEW" : "ALLOW";
+      const col = v === "ALLOW" ? "#34d399" : v === "REVIEW" ? "#fbbf24" : "#fb7185";
+      el.innerHTML = stat("Active Prism", v, col) + stat("Point (x,y)", `(${x}, ${y})`, "#38bdf8");
+    }
+  } else if (app.dim === "3d") {
+    const rhs = 95 - 0.55 * app.d3_z;
+    const dirs = [[-11,9],[-4,12],[8,4],[13,-4],[11,-9],[4,-12],[-8,-4],[-13,4]];
+    const signs = dirs.map(([dx,dy]) => (app.d3_hx + dx) + 0.6*(38 + dy) >= rhs ? 1 : -1);
+    const cross = signs.some(s => s !== signs[0]);
+    el.innerHTML = stat("8-Gon Hull", cross ? "STRADDLES · ESCALATE" : "INVARIANT · SKIP AI", cross ? "#fb7185" : "#34d399")
+                 + stat("Slab Cut", rhs.toFixed(1), "#38bdf8");
+  } else if (app.dim === "nd") {
+    const rAge = Math.max(0, 9000 - app.nd_age);
+    const rErr = Math.max(0, 3 - app.nd_err);
+    el.innerHTML = stat("Runway -> Stale", `+${rAge.toLocaleString()}s`, "#fbbf24")
+                 + stat("Runway -> Block", `+${rErr} err`, rErr <= 1 ? "#fb7185" : "#34d399")
+                 + stat("TileKV Speed", "~271k q/s", "#22d3ee");
+  } else {
+    el.innerHTML = stat("Topology", "4D Watertight", "#fbbf24") + stat("Inference", "0 ML · µs Edge", "#38bdf8");
+  }
+}
+
+// 3D Projection & Painter's-Algorithm Polygon Renderer
+const canvas = document.getElementById("scene3d");
+const ctx = canvas.getContext("2d");
+
+function project3D(x, y, z, W, H) {
+  // Rotate around Y (yaw) then X (pitch)
+  const cy = Math.cos(app.yaw), sy = Math.sin(app.yaw);
+  const cp = Math.cos(app.pitch), sp = Math.sin(app.pitch);
+  const x1 = x * cy - z * sy;
+  const z1 = x * sy + z * cy;
+  const y2 = y * cp - z1 * sp;
+  const z2 = y * sp + z1 * cp;
+  const cam = 4.6;
+  const f = Math.min(W, H) * 0.72 / (cam - z2);
+  return { sx: W * 0.5 + x1 * f, sy: H * 0.52 - y2 * f, depth: z2, scale: f };
+}
+
+function draw3DScene() {
+  const dpr = Math.min(window.devicePixelRatio || 1, 2);
+  const rect = canvas.getBoundingClientRect();
+  if (canvas.width !== Math.floor(rect.width * dpr) || canvas.height !== Math.floor(rect.height * dpr)) {
+    canvas.width = Math.floor(rect.width * dpr);
+    canvas.height = Math.floor(rect.height * dpr);
+  }
+  const W = rect.width, H = rect.height;
+  ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+  ctx.clearRect(0, 0, W, H);
+
+  if (app.autoSpin && !app.dragging) {
+    app.yaw += 0.0028;
+  }
+  app.d4_wrot += 0.012;
+
+  // Smoothly animate 3D -> 2D -> 1D -> 0D collapse with gentle pauses at each dimension!
+  if (app.dim === "collapse" && app.collapsePlaying) {
+    if (app.collapseHold > 0) {
+      app.collapseHold--;
+    } else if (app.collapseT >= 3.0) {
+      app.collapseT = 0.0;
+      app.collapseHold = 42;
+      updateCollapseLabels();
+    } else {
+      const prevFloor = Math.floor(app.collapseT + 0.0001);
+      app.collapseT += 0.0075;
+      if (app.collapseT >= 3.0) {
+        app.collapseT = 3.0;
+        app.collapseHold = 88;
+      } else if (Math.floor(app.collapseT) > prevFloor) {
+        app.collapseT = Math.floor(app.collapseT);
+        app.collapseHold = 54;
+      }
+      updateCollapseLabels();
+    }
+  }
+
+  const faces = [];
+  const lines = [];
+  const beacons = [];
+
+  // Subtle glowing 3D floor grid on y = -0.65
+  const floorY = -0.65;
+  for (let i = -5; i <= 5; i++) {
+    const t = i / 5 * 1.15;
+    lines.push({ a: [t, floorY, -1.15], b: [t, floorY, 1.15], col: "rgba(56,189,248,0.11)", w: 1 });
+    lines.push({ a: [-1.15, floorY, t], b: [1.15, floorY, t], col: "rgba(56,189,248,0.11)", w: 1 });
+  }
+
+  // Helper: extrude a 2D polygon in [0..100]^2 into a mathematically exact 3D prism!
+  const addPrism = (poly2d, yBase, yTop, fillTop, fillSide, strokeCol) => {
+    if (poly2d.length < 3) return;
+    const to3 = (p, y) => [(p[0] / 100 - 0.5) * 2.0, y, (0.5 - p[1] / 100) * 2.0];
+    const topPts = poly2d.map(p => to3(p, yTop));
+    const botPts = poly2d.map(p => to3(p, yBase));
+    faces.push({ pts: topPts, fill: fillTop, stroke: strokeCol, lw: 1.5 });
+    for (let i = 0; i < poly2d.length; i++) {
+      const ni = (i + 1) % poly2d.length;
+      faces.push({ pts: [botPts[i], botPts[ni], topPts[ni], topPts[i]], fill: fillSide, stroke: strokeCol, lw: 0.9 });
+    }
+  };
+
+  // Helper: 3D axis-aligned box
+  const addBox = (x0, x1, y0, y1, z0, z1, fill, stroke, lw = 1.4) => {
+    const v = [
+      [x0,y0,z0],[x1,y0,z0],[x1,y0,z1],[x0,y0,z1],
+      [x0,y1,z0],[x1,y1,z0],[x1,y1,z1],[x0,y1,z1]
+    ];
+    const quads = [[0,1,2,3],[4,5,6,7],[0,1,5,4],[1,2,6,5],[2,3,7,6],[3,0,4,7]];
+    quads.forEach(q => faces.push({ pts: q.map(i => v[i]), fill, stroke, lw }));
+  };
+
+  if (app.dim === "collapse") {
+    // =========================================================================
+    // CONTINUOUS MATHEMATICAL COLLAPSE: 3D (t=0) -> 2D (t=1) -> 1D (t=2) -> 0D (t=3)
+    // Underlying consistent linear policy:
+    //   y <= 75 cap; wall1: 0.6x + 0.4y = 48 + 0.16*(50-z); wall2: 0.7x + 0.3y = 66 + 0.18*(50-z)
+    //   At z=50 (2D): 0.6x + 0.4y = 48, 0.7x + 0.3y = 66
+    //   At y=38 (1D): cliffs at x = 164/3 (54.67) and x = 78
+    //   At x=42 (0D): deterministic verdict ALLOW (+38/3 headroom to cliff)
+    // =========================================================================
+    const t = app.collapseT;
+    const unit = [[0,0],[100,0],[100,100],[0,100]];
+    const ease = v => v * v * (3 - 2 * v);
+    const midY = floorY + 0.48;
+    const to3 = (x, y, elev) => [(x/100 - 0.5)*2.0, elev, (0.5 - y/100)*2.0];
+
+    // Phase A: 3D stacked slabs collapsing onto z = 50 plane (t in [0..1])
+    if (t < 1.0) {
+      const u = ease(t);
+      const outerAlpha = (1 - u);
+      const zSlabs = [
+        { z: 15, targetY: floorY + 0.08 + u * (midY - (floorY + 0.08)) },
+        { z: 85, targetY: floorY + 0.92 - u * ((floorY + 0.92) - midY) }
+      ];
+      // Outer 3D bounding crystal pillars fading as 3D locks to z = 50
+      if (outerAlpha > 0.04) {
+        const bLo = zSlabs[0].targetY, bHi = zSlabs[1].targetY;
+        [[-1,-1],[1,-1],[1,1],[-1,1]].forEach(([cx, cz]) => {
+          lines.push({ a: [cx, bLo, cz], b: [cx, bHi, cz], col: `rgba(56,189,248,${(0.38*outerAlpha).toFixed(2)})`, w: 1.2 });
+        });
+        zSlabs.forEach(sl => {
+          const r1 = 48 + 0.16 * (50 - sl.z);
+          const r2 = 66 + 0.18 * (50 - sl.z);
+          const below = clipPoly(unit, 0, 1, -75);
+          const topB = clipPoly(unit, 0, -1, 75);
+          const pA = clipPoly(below, 0.6, 0.4, -r1);
+          const pNA = clipPoly(below, -0.6, -0.4, r1);
+          const pR = clipPoly(pNA, 0.7, 0.3, -r2);
+          const pB = clipPoly(pNA, -0.7, -0.3, r2);
+          const a = (0.20 * outerAlpha).toFixed(2);
+          const sa = (0.52 * outerAlpha).toFixed(2);
+          if (pA.length >= 3) faces.push({ pts: pA.map(p => to3(p[0], p[1], sl.targetY)), fill: `rgba(52,211,153,${a})`, stroke: `rgba(52,211,153,${sa})`, lw: 1.1 });
+          if (pR.length >= 3) faces.push({ pts: pR.map(p => to3(p[0], p[1], sl.targetY)), fill: `rgba(251,191,36,${a})`, stroke: `rgba(251,191,36,${sa})`, lw: 1.1 });
+          if (pB.length >= 3) faces.push({ pts: pB.map(p => to3(p[0], p[1], sl.targetY)), fill: `rgba(244,63,94,${a})`, stroke: `rgba(251,113,133,${sa})`, lw: 1.1 });
+          if (topB.length >= 3) faces.push({ pts: topB.map(p => to3(p[0], p[1], sl.targetY)), fill: `rgba(244,63,94,${a})`, stroke: `rgba(251,113,133,${sa})`, lw: 1.1 });
+        });
+      }
+
+      // Central z = 50 active slicing plane crystallizing into solid 2D clipped polygons
+      const below50 = clipPoly(unit, 0, 1, -75);
+      const top50 = clipPoly(unit, 0, -1, 75);
+      const pA50 = clipPoly(below50, 0.6, 0.4, -48);
+      const pNA50 = clipPoly(below50, -0.6, -0.4, 48);
+      const pR50 = clipPoly(pNA50, 0.7, 0.3, -66);
+      const pB50 = clipPoly(pNA50, -0.7, -0.3, 66);
+      const slabH = 0.04 + 0.10 * u;
+      const fa = (0.22 + 0.16 * u).toFixed(2);
+      addPrism(pA50, midY - slabH*0.5, midY + slabH*0.5, `rgba(52,211,153,${fa})`, "rgba(16,185,129,0.22)", "#34d399");
+      addPrism(pR50, midY - slabH*0.5, midY + slabH*0.5, `rgba(251,191,36,${fa})`, "rgba(217,119,6,0.20)", "#fbbf24");
+      addPrism(pB50, midY - slabH*0.5, midY + slabH*0.5, `rgba(244,63,94,${fa})`,  "rgba(190,18,60,0.20)", "#fb7185");
+      addPrism(top50, midY - slabH*0.5, midY + slabH*0.5, `rgba(244,63,94,${fa})`, "rgba(190,18,60,0.20)", "#fb7185");
+      // Cyan slicing plane frame around z = 50
+      const fPts = [to3(-4,-4,midY), to3(104,-4,midY), to3(104,104,midY), to3(-4,104,midY)];
+      for (let i = 0; i < 4; i++) lines.push({ a: fPts[i], b: fPts[(i+1)%4], col: "#22d3ee", w: 2 });
+      beacons.push({ p: to3(50, 50, midY + 0.38 - 0.16*u), col: "#22d3ee", label: u < 0.45 ? "3D VOLUME (x, y, z) · SLICE z = 50" : "2D POLYGON CROSS-SECTION (z = 50)" });
+    }
+
+    // Phase B: 2D polygons folding onto the exact 1D ray y = 38 (t in [1..2])
+    else if (t < 2.0) {
+      const u = ease(t - 1.0);
+      const yTarget = 38;
+      const squashY = p => [p[0], p[1] * (1 - u) + yTarget * u];
+      const below50 = clipPoly(unit, 0, 1, -75);
+      const top50 = clipPoly(unit, 0, -1, 75);
+      const pA50 = clipPoly(below50, 0.6, 0.4, -48).map(squashY);
+      const pNA50 = clipPoly(below50, -0.6, -0.4, 48);
+      const pR50 = clipPoly(pNA50, 0.7, 0.3, -66).map(squashY);
+      const pB50 = clipPoly(pNA50, -0.7, -0.3, 66).map(squashY);
+      const topS = top50.map(squashY);
+
+      const polyAlpha = (0.36 * (1 - u * 0.85)).toFixed(2);
+      const strkAlpha = (0.9 * (1 - u * 0.7)).toFixed(2);
+      if (u < 0.96) {
+        faces.push({ pts: pA50.map(p => to3(p[0], p[1], midY)), fill: `rgba(52,211,153,${polyAlpha})`, stroke: `rgba(52,211,153,${strkAlpha})`, lw: 1.4 });
+        faces.push({ pts: pR50.map(p => to3(p[0], p[1], midY)), fill: `rgba(251,191,36,${polyAlpha})`, stroke: `rgba(251,191,36,${strkAlpha})`, lw: 1.4 });
+        faces.push({ pts: pB50.map(p => to3(p[0], p[1], midY)), fill: `rgba(244,63,94,${polyAlpha})`,  stroke: `rgba(251,113,133,${strkAlpha})`, lw: 1.4 });
+        faces.push({ pts: topS.map(p => to3(p[0], p[1], midY)), fill: `rgba(244,63,94,${(0.28*(1-u)).toFixed(2)})`, stroke: `rgba(251,113,133,${(0.7*(1-u)).toFixed(2)})`, lw: 1.1 });
+      }
+
+      // Bright laser scanline along y = 38 crystallizing into the 3 exact 1D rational segments!
+      const c1 = 164 / 3; // 54.666...
+      const c2 = 78.0;
+      const barH = 0.04 + 0.14 * u;
+      const segBox = (x0, x1, h, col, strk) => {
+        const ax = (x0/100 - 0.5)*2, bx = (x1/100 - 0.5)*2;
+        const cz = (0.5 - yTarget/100)*2;
+        const hw = 0.055;
+        addBox(ax, bx, midY, midY + h, cz - hw, cz + hw, col, strk, 1.7);
+      };
+      segBox(0, c1, barH * 1.35, "rgba(52,211,153,0.46)", "#34d399");
+      segBox(c1, c2, barH * 0.95, "rgba(251,191,36,0.42)", "#fbbf24");
+      segBox(c2, 100, barH * 0.65, "rgba(244,63,94,0.44)", "#fb7185");
+
+      // Vertical cyan laser cut plane along y = 38
+      const cz = (0.5 - yTarget/100)*2;
+      lines.push({ a: [-1.06, midY, cz], b: [1.06, midY, cz], col: "#22d3ee", w: 2.4 });
+      beacons.push({ p: to3(c1, yTarget, midY + barH*1.35 + 0.14), col: "#fbbf24", label: "CLIFF x = 164/3" });
+      if (u > 0.35) {
+        beacons.push({ p: to3(c2, yTarget, midY + barH*0.95 + 0.14), col: "#fb7185", label: "CLIFF x = 78" });
+      }
+    }
+
+    // Phase C: 1D rational segments compressing onto exact 0D point x = 42 + causal stream pulse (t in [2..3])
+    else {
+      const u = ease(t - 2.0);
+      const yTarget = 38;
+      const xEval = 42;
+      const c1 = 164 / 3, c2 = 78.0;
+      const cz = (0.5 - yTarget/100)*2;
+      const lerpX = x => x * (1 - u) + xEval * u;
+
+      // Shrinking 1D cliff bar collapsing cleanly onto x = 42
+      if (u < 0.94) {
+        const a = (0.44 * (1 - u * 0.85)).toFixed(2);
+        const sa = (1 - u * 0.8).toFixed(2);
+        const segBox = (x0, x1, h, col, strk) => {
+          const ax = (lerpX(x0)/100 - 0.5)*2, bx = (lerpX(x1)/100 - 0.5)*2;
+          const hw = 0.055 * (1 - u * 0.5);
+          addBox(ax, bx, midY, midY + h * (1 - u * 0.6), cz - hw, cz + hw, col, strk, 1.5);
+        };
+        segBox(0, c1, 0.24, `rgba(52,211,153,${a})`, `rgba(52,211,153,${sa})`);
+        segBox(c1, c2, 0.17, `rgba(251,191,36,${a})`, `rgba(251,191,36,${sa})`);
+        segBox(c2, 100, 0.12, `rgba(244,63,94,${a})`, `rgba(251,113,133,${sa})`);
+      }
+
+      // Faint reference ghost of the 1D cliff line & exact headroom arrow (+38/3)
+      lines.push({ a: to3(0, yTarget, midY), b: to3(100, yTarget, midY), col: "rgba(148,184,232,0.22)", w: 1.2 });
+      lines.push({ a: to3(xEval, yTarget, midY + 0.02), b: to3(c1, yTarget, midY + 0.02), col: "#34d399", w: 2.6 });
+
+      // Emerging 0D causal time-series ribbon extending outward from the exact 0D point!
+      if (u > 0.25) {
+        const ru = (u - 0.25) / 0.75;
+        const pts = 26;
+        const maxI = Math.max(1, Math.floor(pts * ru));
+        for (let i = 0; i < maxI; i++) {
+          const s0 = i / pts, s1 = (i + 1) / pts;
+          const p0 = to3(xEval, yTarget - s0 * 44, midY + Math.sin(s0 * 6.5) * 0.08 * ru);
+          const p1 = to3(xEval, yTarget - s1 * 44, midY + Math.sin(s1 * 6.5) * 0.08 * ru);
+          lines.push({ a: p0, b: p1, col: "#22d3ee", w: 2.6 });
+        }
+      }
+
+      // Glowing 0D point core crystal (diamond) at (42, 38, 50)
+      const pt = to3(xEval, yTarget, midY + 0.06);
+      const r0 = 0.08 + 0.06 * u;
+      const dv = [
+        [pt[0], pt[1]+r0, pt[2]], [pt[0]+r0, pt[1], pt[2]], [pt[0], pt[1], pt[2]+r0],
+        [pt[0]-r0, pt[1], pt[2]], [pt[0], pt[1], pt[2]-r0], [pt[0], pt[1]-r0, pt[2]]
+      ];
+      [[0,1,2],[0,2,3],[0,3,4],[0,4,1],[5,1,2],[5,2,3],[5,3,4],[5,4,1]].forEach(f => {
+        faces.push({ pts: f.map(k => dv[k]), fill: "rgba(52,211,153,0.52)", stroke: "#ffffff", lw: 1.4 });
+      });
+      beacons.push({ p: [pt[0], pt[1] + r0 + 0.14, pt[2]], col: "#34d399", label: "0D POINT (42,38,50) → ALLOW (+38/3)" });
+    }
+  } else if (app.dim === "2d") {
+    const unit = [[0,0],[100,0],[100,100],[0,100]];
+    if (app.d2_sub === "optimize2d") {
+      // Base domain box [10,90]x[10,85]
+      const dom = [[10,10],[90,10],[90,85],[10,85]];
+      const feas = clipPoly(dom, 1.5, 4.0, -app.d2_budget);
+      const infeas = clipPoly(dom, -1.5, -4.0, app.d2_budget);
+      addPrism(infeas, floorY, floorY + 0.14, "rgba(244,63,94,0.16)", "rgba(244,63,94,0.10)", "rgba(251,113,133,0.4)");
+      // Extrude feasible polygon with tilted objective top proportional to 3x+2y!
+      if (feas.length >= 3) {
+        const toTop = p => [(p[0]/100 - 0.5)*2, floorY + 0.18 + ((3*p[0]+2*p[1])/450)*0.95, (0.5 - p[1]/100)*2];
+        const toBot = p => [(p[0]/100 - 0.5)*2, floorY, (0.5 - p[1]/100)*2];
+        const tp = feas.map(toTop), bp = feas.map(toBot);
+        faces.push({ pts: tp, fill: "rgba(52,211,153,0.34)", stroke: "#34d399", lw: 2 });
+        for (let i = 0; i < feas.length; i++) {
+          const ni = (i + 1) % feas.length;
+          faces.push({ pts: [bp[i], bp[ni], tp[ni], tp[i]], fill: "rgba(16,185,129,0.20)", stroke: "rgba(52,211,153,0.7)", lw: 1.1 });
+        }
+        let best = null, bv = -1e9;
+        feas.forEach(p => { const o = 3*p[0]+2*p[1]; if (o > bv) { bv = o; best = p; } });
+        if (best) {
+          const bp3 = toTop(best);
+          beacons.push({ p: bp3, col: "#22d3ee", label: `OPT (${best[0].toFixed(1)}, ${best[1].toFixed(1)})` });
+          lines.push({ a: [bp3[0], floorY, bp3[2]], b: [bp3[0], bp3[1]+0.22, bp3[2]], col: "#22d3ee", w: 2 });
+        }
+      }
+    } else {
+      // 100% mathematically aligned exact clipped regions!
+      const belowCap = clipPoly(unit, 0, 1, -75);
+      const topBlock = clipPoly(unit, 0, -1, 75);
+      const pAllow   = clipPoly(belowCap, 0.6, 0.4, -48);
+      const pNotAllow = clipPoly(belowCap, -0.6, -0.4, 48);
+      const pReview  = clipPoly(pNotAllow, 0.7, 0.3, -66);
+      const pBlockR  = clipPoly(pNotAllow, -0.7, -0.3, 66);
+
+      addPrism(pAllow,   floorY, floorY + 0.24, "rgba(52,211,153,0.32)", "rgba(16,185,129,0.20)", "#34d399");
+      addPrism(pReview,  floorY, floorY + 0.62, "rgba(251,191,36,0.30)", "rgba(217,119,6,0.20)", "#fbbf24");
+      addPrism(pBlockR,  floorY, floorY + 1.04, "rgba(244,63,94,0.32)",  "rgba(190,18,60,0.20)",  "#fb7185");
+      addPrism(topBlock, floorY, floorY + 1.04, "rgba(244,63,94,0.30)",  "rgba(190,18,60,0.20)",  "#fb7185");
+
+      // Active probe beacon + snap to nearest wall
+      const x = app.d2_px, y = app.d2_py;
+      const isB = (y >= 75 || 0.7*x + 0.3*y >= 66);
+      const isR = !isB && (0.6*x + 0.4*y >= 48);
+      const ph = floorY + (isB ? 1.04 : isR ? 0.62 : 0.24);
+      const px3 = (x/100 - 0.5)*2, pz3 = (0.5 - y/100)*2;
+      beacons.push({ p: [px3, ph + 0.16, pz3], col: "#38bdf8", label: isB ? "BLOCK" : isR ? "REVIEW" : "ALLOW" });
+      lines.push({ a: [px3, ph, pz3], b: [px3, ph + 0.16, pz3], col: "#38bdf8", w: 2 });
+    }
+  } else if (app.dim === "3d") {
+    // 3 stacked translucent conditional (x,y)|z glass slabs + extruded 8-gon conformal hull!
+    const unit = [[0,0],[100,0],[100,100],[0,100]];
+    const slabZs = [15, 50, 85];
+    slabZs.forEach((zv, idx) => {
+      const sy = floorY + 0.12 + idx * 0.48;
+      const rhs = 95 - 0.55 * zv;
+      const pAllow = clipPoly(unit, 1.0, 0.6, -rhs);
+      const pBlock = clipPoly(unit, -1.0, -0.6, rhs);
+      const to3 = p => [(p[0]/100 - 0.5)*2, sy, (0.5 - p[1]/100)*2];
+      if (pAllow.length >= 3) faces.push({ pts: pAllow.map(to3), fill: "rgba(52,211,153,0.16)", stroke: "rgba(52,211,153,0.58)", lw: 1.2 });
+      if (pBlock.length >= 3) faces.push({ pts: pBlock.map(to3), fill: "rgba(244,63,94,0.16)",  stroke: "rgba(251,113,133,0.58)", lw: 1.2 });
+    });
+    // Active z slice highlight plane + 8-gon conformal hull prism
+    const azY = floorY + 0.12 + (app.d3_z / 100) * 0.96;
+    const rhs = 95 - 0.55 * app.d3_z;
+    const dirs = [[-11,9],[-4,12],[8,4],[13,-4],[11,-9],[4,-12],[-8,-4],[-13,4]];
+    const hull = dirs.map(([dx,dy]) => [app.d3_hx + dx, 38 + dy]);
+    const signs = hull.map(([x,y]) => x + 0.6*y >= rhs ? 1 : -1);
+    const cross = signs.some(s => s !== signs[0]);
+    const hFill = cross ? "rgba(244,63,94,0.45)" : "rgba(52,211,153,0.45)";
+    const hSide = cross ? "rgba(244,63,94,0.28)" : "rgba(16,185,129,0.28)";
+    const hStrk = cross ? "#fb7185" : "#34d399";
+    addPrism(hull, azY - 0.08, azY + 0.12, hFill, hSide, hStrk);
+    const hx3 = (app.d3_hx/100 - 0.5)*2, hz3 = (0.5 - 38/100)*2;
+    beacons.push({ p: [hx3, azY + 0.24, hz3], col: hStrk, label: cross ? "CLIFF STRADDLE · ESCALATE" : "INVARIANT · SKIP AI" });
+  } else if (app.dim === "nd") {
+    // O(1) TileKV floor certified tiles + Outer faceted polytope cage + Nested L-inf Solid Core cube + live headroom beams!
+    for (let ix = -2; ix <= 1; ix++) {
+      for (let iz = -2; iz <= 1; iz++) {
+        const x0 = ix * 0.35, z0 = iz * 0.35;
+        faces.push({
+          pts: [[x0, floorY+0.01, z0],[x0+0.33, floorY+0.01, z0],[x0+0.33, floorY+0.01, z0+0.33],[x0, floorY+0.01, z0+0.33]],
+          fill: "rgba(52,211,153,0.20)", stroke: "rgba(52,211,153,0.55)", lw: 0.9
+        });
+      }
+    }
+    // Nested L-inf Solid Core Cube
+    const cy = 0.25, r = 0.44;
+    addBox(-r, r, cy - r, cy + r, -r, r, "rgba(52,211,153,0.16)", "#34d399", 1.8);
+    // Outer enclosing active local-cell polytope wireframe (tilted octa-prism)
+    const R = 0.88;
+    const ov = [
+      [-R*0.95, cy-0.55, -R*0.6], [R*0.85, cy-0.55, -R*0.8], [R*0.95, cy-0.55, R*0.7], [-R*0.8, cy-0.55, R*0.85],
+      [-R*0.75, cy+0.62, -R*0.75], [R*0.9, cy+0.58, -R*0.55], [R*0.72, cy+0.64, R*0.82], [-R*0.85, cy+0.56, R*0.65]
+    ];
+    const oe = [[0,1],[1,2],[2,3],[3,0],[4,5],[5,6],[6,7],[7,4],[0,4],[1,5],[2,6],[3,7]];
+    oe.forEach(([a,b]) => lines.push({ a: ov[a], b: ov[b], col: "rgba(56,189,248,0.62)", w: 1.5 }));
+    // Live operating point inside solid core + exact wall headroom beams!
+    const px = -r + (app.nd_age / 9000) * (2 * r);
+    const py = (cy - r) + (app.nd_err / 3) * (2 * r);
+    const pz = 0.0;
+    lines.push({ a: [px, py, pz], b: [r, py, pz], col: "#fbbf24", w: 2.6 });
+    lines.push({ a: [px, py, pz], b: [px, cy + r, pz], col: "#fb7185", w: 2.6 });
+    beacons.push({ p: [px, py, pz], col: "#22d3ee", label: `RUNWAY: +${Math.max(0,9000-app.nd_age)}s / +${Math.max(0,3-app.nd_err)} err` });
+  } else if (app.dim === "1d") {
+    // 3D sculpted cliff terrace along x in [-1.1, 1.1]
+    const bands = [
+      { a: 0, b: 100/3, h: 0.20, col: "rgba(244,63,94,0.34)", side: "rgba(190,18,60,0.22)", s: "#fb7185" },
+      { a: 100/3, b: 60, h: 0.50, col: "rgba(251,191,36,0.32)", side: "rgba(217,119,6,0.20)", s: "#fbbf24" },
+      { a: 60, b: 480/7, h: 0.96, col: "rgba(52,211,153,0.40)", side: "rgba(16,185,129,0.26)", s: "#34d399" },
+      { a: 480/7, b: 80, h: 0.56, col: "rgba(251,191,36,0.30)", side: "rgba(217,119,6,0.20)", s: "#fbbf24" },
+      { a: 80, b: 100, h: 0.25, col: "rgba(244,63,94,0.32)", side: "rgba(190,18,60,0.22)", s: "#fb7185" }
+    ];
+    bands.forEach(b => {
+      const xa = (b.a/100 - 0.5)*2.1, xb = (b.b/100 - 0.5)*2.1;
+      addBox(xa, xb, floorY, floorY + b.h, -0.34, 0.34, b.col, b.s, 1.4);
+    });
+    const wx = (app.d1_w/100 - 0.5)*2.1;
+    const act = bands.find(b => app.d1_w >= b.a && app.d1_w <= b.b) || bands[0];
+    lines.push({ a: [wx, floorY + act.h, 0], b: [wx, floorY + act.h + 0.3, 0], col: "#38bdf8", w: 2.2 });
+    beacons.push({ p: [wx, floorY + act.h + 0.3, 0], col: "#38bdf8", label: `w=${app.d1_w.toFixed(1)}` });
+    const cx = ((450/7)/100 - 0.5)*2.1;
+    beacons.push({ p: [cx, floorY + 1.15, 0], col: "#34d399", label: "CENTROID 450/7" });
+  } else if (app.dim === "0d") {
+    // 3D Causal Stream Ribbon + Horizontal Threshold Planes
+    faces.push({ pts: [[-1.1, floorY+0.50, -0.6],[1.1, floorY+0.50, -0.6],[1.1, floorY+0.50, 0.6],[-1.1, floorY+0.50, 0.6]], fill: "rgba(251,191,36,0.12)", stroke: "rgba(251,191,36,0.5)", lw: 1 });
+    faces.push({ pts: [[-1.1, floorY+0.86, -0.6],[1.1, floorY+0.86, -0.6],[1.1, floorY+0.86, 0.6],[-1.1, floorY+0.86, 0.6]], fill: "rgba(244,63,94,0.12)", stroke: "rgba(251,113,133,0.5)", lw: 1 });
+    const steps = 40;
+    const cutIdx = Math.floor(app.d0_t * steps);
+    for (let i = 0; i < steps; i++) {
+      const t0 = i / steps, t1 = (i + 1) / steps;
+      const x0 = (t0 - 0.5)*2.1, x1 = (t1 - 0.5)*2.1;
+      const y0 = floorY + 0.15 + (0.25 + 0.55*Math.sin(t0*4.1)*0.5 + t0*0.45)*0.95;
+      const y1 = floorY + 0.15 + (0.25 + 0.55*Math.sin(t1*4.1)*0.5 + t1*0.45)*0.95;
+      const z0 = Math.cos(t0*3.2)*0.28, z1 = Math.cos(t1*3.2)*0.28;
+      const past = i < cutIdx;
+      lines.push({ a: [x0, y0, z0], b: [x1, y1, z1], col: past ? "#22d3ee" : "rgba(148,163,184,0.22)", w: past ? 3.2 : 1.2 });
+      if (i === cutIdx) {
+        beacons.push({ p: [x0, y0, z0], col: "#22d3ee", label: `CAUSAL t=${Math.round(app.d0_t*100)}ms` });
+      }
+    }
+  } else {
+    // 4D+ True 4D Hypercube / Tesseract projected into 3D + Watertight Inner Octahedron Solid!
+    const a = app.d4_wrot;
+    const ca = Math.cos(a), sa = Math.sin(a);
+    const v4 = [];
+    for (let i = 0; i < 16; i++) {
+      let x = (i & 1) ? 0.68 : -0.68;
+      let y = (i & 2) ? 0.68 : -0.68;
+      let z = (i & 4) ? 0.68 : -0.68;
+      let w = (i & 8) ? 0.68 : -0.68;
+      // Rotate in XW and ZW planes
+      const nx = x * ca - w * sa, nw = x * sa + w * ca;
+      const nz = z * Math.cos(a*0.6) - nw * Math.sin(a*0.6);
+      const fw = z * Math.sin(a*0.6) + nw * Math.cos(a*0.6);
+      const persp = 1.85 / (2.5 - fw);
+      v4.push([nx * persp, y * persp + 0.18, nz * persp]);
+    }
+    for (let i = 0; i < 16; i++) {
+      for (let b = 0; b < 4; b++) {
+        const j = i ^ (1 << b);
+        if (i < j) lines.push({ a: v4[i], b: v4[j], col: "rgba(251,191,36,0.58)", w: 1.5 });
+      }
+    }
+    // Inner watertight consensus octahedron
+    const cy = 0.18, r = 0.42;
+    const ov = [[0,cy+r,0],[r,cy,0],[0,cy,r],[-r,cy,0],[0,cy,-r],[0,cy-r,0]];
+    const ofaces = [[0,1,2],[0,2,3],[0,3,4],[0,4,1],[5,1,2],[5,2,3],[5,3,4],[5,4,1]];
+    ofaces.forEach(f => faces.push({ pts: f.map(k => ov[k]), fill: "rgba(56,189,248,0.22)", stroke: "#38bdf8", lw: 1.2 }));
+    beacons.push({ p: [0, cy + r + 0.25, 0], col: "#fbbf24", label: "4D CONSENSUS SOLID" });
+  }
+
+  // Draw depth-sorted lines (floor + wireframes)
+  lines.forEach(ln => {
+    const pa = project3D(ln.a[0], ln.a[1], ln.a[2], W, H);
+    const pb = project3D(ln.b[0], ln.b[1], ln.b[2], W, H);
+    ctx.beginPath();
+    ctx.moveTo(pa.sx, pa.sy);
+    ctx.lineTo(pb.sx, pb.sy);
+    ctx.strokeStyle = ln.col;
+    ctx.lineWidth = ln.w;
+    ctx.stroke();
+  });
+
+  // Painter's sort polygons back-to-front by average projected depth
+  const projectedFaces = faces.map(f => {
+    const pp = f.pts.map(p => project3D(p[0], p[1], p[2], W, H));
+    const avgD = pp.reduce((s, p) => s + p.depth, 0) / pp.length;
+    return { pp, avgD, fill: f.fill, stroke: f.stroke, lw: f.lw };
+  }).sort((a, b) => a.avgD - b.avgD);
+
+  projectedFaces.forEach(f => {
+    ctx.beginPath();
+    ctx.moveTo(f.pp[0].sx, f.pp[0].sy);
+    for (let i = 1; i < f.pp.length; i++) ctx.lineTo(f.pp[i].sx, f.pp[i].sy);
+    ctx.closePath();
+    ctx.fillStyle = f.fill;
+    ctx.fill();
+    ctx.strokeStyle = f.stroke;
+    ctx.lineWidth = f.lw;
+    ctx.stroke();
+  });
+
+  // Draw glowing beacons on top
+  beacons.forEach(b => {
+    const p = project3D(b.p[0], b.p[1], b.p[2], W, H);
+    ctx.beginPath();
+    ctx.arc(p.sx, p.sy, 11, 0, Math.PI * 2);
+    ctx.fillStyle = b.col + "33";
+    ctx.fill();
+    ctx.beginPath();
+    ctx.arc(p.sx, p.sy, 5, 0, Math.PI * 2);
+    ctx.fillStyle = b.col;
+    ctx.fill();
+    ctx.strokeStyle = "#fff";
+    ctx.lineWidth = 1.6;
+    ctx.stroke();
+
+    ctx.font = "700 11px ui-monospace, SF Mono, Menlo, monospace";
+    const tw = ctx.measureText(b.label).width + 16;
+    const lx = p.sx - tw / 2, ly = p.sy - 28;
+    ctx.fillStyle = "rgba(5, 10, 22, 0.88)";
+    ctx.strokeStyle = b.col;
+    ctx.lineWidth = 1;
+    ctx.beginPath();
+    ctx.roundRect(lx, ly, tw, 20, 6);
+    ctx.fill();
+    ctx.stroke();
+    ctx.fillStyle = "#f1f6ff";
+    ctx.textAlign = "center";
+    ctx.fillText(b.label, p.sx, ly + 14);
+  });
+
+  requestAnimationFrame(draw3DScene);
+}
+
+// Orbit pointer interactions
+canvas.addEventListener("pointerdown", e => {
+  app.dragging = true;
+  app.autoSpin = false;
+  app.lastX = e.clientX;
+  app.lastY = e.clientY;
+});
+window.addEventListener("pointermove", e => {
+  if (!app.dragging) return;
+  const dx = e.clientX - app.lastX;
+  const dy = e.clientY - app.lastY;
+  app.lastX = e.clientX;
+  app.lastY = e.clientY;
+  app.yaw += dx * 0.008;
+  app.pitch = Math.max(0.12, Math.min(1.25, app.pitch + dy * 0.007));
+});
+window.addEventListener("pointerup", () => { app.dragging = false; });
+canvas.addEventListener("dblclick", () => { app.yaw = -0.58; app.pitch = 0.48; app.autoSpin = true; });
+
+function renderAllUI() {
+  renderHub();
+  renderDimUI();
+  renderBento();
+}
+
+renderAllUI();
+requestAnimationFrame(draw3DScene);
+</script>
+</body>
+</html>
