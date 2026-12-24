@@ -1,1183 +1,1999 @@
 <!DOCTYPE html>
 <html lang="en">
 <head>
-<meta charset="utf-8"/>
-<meta name="viewport" content="width=device-width, initial-scale=1"/>
-<title>Graphula — Ship Rules You Can Actually Prove</title>
-<meta name="description" content="Graphula reads a set of if-then rules and shows the exact ranges of inputs where the answer stays the same, and which settings make those rules agree with examples you have already labeled."/>
-<meta property="og:title" content="Graphula v0.2.0 — Ship Rules You Can Actually Prove"/>
-<meta property="og:description" content="Exact decisions, hidden cliffs, max-margin 2D tuning regions, held-out &amp; k-fold consensus, and certified directional descent at ~51.6k rows/sec locally. Zero floats, zero dependencies."/>
-<meta property="og:image" content="https://graphula-io.github.io/graphula/assets/social-preview.png"/>
-<meta property="og:type" content="website"/>
-<meta name="twitter:card" content="summary_large_image"/>
-<link rel="icon" type="image/svg+xml" href="assets/logo-mark.svg"/>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>Graphula — Exact Decision Geometry · Open Core, Hosted API, GraphulaMCP &amp; Verticals</title>
+<meta name="description" content="Graphula reads a set of if-then rules and shows the exact ranges of inputs where the answer stays the same, and which settings make those rules agree with examples you have already labeled." />
+<meta property="og:title" content="Graphula — Exact Decision Geometry Platform" />
+<meta property="og:description" content="Exact rational decision geometry from Apache-2.0 Open Core to Hosted API, GraphulaMCP, GraphulaAI, CoVoice, Graphula Traffic, and Graphula Trade." />
+<meta property="og:image" content="https://graphula-io.github.io/graphula/assets/social-preview.png" />
+<meta property="og:type" content="website" />
+<meta name="twitter:card" content="summary_large_image" />
+<link rel="icon" type="image/svg+xml" href="assets/logo-mark.svg" />
 <style>
   :root {
-    --bg: #070B13;
-    --bg-elev: #0C1220;
-    --bg-card: #101727;
-    --bg-code: #080C15;
-    --border: #1E293B;
-    --border-hi: #334155;
-    --ink: #F8FAFC;
-    --ink-mid: #CBD5E1;
-    --ink-dim: #94A3B8;
-    --ink-faint: #64748B;
-    --teal: #38BDF8;
-    --teal-soft: rgba(56, 189, 248, 0.12);
-    --crimson: #60A5FA;
-    --crimson-soft: rgba(96, 165, 250, 0.12);
-    --indigo: #818CF8;
-    --indigo-soft: rgba(129, 140, 248, 0.13);
-    --amber: #7DD3FC;
-    --amber-soft: rgba(56, 189, 248, 0.13);
-    --sans: -apple-system, BlinkMacSystemFont, 'SF Pro Display', 'Inter', 'Segoe UI', Helvetica, Arial, sans-serif;
-    --mono: 'SF Mono', ui-monospace, 'JetBrains Mono', Menlo, Consolas, monospace;
+    --bg-deep: #040711;
+    --bg-mid: #081022;
+    --glass: rgba(11, 18, 34, 0.72);
+    --glass-strong: rgba(13, 21, 39, 0.92);
+    --border: rgba(148, 184, 232, 0.16);
+    --border-hi: rgba(56, 189, 248, 0.45);
+    --border-amber: rgba(251, 191, 36, 0.40);
+    --text: #f3f7ff;
+    --muted: #98abc9;
+    --dim: #64799a;
+    --sky: #38bdf8;
+    --cyan: #22d3ee;
+    --emerald: #34d399;
+    --amber: #fbbf24;
+    --amber-soft: #fde68a;
+    --rose: #fb7185;
+    --violet: #a78bfa;
+    --mono: ui-monospace, "SF Mono", Menlo, Consolas, monospace;
+    --sans: -apple-system, BlinkMacSystemFont, "Inter", "Segoe UI", Roboto, sans-serif;
   }
-  * { box-sizing: border-box; }
+
+  * { box-sizing: border-box; margin: 0; padding: 0; }
   html { scroll-behavior: smooth; }
   body {
-    margin: 0;
-    background:
-      radial-gradient(62% 42% at 84% 0%, rgba(37, 99, 235, 0.18), transparent 70%),
-      radial-gradient(56% 42% at 14% 4%, rgba(56, 189, 248, 0.14), transparent 70%),
-      radial-gradient(50% 35% at 50% 48%, rgba(29, 78, 216, 0.08), transparent 70%),
-      var(--bg);
-    color: var(--ink);
+    background: var(--bg-deep);
+    color: var(--text);
     font-family: var(--sans);
-    line-height: 1.5;
+    overflow-x: hidden;
     -webkit-font-smoothing: antialiased;
   }
-  a { color: inherit; }
-  code { font-family: var(--mono); font-size: 0.88em; color: var(--teal); }
 
-  /* Top Sticky Bar */
-  .topbar {
+  /* Atmospheric Spectral Pure + Solar Amber Horizon */
+  .ambient {
+    position: fixed;
+    inset: 0;
+    pointer-events: none;
+    z-index: 0;
+    background:
+      radial-gradient(1080px 600px at 50% 12%, rgba(14, 165, 233, 0.15), transparent 64%),
+      radial-gradient(840px 520px at 14% 40%, rgba(29, 78, 216, 0.13), transparent 62%),
+      radial-gradient(820px 540px at 86% 36%, rgba(251, 191, 36, 0.09), transparent 60%),
+      radial-gradient(960px 620px at 50% 85%, rgba(56, 189, 248, 0.08), transparent 68%),
+      linear-gradient(180deg, #050915 0%, #081022 48%, #040710 100%);
+  }
+  .ambient::after {
+    content: "";
+    position: absolute;
+    inset: 0;
+    background-image: radial-gradient(rgba(148, 184, 232, 0.10) 1px, transparent 1px);
+    background-size: 32px 32px;
+    mask-image: radial-gradient(ellipse 80% 60% at 50% 24%, #000 10%, transparent 82%);
+    -webkit-mask-image: radial-gradient(ellipse 80% 60% at 50% 24%, #000 10%, transparent 82%);
+  }
+
+  .page { position: relative; z-index: 1; }
+  .wrap { max-width: 1240px; margin: 0 auto; padding: 0 28px; }
+
+  /* Sticky Glass Navigation (Open Source pinned top-right!) */
+  nav.top-nav {
     position: sticky;
     top: 0;
-    z-index: 40;
-    backdrop-filter: blur(14px);
-    -webkit-backdrop-filter: blur(14px);
-    background: rgba(7, 11, 19, 0.82);
-    border-bottom: 1px solid rgba(30, 41, 59, 0.85);
-  }
-  .topbar-inner {
-    max-width: 1180px;
-    margin: 0 auto;
-    padding: 13px 24px;
+    z-index: 60;
     display: flex;
     align-items: center;
     justify-content: space-between;
     gap: 16px;
-    flex-wrap: wrap;
+    padding: 13px 28px;
+    background: rgba(5, 9, 21, 0.80);
+    backdrop-filter: blur(18px);
+    -webkit-backdrop-filter: blur(18px);
+    border-bottom: 1px solid rgba(148, 184, 232, 0.12);
   }
-  .brand { display: flex; align-items: center; gap: 12px; text-decoration: none; }
-  .bat-wrap { width: 46px; height: 32px; display: flex; align-items: center; justify-content: center; }
-  .bat-wrap img {
-    width: 46px; height: auto;
-    animation: glide 4.2s ease-in-out infinite;
-    filter: drop-shadow(0 4px 10px rgba(56, 189, 248, 0.30));
-  }
-  @keyframes glide {
-    0%, 100% { transform: translateY(0px) rotate(-1deg); }
-    50% { transform: translateY(-4px) rotate(1.2deg); }
-  }
-  .brand-name { font-size: 1.25rem; font-weight: 800; letter-spacing: -0.03em; }
-  .ver-pill {
-    font-family: var(--mono); font-size: 0.7rem; font-weight: 700;
-    padding: 3px 8px; border-radius: 999px;
-    background: var(--amber-soft); color: var(--amber);
-    border: 1px solid rgba(56, 189, 248, 0.38);
+  .nav-brand {
+    display: flex;
+    align-items: center;
+    gap: 11px;
     text-decoration: none;
+    color: var(--text);
   }
-  .nav { display: flex; align-items: center; gap: 18px; flex-wrap: wrap; }
-  .nav a.nav-link {
-    font-size: 0.88rem; font-weight: 600; color: var(--ink-dim);
-    text-decoration: none; transition: color 140ms;
+  .nav-brand .name { font-size: 16.5px; font-weight: 780; letter-spacing: -0.025em; }
+  .nav-links { display: flex; align-items: center; gap: 24px; }
+  .nav-links a {
+    color: var(--muted);
+    text-decoration: none;
+    font-size: 13.5px;
+    font-weight: 560;
+    transition: color 0.16s;
   }
-  .nav a.nav-link:hover { color: var(--ink); }
+  .nav-links a:hover { color: #fff; }
+
+  .nav-right { display: flex; align-items: center; gap: 10px; }
+
+  /* Buttons */
   .btn {
-    display: inline-flex; align-items: center; justify-content: center; gap: 7px;
-    padding: 9px 15px; border-radius: 10px;
-    font-size: 0.87rem; font-weight: 650; text-decoration: none;
-    border: 1px solid var(--border-hi); color: var(--ink-mid); background: var(--bg-card);
-    transition: border-color 140ms, color 140ms, transform 140ms, background 140ms;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 7px;
+    border-radius: 11px;
+    font-size: 13.5px;
+    font-weight: 650;
+    padding: 11px 19px;
+    text-decoration: none;
     cursor: pointer;
+    border: 1px solid var(--border);
+    background: rgba(12, 20, 38, 0.84);
+    color: var(--text);
+    transition: all 0.18s ease;
+    white-space: nowrap;
   }
-  .btn:hover { border-color: var(--teal); color: var(--ink); transform: translateY(-1px); }
+  .btn:hover { border-color: var(--sky); color: #fff; transform: translateY(-1px); }
+  .btn.oss {
+    border-color: rgba(56, 189, 248, 0.42);
+    background: rgba(14, 165, 233, 0.12);
+    color: #bae6fd;
+  }
+  .btn.oss:hover { border-color: var(--cyan); background: rgba(14, 165, 233, 0.22); color: #fff; }
   .btn.primary {
-    background: linear-gradient(135deg, #0EA5E9, #2563EB);
-    border-color: #7DD3FC;
-    color: #F0F9FF;
-    font-weight: 750;
+    border: none;
+    background: linear-gradient(135deg, #0ea5e9, #2563eb);
+    color: #fff;
+    box-shadow: 0 10px 28px rgba(14, 165, 233, 0.28);
   }
-  .btn.primary:hover { filter: brightness(1.08); color: #FFFFFF; }
-  .btn.sm { padding: 7px 12px; font-size: 0.8rem; border-radius: 8px; }
+  .btn.primary:hover { box-shadow: 0 14px 34px rgba(56, 189, 248, 0.40); }
+  .btn.amber {
+    border: 1px solid rgba(251, 191, 36, 0.56);
+    background: linear-gradient(135deg, #f59e0b, #d97706);
+    color: #0b0f19;
+    font-weight: 760;
+    box-shadow: 0 10px 28px rgba(245, 158, 11, 0.26);
+  }
+  .btn.amber:hover { filter: brightness(1.08); color: #050811; }
+  .btn.sm { padding: 7px 13px; font-size: 12px; border-radius: 9px; }
 
-  .wrap { max-width: 1180px; margin: 0 auto; padding: 0 24px; }
-
-  /* Hero */
-  .hero { padding: 56px 0 38px; text-align: center; }
   .eyebrow {
-    display: inline-flex; align-items: center; gap: 8px;
-    padding: 6px 14px; border-radius: 999px;
-    background: var(--teal-soft); border: 1px solid rgba(56, 189, 248, 0.35);
-    font-family: var(--mono); font-size: 0.74rem; font-weight: 700; letter-spacing: 0.06em;
-    color: var(--teal); margin-bottom: 20px;
+    display: inline-flex;
+    align-items: center;
+    gap: 8px;
+    font-family: var(--mono);
+    font-size: 11px;
+    font-weight: 660;
+    letter-spacing: 0.09em;
+    text-transform: uppercase;
+    color: var(--sky);
+    background: rgba(56, 189, 248, 0.10);
+    border: 1px solid rgba(56, 189, 248, 0.28);
+    padding: 6px 14px;
+    border-radius: 999px;
+    margin-bottom: 16px;
   }
-  .eyebrow .dot { width: 7px; height: 7px; border-radius: 50%; background: var(--teal); }
+  .eyebrow.amber {
+    color: var(--amber-soft);
+    background: rgba(251, 191, 36, 0.10);
+    border-color: rgba(251, 191, 36, 0.34);
+  }
+  .pill-tag {
+    font-family: var(--mono);
+    font-size: 10px;
+    font-weight: 700;
+    letter-spacing: 0.06em;
+    text-transform: uppercase;
+    padding: 3px 8px;
+    border-radius: 6px;
+    border: 1px solid;
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+  }
+  .pill-tag.open    { color: #6ee7b7; border-color: rgba(52, 211, 153, 0.36); background: rgba(52, 211, 153, 0.10); }
+  .pill-tag.premium { color: #fde68a; border-color: rgba(251, 191, 36, 0.44); background: rgba(251, 191, 36, 0.12); }
+  .pill-tag.preview { color: #c4b5fd; border-color: rgba(167, 139, 250, 0.38); background: rgba(167, 139, 250, 0.10); }
+  .pill-tag.sky     { color: #7dd3fc; border-color: rgba(56, 189, 248, 0.36); background: rgba(56, 189, 248, 0.10); }
+
+  /* HERO + FUSED BAT CONSTELLATION (ZERO FLOATING TAG PILES!) */
+  section.hero { padding: 46px 0 46px; text-align: center; }
   .hero h1 {
-    margin: 0 auto 18px;
-    max-width: 820px;
-    font-size: clamp(2.25rem, 5.2vw, 3.65rem);
-    font-weight: 850;
-    line-height: 1.07;
-    letter-spacing: -0.04em;
+    font-size: clamp(32px, 4.7vw, 56px);
+    font-weight: 820;
+    letter-spacing: -0.038em;
+    line-height: 1.08;
+    max-width: 900px;
+    margin: 0 auto;
   }
-  .hero h1 .grad {
-    background: linear-gradient(95deg, #E0F2FE 0%, #38BDF8 50%, #2563EB 100%);
+  .hero h1 .grad-sky {
+    background: linear-gradient(95deg, #e0f2fe 0%, #38bdf8 52%, #22d3ee 100%);
     -webkit-background-clip: text;
     -webkit-text-fill-color: transparent;
-    background-clip: text;
   }
-  .hero .lead {
-    margin: 0 auto 28px;
-    max-width: 720px;
-    font-size: 1.08rem;
-    color: var(--ink-dim);
-    line-height: 1.62;
+  .hero h1 .grad-amber {
+    background: linear-gradient(95deg, #fef3c7 0%, #fbbf24 55%, #f59e0b 100%);
+    -webkit-background-clip: text;
+    -webkit-text-fill-color: transparent;
   }
-  .hero .lead strong { color: var(--ink); }
-  .hero-cta { display: flex; justify-content: center; gap: 12px; flex-wrap: wrap; margin-bottom: 40px; }
+  .hero p.lead {
+    margin: 16px auto 24px;
+    max-width: 740px;
+    font-size: 16px;
+    line-height: 1.58;
+    color: var(--muted);
+  }
+  .hero p.lead strong { color: #f1f6ff; font-weight: 600; }
+  .hero-actions { display: flex; justify-content: center; gap: 12px; flex-wrap: wrap; margin-bottom: 26px; }
 
-  /* Receipts Strip */
-  .receipts {
+  /* Hub Stage with Fused Segmented Top Bezel (NO loose tag pills!) */
+  .hub-stage {
+    position: relative;
+    border-radius: 24px;
+    border: 1px solid rgba(56, 189, 248, 0.22);
+    background:
+      radial-gradient(580px 360px at 50% 54%, rgba(14, 165, 233, 0.14), transparent 70%),
+      radial-gradient(460px 260px at 50% 88%, rgba(251, 191, 36, 0.08), transparent 70%),
+      linear-gradient(180deg, rgba(9, 15, 31, 0.86) 0%, rgba(5, 9, 20, 0.94) 100%);
+    box-shadow: 0 28px 80px rgba(0, 0, 0, 0.56), inset 0 1px 0 rgba(255, 255, 255, 0.06);
+    overflow: hidden;
+  }
+  .hub-bezel {
     display: grid;
-    grid-template-columns: repeat(4, minmax(0, 1fr));
-    gap: 14px;
-    text-align: left;
+    grid-template-columns: repeat(6, minmax(0, 1fr));
+    background: rgba(5, 9, 20, 0.86);
+    border-bottom: 1px solid rgba(148, 184, 232, 0.14);
   }
-  @media (max-width: 860px) { .receipts { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
-  @media (max-width: 500px) { .receipts { grid-template-columns: 1fr; } }
-  .receipt {
-    background: var(--bg-card);
-    border: 1px solid var(--border);
-    border-radius: 14px;
-    padding: 16px 18px;
+  .hub-seg {
+    min-width: 0;
+    border: none;
+    border-right: 1px solid rgba(148, 184, 232, 0.10);
+    background: transparent;
+    color: var(--muted);
+    padding: 13px 10px;
+    cursor: pointer;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    gap: 8px;
+    font-size: 12.5px;
+    font-weight: 640;
+    transition: all 0.16s ease;
+    white-space: nowrap;
   }
-  .receipt .val {
-    font-family: var(--mono);
-    font-size: 1.42rem;
-    font-weight: 800;
-    letter-spacing: -0.03em;
-    margin-bottom: 4px;
+  .hub-seg:last-child { border-right: none; }
+  .hub-seg:hover { color: #fff; background: rgba(255, 255, 255, 0.03); }
+  .hub-seg.active {
+    color: #fff;
+    background: linear-gradient(180deg, rgba(56, 189, 248, 0.16), rgba(56, 189, 248, 0.03));
+    box-shadow: inset 0 -2.5px 0 var(--sky);
   }
-  .receipt.c-teal .val { color: var(--teal); }
-  .receipt.c-amber .val { color: var(--amber); }
-  .receipt.c-indigo .val { color: var(--indigo); }
-  .receipt.c-crimson .val { color: var(--crimson); }
-  .receipt .lbl { font-size: 0.84rem; font-weight: 650; color: var(--ink); }
-  .receipt .sub { font-size: 0.76rem; color: var(--ink-faint); margin-top: 2px; font-family: var(--mono); }
+  .hub-seg.prem.active {
+    background: linear-gradient(180deg, rgba(251, 191, 36, 0.16), rgba(251, 191, 36, 0.03));
+    box-shadow: inset 0 -2.5px 0 var(--amber);
+    color: #fef3c7;
+  }
+  .seg-dot { width: 7px; height: 7px; border-radius: 50%; flex-shrink: 0; }
 
-  /* Sections */
-  section.block { padding: 48px 0 24px; scroll-margin-top: 76px; }
-  .sec-head {
+  .hub-svg-pad { padding: 12px 18px 8px; }
+  .hub-svg-pad svg { width: 100%; max-width: 100%; height: auto; display: block; user-select: none; }
+  .hub-node { cursor: pointer; transition: opacity 0.25s ease; }
+  .hub-node.dim { opacity: 0.22; }
+  .hub-edge { fill: none; transition: opacity 0.25s ease, stroke-width 0.25s ease; }
+  .hub-edge.dim { opacity: 0.10; }
+  @keyframes pulseRing { 0%,100% { transform: scale(1); opacity: 0.35; } 50% { transform: scale(1.06); opacity: 0.65; } }
+  .bat-ring { transform-origin: 640px 290px; animation: pulseRing 4.2s ease-in-out infinite; }
+  .unfold-pill { cursor: pointer; }
+  .unfold-pill:hover rect { stroke: #22d3ee; fill: rgba(14, 165, 233, 0.22); }
+  .step-chip { cursor: pointer; }
+
+  /* Spotlight Bar (Zero Width Truncation) */
+  .spotlight {
+    margin-top: 16px;
+    text-align: left;
+    border-radius: 18px;
+    border: 1px solid var(--border);
+    background: var(--glass-strong);
+    backdrop-filter: blur(16px);
+    padding: 20px 24px;
+    display: grid;
+    grid-template-columns: minmax(0, 1.35fr) minmax(0, 1fr) auto;
+    gap: 22px;
+    align-items: center;
+    box-shadow: 0 16px 40px rgba(0, 0, 0, 0.35);
+  }
+  .spotlight > * { min-width: 0; }
+  .spot-meta { display: flex; align-items: center; gap: 8px; margin-bottom: 6px; flex-wrap: wrap; }
+  .spot-title { font-size: 18.5px; font-weight: 720; letter-spacing: -0.02em; }
+  .spot-desc { font-size: 13.5px; color: var(--muted); line-height: 1.5; margin-top: 4px; }
+  .spot-metrics { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 10px; }
+  .sm-card {
+    min-width: 0;
+    background: rgba(4, 8, 18, 0.70);
+    border: 1px solid rgba(148, 184, 232, 0.12);
+    border-radius: 11px;
+    padding: 10px 12px;
+  }
+  .sm-val { font-family: var(--mono); font-size: 13.5px; font-weight: 760; color: var(--cyan); }
+  .sm-val.amber { color: var(--amber-soft); }
+  .sm-lbl { font-size: 11px; color: var(--muted); margin-top: 2px; line-height: 1.3; }
+
+  /* SECTION HEADERS */
+  section.block { padding: 54px 0; }
+  .sec-header {
     display: flex;
     align-items: flex-end;
     justify-content: space-between;
-    gap: 18px;
+    gap: 20px;
+    margin-bottom: 24px;
     flex-wrap: wrap;
+  }
+  .sec-header h2 {
+    font-size: clamp(24px, 3.1vw, 38px);
+    font-weight: 780;
+    letter-spacing: -0.032em;
+    line-height: 1.12;
+  }
+  .sec-header p { color: var(--muted); font-size: 14.5px; max-width: 540px; line-height: 1.54; }
+
+  /* INTERACTIVE 3D STAGE WITH FUSED DIMENSIONAL SPINE */
+  .stage-shell {
+    border-radius: 24px;
+    border: 1px solid rgba(56, 189, 248, 0.22);
+    background:
+      radial-gradient(720px 440px at 50% 52%, rgba(14, 165, 233, 0.13), transparent 72%),
+      linear-gradient(180deg, rgba(7, 13, 27, 0.94), rgba(4, 7, 16, 0.98));
+    box-shadow: 0 32px 84px rgba(0, 0, 0, 0.58), inset 0 1px 0 rgba(255, 255, 255, 0.06);
+    overflow: hidden;
+  }
+  .dim-spine-bar {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 20px;
+    padding: 14px 24px;
+    background: rgba(6, 12, 26, 0.82);
+    border-bottom: 1px solid rgba(148, 184, 232, 0.13);
+  }
+  .dim-spine-wrap {
+    flex: 1;
+    min-width: 0;
+    position: relative;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    max-width: 780px;
+    padding: 2px 6px;
+  }
+  .dim-spine-track {
+    position: absolute;
+    left: 28px; right: 28px; top: 13px; height: 2px;
+    background: linear-gradient(90deg, rgba(167,139,250,0.32), rgba(56,189,248,0.44) 55%, rgba(251,191,36,0.36));
+    z-index: 0;
+  }
+  .spine-node {
+    position: relative; z-index: 1; border: none; background: transparent; color: var(--muted);
+    cursor: pointer; display: flex; flex-direction: column; align-items: center; gap: 5px;
+    padding: 0 8px; transition: transform 0.16s ease, color 0.16s ease;
+  }
+  .spine-node:hover { color: #fff; transform: translateY(-1px); }
+  .spine-dot {
+    width: 24px; height: 24px; border-radius: 999px; background: #071022;
+    border: 1.5px solid rgba(148, 184, 232, 0.38);
+    display: flex; align-items: center; justify-content: center; transition: all 0.2s ease;
+  }
+  .spine-dot::after { content: ""; width: 7px; height: 7px; border-radius: 50%; background: rgba(148, 184, 232, 0.48); transition: all 0.2s ease; }
+  .spine-node.preview .spine-dot { border-color: rgba(167, 139, 250, 0.50); }
+  .spine-node.preview .spine-dot::after { background: rgba(167, 139, 250, 0.75); }
+  .spine-node.premium .spine-dot { border-color: rgba(251, 191, 36, 0.55); }
+  .spine-node.premium .spine-dot::after { background: rgba(251, 191, 36, 0.85); }
+  .spine-node.active .spine-dot, .spine-node.tour-hit .spine-dot {
+    border-color: var(--cyan); background: rgba(14, 165, 233, 0.22);
+    box-shadow: 0 0 18px rgba(34, 211, 238, 0.55); transform: scale(1.12);
+  }
+  .spine-node.active .spine-dot::after, .spine-node.tour-hit .spine-dot::after { background: #fff; box-shadow: 0 0 8px #22d3ee; }
+  .spine-node.premium.active .spine-dot { border-color: var(--amber); background: rgba(251, 191, 36, 0.22); box-shadow: 0 0 18px rgba(251, 191, 36, 0.48); }
+  .spine-node.tour-path .spine-dot { border-color: rgba(34, 211, 238, 0.65); }
+  .spine-code { font-family: var(--mono); font-size: 12.5px; font-weight: 800; color: var(--muted); }
+  .spine-sub { font-size: 10.5px; color: var(--dim); }
+  .spine-node.active .spine-code, .spine-node.tour-hit .spine-code { color: #fff; }
+  .spine-node.active .spine-sub, .spine-node.tour-hit .spine-sub { color: #7dd3fc; }
+  .spine-node.premium.active .spine-sub { color: #fde68a; }
+  .spine-divider { width: 1px; height: 36px; background: rgba(148, 184, 232, 0.16); flex-shrink: 0; }
+  .tour-pill {
+    border: 1px solid rgba(56, 189, 248, 0.36); background: rgba(14, 165, 233, 0.10); color: #bae6fd;
+    font-size: 12.5px; font-weight: 650; padding: 10px 16px; border-radius: 12px; cursor: pointer;
+    display: inline-flex; align-items: center; gap: 9px; white-space: nowrap; transition: all 0.2s ease; flex-shrink: 0;
+  }
+  .tour-pill:hover { color: #fff; border-color: var(--cyan); background: rgba(14, 165, 233, 0.20); }
+  .tour-pill.active { color: #fff; background: linear-gradient(135deg, rgba(14, 165, 233, 0.32), rgba(37, 99, 235, 0.34)); border-color: var(--cyan); box-shadow: 0 0 26px rgba(34, 211, 238, 0.26); }
+  .tour-dot { width: 8px; height: 8px; border-radius: 50%; background: var(--cyan); box-shadow: 0 0 10px var(--cyan); }
+  @keyframes livePulse { 0%,100% { opacity: 1; transform: scale(1); } 50% { opacity: 0.45; transform: scale(0.8); } }
+  .tour-pill.active .tour-dot { animation: livePulse 1.5s ease-in-out infinite; }
+
+  .canvas-viewport { position: relative; height: 530px; overflow: hidden; }
+  canvas#scene3d { width: 100%; height: 100%; display: block; cursor: grab; }
+  canvas#scene3d:active { cursor: grabbing; }
+  .hud-top-left { position: absolute; top: 18px; left: 20px; pointer-events: none; max-width: 450px; }
+  .hud-kicker { font-family: var(--mono); font-size: 10.5px; font-weight: 700; letter-spacing: 0.09em; text-transform: uppercase; color: var(--cyan); }
+  .hud-title { font-size: 20px; font-weight: 750; letter-spacing: -0.02em; margin-top: 3px; }
+  .hud-sub { font-size: 13px; color: var(--muted); margin-top: 4px; line-height: 1.45; }
+  .hud-top-right { position: absolute; top: 18px; right: 20px; display: flex; gap: 10px; pointer-events: none; }
+  .hud-stat { background: rgba(6, 11, 24, 0.80); backdrop-filter: blur(12px); border: 1px solid var(--border); border-radius: 12px; padding: 9px 13px; min-width: 118px; }
+  .hud-stat .hk { font-family: var(--mono); font-size: 9.5px; text-transform: uppercase; letter-spacing: 0.07em; color: var(--dim); }
+  .hud-stat .hv { font-family: var(--mono); font-size: 13.5px; font-weight: 750; margin-top: 2px; color: #fff; }
+  .hud-bottom {
+    position: absolute; left: 20px; right: 20px; bottom: 18px;
+    display: flex; align-items: center; justify-content: space-between; gap: 16px; flex-wrap: wrap;
+    background: rgba(7, 13, 27, 0.84); backdrop-filter: blur(14px);
+    border: 1px solid var(--border); border-radius: 14px; padding: 11px 16px;
+  }
+  .hud-sliders { display: flex; align-items: center; gap: 16px; flex-wrap: wrap; flex: 1; }
+  .hs { display: flex; align-items: center; gap: 10px; font-family: var(--mono); font-size: 11.5px; color: var(--muted); }
+  .hs input[type="range"] { width: 125px; accent-color: var(--sky); cursor: pointer; }
+  .hs strong { color: #fff; min-width: 52px; }
+  .mini-toggle { display: inline-flex; background: rgba(4, 8, 18, 0.85); border: 1px solid var(--border); border-radius: 8px; padding: 2px; gap: 2px; }
+  .mini-toggle button { border: none; background: transparent; color: var(--muted); font-family: var(--mono); font-size: 11px; font-weight: 600; padding: 5px 10px; border-radius: 6px; cursor: pointer; }
+  .mini-toggle button.active { background: rgba(56, 189, 248, 0.22); color: #fff; }
+  .play-btn { border: 1px solid rgba(56, 189, 248, 0.45); background: linear-gradient(135deg, rgba(14, 165, 233, 0.24), rgba(37, 99, 235, 0.28)); color: #fff; font-family: var(--mono); font-size: 11px; font-weight: 700; padding: 6px 12px; border-radius: 8px; cursor: pointer; }
+  .play-btn.playing { background: linear-gradient(135deg, rgba(52, 211, 153, 0.26), rgba(14, 165, 233, 0.26)); border-color: var(--emerald); }
+  .orbit-hint { font-family: var(--mono); font-size: 10.5px; color: var(--dim); white-space: nowrap; }
+
+  /* PREMIUM DELIVERY PILLARS (CLEAN TYPOGRAPHY, NO TAG SOUP) */
+  .pillars-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 18px; }
+  .pillar-card {
+    min-width: 0;
+    border-radius: 20px;
+    border: 1px solid rgba(251, 191, 36, 0.20);
+    background: radial-gradient(320px 180px at 95% 5%, rgba(251, 191, 36, 0.08), transparent 70%), var(--glass);
+    backdrop-filter: blur(12px);
+    padding: 24px;
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+    transition: border-color 0.18s, transform 0.18s;
+  }
+  .pillar-card:hover { border-color: rgba(251, 191, 36, 0.50); transform: translateY(-2px); }
+  .pillar-num { font-family: var(--mono); font-size: 11px; font-weight: 750; color: var(--amber); letter-spacing: 0.08em; }
+  .pillar-card h3 { font-size: 18.5px; font-weight: 740; letter-spacing: -0.02em; color: #fff; }
+  .pillar-card p { font-size: 13.5px; color: var(--muted); line-height: 1.56; flex: 1; }
+  .pillar-foot {
+    padding-top: 10px;
+    border-top: 1px solid rgba(148, 184, 232, 0.12);
+    font-family: var(--mono);
+    font-size: 11px;
+    color: #bae6fd;
+  }
+
+  /* VERTICAL CONSOLE PREVIEWER */
+  .suite-shell {
+    border-radius: 24px;
+    border: 1px solid rgba(251, 191, 36, 0.26);
+    background: radial-gradient(620px 380px at 20% 20%, rgba(251, 191, 36, 0.07), transparent 70%), rgba(7, 12, 25, 0.92);
+    box-shadow: 0 30px 80px rgba(0, 0, 0, 0.52);
+    overflow: hidden;
+  }
+  .suite-tabs { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); border-bottom: 1px solid rgba(148, 184, 232, 0.14); background: rgba(5, 9, 20, 0.86); }
+  .suite-tab {
+    min-width: 0; border: none; border-right: 1px solid rgba(148, 184, 232, 0.10); background: transparent; color: var(--muted);
+    padding: 16px 18px; text-align: left; cursor: pointer; display: flex; flex-direction: column; gap: 4px; transition: all 0.18s;
+  }
+  .suite-tab:last-child { border-right: none; }
+  .suite-tab:hover { background: rgba(255, 255, 255, 0.03); color: #fff; }
+  .suite-tab.active { background: linear-gradient(180deg, rgba(251, 191, 36, 0.15), rgba(251, 191, 36, 0.03)); box-shadow: inset 0 -2.5px 0 var(--amber); color: #fff; }
+  .suite-tab .st-name { font-size: 15px; font-weight: 740; }
+  .suite-tab .st-meta { font-family: var(--mono); font-size: 10.5px; color: var(--amber-soft); }
+  .suite-body { display: grid; grid-template-columns: minmax(0, 1.05fr) minmax(0, 1.15fr); gap: 28px; padding: 28px; align-items: center; }
+  .suite-body > * { min-width: 0; }
+  .suite-info h3 { font-size: 24px; font-weight: 760; letter-spacing: -0.025em; margin-top: 8px; }
+  .suite-info p { font-size: 14px; color: var(--muted); line-height: 1.58; margin-top: 10px; }
+  .delivery-row { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; margin: 18px 0; }
+  .del-box { min-width: 0; background: rgba(4, 8, 18, 0.72); border: 1px solid rgba(148, 184, 232, 0.14); border-radius: 12px; padding: 12px 14px; }
+  .del-box .dk { font-family: var(--mono); font-size: 10px; text-transform: uppercase; letter-spacing: 0.07em; color: var(--amber); }
+  .del-box .dv { font-size: 13px; font-weight: 650; color: #fff; margin-top: 4px; }
+  .console-frame { min-width: 0; border-radius: 16px; border: 1px solid rgba(56, 189, 248, 0.24); background: #050a16; overflow: hidden; box-shadow: 0 20px 54px rgba(0, 0, 0, 0.55); }
+  .console-bar { display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 10px 14px; background: rgba(11, 18, 34, 0.92); border-bottom: 1px solid rgba(148, 184, 232, 0.14); font-family: var(--mono); font-size: 11px; color: var(--muted); }
+  .console-dots { display: flex; gap: 6px; }
+  .console-dots span { width: 9px; height: 9px; border-radius: 50%; }
+  .console-dots span:nth-child(1) { background: #fb7185; }
+  .console-dots span:nth-child(2) { background: #fbbf24; }
+  .console-dots span:nth-child(3) { background: #34d399; }
+  .console-content { padding: 18px; display: flex; flex-direction: column; gap: 12px; }
+  .c-row { background: rgba(10, 17, 32, 0.85); border: 1px solid rgba(148, 184, 232, 0.13); border-radius: 11px; padding: 12px 14px; }
+  .c-row.hi-amber { border-color: rgba(251, 191, 36, 0.42); background: rgba(251, 191, 36, 0.07); }
+  .c-row.hi-green { border-color: rgba(52, 211, 153, 0.40); background: rgba(52, 211, 153, 0.07); }
+  .c-lbl { font-family: var(--mono); font-size: 10px; text-transform: uppercase; letter-spacing: 0.07em; color: var(--dim); margin-bottom: 5px; }
+  .c-val { font-size: 13px; color: #f1f6ff; line-height: 1.48; overflow-wrap: anywhere; }
+  .c-mono { font-family: var(--mono); font-size: 11.5px; color: #7dd3fc; line-height: 1.5; overflow-wrap: anywhere; }
+  .c-metrics { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; }
+  .c-m { min-width: 0; background: rgba(4, 8, 18, 0.82); border: 1px solid rgba(148, 184, 232, 0.12); border-radius: 9px; padding: 9px 10px; }
+  .c-m .v { font-family: var(--mono); font-size: 13px; font-weight: 760; color: var(--emerald); }
+  .c-m .v.amber { color: var(--amber-soft); }
+  .c-m .k { font-size: 10.5px; color: var(--dim); margin-top: 2px; }
+
+  /* REAL SIDE-BY-SIDE COMPARISON MATRIX + PLANS */
+  .cmp-wrap {
+    overflow-x: auto;
+    border-radius: 20px;
+    border: 1px solid var(--border);
+    background: var(--glass-strong);
     margin-bottom: 24px;
   }
-  .sec-kicker {
+  table.cmp-table { width: 100%; border-collapse: collapse; min-width: 680px; font-size: 13.5px; }
+  table.cmp-table th, table.cmp-table td {
+    text-align: left;
+    padding: 15px 18px;
+    border-bottom: 1px solid rgba(148, 184, 232, 0.12);
+    vertical-align: top;
+    line-height: 1.48;
+  }
+  table.cmp-table th {
     font-family: var(--mono);
-    font-size: 0.74rem;
-    font-weight: 700;
-    letter-spacing: 0.08em;
-    text-transform: uppercase;
-    color: var(--teal);
-    margin-bottom: 6px;
-  }
-  .sec-head h2 {
-    margin: 0;
-    font-size: clamp(1.55rem, 3vw, 2.15rem);
-    font-weight: 800;
-    letter-spacing: -0.03em;
-  }
-  .sec-sub { margin: 8px 0 0; color: var(--ink-dim); max-width: 680px; font-size: 0.96rem; }
-
-  /* Filter Pills */
-  .filters { display: flex; gap: 8px; flex-wrap: wrap; }
-  .filter-btn {
-    font-family: var(--mono);
-    font-size: 0.78rem;
-    font-weight: 650;
-    padding: 7px 13px;
-    border-radius: 999px;
-    border: 1px solid var(--border);
-    background: var(--bg-elev);
-    color: var(--ink-dim);
-    cursor: pointer;
-    transition: all 140ms;
-  }
-  .filter-btn:hover { border-color: var(--border-hi); color: var(--ink); }
-  .filter-btn.active { background: var(--teal-soft); border-color: rgba(56, 189, 248, 0.55); color: var(--teal); }
-
-  /* Use Case Cards */
-  .use-grid {
-    display: grid;
-    grid-template-columns: repeat(3, minmax(0, 1fr));
-    gap: 18px;
-  }
-  @media (max-width: 980px) { .use-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
-  @media (max-width: 640px) { .use-grid { grid-template-columns: 1fr; } }
-
-  .uc-card {
-    background: var(--bg-card);
-    border: 1.2px solid var(--border);
-    border-radius: 16px;
-    padding: 20px;
-    display: flex;
-    flex-direction: column;
-    gap: 12px;
-    transition: border-color 150ms, transform 150ms;
-  }
-  .uc-card:hover { border-color: var(--border-hi); transform: translateY(-2px); }
-  .uc-card.hidden { display: none; }
-  .uc-top { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
-  .tag-pill {
-    font-family: var(--mono);
-    font-size: 0.69rem;
-    font-weight: 700;
-    letter-spacing: 0.05em;
-    text-transform: uppercase;
-    padding: 4px 9px;
-    border-radius: 6px;
-  }
-  .tag-teal { background: var(--teal-soft); color: var(--teal); }
-  .tag-crimson { background: var(--crimson-soft); color: var(--crimson); }
-  .tag-indigo { background: var(--indigo-soft); color: var(--indigo); }
-  .tag-amber { background: var(--amber-soft); color: var(--amber); }
-  .status-chip {
-    font-family: var(--mono);
-    font-size: 0.68rem;
-    color: var(--ink-faint);
-    border: 1px solid var(--border);
-    border-radius: 999px;
-    padding: 2px 8px;
-  }
-  .status-chip.live { color: var(--teal); border-color: rgba(56, 189, 248, 0.35); }
-  .uc-card h3 { margin: 0; font-size: 1.08rem; font-weight: 750; letter-spacing: -0.02em; }
-  .uc-row { font-size: 0.86rem; color: var(--ink-dim); line-height: 1.48; }
-  .uc-row b { color: var(--ink); font-weight: 650; }
-  .uc-receipt {
-    margin-top: auto;
-    background: var(--bg-code);
-    border: 1px solid var(--border);
-    border-radius: 10px;
-    padding: 10px 12px;
-    font-family: var(--mono);
-    font-size: 0.74rem;
-    line-height: 1.5;
-    color: var(--ink-mid);
-  }
-  .uc-receipt .cmd { color: var(--teal); font-weight: 700; }
-  .uc-receipt .hi { color: var(--amber); font-weight: 700; }
-  .uc-foot { display: flex; justify-content: space-between; align-items: center; gap: 10px; padding-top: 2px; }
-  .uc-link {
-    font-family: var(--mono);
-    font-size: 0.77rem;
-    font-weight: 700;
-    color: var(--teal);
-    text-decoration: none;
-    background: none;
-    border: 0;
-    padding: 0;
-    cursor: pointer;
-    white-space: nowrap;
-  }
-  .uc-link:hover { text-decoration: underline; }
-  .uc-meta { font-family: var(--mono); font-size: 0.72rem; color: var(--ink-faint); white-space: nowrap; }
-  @media (max-width: 500px) { .eyebrow { font-size: 0.65rem; padding: 5px 11px; } }
-
-  /* Two-layer AI + Graphula Pattern */
-  .stack-box {
-    background: var(--bg-card);
-    border: 1.2px solid var(--border);
-    border-radius: 18px;
-    padding: 24px;
-    display: grid;
-    grid-template-columns: 1fr auto 1fr;
-    gap: 18px;
-    align-items: center;
-    margin-bottom: 22px;
-  }
-  @media (max-width: 820px) { .stack-box { grid-template-columns: 1fr; } .stack-arrow { transform: rotate(90deg); justify-self: center; } }
-  .stack-layer {
-    background: var(--bg-code);
-    border: 1px solid var(--border);
-    border-radius: 14px;
-    padding: 18px 20px;
-  }
-  .stack-layer.g-layer { border-color: rgba(56, 189, 248, 0.45); box-shadow: inset 0 0 0 1px rgba(56, 189, 248, 0.12); }
-  .stack-layer .kicker { font-family: var(--mono); font-size: 0.72rem; font-weight: 700; letter-spacing: 0.06em; text-transform: uppercase; margin-bottom: 6px; }
-  .stack-layer h3 { margin: 0 0 6px; font-size: 1.08rem; }
-  .stack-layer p { margin: 0 0 10px; font-size: 0.87rem; color: var(--ink-dim); }
-  .stack-layer .io { font-family: var(--mono); font-size: 0.76rem; color: var(--ink-mid); background: #0E1525; padding: 8px 10px; border-radius: 8px; border: 1px solid var(--border); }
-  .stack-arrow { font-family: var(--mono); font-size: 1.4rem; color: var(--teal); font-weight: 800; padding: 0 4px; }
-
-  /* Two Kinds of Messy Data Split */
-  .messy-grid {
-    display: grid;
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-    gap: 16px;
-    margin-bottom: 22px;
-  }
-  @media (max-width: 780px) { .messy-grid { grid-template-columns: 1fr; } }
-  .messy-card {
-    background: var(--bg-card);
-    border: 1.2px solid var(--border);
-    border-radius: 16px;
-    padding: 20px 22px;
-  }
-  .messy-card.native {
-    border-color: rgba(56, 189, 248, 0.42);
-    background: linear-gradient(180deg, rgba(56, 189, 248, 0.07), var(--bg-card));
-  }
-  .messy-card .kicker {
-    font-family: var(--mono);
-    font-size: 0.72rem;
-    font-weight: 700;
-    letter-spacing: 0.06em;
-    text-transform: uppercase;
-    margin-bottom: 6px;
-  }
-  .messy-card h3 { margin: 0 0 8px; font-size: 1.04rem; font-weight: 750; }
-  .messy-card p { margin: 0 0 10px; font-size: 0.87rem; color: var(--ink-dim); line-height: 1.54; }
-  .messy-card ul { margin: 0; padding-left: 18px; font-size: 0.85rem; color: var(--ink-mid); line-height: 1.55; }
-  .messy-card li + li { margin-top: 4px; }
-  .messy-card a { color: var(--teal); text-decoration: none; }
-  .messy-card a:hover { text-decoration: underline; }
-
-  /* Problem -> Command Cookbook */
-  table.cmp td.cmd-col { font-family: var(--mono); font-size: 0.78rem; color: var(--teal); white-space: nowrap; }
-  table.cmp td.repo-col { font-family: var(--mono); font-size: 0.76rem; white-space: nowrap; }
-  table.cmp td.repo-col a { color: var(--indigo); text-decoration: none; }
-  table.cmp td.repo-col a:hover { text-decoration: underline; }
-
-  /* Comparison Table */
-  .table-wrap {
-    overflow-x: auto;
-    background: var(--bg-card);
-    border: 1.2px solid var(--border);
-    border-radius: 16px;
-  }
-  table.cmp { width: 100%; border-collapse: collapse; font-size: 0.86rem; min-width: 640px; }
-  table.cmp th, table.cmp td { text-align: left; padding: 13px 16px; border-bottom: 1px solid var(--border); vertical-align: top; }
-  table.cmp th { font-family: var(--mono); font-size: 0.76rem; text-transform: uppercase; letter-spacing: 0.05em; color: var(--ink-dim); background: rgba(9, 13, 22, 0.55); }
-  table.cmp th.col-g { color: var(--teal); }
-  table.cmp td:first-child { font-weight: 650; color: var(--ink); width: 22%; }
-  table.cmp td { color: var(--ink-dim); }
-  table.cmp td.col-g { color: var(--ink); background: rgba(56, 189, 248, 0.06); }
-  table.cmp tr:last-child td { border-bottom: 0; }
-
-  /* Interactive Demo Stage */
-  .tabs {
-    display: grid;
-    grid-template-columns: repeat(4, minmax(0, 1fr));
-    gap: 12px;
-    margin-bottom: 16px;
-  }
-  @media (max-width: 900px) { .tabs { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
-  @media (max-width: 540px) { .tabs { grid-template-columns: 1fr; } }
-  .tab {
-    text-align: left; cursor: pointer;
-    padding: 14px 16px; border-radius: 14px;
-    border: 1.5px solid var(--border); background: var(--bg-card); color: var(--ink);
-    font-family: inherit; transition: border-color 140ms, background 140ms, transform 140ms;
-  }
-  .tab:hover { border-color: var(--border-hi); transform: translateY(-1px); }
-  .tab.active {
-    border-color: var(--teal);
-    background: linear-gradient(180deg, rgba(56, 189, 248, 0.13), rgba(16, 23, 39, 0.98));
-  }
-  .tab .kicker { font-family: var(--mono); font-size: 0.71rem; font-weight: 700; letter-spacing: 0.06em; text-transform: uppercase; margin-bottom: 5px; }
-  .tab[data-accent="amber"] .kicker { color: var(--amber); }
-  .tab[data-accent="teal"] .kicker { color: var(--teal); }
-  .tab[data-accent="indigo"] .kicker { color: var(--indigo); }
-  .tab[data-accent="crimson"] .kicker { color: var(--crimson); }
-  .tab .title { font-weight: 750; font-size: 0.95rem; margin-bottom: 4px; }
-  .tab .desc { font-size: 0.79rem; color: var(--ink-dim); line-height: 1.38; }
-
-  .stage {
-    border: 1.5px solid var(--border);
-    border-radius: 16px;
-    background: #0b1120;
-    overflow: hidden;
-    box-shadow: 0 22px 55px rgba(0, 0, 0, 0.42);
-  }
-  .stage-bar {
-    display: flex; align-items: center; justify-content: space-between; gap: 12px;
-    padding: 12px 16px; background: var(--bg-card); border-bottom: 1px solid var(--border);
-  }
-  .cmd-pill {
-    flex: 1 1 320px; min-width: 0;
-    font-family: var(--mono); font-size: 0.77rem; color: var(--ink-mid);
-    background: var(--bg-code); border: 1px solid var(--border); border-radius: 8px;
-    padding: 7px 11px; overflow-x: auto; white-space: nowrap;
-  }
-  .cmd-pill .prompt { color: var(--teal); user-select: none; }
-  .stage-actions { display: flex; gap: 8px; align-items: center; flex-shrink: 0; }
-  .frame-wrap { width: 100%; height: 740px; background: #0b1120; }
-  iframe { width: 100%; height: 100%; border: 0; display: block; background: #0b1120; }
-
-  /* FAQ Grid */
-  .faq-grid {
-    display: grid;
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-    gap: 16px;
-  }
-  @media (max-width: 780px) { .faq-grid { grid-template-columns: 1fr; } }
-  .faq-card {
-    background: var(--bg-card);
-    border: 1.2px solid var(--border);
-    border-radius: 14px;
-    padding: 20px 22px;
-  }
-  .faq-card h3 {
-    margin: 0 0 8px;
-    font-size: 1rem;
+    font-size: 11px;
     font-weight: 750;
-    color: var(--ink);
-    letter-spacing: -0.015em;
+    letter-spacing: 0.07em;
+    text-transform: uppercase;
+    background: rgba(5, 9, 20, 0.85);
+    color: var(--muted);
   }
-  .faq-card p {
-    margin: 0;
-    font-size: 0.87rem;
-    color: var(--ink-dim);
-    line-height: 1.56;
-  }
-  .faq-card p + p { margin-top: 8px; }
-  .faq-card strong { color: var(--ink); }
+  table.cmp-table th.col-oss { color: var(--cyan); }
+  table.cmp-table th.col-pro { color: var(--amber-soft); background: rgba(251, 191, 36, 0.08); }
+  table.cmp-table th.col-ent { color: var(--amber); }
+  table.cmp-table td:first-child { font-weight: 680; color: #fff; width: 22%; }
+  table.cmp-table td { color: var(--muted); width: 26%; }
+  table.cmp-table td.col-pro { background: rgba(251, 191, 36, 0.04); color: #f1f6ff; }
+  table.cmp-table td strong { color: #fff; }
+  table.cmp-table tr:last-child td { border-bottom: none; }
 
-  /* Quickstart Strip */
-  .qs-grid {
-    display: grid;
-    grid-template-columns: 1fr 1.25fr;
-    gap: 18px;
-  }
-  @media (max-width: 860px) { .qs-grid { grid-template-columns: 1fr; } }
-  .qs-card {
-    background: var(--bg-card);
-    border: 1.2px solid var(--border);
-    border-radius: 16px;
-    padding: 20px;
-  }
-  .qs-card h3 { margin: 0 0 8px; font-size: 1.02rem; }
-  .qs-card p { margin: 0 0 12px; font-size: 0.86rem; color: var(--ink-dim); }
-  pre {
-    margin: 0;
-    background: var(--bg-code);
+  .plans-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 18px; align-items: stretch; }
+  .plan-card {
+    min-width: 0;
+    border-radius: 22px;
     border: 1px solid var(--border);
-    border-radius: 10px;
-    padding: 14px;
-    overflow-x: auto;
-    font-family: var(--mono);
-    font-size: 0.77rem;
-    line-height: 1.55;
-    color: var(--ink-mid);
-  }
-
-  /* Open Core vs Premium Subscription Tiers */
-  .tiers-grid {
-    display: grid;
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-    gap: 18px;
-  }
-  @media (max-width: 820px) { .tiers-grid { grid-template-columns: 1fr; } }
-  .tier-card {
-    background: var(--bg-card);
-    border: 1.2px solid var(--border);
-    border-radius: 18px;
-    padding: 24px;
+    background: var(--glass);
+    backdrop-filter: blur(14px);
+    padding: 26px 22px;
     display: flex;
     flex-direction: column;
-    gap: 12px;
+    gap: 13px;
   }
-  .tier-card.premium {
-    border-color: rgba(251, 191, 36, 0.38);
-    background:
-      radial-gradient(420px 240px at 90% 10%, rgba(251, 191, 36, 0.10), transparent 70%),
-      var(--bg-card);
-  }
-  .tier-badge {
-    display: inline-flex;
-    align-items: center;
-    gap: 6px;
-    width: fit-content;
-    font-family: var(--mono);
-    font-size: 0.72rem;
-    font-weight: 700;
-    letter-spacing: 0.06em;
-    text-transform: uppercase;
-    padding: 4px 10px;
-    border-radius: 999px;
-    border: 1px solid rgba(56, 189, 248, 0.36);
-    background: rgba(56, 189, 248, 0.12);
-    color: var(--teal);
-  }
-  .tier-card.premium .tier-badge {
-    border-color: rgba(251, 191, 36, 0.45);
-    background: rgba(251, 191, 36, 0.12);
-    color: #FDE68A;
-  }
-  .tier-card h3 { margin: 0; font-size: 1.22rem; font-weight: 780; letter-spacing: -0.02em; }
-  .tier-card p { margin: 0; font-size: 0.89rem; color: var(--ink-dim); line-height: 1.56; }
-  .tier-list {
-    margin: 4px 0 6px;
-    padding-left: 18px;
-    font-size: 0.87rem;
-    color: var(--ink-mid);
-    line-height: 1.62;
-    flex: 1;
-  }
-  .tier-list li + li { margin-top: 5px; }
-  .tier-actions { display: flex; gap: 10px; flex-wrap: wrap; margin-top: 4px; }
-  .btn.amber {
+  .plan-card.pro {
     border-color: rgba(251, 191, 36, 0.48);
-    background: linear-gradient(135deg, rgba(251, 191, 36, 0.18), rgba(217, 119, 6, 0.22));
-    color: #FEF3C7;
+    background: radial-gradient(360px 220px at 50% 0%, rgba(251, 191, 36, 0.14), transparent 72%), rgba(13, 20, 36, 0.90);
   }
-  .btn.amber:hover { border-color: #FBBF24; color: #FFFFFF; }
+  .plan-card.ent { border-color: rgba(251, 191, 36, 0.30); background: radial-gradient(320px 220px at 88% 0%, rgba(217, 119, 6, 0.12), transparent 72%), var(--glass); }
+  .plan-price { font-size: 28px; font-weight: 800; letter-spacing: -0.03em; color: #fff; }
+  .plan-price span { font-size: 12.5px; font-weight: 500; color: var(--muted); font-family: var(--mono); }
+  .plan-desc { font-size: 13.5px; color: var(--muted); line-height: 1.52; }
+  .plan-list { list-style: none; display: flex; flex-direction: column; gap: 9px; flex: 1; margin: 4px 0 8px; }
+  .plan-list li { font-size: 13px; color: #dbeafe; line-height: 1.45; padding-left: 19px; position: relative; }
+  .plan-list li::before { content: "✦"; position: absolute; left: 0; color: var(--cyan); font-size: 11px; }
+  .plan-card.pro .plan-list li::before, .plan-card.ent .plan-list li::before { color: var(--amber); }
 
-  footer {
-    margin-top: 48px;
-    padding: 24px 0 42px;
-    border-top: 1px solid var(--border);
+  /* CLEAN PILOT INTAKE (DROPDOWN SELECT, NO WRAPPING CHIP CLOUD!) */
+  .pilot-box {
+    margin-top: 26px;
+    border-radius: 22px;
+    border: 1px solid rgba(251, 191, 36, 0.34);
+    background: radial-gradient(500px 240px at 14% 50%, rgba(251, 191, 36, 0.10), transparent 70%), rgba(9, 15, 30, 0.90);
+    padding: 28px 30px;
+    display: grid;
+    grid-template-columns: minmax(0, 1.15fr) minmax(0, 1fr);
+    gap: 28px;
+    align-items: center;
+  }
+  .pilot-box > * { min-width: 0; }
+  .pilot-box h3 { font-size: 22px; font-weight: 760; letter-spacing: -0.025em; }
+  .pilot-box p { font-size: 14px; color: var(--muted); line-height: 1.55; margin-top: 8px; }
+  .pilot-form { display: flex; flex-direction: column; gap: 10px; }
+  .pilot-row { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 10px; }
+  .pilot-field {
+    width: 100%;
+    border-radius: 11px;
+    border: 1px solid var(--border);
+    background: rgba(4, 8, 18, 0.90);
+    color: #fff;
+    padding: 11px 14px;
+    font-size: 13.5px;
+    font-family: var(--sans);
+    outline: none;
+  }
+  .pilot-field:focus { border-color: var(--amber); }
+  .pilot-status { font-family: var(--mono); font-size: 11.5px; color: var(--emerald); min-height: 18px; }
+
+  footer.site-footer {
+    max-width: 1240px;
+    margin: 24px auto 0;
+    padding: 26px 28px 52px;
+    border-top: 1px solid rgba(148, 184, 232, 0.14);
     display: flex;
     justify-content: space-between;
+    align-items: center;
     flex-wrap: wrap;
-    gap: 12px;
-    color: var(--ink-faint);
-    font-size: 0.82rem;
+    gap: 14px;
     font-family: var(--mono);
+    font-size: 12px;
+    color: var(--dim);
   }
-  footer a { color: var(--teal); text-decoration: none; }
-  footer a:hover { text-decoration: underline; }
+  footer.site-footer a { color: var(--sky); text-decoration: none; }
+  footer.site-footer a:hover { text-decoration: underline; }
+
+  @media (max-width: 1080px) {
+    .spotlight { grid-template-columns: 1fr; }
+    .suite-body { grid-template-columns: 1fr; }
+    .plans-grid { grid-template-columns: 1fr; }
+    .pilot-box { grid-template-columns: 1fr; }
+    .dim-spine-bar { flex-direction: column; align-items: stretch; gap: 14px; }
+    .spine-divider { display: none; }
+    .tour-pill { justify-content: center; }
+  }
+  @media (max-width: 820px) {
+    .hub-bezel { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+    .pillars-grid { grid-template-columns: 1fr; }
+    .suite-tabs { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+    .pilot-row { grid-template-columns: 1fr; }
+    .nav-links { display: none; }
+    .spot-metrics { grid-template-columns: 1fr; }
+  }
 </style>
 </head>
 <body>
-
-<div class="topbar">
-  <div class="topbar-inner">
-    <a class="brand" href="#">
-      <div class="bat-wrap"><img src="assets/logo-bat.svg" alt="Graphula flying polytope bat"/></div>
-      <span class="brand-name">Graphula</span>
-      <span class="ver-pill">v0.2.0</span>
+<div class="ambient"></div>
+<div class="page">
+  <!-- TOP STICKY NAV -->
+  <nav class="top-nav">
+    <a class="nav-brand" href="#top">
+      <svg width="28" height="28" viewBox="0 0 256 256">
+        <rect x="6" y="6" width="244" height="244" rx="56" fill="#0B1326" stroke="#38BDF8" stroke-width="6"/>
+        <polygon points="22,134 62,68 102,118 62,168" fill="#38BDF8"/>
+        <polygon points="234,134 194,68 154,118 194,168" fill="#22D3EE"/>
+        <polygon points="102,118 112,72 128,102 128,190" fill="#1E293B"/>
+        <polygon points="128,102 144,72 154,118 128,190" fill="#0F172A"/>
+        <polyline points="22,134 62,68 102,118 112,72 128,102 144,72 154,118 194,68 234,134" fill="none" stroke="#F0F9FF" stroke-width="6" stroke-linecap="round" stroke-linejoin="round"/>
+      </svg>
+      <span class="name">Graphula</span>
     </a>
-    <nav class="nav">
-      <a class="nav-link" href="showcase.html" style="color: var(--teal);">3D Showcase &nearr;</a>
-      <a class="nav-link" href="#use-cases">Use Cases</a>
-      <a class="nav-link" href="#fit">Where It Fits</a>
-      <a class="nav-link" href="#cookbook">Cookbook</a>
-      <a class="nav-link" href="#live-demos">Live Maps</a>
-      <a class="nav-link" href="#tiers">Plans</a>
-      <a class="nav-link" href="#faq">FAQ</a>
-      <a class="btn sm" href="https://github.com/Graphula-io/graphula">GitHub &nearr;</a>
-    </nav>
-  </div>
-</div>
-
-<div class="wrap">
-  <!-- Hero -->
-  <header class="hero">
-    <div class="eyebrow"><span class="dot"></span> EXACT DECISION ENGINE · RUST · GO · C/WASM · PYTHON</div>
-    <h1>Ship rules you can <span class="grad">actually prove.</span></h1>
-    <p class="lead">
-      <strong>Graphula reads a set of if-then rules and shows the exact ranges of inputs where the answer stays the same, and which settings make those rules agree with examples you have already labeled.</strong>
-      Every answer carries an exact rational number, label, or tag set, an explicit 3-valued status (<code>determined</code>, <code>unresolved</code>, or <code>outsideScope</code>), and rule provenance — plus exact cliffs, counterfactual flips, max-margin 2D tuning regions, held-out &amp; k-fold consensus, and certified directional descent, offline in microseconds.
-    </p>
-    <div class="hero-cta">
-      <a class="btn primary" href="showcase.html">Launch Interactive 3D Showcase &nearr;</a>
-      <a class="btn" href="#use-cases">Explore 6 Real Use Cases &darr;</a>
-      <a class="btn" href="#live-demos">Try 4 Live Interactive Maps &darr;</a>
-      <a class="btn" href="https://github.com/Graphula-io/graphula/releases/tag/v0.2.0">v0.2.0 Release</a>
+    <div class="nav-links">
+      <a href="#hub">Platform</a>
+      <a href="#stage3d">3D Collapse</a>
+      <a href="#delivery">API &amp; MCP</a>
+      <a href="#verticals">Verticals</a>
+      <a href="#compare">Compare Plans</a>
     </div>
-
-    <!-- Receipts Strip -->
-    <div class="receipts">
-      <div class="receipt c-teal">
-        <div class="val">~271k q/s</div>
-        <div class="lbl">O(1) KV tile cache hits</div>
-        <div class="sub">6.5 MB RSS @ 100k&times;50D · ~51.6k/s batch</div>
-      </div>
-      <div class="receipt c-amber">
-        <div class="val">$0.00 / 1M</div>
-        <div class="lbl">Zero API bills or latency</div>
-        <div class="sub">Rust · Go SDK · C/WASM</div>
-      </div>
-      <div class="receipt c-indigo">
-        <div class="val">0 floats</div>
-        <div class="lbl">Checked i128 + WideRational</div>
-        <div class="sub">Exact margins &amp; 250D solid cores</div>
-      </div>
-      <div class="receipt c-crimson">
-        <div class="val">0 deps</div>
-        <div class="lbl">Zero crates, Go or pip deps</div>
-        <div class="sub">Apache-2.0 · 24 CLI cmds</div>
-      </div>
+    <div class="nav-right">
+      <a class="btn oss sm" href="open-source.html">Open Source &nearr;</a>
+      <a class="btn amber sm" href="#early-access">Get Access</a>
     </div>
-  </header>
+  </nav>
 
-  <!-- Section 1: Concrete Use Cases -->
-  <section id="use-cases" class="block">
-    <div class="sec-head">
-      <div>
-        <div class="sec-kicker">01 · What Do I Actually Use This For?</div>
-        <h2>Six real problems Graphula solves today</h2>
-        <p class="sec-sub">Filter by domain — each card shows the day-job headache, what Graphula proves, and a real receipt.</p>
+  <!-- SECTION 1: HERO + FUSED FLYING-BAT CONSTELLATION (ZERO FLOATING TAG PILLS!) -->
+  <section id="top" class="hero">
+    <div class="wrap" id="hub">
+      <div class="eyebrow">Exact Decision Geometry · Open Core · Hosted API &amp; GraphulaMCP</div>
+      <h1>Probabilistic AI perceives chaos.<br/><span class="grad-sky">Graphula</span> <span class="grad-amber">proves the decision.</span></h1>
+      <p class="lead">
+        <strong>Graphula reads a set of if-then rules and shows the exact ranges of inputs where the answer stays the same, and which settings make those rules agree with examples you have already labeled.</strong>
+        Self-host our Apache-2.0 Open Core locally, or plug straight into the hosted API, managed <strong>GraphulaMCP</strong>, <strong>GraphulaAI</strong>, <strong>CoVoice</strong>, <strong>Graphula Traffic</strong>, and <strong>Graphula Trade</strong>.
+      </p>
+      <div class="hero-actions">
+        <a class="btn amber" href="#compare">Compare Open Core vs. Pro &darr;</a>
+        <a class="btn" href="#stage3d">Watch 3D &rarr; 0D Collapse &darr;</a>
       </div>
-      <div class="filters" role="group" aria-label="Filter use cases">
-        <button class="filter-btn active" data-filter="all">All (6)</button>
-        <button class="filter-btn" data-filter="ai">AI &amp; Agents</button>
-        <button class="filter-btn" data-filter="safety">Trust &amp; Safety</button>
-        <button class="filter-btn" data-filter="money">Money &amp; Pricing</button>
-        <button class="filter-btn" data-filter="compliance">Compliance</button>
+
+      <div class="hub-stage">
+        <!-- Fused single-row segmented control (replaces wrapping tag clouds!) -->
+        <div class="hub-bezel" id="hubBezel"></div>
+        <div class="hub-svg-pad">
+          <svg id="hubSvg" viewBox="0 0 1280 580" preserveAspectRatio="xMidYMid meet"></svg>
+        </div>
       </div>
-    </div>
 
-    <div class="use-grid">
-      <!-- Card 1 -->
-      <article class="uc-card" data-cats="ai safety">
-        <div class="uc-top">
-          <span class="tag-pill tag-teal">AI &amp; Agents</span>
-          <span class="status-chip">Pattern</span>
-        </div>
-        <h3>LLM &amp; Agent Tool Guardrails</h3>
-        <div class="uc-row"><b>The pain:</b> Upstream LLMs or ML classifiers score prompts into <code>toxicity</code>, <code>injection_risk</code>, and <code>trust</code> — where do you set block cutoffs without breaking legit users?</div>
-        <div class="uc-row"><b>Graphula proves:</b> Exact safe threshold &amp; weight zones on labeled evals, mathematically unbypassable admin overrides, and instant plain-English block reasons.</div>
-        <div class="uc-receipt">
-          <span class="cmd">$ graphula explain</span> guardrail.json --at ...<br/>
-          &rarr; <span class="hi">LOCKED BY OVERRIDE</span> (verified_owner)<br/>
-          &rarr; 0.02ms local · $0.00 API cost
-        </div>
-        <div class="uc-foot">
-          <button class="uc-link" data-jump-tab="2">Open live 2D policy map &rarr;</button>
-          <span class="uc-meta">explain · tune2d</span>
-        </div>
-      </article>
-
-      <!-- Card 2 -->
-      <article class="uc-card" data-cats="safety ai">
-        <div class="uc-top">
-          <span class="tag-pill tag-crimson">Trust &amp; Safety</span>
-          <span class="status-chip live">Shipped Fixture</span>
-        </div>
-        <h3>Phishing, Fraud &amp; Alert Tuning</h3>
-        <div class="uc-row"><b>The pain:</b> False alarms wake up analysts, and nudging the alert threshold up kills recall. You don't know if the cutoff is wrong or the weights are broken.</div>
-        <div class="uc-row"><b>Graphula proves:</b> Pinpoints false-alarm branch blame, solves exact 2D max-margin safe regions with per-border record diffs, and verifies generalization via <code>--held-out</code> &amp; <code>--folds</code> consensus.</div>
-        <div class="uc-receipt">
-          <span class="cmd">$ graphula tune2d</span> brand-impersonation.json<br/>
-          &rarr; <span class="hi">Region #R5 (3.91% · margin 6.56%)</span><br/>
-          &rarr; F1=100% · FPR=0% · borders cand-09, cand-08
-        </div>
-        <div class="uc-foot">
-          <button class="uc-link" data-jump-tab="0">Open live 2D heatmap &rarr;</button>
-          <span class="uc-meta">calibrate · tune2d · descent</span>
-        </div>
-      </article>
-
-      <!-- Card 3 -->
-      <article class="uc-card" data-cats="money">
-        <div class="uc-top">
-          <span class="tag-pill tag-amber">Money &amp; Pricing</span>
-          <span class="status-chip">Pattern</span>
-        </div>
-        <h3>Pricing Tiers &amp; Sales Commissions</h3>
-        <div class="uc-row"><b>The pain:</b> Stacked volume discounts, seat tiers, and quota accelerators silently create perverse cliffs where selling $1 more drops margin or commission.</div>
-        <div class="uc-row"><b>Graphula proves:</b> Maps every tier interval and exact marginal rate up front, flags discontinuous jumps before launch, and diffs <code>2025 vs 2026</code> plans.</div>
-        <div class="uc-receipt">
-          <span class="cmd">$ graphula cliffs</span> pricing-2026.json<br/>
-          &rarr; <span class="hi">CLIFF @ $50,000</span>: margin jump -$420<br/>
-          &rarr; KINK @ $100,000: slope 0.18 &rarr; 0.24
-        </div>
-        <div class="uc-foot">
-          <button class="uc-link" data-jump-tab="3">See live cliff map &rarr;</button>
-          <span class="uc-meta">atlas · cliffs</span>
-        </div>
-      </article>
-
-      <!-- Card 4 -->
-      <article class="uc-card" data-cats="money compliance">
-        <div class="uc-top">
-          <span class="tag-pill tag-crimson">Tax &amp; Benefits</span>
-          <span class="status-chip live">Shipped Fixture</span>
-        </div>
-        <h3>Tax Cliffs &amp; Eligibility Optimizers</h3>
-        <div class="uc-row"><b>The pain:</b> Benefit cliffs and phaseouts (Saver's Credit, Roth limits, subsidies) trap people where earning $1 more costs $200 — fixed grids miss sub-dollar thresholds like <code>1124000/7</code>.</div>
-        <div class="uc-row"><b>Graphula proves:</b> Ships a cited 2024 statutory pack (873 nodes, every figure sourced) and solves exact pre-tax levers that jump disconnected cliffs under cashflow constraints.</div>
-        <div class="uc-receipt">
-          <span class="cmd">$ graphula optimize</span> us-tax-2024.json<br/>
-          &rarr; <span class="hi">pretax_401k = $3,785.23</span> (83275/22)<br/>
-          &rarr; jumps -$200 cliff · net_cash=$32,600
-        </div>
-        <div class="uc-foot">
-          <button class="uc-link" data-jump-tab="3">Open live cliff curve &rarr;</button>
-          <span class="uc-meta">atlas · optimize · verify</span>
-        </div>
-      </article>
-
-      <!-- Card 5 -->
-      <article class="uc-card" data-cats="compliance">
-        <div class="uc-top">
-          <span class="tag-pill tag-indigo">Compliance</span>
-          <span class="status-chip live">Shipped Fixture</span>
-        </div>
-        <h3>Audit-Ready Explanations &amp; Recourse</h3>
-        <div class="uc-row"><b>The pain:</b> Regulators and users demand knowing <em>why</em> a case got flagged or denied — plus the smallest realistic action that flips the decision.</div>
-        <div class="uc-row"><b>Graphula proves:</b> Emits plain-English decision cards with statutory/policy citations and exact discrete counterfactual flips (<code>--step 1</code>) verified against the rule graph.</div>
-        <div class="uc-receipt">
-          <span class="cmd">$ graphula flip2d</span> web-categorization.json<br/>
-          &rarr; <span class="hi">action == "allow"</span> via step-1 snap<br/>
-          &rarr; exact boundary 45/7 · verified (6, 20)
-        </div>
-        <div class="uc-foot">
-          <button class="uc-link" data-jump-tab="2">Open live 2D flip map &rarr;</button>
-          <span class="uc-meta">explain · flip2d</span>
-        </div>
-      </article>
-
-      <!-- Card 6 -->
-      <article class="uc-card" data-cats="safety compliance">
-        <div class="uc-top">
-          <span class="tag-pill tag-teal">Policy Rollouts</span>
-          <span class="status-chip live">Shipped Fixture</span>
-        </div>
-        <h3>Pre-Ship Policy &amp; Rule Diffs</h3>
-        <div class="uc-row"><b>The pain:</b> You're shipping v2 of a routing, moderation, or risk policy across 100k accounts. Which records flip categories, and where is the worst drift?</div>
-        <div class="uc-row"><b>Graphula proves:</b> Deterministic v1 &rarr; v2 migration matrix over JSONL corpora plus continuous worst-case divergence witnesses before anything hits production.</div>
-        <div class="uc-receipt">
-          <span class="cmd">$ graphula calibrate</span> v1.json --compare v2.json<br/>
-          &rarr; <span class="hi">Fixed: cand-09 · Regressed: 0</span><br/>
-          &rarr; Accuracy +5.56% · 0 floats
-        </div>
-        <div class="uc-foot">
-          <button class="uc-link" data-jump-tab="1">Open live 1D tune curve &rarr;</button>
-          <span class="uc-meta">calibrate · batch · folds</span>
-        </div>
-      </article>
+      <div class="spotlight" id="spotlight"></div>
     </div>
   </section>
 
-  <!-- Section 2: Where It Fits In Your Stack -->
-  <section id="fit" class="block">
-    <div class="sec-head">
-      <div>
-        <div class="sec-kicker">02 · Where It Fits In Your Stack</div>
-        <h2>Probabilistic AI scores chaos. Graphula proves the decision.</h2>
-        <p class="sec-sub">Graphula does not read text or images and does not guess: inputs are numbers and categories, and anything not written in the rules is not answered. That makes it the exact deterministic policy layer right behind probabilistic models.</p>
-      </div>
-    </div>
-
-    <div class="stack-box">
-      <div class="stack-layer">
-        <div class="kicker" style="color: var(--indigo);">Layer 1 · Unstructured &rarr; Signals</div>
-        <h3>LLMs &amp; ML Classifiers</h3>
-        <p>Reads emails, screenshots, chat messages, or HTML and emits typed signal scores.</p>
-        <div class="io">input: raw text / DOM &rarr; { visual_sim: 44, lexical_sim: 86, trust: 15 }</div>
-      </div>
-      <div class="stack-arrow">&rarr;</div>
-      <div class="stack-layer g-layer">
-        <div class="kicker" style="color: var(--teal);">Layer 2 · Signals &rarr; Provable Decision</div>
-        <h3>Graphula + Graphula-Lookup</h3>
-        <p>Combines those signals with your written rules, overrides, and thresholds — proves every boundary and margin, and serves certified O(1) KV-cached verdicts.</p>
-        <div class="io">output: exact verdict + status + citations + smallest flip + O(1) KV tile cache</div>
-      </div>
-    </div>
-
-    <!-- Two Kinds of Messy Data -->
-    <div class="messy-grid" id="messy-data">
-      <article class="messy-card">
-        <div class="kicker" style="color: var(--indigo);">Messy Type 1 · Raw Unstructured Chaos (Use ML / LLMs)</div>
-        <h3>Free-form text, blurry images, raw audio, unlabeled logs</h3>
-        <p><strong>Graphula does not replace PyTorch, vision models, or LLMs here.</strong> Let probabilistic models read unstructured chaos and emit scores, probabilities, tags, or trained trees — then bridge them into Graphula via <a href="https://github.com/Graphula-io/graphula-ml">graphula-ml</a>.</p>
-        <ul>
-          <li>Audit RLVR &amp; LLM-judge reward rubrics for hidden cliffs (<code>audit-reward</code>)</li>
-          <li>Compile decision trees &amp; GBDT ensembles into exact rules (<code>compile-ensemble</code>)</li>
-          <li>Mine exact minimal-perturbation hard negatives back into training (<code>mine-boundary</code>)</li>
-        </ul>
-      </article>
-      <article class="messy-card native">
-        <div class="kicker" style="color: var(--teal);">Messy Type 2 · Structured Production Mess (Graphula Native)</div>
-        <h3>Missing/null fields, noisy uncertainty boxes, drifting thresholds</h3>
-        <p><strong>Graphula handles messy structured inputs more strictly than standard rule code or ML.</strong> Instead of coercing <code>null</code> to <code>0</code> or guessing near a threshold, it fails closed and proves safety margins exactly.</p>
-        <ul>
-          <li>Refuses silent coercion with 3-valued <code>outsideScope &gt; unresolved &gt; determined</code></li>
-          <li>Audits whether omitted defaults can flip live verdicts (<code>graphula omissions</code>)</li>
-          <li>Proves invariance across noisy input ranges &amp; confidence boxes (<code>box-query</code>, <code>uncertainty</code>, <code>local-cell</code>)</li>
-        </ul>
-      </article>
-    </div>
-
-    <div class="table-wrap">
-      <table class="cmp">
-        <thead>
-          <tr>
-            <th>Dimension</th>
-            <th>Hand-coded <code>if / else</code></th>
-            <th>Probabilistic AI / LLMs</th>
-            <th class="col-g">Graphula + Lookup (Exact Policy Layer)</th>
-          </tr>
-        </thead>
-        <tbody>
-          <tr>
-            <td>Best for</td>
-            <td>Simple one-off checks that never need tuning</td>
-            <td>Reading raw text, intent, screenshots, nuance</td>
-            <td class="col-g">Thresholds, weighted blends, trees, tiers, cliffs, overrides &amp; escalation gates</td>
-          </tr>
-          <tr>
-            <td>Latency &amp; cost</td>
-            <td>Instant, $0</td>
-            <td>70–500ms API call, variable bill</td>
-            <td class="col-g">~51.6k/s batch; <strong>~271k q/s</strong> via O(1) KV tile cache (6.5 MB RSS @ 100k&times;50D), $0.00 API cost</td>
-          </tr>
-          <tr>
-            <td>Explains "why?" &amp; flips</td>
-            <td>Only if you hand-build logging per branch</td>
-            <td>Probabilistic score, no exact counterfactual</td>
-            <td class="col-g">Automatic plain-English card, citations, 1D/2D/high-D margins &amp; smallest flip</td>
-          </tr>
-          <tr>
-            <td>Threshold &amp; weight tuning</td>
-            <td>Manual guesswork or slow brute-force grids</td>
-            <td>Prompt tweaks / eval loops</td>
-            <td class="col-g">Exact 1D lines, 2D max-margin regions &amp; directional descent (zero grid blind spots)</td>
-          </tr>
-          <tr>
-            <td>High-D &amp; messy inputs</td>
-            <td>Silent null coercion &amp; float drift</td>
-            <td>Stochastic / opaque near borders</td>
-            <td class="col-g">Exact <code>local-cell</code> solid cores (7.4ms @ 250D), fail-closed <code>unresolved</code>, zero floats</td>
-          </tr>
-        </tbody>
-      </table>
-    </div>
-  </section>
-
-  <!-- Section 2B: Problem -> Command Handholding Cookbook -->
-  <section id="cookbook" class="block">
-    <div class="sec-head">
-      <div>
-        <div class="sec-kicker">02B · Problem &rarr; Command Cookbook</div>
-        <h2>"I have this problem — which command do I run?"</h2>
-        <p class="sec-sub">Start from the headache you actually have today. Every tool below is open-source Apache-2.0 with zero external dependencies.</p>
-      </div>
-    </div>
-    <div class="table-wrap">
-      <table class="cmp">
-        <thead>
-          <tr>
-            <th>Your day-job headache</th>
-            <th>What to run</th>
-            <th>Repo</th>
-            <th class="col-g">What it proves</th>
-          </tr>
-        </thead>
-        <tbody>
-          <tr>
-            <td>"I'm tuning alert, fraud, or guardrail cutoffs with GridSearch/Optuna and landing near cliffs."</td>
-            <td class="cmd-col"><code>graphula tune</code> · <code>tune2d</code> · <code>descent</code></td>
-            <td class="repo-col"><a href="https://github.com/Graphula-io/graphula">graphula</a></td>
-            <td class="col-g">Exact optimal intervals &amp; max-margin 2D regions with <code>--held-out</code> &amp; <code>--folds</code> consensus — zero grid blind spots.</td>
-          </tr>
-          <tr>
-            <td>"My policy has 3–250 live knobs — how much runway remains before a rule flips, and which wall breaks first?"</td>
-            <td class="cmd-col"><code>graphula local-cell --step-wall</code></td>
-            <td class="repo-col"><a href="https://github.com/Graphula-io/graphula">graphula</a></td>
-            <td class="col-g">Computes exact per-axis headroom to every wall on the fly (e.g. seconds before stale, errors before block), exact L<sub>&infin;</sub> solid core (7.4ms @ 250D), &amp; 1-hop neighbor — no O(n<sup>d</sup>) grid precompilation.</td>
-          </tr>
-          <tr>
-            <td>"I need to maximize coverage or throughput under hard linear token, budget, or capacity caps."</td>
-            <td class="cmd-col"><code>graphula optimize2d --maximize --where</code></td>
-            <td class="repo-col"><a href="https://github.com/Graphula-io/graphula">graphula</a></td>
-            <td class="col-g">Solves exact linear budget, schedule, and capacity trade-offs — returning exact feasible polygon vertices and optimal rational coordinates with zero floating-point drift.</td>
-          </tr>
-          <tr>
-            <td>"Missing or null fields might be silently hitting graph defaults and flipping verdicts."</td>
-            <td class="cmd-col"><code>graphula omissions --fail-on-assumed</code></td>
-            <td class="repo-col"><a href="https://github.com/Graphula-io/graphula">graphula</a></td>
-            <td class="col-g">Proves which omitted inputs cannot change the answer vs. exact counterfactual witnesses where an assumed default breaks it.</td>
-          </tr>
-          <tr>
-            <td>"Calling my LLM or model on every request is too slow/expensive — skip obvious safe cases."</td>
-            <td class="cmd-col"><code>graphula-lookup partial</code> · <code>box-query</code> · <code>convex-query</code></td>
-            <td class="repo-col"><a href="https://github.com/Graphula-io/graphula-lookup">graphula-lookup</a></td>
-            <td class="col-g">Proves invariance across missing axes or conformal uncertainty shapes in microseconds — escalates only cliff-straddling cases.</td>
-          </tr>
-          <tr>
-            <td>"Serve a high-D rule policy at 150k–270k q/s without precomputing a huge atlas."</td>
-            <td class="cmd-col"><code>graphula-lookup molecule-eval --tile-width</code></td>
-            <td class="repo-col"><a href="https://github.com/Graphula-io/graphula-lookup">graphula-lookup</a></td>
-            <td class="col-g">Streams JSONL in ~4–7 MB RAM with O(1) interval-certified KV tiles (flat ~271k q/s independent of cache size K) &amp; pluggable KV trait.</td>
-          </tr>
-          <tr>
-            <td>"Audit an RLVR rubric, XGBoost/LightGBM ensemble, or verify an LLM-drafted policy before sign-off."</td>
-            <td class="cmd-col"><code>graphula-ml import-xgboost</code> · <code>verify-policy</code> · <code>mcp</code></td>
-            <td class="repo-col"><a href="https://github.com/Graphula-io/graphula-ml">graphula-ml</a></td>
-            <td class="col-g">Zero-dep XGBoost/LightGBM importers with exact rounding bounds, conformal sets, zero-Monte-Carlo uncertainty, &amp; compiler-verified cliff sign-off cards over 9-tool MCP.</td>
-          </tr>
-          <tr>
-            <td>"We're shipping policy v2 — show every customer who flips before we deploy."</td>
-            <td class="cmd-col"><code>graphula batch --compare</code> · <code>graphula-lookup diff-atlas</code></td>
-            <td class="repo-col"><a href="https://github.com/Graphula-io/graphula">graphula</a> · <a href="https://github.com/Graphula-io/graphula-lookup">lookup</a></td>
-            <td class="col-g">Deterministic migration matrix, newly fragile near-cliff records, and worst-case continuous divergence witnesses.</td>
-          </tr>
-        </tbody>
-      </table>
-    </div>
-  </section>
-
-  <!-- Section 3: Live Interactive Explorer Gallery -->
-  <section id="live-demos" class="block">
-    <div class="sec-head">
-      <div>
-        <div class="sec-kicker">03 · Interactive Proof (Zero Install)</div>
-        <h2>Click through 4 real Graphula outputs</h2>
-        <p class="sec-sub">Every chart below is a self-contained HTML+SVG file emitted straight from the Rust CLI — click regimes, inspect exact fractions, or open full screen.</p>
-      </div>
-    </div>
-
-    <div class="tabs" role="tablist" aria-label="Graphula live demos">
-      <button class="tab active" role="tab" aria-selected="true"
-        data-accent="amber"
-        data-src="demos/tune2d-heatmap.html"
-        data-cmd="graphula tune2d fixtures/brand-impersonation.json --input fixtures/brand-impersonation-labeled.jsonl --param-x impersonation_threshold --param-y visual_weight --output verdict --positive impersonation --objective f1 --html tune2d-heatmap.html">
-        <div class="kicker">01 · Joint 2D Tune</div>
-        <div class="title">Threshold &times; Weight regions</div>
-        <div class="desc">22 exact polygons &amp; regions find the <code>3.91%</code> plateau (<code>6.56%</code> box margin) hitting 100% F1 &amp; 0% FPR.</div>
-      </button>
-
-      <button class="tab" role="tab" aria-selected="false"
-        data-accent="teal"
-        data-src="demos/tune-weight-breakthrough.html"
-        data-cmd="graphula tune fixtures/brand-impersonation.json --input fixtures/brand-impersonation-labeled.jsonl --param visual_weight --output verdict --positive impersonation --objective f1 --html tune-weight.html">
-        <div class="kicker">02 · Continuous 1D Tune</div>
-        <div class="title">Break the Pareto wall</div>
-        <div class="desc">Sweeps <code>visual_weight</code> continuously to prove <code>(16300/231, 100]</code> (<code>14.72%</code> margin) hits 100% F1 &amp; 0% FPR.</div>
-      </button>
-
-      <button class="tab" role="tab" aria-selected="false"
-        data-accent="indigo"
-        data-src="demos/web-polytopes-flip.html"
-        data-cmd="graphula export-html fixtures/web-categorization.json --axis-x brand_similarity --min-x 0 --max-x 100 --axis-y reputation_score --min-y 0 --max-y 100 --param lexical_entropy=60 --param domain_age_days=10 --param script_obfuscation=35 --flip-at-x 60 --flip-at-y 20 --target action==allow --step 1 --output action --output content_category --out web-polytopes-flip.html">
-        <div class="kicker">03 · 2D Polytopes + Flip</div>
-        <div class="title">Exact 2D policy map</div>
-        <div class="desc">8 exact convex polygons for 8-signal web categorization with a verified <code>--step 1</code> flip arrow to <code>(6, 20)</code>.</div>
-      </button>
-
-      <button class="tab" role="tab" aria-selected="false"
-        data-accent="crimson"
-        data-src="demos/tax-cliff.html"
-        data-cmd="graphula export-html fixtures/us-tax-2024.json --axis pretax_401k --min 0 --max 23000 --minimize total_tax --where net_cash&gt;=32600 --circumstance filing_status=single --param salary=42000 --output total_tax --output net_cash --out tax-cliff.html">
-        <div class="kicker">04 · Non-Convex Cliff</div>
-        <div class="title">Jump the Saver's Credit cliff</div>
-        <div class="desc">Finds the exact tax minimum at <code>83275/22</code> (<code>$3,785.23</code>) across a <code>-$200</code> cliff.</div>
-      </button>
-    </div>
-
-    <div class="stage">
-      <div class="stage-bar">
-        <div class="cmd-pill" id="cmd-box"><span class="prompt">$ </span><span id="cmd-text">graphula tune2d fixtures/brand-impersonation.json --input fixtures/brand-impersonation-labeled.jsonl --param-x impersonation_threshold --param-y visual_weight --output verdict --positive impersonation --objective f1 --html tune2d-heatmap.html</span></div>
-        <div class="stage-actions">
-          <a class="btn sm" id="open-direct" href="demos/tune2d-heatmap.html" target="_blank" rel="noopener">Open full screen &nearr;</a>
+  <!-- SECTION 2: INTERACTIVE 3D COLLAPSE WITH FUSED DIMENSIONAL SPINE -->
+  <section id="stage3d" class="block">
+    <div class="wrap">
+      <div class="sec-header">
+        <div>
+          <div class="eyebrow" style="margin-bottom:8px">Interactive 3D Geometry Engine</div>
+          <h2>Watch 3D collapse cleanly to 2D, 1D, and 0D</h2>
         </div>
+        <p>Drag directly on the canvas to orbit any dimension. Every hyperplane cut along the spine is exact rational geometry — zero grid sampling and zero floating-point blur.</p>
       </div>
-      <div class="frame-wrap">
-        <iframe id="demo-frame" src="demos/tune2d-heatmap.html" title="Graphula live interactive explorer"></iframe>
+
+      <div class="stage-shell">
+        <div class="dim-spine-bar" id="dimSpineBar"></div>
+        <div class="canvas-viewport">
+          <canvas id="scene3d"></canvas>
+          <div class="hud-top-left">
+            <div class="hud-kicker" id="hudKicker"></div>
+            <div class="hud-title" id="hudTitle"></div>
+            <div class="hud-sub" id="hudSub"></div>
+          </div>
+          <div class="hud-top-right" id="hudStats"></div>
+          <div class="hud-bottom">
+            <div class="hud-sliders" id="hudSliders"></div>
+            <span class="orbit-hint">Drag to orbit 3D · Reset double-click</span>
+          </div>
+        </div>
       </div>
     </div>
   </section>
 
-  <!-- Section 4: FAQ -->
-  <section id="faq" class="block">
-    <div class="sec-head">
-      <div>
-        <div class="sec-kicker">04 · Frequently Asked Questions</div>
-        <h2>Common questions &amp; honest boundaries</h2>
-      </div>
-    </div>
-    <div class="faq-grid">
-      <article class="faq-card">
-        <h3>Is Graphula a replacement for ML or an LLM?</h3>
-        <p><strong>No — it makes the opposite trade and sits right behind them.</strong> Probabilistic models read raw language, pixels, or audio and return a judgment with uncertainty — which is why they handle unstructured chaos while each decision remains opaque.</p>
-        <p>Graphula never reads raw text or images — only exact numbers, categories, and sets — so every policy boundary is provable. They pair end to end: ML produces the signals and scores, and Graphula proves, tunes, and serves the policy acting on them.</p>
-      </article>
-
-      <article class="faq-card">
-        <h3>Can Graphula handle messy data?</h3>
-        <p><strong>Raw unstructured mess</strong> (free-form prose, blurry images, raw audio) belongs in ML/LLMs first, connected through <a href="https://github.com/Graphula-io/graphula-ml" style="color: var(--teal);">graphula-ml</a>.</p>
-        <p><strong>Structured production mess</strong> (missing/null fields, noisy uncertainty boxes, conflicting extracted facts, and uncertain classifier histograms) is handled natively and fail-closed via 3-valued <code>unresolved</code> / <code>outsideScope</code>, <code>omissions</code>, <code>box-query</code> / <code>convex-query</code>, and zero-Monte-Carlo <code>uncertainty</code>.</p>
-      </article>
-
-      <article class="faq-card">
-        <h3>Does exact geometry explode in high dimensions (10D–250D)?</h3>
-        <p><strong>Global enumeration scales as O(n<sup>d</sup>) — so we don't do it past 2D.</strong> Exact global arrangements cover 1D lines and 2D slices (and multiplying two active axes fails closed with <code>NonAffineSweep</code>).</p>
-        <p>Above 2D, <code>graphula local-cell</code> extracts only the exact cell around live traffic plus its inscribed L<sub>&infin;</sub> solid core (7.4ms at 250D), and <a href="https://github.com/Graphula-io/graphula-lookup" style="color: var(--teal);">graphula-lookup</a> caches visited cells behind an O(1) interval-certified KV tile index (~271k q/s flat from K=16 to K=512; degrades gracefully to bounded-RAM extraction on uniform noise). See <a href="https://github.com/Graphula-io/graphula/blob/main/docs/user/limitations.md" style="color: var(--teal);">limitations</a> and <a href="https://github.com/Graphula-io/graphula/blob/main/docs/lineage.md" style="color: var(--teal);">prior-art lineage</a>.</p>
-      </article>
-
-      <article class="faq-card">
-        <h3>Why exact fractions instead of floating point?</h3>
-        <p>IEEE-754 floats silently drift across sharp thresholds and tax/pricing cliffs. Graphula represents constants, slopes, and vertices as checked <code>i128</code> rationals — widening to arbitrary-precision <code>WideRational</code> / <code>BigRat</code> for 2D plateau sums and high-D dot products — and rejects raw floats fail-closed in the Go SDK, JSONL, and FFI.</p>
-      </article>
-    </div>
-  </section>
-
-  <!-- Section 5: Open Core vs Premium Subscriptions -->
-  <section id="tiers" class="block">
-    <div class="sec-head">
-      <div>
-        <div class="sec-kicker">05 · Open Core &amp; Premium Subscriptions</div>
-        <h2>Open-source exact core. Premium scale when you need it.</h2>
-        <p class="sec-sub">Start free forever on Apache-2.0 across 1D, 2D, conditional 3D, and N-D local cells. Step up to Graphula Pro &amp; Enterprise for runtime natural-language compilation, 0D causal streaming, and 4D+ consensus edge engines.</p>
-      </div>
-    </div>
-    <div class="tiers-grid">
-      <article class="tier-card">
-        <span class="tier-badge">Open Core · Apache-2.0</span>
-        <h3>Graphula Open Core (1D · 2D · Conditional 3D · N-D)</h3>
-        <p>Everything you need to compile, audit, tune, and serve exact rational rule geometry locally — zero runtime dependencies, zero telemetry, zero API bills.</p>
-        <ul class="tier-list">
-          <li><strong><code>graphula</code>:</strong> Exact 1D intervals, 2D convex polygons, constrained budget LP (<code>optimize2d</code>), continuous tuning, and 250D <code>local-cell</code> solid cores (Rust, Go SDK, C/WASM, Python).</li>
-          <li><strong><code>graphula-lookup</code>:</strong> Sub-microsecond 3D slabs, cliff-safe k-NN, coarse-to-fine <code>tier-eval</code>, conformal 8-gon AI skipping, and <code>O(1)</code> KV tile caching.</li>
-          <li><strong><code>graphula-ml</code>:</strong> Zero-dep XGBoost &amp; LightGBM compilation, Mondrian conformal calibration, and 9-tool MCP policy verification.</li>
-          <li><strong><code>graphula-examples</code>:</strong> Clean-room domain packs &amp; reproducible walkthroughs.</li>
-        </ul>
-        <div class="tier-actions">
-          <a class="btn primary sm" href="showcase.html">Explore in 3D Showcase &nearr;</a>
-          <a class="btn sm" href="https://github.com/Graphula-io">Browse Open Repos &nearr;</a>
+  <!-- SECTION 3: WHAT YOU GET WITH PREMIUM (API & GRAPHULAMCP, ZERO JSON BOILERPLATE) -->
+  <section id="delivery" class="block">
+    <div class="wrap">
+      <div class="sec-header">
+        <div>
+          <div class="eyebrow amber" style="margin-bottom:8px">What You Get with Graphula Premium</div>
+          <h2>Want the API or GraphulaMCP<br/>instead of wiring JSON yourself?</h2>
         </div>
-      </article>
+        <p>Keep Apache-2.0 Open Core when you want self-hosted CLIs and SDKs. Pick Premium when you want a managed endpoint, hosted GraphulaMCP, a visual cliff console, or vertical engines ready on day one.</p>
+      </div>
 
-      <article class="tier-card premium">
-        <span class="tier-badge">&#10022; Pro &amp; Enterprise Subscriptions</span>
-        <h3>Semantic Compilation, 0D Streams &amp; 4D+ Edge Solids</h3>
-        <p>For production teams compiling natural language into verified intervals, streaming zero-lookahead contours, or running microsecond 4D+ decision geometry on the wire.</p>
-        <ul class="tier-list">
-          <li><strong>Semantic Decision Compiler (Pro):</strong> Compiles runtime prose into exact rational intervals with opt-in Typed-NLI plug-ins — settles safe cases automatically or asks one surgical cliff question.</li>
-          <li><strong>0D Causal Streams (Early Access):</strong> Strictly causal temporal contour detection and multi-stream alignment with zero future lookahead.</li>
-          <li><strong>4D+ Consensus Solids &amp; Encrypted Wire SDK (Enterprise):</strong> Watertight 4D+ multi-signal decision solids and zero-decryption, zero-ML microsecond C99 edge hulls.</li>
-          <li><strong>Commercial SLA &amp; Architecture Support:</strong> Dedicated policy-geometry engineering, custom vertical packs, and enterprise licensing.</li>
-        </ul>
-        <div class="tier-actions">
-          <a class="btn amber sm" href="showcase.html">Preview Pro &amp; Enterprise in 3D &nearr;</a>
-          <a class="btn sm" href="https://github.com/Graphula-io/graphula/discussions">Request Early Access &nearr;</a>
+      <div class="pillars-grid">
+        <article class="pillar-card">
+          <span class="pillar-num">01 // HOSTED API &amp; GRAPHULAMCP</span>
+          <h3>Drop-In Policy API &amp; Managed GraphulaMCP Server</h3>
+          <p>Point your services at a low-latency REST/gRPC endpoint (Cloud or single-tenant VPC) — or connect Claude, Cursor, and production agents directly to managed <strong>GraphulaMCP</strong> with team auth and verified policy tools built in.</p>
+          <div class="pillar-foot">Hosted REST/gRPC · Managed GraphulaMCP · Private VPC · Air-Gapped C99 Edge</div>
+        </article>
+
+        <article class="pillar-card">
+          <span class="pillar-num">02 // VISUAL POLICY CONSOLE</span>
+          <h3>Live 2D/3D Cliff Simulator &amp; Human Sign-Off</h3>
+          <p>Policy leads, risk officers, and engineers inspect live 2D/3D cliff maps in a web console, preview exact <code>v1 &rarr; v2</code> record flips before shipping, and approve rule changes with RBAC sign-off — zero hand-edited JSON.</p>
+          <div class="pillar-foot">Visual Cliff Maps · Zero-Surprise Diffs · RBAC Approvals · Instant Rollback</div>
+        </article>
+
+        <article class="pillar-card">
+          <span class="pillar-num">03 // SIGNED RECEIPTS &amp; TELEMETRY</span>
+          <h3>Cryptographic Verdict Receipts &amp; Cliff Alerts</h3>
+          <p>Every API or MCP decision returns a signed receipt naming the exact rule branch, exact rational margin to the nearest cliff, and exact counterfactual flip — plus real-time alerts when traffic drifts near a boundary.</p>
+          <div class="pillar-foot">Signed SHA-256 Receipts · Live Headroom Alerts · Deterministic Replay</div>
+        </article>
+
+        <article class="pillar-card">
+          <span class="pillar-num">04 // TURNKEY VERTICAL ENGINES</span>
+          <h3>GraphulaAI, CoVoice, Traffic &amp; Trade + 4D+ Solids</h3>
+          <p>Skip months of domain plumbing with dedicated engines for natural-language guardrails (<strong>GraphulaAI</strong>), real-time voice policy (<strong>CoVoice</strong>), zero-decryption encrypted wire (<strong>Graphula Traffic</strong>), and pre-trade risk desks (<strong>Graphula Trade</strong>).</p>
+          <div class="pillar-foot">GraphulaAI · CoVoice · Graphula Traffic · Graphula Trade · 4D+ Consensus</div>
+        </article>
+      </div>
+    </div>
+  </section>
+
+  <!-- SECTION 4: INSIDE EACH VERTICAL PRODUCT -->
+  <section id="verticals" class="block">
+    <div class="wrap">
+      <div class="sec-header">
+        <div>
+          <div class="eyebrow amber" style="margin-bottom:8px">Inside the Premium Product Suite</div>
+          <h2>Inspect how each vertical runs in production</h2>
         </div>
-      </article>
-    </div>
-  </section>
-
-  <!-- Section 6: 30-second Quickstart -->
-  <section class="block">
-    <div class="sec-head">
-      <div>
-        <div class="sec-kicker">06 · Try It Locally In 30 Seconds</div>
-        <h2>Zero dependencies. Builds completely offline.</h2>
+        <p>Switch tabs to inspect the live operational surface, delivery footprint, and exact decision telemetry of each product.</p>
       </div>
-    </div>
-    <div class="qs-grid">
-      <div class="qs-card">
-        <h3>Run from the CLI (Rust)</h3>
-        <p>Clone, build offline with zero crates, and explain a borderline false alarm in one command:</p>
-<pre>git clone https://github.com/Graphula-io/graphula.git
-cd graphula &amp;&amp; cargo build --release --workspace
 
-./target/release/graphula explain fixtures/brand-impersonation.json \
-  --param visual_similarity=44 --param lexical_similarity=86 \
-  --param login_form_score=72 --param domain_age_days=45 \
-  --param cert_age_days=12 --param hosting_trust=15 \
-  --output verdict --target "verdict==benign" --step 1</pre>
-      </div>
-      <div class="qs-card">
-        <h3>Or drive it from the Go SDK (<code>CGO_ENABLED=0</code>, zero deps)</h3>
-        <p>Author exact <code>graphula/v1</code> rules with <code>GraphBuilder</code> across the CLI surface (no <code>float64</code> constructor; C/WASM &amp; stdlib Python bindings also included):</p>
-<pre>g := graphula.NewGraph("guardrail", "Agent Tool Guardrail")
-risk := g.Param("risk_score", graphula.WithRange(graphula.Int(0), graphula.Int(100)), graphula.WithDefault(graphula.Int(50)))
-cut  := g.Param("block_cut",  graphula.WithRange(graphula.Int(20), graphula.Int(95)), graphula.WithDefault(graphula.Int(65)))
-g.Node("verdict", graphula.FirstMatch([]graphula.MatchCase{
-    graphula.Case("block", risk.Ge(cut), graphula.Sym("block")),
-}, graphula.Sym("allow"), "verdict"))
-
-client, _ := graphula.NewClient(graphula.WithWorkspaceDiscovery())
-best, _ := client.Tune(ctx, g, labeledEvals, graphula.TuneOptions{
-    Param: "block_cut", Output: "verdict", Positive: "block",
-})
-fmt.Println(best.Best.Interval, best.Best.Margin, *best.Best.F1)</pre>
+      <div class="suite-shell">
+        <div class="suite-tabs" id="suiteTabs"></div>
+        <div class="suite-body" id="suiteBody"></div>
       </div>
     </div>
   </section>
 
-  <footer>
-    <span>Graphula v0.2.0 · Open Core (Apache-2.0) + Pro &amp; Enterprise · 0 floats</span>
+  <!-- SECTION 5: REAL SIDE-BY-SIDE COMPARISON + PLANS + PILOT -->
+  <section id="compare" class="block">
+    <div class="wrap">
+      <div class="sec-header">
+        <div>
+          <div class="eyebrow" style="margin-bottom:8px">Side-by-Side Comparison</div>
+          <h2>Open Core vs. Pro vs. Enterprise</h2>
+        </div>
+        <p>Everything in Open Core stays Apache-2.0 forever. Compare exactly what you get self-hosted versus hosted API, GraphulaMCP, and enterprise verticals.</p>
+      </div>
+
+      <!-- Real Side-by-Side Matrix right on the main page! -->
+      <div class="cmp-wrap">
+        <table class="cmp-table">
+          <thead>
+            <tr>
+              <th>Capability</th>
+              <th class="col-oss">Open Core (Apache-2.0)</th>
+              <th class="col-pro">&#10022; Graphula Pro</th>
+              <th class="col-ent">&#10022; Graphula Enterprise</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr>
+              <td>How you run it</td>
+              <td>Self-hosted CLI, Go SDK (<code>CGO=0</code>), Rust, C/WASM &amp; Python</td>
+              <td class="col-pro"><strong>Hosted REST/gRPC API</strong>, Managed <strong>GraphulaMCP</strong> &amp; Cloud/VPC</td>
+              <td>Air-gapped VPC, on-prem appliance &amp; <strong>native C99 edge SDK</strong></td>
+            </tr>
+            <tr>
+              <td>Exact dimensions</td>
+              <td>1D, 2D, Conditional 3D slabs, 250D <code>local-cell</code> &amp; <code>O(1)</code> TileKV</td>
+              <td class="col-pro">All Open Core + <strong>0D Causal Streams</strong> (Early Access)</td>
+              <td>All Pro + <strong>4D+ Watertight Consensus Solids</strong></td>
+            </tr>
+            <tr>
+              <td>Policy authoring</td>
+              <td>JSON IR + local 9-tool <code>graphula-ml</code> MCP verifier</td>
+              <td class="col-pro"><strong>Visual Policy Console</strong>, 2D/3D cliff simulator &amp; RBAC sign-off</td>
+              <td>Multi-team governance, custom statutory/desk packs &amp; SSO</td>
+            </tr>
+            <tr>
+              <td>AI &amp; Voice guardrails</td>
+              <td>XGBoost/LightGBM import + conformal 8-gon AI skip (56.2%)</td>
+              <td class="col-pro"><strong>GraphulaAI</strong> (runtime NL &rarr; intervals) + <strong>CoVoice</strong> (Early Access)</td>
+              <td>Dedicated single-tenant GraphulaAI &amp; CoVoice deployments</td>
+            </tr>
+            <tr>
+              <td>Wire &amp; Trade verticals</td>
+              <td>Synthetic reference fixtures (<code>graphula-examples</code>)</td>
+              <td class="col-pro">Sandbox access to vertical previews</td>
+              <td><strong>Graphula Traffic</strong> (0-decrypt µs wire) + <strong>Graphula Trade</strong> (risk cliffs)</td>
+            </tr>
+            <tr>
+              <td>Audit &amp; support</td>
+              <td>Local JSON receipts · GitHub Community</td>
+              <td class="col-pro"><strong>Signed receipts</strong>, live cliff-proximity alerts &amp; Commercial SLA</td>
+              <td>Regulator replay vault + dedicated policy-geometry engineering</td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+
+      <div class="plans-grid">
+        <article class="plan-card">
+          <span class="pill-tag open">Open Core · Apache-2.0</span>
+          <div class="plan-price">$0 <span>/ forever</span></div>
+          <p class="plan-desc">Zero-dependency exact geometry binaries and SDKs — compile and run completely offline in your own stack.</p>
+          <ul class="plan-list">
+            <li><code>graphula</code> CLI &amp; 24/24 Go SDK, C/WASM, Python</li>
+            <li><code>graphula-lookup</code> 3D slabs, conformal AI skip &amp; O(1) TileKV</li>
+            <li><code>graphula-ml</code> XGBoost/LightGBM import &amp; local MCP</li>
+            <li><code>graphula-examples</code> domain packs &amp; cookbook</li>
+          </ul>
+          <a class="btn oss" href="open-source.html">Open Source Docs &amp; Cookbook &rarr;</a>
+        </article>
+
+        <article class="plan-card pro">
+          <span class="pill-tag premium">&#10022; Graphula Pro · Early Access</span>
+          <div class="plan-price">Subscription <span>/ team</span></div>
+          <p class="plan-desc">Skip the CLI glue — drop in our hosted API, managed GraphulaMCP, Visual Policy Console, GraphulaAI, and CoVoice.</p>
+          <ul class="plan-list">
+            <li><strong>Hosted API &amp; GraphulaMCP:</strong> Managed endpoints + governed agent MCP server</li>
+            <li><strong>Visual Policy Console:</strong> Live cliff maps, rollout diffs &amp; RBAC approvals</li>
+            <li><strong>GraphulaAI &amp; CoVoice (Early Access):</strong> Runtime NL &amp; voice policy engines</li>
+            <li><strong>0D Causal Streams (Early Access)</strong> + signed receipts &amp; SLA</li>
+          </ul>
+          <a class="btn amber" href="#early-access" onclick="pickTrack('Hosted API / GraphulaMCP')">Join Pro Early Access &darr;</a>
+        </article>
+
+        <article class="plan-card ent">
+          <span class="pill-tag premium">&#10022; Graphula Enterprise · Pilot</span>
+          <div class="plan-price">Custom <span>/ deployment</span></div>
+          <p class="plan-desc">Air-gapped VPC and microsecond C99 edge engines for encrypted networks, financial desks, and regulated enterprises.</p>
+          <ul class="plan-list">
+            <li><strong>Everything in Pro</strong> in an air-gapped VPC or on-prem appliance</li>
+            <li><strong>Graphula Traffic (Coming Soon):</strong> Zero-decryption µs encrypted-wire C99 SDK</li>
+            <li><strong>Graphula Trade (Coming Soon):</strong> Exact pre-trade cliffs &amp; halt-wall runway</li>
+            <li><strong>4D+ Consensus Solids</strong> + dedicated geometry engineering SLA</li>
+          </ul>
+          <a class="btn" style="border-color:rgba(251,191,36,0.44);color:#fde68a" href="#early-access" onclick="pickTrack('Enterprise Pilot')">Request Architecture Pilot &darr;</a>
+        </article>
+      </div>
+
+      <!-- Clean Early Access Form (Dropdown select instead of sloppy chip pile!) -->
+      <div id="early-access" class="pilot-box">
+        <div>
+          <span class="pill-tag premium" style="margin-bottom:10px">&#10022; Early Access &amp; Design Partners</span>
+          <h3>Get Hosted API, GraphulaMCP, or Vertical Pilot Access</h3>
+          <p>Pick your focus track and drop a work email. Open Core stays free forever under Apache-2.0; design partners get direct onboarding to Pro &amp; Enterprise previews.</p>
+        </div>
+        <div class="pilot-form">
+          <div class="pilot-row">
+            <select id="pilotSelect" class="pilot-field" aria-label="Select product track">
+              <option value="Hosted API / GraphulaMCP">Hosted API &amp; GraphulaMCP (Pro)</option>
+              <option value="GraphulaAI (Pro)">GraphulaAI — NL Guardrails (Pro)</option>
+              <option value="CoVoice">CoVoice — Real-Time Voice Policy</option>
+              <option value="Graphula Traffic">Graphula Traffic — Encrypted Wire</option>
+              <option value="Graphula Trade">Graphula Trade — Pre-Trade Risk</option>
+              <option value="Enterprise Pilot">4D+ Enterprise / Air-Gapped VPC</option>
+            </select>
+            <input id="pilotEmail" class="pilot-field" type="email" placeholder="work@company.com" />
+          </div>
+          <button class="btn amber" style="width:100%" onclick="submitPilot()">Request Early Access &rarr;</button>
+          <div id="pilotStatus" class="pilot-status"></div>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <footer class="site-footer">
+    <span>Graphula · Exact Decision Geometry · Open Core (Apache-2.0) + Pro &amp; Enterprise · 0 Floats</span>
     <span>
-      <a href="showcase.html">3D Showcase</a> ·
-      <a href="#tiers">Plans</a> ·
+      <a href="open-source.html">Open Source Docs &amp; Cookbook</a> ·
+      <a href="#compare">Compare Plans</a> ·
       <a href="https://github.com/Graphula-io/graphula">graphula</a> ·
       <a href="https://github.com/Graphula-io/graphula-lookup">graphula-lookup</a> ·
       <a href="https://github.com/Graphula-io/graphula-ml">graphula-ml</a> ·
-      <a href="https://github.com/Graphula-io/graphula-examples">graphula-examples</a> ·
-      <a href="https://github.com/Graphula-io/graphula/blob/main/docs/case-study-pareto-wall.md">Case Study</a> ·
-      <a href="https://github.com/Graphula-io/graphula/blob/main/docs/lineage.md">Lineage</a> ·
-      <a href="https://github.com/Graphula-io/graphula/blob/main/docs/user/limitations.md">Limitations</a>
+      <a href="https://github.com/Graphula-io/graphula-examples">graphula-examples</a>
     </span>
   </footer>
 </div>
 
 <script>
-  // Category filters for Use Cases
-  const filterBtns = document.querySelectorAll('.filter-btn');
-  const cards = document.querySelectorAll('.uc-card');
-  filterBtns.forEach((btn) => {
-    btn.addEventListener('click', () => {
-      filterBtns.forEach((b) => b.classList.remove('active'));
-      btn.classList.add('active');
-      const f = btn.getAttribute('data-filter');
-      cards.forEach((c) => {
-        const cats = (c.getAttribute('data-cats') || '').split(' ');
-        c.classList.toggle('hidden', f !== 'all' && !cats.includes(f));
-      });
-    });
+// Seamless backward-compatible routing for legacy Open Source section anchors
+if (["#use-cases", "#messy-data", "#cookbook", "#fit", "#live-demos", "#faq"].includes(window.location.hash)) {
+  window.location.replace("open-source.html" + window.location.hash);
+} else if (window.location.hash === "#tiers") {
+  window.location.replace("#compare");
+}
+
+// =========================================================================
+// 1. COMPLETE 9-NODE ECOSYSTEM CONSTELLATION (GENEROUS SAFE SVG MARGINS!)
+// =========================================================================
+const NODES = [
+  {
+    id: "graphula",
+    label: "Graphula Core",
+    tag: "Exact i128 Engine",
+    tier: "public",
+    dim: "2d",
+    x: 640, y: 290, isCenter: true,
+    delivery: "Apache-2.0 Open Core · Foundation of every Graphula engine",
+    title: "Graphula Core — Exact Rational Decision Foundation",
+    desc: "The checked i128 rational math kernel powering Open Core and every Premium product — exact cliffs, convex polytopes, optimize2d budget LP, and 250D local-cell solid cores.",
+    metrics: [
+      { v: "0 Floats", l: "Exact i128 + BigRat" },
+      { v: "7.42 ms", l: "250D local-cell solid core" },
+      { v: "Apache-2.0", l: "Open Core foundation" }
+    ]
+  },
+  {
+    id: "gml",
+    label: "Graphula ML",
+    tag: "GBDT · Conformal · MCP",
+    tier: "public",
+    dim: "1d",
+    x: 390, y: 84,
+    delivery: "Open Core + Managed GraphulaMCP Verification",
+    title: "Graphula ML — Tree Compilation, Conformal Calibration & MCP",
+    desc: "Compiles XGBoost & LightGBM ensembles with provable rounding bounds, calibrates Mondrian conformal safety hulls, and powers author-time policy verification.",
+    metrics: [
+      { v: "0 Deps", l: "XGBoost + LightGBM" },
+      { v: "20/20", l: "Exact Mondrian coverage" },
+      { v: "9-Tool MCP", l: "Local + Hosted MCP" }
+    ]
+  },
+  {
+    id: "lookup",
+    label: "Graphula Lookup",
+    tag: "3D Slabs · O(1) KV",
+    tier: "public",
+    dim: "3d",
+    x: 890, y: 84,
+    delivery: "Open Core + High-Throughput Managed Serving Cache",
+    title: "Graphula Lookup — Sub-µs 3D Slabs, AI Skipping & O(1) TileKV",
+    desc: "Serves 0%-cliff-violation 3D k-NN, coarse-to-fine tier-eval, 8-gon conformal AI skipping (56.2% fewer LLM calls), and flat ~271k q/s interval-certified TileKV caching.",
+    metrics: [
+      { v: "0.836 µs", l: "581k Covertype 3D k-NN" },
+      { v: "56.2% Skip", l: "Conformal 8-gon hull" },
+      { v: "271k q/s", l: "Flat O(1) TileKV cache" }
+    ]
+  },
+  {
+    id: "external",
+    label: "Raw ML / LLMs",
+    tag: "Text · Voice · Feeds",
+    tier: "external",
+    dim: "2d",
+    x: 185, y: 215,
+    delivery: "Bring Your Own LLMs, ASR Models & Data Feeds",
+    title: "External Perception Layer (LLMs, Speech, Classifiers & Feeds)",
+    desc: "Keep your existing LLMs, speech models, and telemetry feeds for reading messy reality — Graphula governs the exact decision cliffs, routing, and escalations on top.",
+    metrics: [
+      { v: "Any Model", l: "Zero model lock-in" },
+      { v: "Typed JSON", l: "Strict clean boundary" },
+      { v: "0% Blur", l: "Math owns every cliff" }
+    ]
+  },
+  {
+    id: "stream0d",
+    label: "0D Streams",
+    tag: "Early Access · Pro",
+    tier: "preview",
+    dim: "0d",
+    x: 185, y: 365,
+    delivery: "Managed Stream Processor · VPC Container (Pro Preview)",
+    title: "0D Causal Streams — Zero-Lookahead Temporal Contours",
+    desc: "Detects strictly causal 0D contour crossings and multi-stream alignments over live signals with zero future lookahead, feeding real-time triggers into Graphula Trade & Policy Alerts.",
+    metrics: [
+      { v: "0 Lookahead", l: "Strictly causal contours" },
+      { v: "Multi-Stream", l: "Live temporal alignment" },
+      { v: "Pro Preview", l: "Managed / VPC stream" }
+    ]
+  },
+  {
+    id: "graphulai",
+    label: "GraphulaAI",
+    tag: "API · MCP · Pro",
+    tier: "premium",
+    dim: "1d",
+    x: 390, y: 496,
+    delivery: "Hosted API · Managed GraphulaMCP · Visual Policy Console",
+    title: "GraphulaAI — Governed Semantic Decisions & Agent Guardrails",
+    desc: "Compiles runtime natural language & Typed-NLI spans into exact rational intervals behind a hosted API / GraphulaMCP gateway — settles safe requests automatically or asks 1 surgical cliff question.",
+    metrics: [
+      { v: "API + MCP", l: "Drop-in agent gateway" },
+      { v: "1 Question", l: "Exact cliff clarification" },
+      { v: "Pro Tier", l: "Policy Console + SLA" }
+    ]
+  },
+  {
+    id: "covoice",
+    label: "CoVoice",
+    tag: "Voice Policy · Soon",
+    tier: "premium",
+    dim: "3d",
+    x: 890, y: 496,
+    delivery: "Real-Time Voice Gateway · VPC Appliance (Coming Soon)",
+    title: "CoVoice — Deterministic Real-Time Voice & Audio Policy Platform",
+    desc: "Wraps live voice and speech-AI pipelines in exact rational chambers (spoof/trust scores, escalation tiers, compliance routing) with deterministic margins and signed call receipts.",
+    metrics: [
+      { v: "Real-Time", l: "Low-latency voice router" },
+      { v: "Auditable", l: "Signed call provenance" },
+      { v: "Coming Soon", l: "Pro / Enterprise Preview" }
+    ]
+  },
+  {
+    id: "traffic",
+    label: "Graphula Traffic",
+    tag: "Encrypted Wire · Soon",
+    tier: "premium",
+    dim: "4d",
+    x: 1095, y: 215,
+    delivery: "Air-Gapped C99 Edge SDK · Network Appliance (Enterprise)",
+    title: "Graphula Traffic — Zero-Decryption Encrypted Wire Geometry",
+    desc: "Microsecond C99 edge hulls inspecting encrypted traffic geometry with zero TLS decryption and zero neural inference, escalating borderline physical vectors into 4D+ consensus solids.",
+    metrics: [
+      { v: "0 Decrypt", l: "Pure encrypted wire" },
+      { v: "µs C99 SDK", l: "Air-gapped edge binary" },
+      { v: "Enterprise", l: "4D+ Consensus Solids" }
+    ]
+  },
+  {
+    id: "trade",
+    label: "Graphula Trade",
+    tag: "Risk Cliffs · Soon",
+    tier: "premium",
+    dim: "nd",
+    x: 1095, y: 365,
+    delivery: "On-Prem / Co-Located Low-Latency Desk Engine (Enterprise)",
+    title: "Graphula Trade — Pre-Trade Compliance & Risk-Cliff Platform",
+    desc: "Maps exact rational risk envelopes, live multi-axis headroom to halt walls, zero-surprise strategy transition diffs, and 0D causal contour triggers for quantitative & treasury desks.",
+    metrics: [
+      { v: "Live Runway", l: "Exact margin to halt" },
+      { v: "0 Float Drift", l: "Exact rational limits" },
+      { v: "Enterprise", l: "On-prem desk appliance" }
+    ]
+  }
+];
+
+const HUB_EDGES = [
+  { id: "e-ext-bat", from: "external",  to: "graphula",  label: "typed signals",    tier: "public" },
+  { id: "e-ext-ml",  from: "external",  to: "gml",       label: "GBDT / drafts",    tier: "public" },
+  { id: "e-ext-ai",  from: "external",  to: "graphulai", label: "live prose / NLI", tier: "premium" },
+  { id: "e-0d-bat",  from: "stream0d",  to: "graphula",  label: "causal contours",  tier: "preview" },
+  { id: "e-ml-bat",  from: "gml",       to: "graphula",  label: "verify-policy",    tier: "public" },
+  { id: "e-ml-lkp",  from: "gml",       to: "lookup",    label: "conformal hull",   tier: "public" },
+  { id: "e-bat-lkp", from: "graphula",  to: "lookup",    label: "3D slabs & KV",    tier: "public" },
+  { id: "e-ai-bat",  from: "graphulai", to: "graphula",  label: "intervals [lo,hi]",tier: "premium" },
+  { id: "e-bat-voc", from: "graphula",  to: "covoice",   label: "voice chambers",   tier: "premium" },
+  { id: "e-lkp-voc", from: "lookup",    to: "covoice",   label: "skip & route",     tier: "premium" },
+  { id: "e-lkp-trf", from: "lookup",    to: "traffic",   label: "wire escalation",  tier: "premium" },
+  { id: "e-bat-trf", from: "graphula",  to: "traffic",   label: "4D+ edge hulls",   tier: "premium" },
+  { id: "e-bat-trd", from: "graphula",  to: "trade",     label: "risk runway",      tier: "premium" }
+];
+
+// Single-row fused bezel segments (concise 1-2 word labels — zero wrapping!)
+const JOURNEYS = [
+  { id: "all",    name: "All",        tier: "public",  color: "#38bdf8", nodes: null, edges: null, focus: "graphula", dim: "collapse", tab: null },
+  { id: "j-open", name: "Open Core",  tier: "public",  color: "#22d3ee", nodes: ["external","gml","graphula","lookup"], edges: ["e-ext-bat","e-ext-ml","e-ml-bat","e-ml-lkp","e-bat-lkp"], focus: "lookup", dim: "3d", tab: null },
+  { id: "j-ai",   name: "GraphulaAI", tier: "premium", color: "#fbbf24", nodes: ["external","gml","graphulai","graphula","lookup"], edges: ["e-ext-ml","e-ml-bat","e-ext-ai","e-ai-bat","e-bat-lkp"], focus: "graphulai", dim: "1d", tab: "graphulai" },
+  { id: "j-voc",  name: "CoVoice",    tier: "premium", color: "#fbbf24", nodes: ["external","graphula","lookup","covoice"], edges: ["e-ext-bat","e-bat-lkp","e-bat-voc","e-lkp-voc"], focus: "covoice", dim: "3d", tab: "covoice" },
+  { id: "j-trf",  name: "Traffic",    tier: "premium", color: "#fbbf24", nodes: ["external","graphula","lookup","traffic"], edges: ["e-ext-bat","e-bat-lkp","e-lkp-trf","e-bat-trf"], focus: "traffic", dim: "4d", tab: "traffic" },
+  { id: "j-trd",  name: "Trade",      tier: "premium", color: "#fbbf24", nodes: ["stream0d","graphula","lookup","trade"], edges: ["e-0d-bat","e-bat-lkp","e-bat-trd"], focus: "trade", dim: "nd", tab: "trade" }
+];
+
+const COLLAPSE_STAGES = [
+  { code: "3D", badge: "STEP 1 · FULL VOLUME", title: "3D Conditional Polytope P(x, y, z) — Stacked Slabs", desc: "Start with a 3D policy volume over three measured axes. Every verdict occupies a watertight polyhedral chamber in rational Q³.", eq: "P ⊂ Q³ (x, y, z)", metrics: [{ v: "3 Axes", l: "Full conditional volume" }, { v: "z = 50", l: "Next: slice plane z₀" }, { v: "0.836 µs", l: "3D Lookup k-NN" }] },
+  { code: "2D", badge: "STEP 2 · SLICE z = 50", title: "3D → 2D Collapse — Exact Clipped Convex Polygons", desc: "Lock z = 50 to slice the 3D volume with an exact hyperplane, yielding aligned 2D convex chambers (ALLOW, REVIEW, BLOCK).", eq: "P ∩ {z = 50} ⊂ Q²", metrics: [{ v: "z = 50", l: "Exact hyperplane cut" }, { v: "3 Cells", l: "Zero seam drift" }, { v: "y = 38", l: "Next: slice ray y₀" }] },
+  { code: "1D", badge: "STEP 3 · FIX y = 38", title: "2D → 1D Collapse — Exact Rational Cliff Segments", desc: "Fix y = 38 to cut a ray across the 2D polygons — every oblique wall intersects at an exact rational cliff: x = 164/3 and x = 78.", eq: "P ∩ {z=50, y=38}", metrics: [{ v: "164/3", l: "ALLOW|REVIEW cliff" }, { v: "78", l: "REVIEW|BLOCK cliff" }, { v: "x = 42", l: "Next: evaluate witness" }] },
+  { code: "0D", badge: "STEP 4 · EVAL x = 42", title: "1D → 0D Collapse — Deterministic Verdict & Causal Pulse", desc: "Evaluate x = 42 inside [0, 164/3] → verdict ALLOW with exact +38/3 headroom to the nearest cliff, streaming into 0D causal contours.", eq: "P(42,38,50) → ALLOW", metrics: [{ v: "ALLOW", l: "Exact 0D point verdict" }, { v: "+38/3", l: "Exact cliff headroom" }, { v: "0 Lookahead", l: "Causal stream pulse" }] }
+];
+
+const VERTICALS = [
+  {
+    id: "graphulai", name: "GraphulaAI", meta: "Pro · API & MCP",
+    badge: "✦ Hosted API · Managed GraphulaMCP · VPC",
+    headline: "Governed natural-language decisions & AI agent guardrails",
+    desc: "Plug your apps or AI agents into GraphulaAI over REST/gRPC or managed GraphulaMCP. Incoming prose is compiled into exact rational intervals: safe cases settle automatically, and boundary-crossing requests trigger one surgical threshold question.",
+    delivery: [
+      { k: "Delivery", v: "Hosted REST/gRPC API or Managed GraphulaMCP" },
+      { k: "Operator UI", v: "Visual Policy Console + Cliff Sign-Off Queue" },
+      { k: "Audit Trail", v: "Signed provenance receipt per API/MCP verdict" },
+      { k: "Status", v: "Early Access · Design Partners Open" }
+    ],
+    track: "GraphulaAI (Pro)",
+    consoleTitle: "mcp.graphula.io / graphula-ai / live-gateway",
+    consoleHtml: `
+      <div class="c-row">
+        <div class="c-lbl">Incoming Agent / User Request (POST /v1/evaluate or GraphulaMCP)</div>
+        <div class="c-val">"Approve a refund between $180 and $260 for a loyal account opened 14 months ago — not a chargeback dispute."</div>
+      </div>
+      <div class="c-row">
+        <div class="c-lbl">Typed-NLI Interval Extraction &rarr; Exact Policy Chamber Check</div>
+        <div class="c-mono">amount ∈ [180, 260] · account_months = 14 · dispute = false<br/>Crossed Policy Cliff: refund_auto_approve_cap (amount &le; 200)</div>
+      </div>
+      <div class="c-row hi-amber">
+        <div class="c-lbl" style="color:#fde68a">Surgical 1-Question Cliff Clarification (Zero Guessing)</div>
+        <div class="c-val"><strong>Status: CLARIFY_BOUNDARY</strong> — "Is the exact refund amount &le; $200? Under $200 settles to <em>AUTO_APPROVE</em>; above $200 routes to <em>MANAGER_REVIEW</em>."</div>
+      </div>
+      <div class="c-metrics">
+        <div class="c-m"><div class="v">10,000 / 0</div><div class="k">Diff disagreements</div></div>
+        <div class="c-m"><div class="v amber">1 Question</div><div class="k">Exact cliff prompt</div></div>
+        <div class="c-m"><div class="v">Signed</div><div class="k">SHA-256 receipt</div></div>
+      </div>
+    `
+  },
+  {
+    id: "covoice", name: "CoVoice", meta: "Pro · Coming Soon",
+    badge: "✦ Real-Time Voice Gateway & VPC Appliance",
+    headline: "Deterministic voice & audio policy routing in real time",
+    desc: "Voice agents fail hardest on borderline calls — uncertain speaker authenticity, noisy transcripts, or high-stakes escalation triggers. CoVoice wraps your speech/ASR stack in exact decision geometry so safe calls flow and borderline calls escalate cleanly.",
+    delivery: [
+      { k: "Delivery", v: "Low-Latency Voice Policy Gateway / VPC" },
+      { k: "Operator UI", v: "Live Call Margin Monitor & Escalation Rules" },
+      { k: "Audit Trail", v: "Per-turn signed compliance & routing receipt" },
+      { k: "Status", v: "Coming Soon · Early Design Partners" }
+    ],
+    track: "CoVoice",
+    consoleTitle: "console.graphula.io / covoice / live-call-guardrail",
+    consoleHtml: `
+      <div class="c-row">
+        <div class="c-lbl">Live Call Frame #482 · Real-Time Signal Vector</div>
+        <div class="c-mono">voice_auth_score ∈ [81, 87] · synthetic_spoof_risk = 12 · request_tier = "wire_change"</div>
+      </div>
+      <div class="c-row hi-green">
+        <div class="c-lbl" style="color:#6ee7b7">Deterministic Conformal Hull Verdict</div>
+        <div class="c-val"><strong>ACTION: STEP_UP_OTP_THEN_ALLOW</strong> — Uncertainty interval clears spoof wall by <strong>+19 pts</strong>; high-value tier requires deterministic 2FA handoff (zero LLM hallucination risk).</div>
+      </div>
+      <div class="c-metrics">
+        <div class="c-m"><div class="v">Sub-ms</div><div class="k">Policy decision path</div></div>
+        <div class="c-m"><div class="v">0% Drift</div><div class="k">Exact rational rules</div></div>
+        <div class="c-m"><div class="v amber">Preview</div><div class="k">Design partner track</div></div>
+      </div>
+    `
+  },
+  {
+    id: "traffic", name: "Graphula Traffic", meta: "Enterprise · Soon",
+    badge: "✦ Air-Gapped C99 Edge SDK & Network Appliance",
+    headline: "Zero-decryption encrypted wire geometry at microsecond speed",
+    desc: "Inspect encrypted network flows without TLS termination, GPU clusters, or opaque neural black boxes. Graphula Traffic evaluates measured physical wire geometry in native C99 at microsecond latency, escalating borderline flows into 4D+ consensus solids.",
+    delivery: [
+      { k: "Delivery", v: "Air-Gapped C99 Edge SDK & Appliance Binary" },
+      { k: "Privacy Model", v: "0% Payload Decryption · 0% Cloud Egress" },
+      { k: "Escalation", v: "Watertight 4D+ Consensus Solids on Borderline Flows" },
+      { k: "Status", v: "Coming Soon · Enterprise Architecture Pilots" }
+    ],
+    track: "Graphula Traffic",
+    consoleTitle: "edge-appliance-04 / graphula-traffic / wire-telemetry",
+    consoleHtml: `
+      <div class="c-row">
+        <div class="c-lbl">Encrypted Flow Vector (Zero Payload Inspection)</div>
+        <div class="c-mono">pkt_len_profile · inter_arrival_dt · burst_asymmetry · handshake_cadence</div>
+      </div>
+      <div class="c-row hi-amber">
+        <div class="c-lbl" style="color:#fde68a">Two-Stage Edge Decision</div>
+        <div class="c-val"><strong>STAGE 1 (µs Edge Hull):</strong> Borderline burst signature flagged &rarr; <strong>STAGE 2 (4D+ Consensus Solid):</strong> Confirmed outside authorized service envelope &rarr; <em>QUARANTINE_FLOW</em>.</div>
+      </div>
+      <div class="c-metrics">
+        <div class="c-m"><div class="v">0% TLS</div><div class="k">No decryption needed</div></div>
+        <div class="c-m"><div class="v">µs / 0 ML</div><div class="k">Native C99 edge SDK</div></div>
+        <div class="c-m"><div class="v amber">4D+ Solid</div><div class="k">Exact consensus bound</div></div>
+      </div>
+    `
+  },
+  {
+    id: "trade", name: "Graphula Trade", meta: "Enterprise · Soon",
+    badge: "✦ On-Prem Desk Appliance & Pre-Trade Engine",
+    headline: "Exact pre-trade risk cliffs, halt-wall runway & 0D causal triggers",
+    desc: "Floating-point drift and ad-hoc threshold scripts hide brittle strategy cliffs until volatility spikes. Graphula Trade gives quant and treasury desks exact rational risk envelopes, live per-axis headroom to halt walls, and zero-lookahead 0D causal alerts.",
+    delivery: [
+      { k: "Delivery", v: "On-Prem / Co-Located Low-Latency Engine" },
+      { k: "Operator UI", v: "Live Multi-Axis Halt Runway & Policy Diff Studio" },
+      { k: "Audit Trail", v: "Exact rational pre-trade compliance receipts" },
+      { k: "Status", v: "Coming Soon · Institutional Design Partners" }
+    ],
+    track: "Graphula Trade",
+    consoleTitle: "desk-risk-01 / graphula-trade / live-runway",
+    consoleHtml: `
+      <div class="c-row">
+        <div class="c-lbl">Live Desk Polytope · 50-Axis Active Risk Cell</div>
+        <div class="c-mono">net_exposure · intraday_dd_bps · venue_concentration · causal_0d_regime = ELEVATED</div>
+      </div>
+      <div class="c-row hi-green">
+        <div class="c-lbl" style="color:#6ee7b7">Exact Per-Axis Runway to Nearest Risk Walls</div>
+        <div class="c-val"><strong>STATUS: IN_ENVELOPE (L∞ Solid Core)</strong> — Exact headroom before policy flips: <strong>+14.2 bps</strong> to soft throttle wall, <strong>+31.0 bps</strong> to hard desk halt.</div>
+      </div>
+      <div class="c-metrics">
+        <div class="c-m"><div class="v">0 Lookahead</div><div class="k">0D causal triggers</div></div>
+        <div class="c-m"><div class="v">0 Floats</div><div class="k">Exact rational limits</div></div>
+        <div class="c-m"><div class="v amber">On-Prem</div><div class="k">Institutional pilot</div></div>
+      </div>
+    `
+  }
+];
+
+let app = {
+  journey: "all",
+  selectedNode: "graphula",
+  dim: "collapse",
+  batUnfolded: false,
+  batStage: 0,
+  activeVertical: "graphulai",
+  yaw: -0.58, pitch: 0.48, dragging: false, lastX: 0, lastY: 0, autoSpin: true,
+  collapseT: 0.0, collapsePlaying: true, collapseHold: 42,
+  d0_t: 0.65, d1_w: 64.2, d2_sub: "atlas", d2_px: 42, d2_py: 38, d2_budget: 340,
+  d3_z: 50, d3_hx: 36, nd_age: 3000, nd_err: 2, d4_wrot: 0
+};
+
+let lastBatClickTs = 0;
+function handleBatClick() {
+  const now = performance.now();
+  if (now - lastBatClickTs < 420) { lastBatClickTs = 0; toggleBatUnfold(); return; }
+  lastBatClickTs = now;
+  if (app.selectedNode !== "graphula") pickNode("graphula");
+}
+function toggleBatUnfold(force) {
+  app.batUnfolded = typeof force === "boolean" ? force : !app.batUnfolded;
+  if (app.batUnfolded) app.selectedNode = "graphula";
+  renderHub();
+}
+function pickBatStage(idx) {
+  app.batUnfolded = true; app.batStage = idx; app.collapseT = idx; app.collapsePlaying = false;
+  renderHub();
+  if (app.dim === "collapse") renderDimUI();
+}
+function launchCollapse3D(stageIdx, shouldScroll = true) {
+  app.dim = "collapse";
+  if (typeof stageIdx === "number") { app.collapseT = stageIdx; app.collapsePlaying = false; }
+  else { app.collapseT = 0; app.collapsePlaying = true; app.collapseHold = 36; }
+  renderDimUI();
+  if (shouldScroll) document.getElementById("stage3d").scrollIntoView({ behavior: "smooth", block: "start" });
+}
+function toggleCollapsePlay() {
+  app.collapsePlaying = !app.collapsePlaying;
+  if (app.collapsePlaying && app.collapseT >= 2.98) { app.collapseT = 0; app.collapseHold = 28; }
+  renderDimUI();
+}
+function snapCollapse(stage) {
+  app.collapseT = stage; app.collapsePlaying = false; app.batStage = stage;
+  renderDimUI();
+  if (app.batUnfolded) renderHub();
+}
+function pickJourney(jid) {
+  app.journey = jid;
+  const j = JOURNEYS.find(x => x.id === jid);
+  if (j) {
+    app.selectedNode = j.focus;
+    app.dim = j.dim;
+    if (j.tab) { app.activeVertical = j.tab; renderVerticals(); }
+  }
+  renderHub();
+  renderDimUI();
+}
+function pickNode(nid) {
+  app.selectedNode = nid;
+  const n = NODES.find(x => x.id === nid);
+  if (n) app.dim = n.dim;
+  if (["graphulai","covoice","traffic","trade"].includes(nid)) {
+    app.activeVertical = nid;
+    renderVerticals();
+  }
+  renderHub();
+  renderDimUI();
+}
+function pickDim(d) { app.dim = d; renderDimUI(); }
+function jumpTo3D(d) { pickDim(d); document.getElementById("stage3d").scrollIntoView({ behavior: "smooth", block: "start" }); }
+function pickVertical(vid) { app.activeVertical = vid; renderVerticals(); }
+function jumpToVertical(vid) { app.activeVertical = vid; renderVerticals(); document.getElementById("verticals").scrollIntoView({ behavior: "smooth", block: "start" }); }
+function pickTrack(val) {
+  const sel = document.getElementById("pilotSelect");
+  if (sel) sel.value = val;
+}
+function submitPilot() {
+  const email = document.getElementById("pilotEmail").value.trim();
+  const track = document.getElementById("pilotSelect").value;
+  const st = document.getElementById("pilotStatus");
+  if (!email || !email.includes("@")) {
+    st.style.color = "#fb7185";
+    st.textContent = "Enter a work email to test the early access form.";
+    return;
+  }
+  st.style.color = "#34d399";
+  st.textContent = `✓ Preview captured: ${email} queued for ${track} (local mockup — no data sent).`;
+}
+
+// =========================================================================
+// 2. RENDER HUB CONSTELLATION + VERTICAL CONSOLE
+// =========================================================================
+function renderHub() {
+  document.getElementById("hubBezel").innerHTML = JOURNEYS.map(j => `
+    <button class="hub-seg ${j.tier==='premium'?'prem':''} ${app.journey === j.id ? 'active' : ''}" onclick="pickJourney('${j.id}')">
+      <span class="seg-dot" style="background:${j.color}"></span>
+      <span>${j.name}</span>
+    </button>
+  `).join("");
+
+  const svg = document.getElementById("hubSvg");
+  const j = JOURNEYS.find(x => x.id === app.journey);
+  const hasFilter = j && j.nodes !== null;
+
+  let grid = `<g stroke="rgba(56,189,248,0.055)" stroke-width="1">`;
+  for (let gx = 100; gx <= 1180; gx += 120) grid += `<line x1="${gx}" y1="30" x2="${gx}" y2="550"/>`;
+  for (let gy = 80; gy <= 520; gy += 110) grid += `<line x1="60" y1="${gy}" x2="1220" y2="${gy}"/>`;
+  grid += `</g>`;
+
+  const rings = `
+    <circle cx="640" cy="290" r="148" fill="none" stroke="rgba(56,189,248,0.18)" stroke-dasharray="3 6" stroke-width="1.2" class="bat-ring"/>
+    <ellipse cx="640" cy="290" rx="465" ry="222" fill="none" stroke="rgba(148,184,232,0.10)" stroke-width="1"/>
+  `;
+
+  let edgesSvg = "", particlesSvg = "";
+  HUB_EDGES.forEach((e, idx) => {
+    const fn = NODES.find(n => n.id === e.from), tn = NODES.find(n => n.id === e.to);
+    if (!fn || !tn) return;
+    const active = hasFilter ? j.edges.includes(e.id) : (e.from === app.selectedNode || e.to === app.selectedNode || app.selectedNode === "graphula");
+    const dim = hasFilter && !active;
+    const dx = tn.x - fn.x;
+    const pathD = `M ${fn.x} ${fn.y} C ${fn.x + dx * 0.42} ${fn.y}, ${tn.x - dx * 0.42} ${tn.y}, ${tn.x} ${tn.y}`;
+    const col = e.tier === "premium" ? "#fbbf24" : e.tier === "preview" ? "#a78bfa" : "#38bdf8";
+    const wing2 = e.tier === "premium" ? "#f59e0b" : e.tier === "preview" ? "#8b5cf6" : "#22d3ee";
+
+    edgesSvg += `<path d="${pathD}" class="hub-edge ${dim ? 'dim' : ''}" stroke="${active ? col : 'rgba(148,184,232,0.18)'}" stroke-width="${active ? 2.4 : 1.15}" ${active ? 'filter="url(#softGlow)"' : ''}/>`;
+
+    if (active) {
+      const mx = (fn.x + tn.x) / 2, my = (fn.y + tn.y) / 2 - 12, lw = e.label.length * 6.0 + 14;
+      edgesSvg += `
+        <rect x="${mx - lw/2}" y="${my - 9}" width="${lw}" height="18" rx="9" fill="#060c1a" stroke="${col}" stroke-opacity="0.45"/>
+        <text x="${mx}" y="${my + 3.5}" text-anchor="middle" fill="#f1f6ff" font-size="10" font-family="ui-monospace, Menlo, monospace">${e.label}</text>
+      `;
+      const dur = (2.4 + (idx % 4) * 0.25).toFixed(2);
+      const count = hasFilter ? 2 : 1;
+      for (let b = 0; b < count; b++) {
+        const begin = ((idx * 0.31 + b * (parseFloat(dur) / 2)) % parseFloat(dur)).toFixed(2);
+        particlesSvg += `
+          <g>
+            <animateMotion dur="${dur}s" begin="-${begin}s" repeatCount="indefinite" rotate="auto" path="${pathD}"/>
+            <ellipse cx="-11" cy="0" rx="6" ry="2.2" fill="${col}" fill-opacity="0.32"/>
+            <g>
+              <animateTransform attributeName="transform" type="scale" values="1 1; 1 0.64; 1 1" dur="0.44s" repeatCount="indefinite"/>
+              <polygon points="1,-2 6.8,-8.5 0.5,-14 -4.8,-6.8" fill="${col}" stroke="#060b16" stroke-width="0.9" stroke-linejoin="round" filter="url(#softGlow)"/>
+              <polygon points="-4.8,-6.8 1,-2 -5,-2" fill="#1d4ed8" stroke="#060b16" stroke-width="0.8" stroke-linejoin="round"/>
+              <polygon points="1,2 6.8,8.5 0.5,14 -4.8,6.8" fill="${wing2}" stroke="#060b16" stroke-width="0.9" stroke-linejoin="round" filter="url(#softGlow)"/>
+              <polygon points="-4.8,6.8 1,2 -5,2" fill="#1e40af" stroke="#060b16" stroke-width="0.8" stroke-linejoin="round"/>
+              <polygon points="6.5,0 1,-2.2 -8.2,0 1,2.2" fill="#0f172a" stroke="${col}" stroke-width="0.8"/>
+              <polyline points="0.5,-14 6.8,-8.5 1,-2 5.4,-2.4 3.4,0 5.4,2.4 1,2 6.8,8.5 0.5,14" fill="none" stroke="#f0f9ff" stroke-width="1.35" stroke-linecap="round" stroke-linejoin="round"/>
+              <circle cx="0.5" cy="-14" r="1.5" fill="#fff"/><circle cx="0.5" cy="14" r="1.5" fill="#fff"/><circle cx="6.2" cy="0" r="1.4" fill="#fff"/>
+            </g>
+          </g>
+        `;
+      }
+    }
   });
 
-  // Live Interactive Demo Tabs
-  const tabs = document.querySelectorAll('.tab');
-  const frame = document.getElementById('demo-frame');
-  const cmdText = document.getElementById('cmd-text');
-  const openDirect = document.getElementById('open-direct');
+  let nodesSvg = "";
+  NODES.forEach(n => {
+    const active = hasFilter ? j.nodes.includes(n.id) : true;
+    const isSel = n.id === app.selectedNode;
+    const col = n.tier === "premium" ? "#fbbf24" : n.tier === "preview" ? "#a78bfa" : n.tier === "external" ? "#60a5fa" : "#38bdf8";
 
-  function activateTab(idx) {
-    const tab = tabs[idx];
-    if (!tab) return;
-    tabs.forEach((t) => { t.classList.remove('active'); t.setAttribute('aria-selected', 'false'); });
-    tab.classList.add('active');
-    tab.setAttribute('aria-selected', 'true');
-    const src = tab.getAttribute('data-src');
-    frame.src = src;
-    openDirect.href = src;
-    cmdText.textContent = tab.getAttribute('data-cmd');
+    if (n.isCenter) {
+      if (!app.batUnfolded) {
+        nodesSvg += `
+          <g class="hub-node" onclick="handleBatClick()">
+            <title>Double-click the Graphula Bat to unfold 3D → 2D → 1D → 0D</title>
+            <circle cx="640" cy="290" r="88" fill="url(#batHalo)"/>
+            <circle cx="640" cy="290" r="76" fill="#081022" stroke="${isSel ? '#38bdf8' : 'rgba(56,189,248,0.55)'}" stroke-width="${isSel ? 2.6 : 1.8}" filter="url(#softGlow)"/>
+            <g transform="translate(574, 220) scale(0.515)">
+              <polygon points="22,134 62,68 102,118 62,168" fill="url(#batL1)" stroke="#060B16" stroke-width="3" stroke-linejoin="round"/>
+              <polygon points="62,168 102,118 100,158" fill="url(#batL2)" stroke="#060B16" stroke-width="3" stroke-linejoin="round"/>
+              <polygon points="102,118 128,190 100,158" fill="#172554" stroke="#060B16" stroke-width="3" stroke-linejoin="round"/>
+              <polygon points="234,134 194,68 154,118 194,168" fill="url(#batR1)" stroke="#060B16" stroke-width="3" stroke-linejoin="round"/>
+              <polygon points="194,168 154,118 156,158" fill="url(#batR2)" stroke="#060B16" stroke-width="3" stroke-linejoin="round"/>
+              <polygon points="154,118 128,190 156,158" fill="#0F172A" stroke="#060B16" stroke-width="3" stroke-linejoin="round"/>
+              <polygon points="102,118 112,72 128,102 128,190" fill="#1E293B" stroke="#060B16" stroke-width="2.6" stroke-linejoin="round"/>
+              <polygon points="128,102 144,72 154,118 128,190" fill="#0F172A" stroke="#060B16" stroke-width="2.6" stroke-linejoin="round"/>
+              <line x1="128" y1="102" x2="128" y2="190" stroke="#7DD3FC" stroke-opacity="0.6" stroke-width="2.4"/>
+              <polyline points="22,134 62,68 102,118 112,72 128,102 144,72 154,118 194,68 234,134" fill="none" stroke="#F0F9FF" stroke-width="4.5" stroke-linecap="round" stroke-linejoin="round"/>
+              <circle cx="22" cy="134" r="7.5" fill="#0B1120" stroke="#38BDF8" stroke-width="3.8"/>
+              <circle cx="62" cy="68" r="9" fill="#0B1120" stroke="#38BDF8" stroke-width="4"/>
+              <circle cx="194" cy="68" r="9" fill="#0B1120" stroke="#22D3EE" stroke-width="4"/>
+              <circle cx="234" cy="134" r="7.5" fill="#0B1120" stroke="#22D3EE" stroke-width="3.8"/>
+              <circle cx="128" cy="102" r="5.5" fill="#F0F9FF" stroke="#060B16" stroke-width="2.5"/>
+              <circle cx="128" cy="190" r="7.5" fill="#0B1120" stroke="#38BDF8" stroke-width="3.8"/>
+            </g>
+            <rect x="570" y="371" width="140" height="24" rx="12" fill="#060c1a" stroke="#38bdf8" stroke-opacity="0.5"/>
+            <text x="640" y="387" text-anchor="middle" fill="#e0f2fe" font-size="11" font-weight="700" font-family="ui-monospace, Menlo, monospace">Graphula Core</text>
+          </g>
+          <g class="unfold-pill" onclick="toggleBatUnfold(true)">
+            <rect x="532" y="403" width="216" height="24" rx="12" fill="rgba(14,165,233,0.12)" stroke="rgba(56,189,248,0.42)"/>
+            <text x="640" y="419" text-anchor="middle" fill="#7dd3fc" font-size="10.5" font-weight="600" font-family="ui-monospace, Menlo, monospace">✦ Double-click bat · Unfold 3D→0D</text>
+          </g>
+        `;
+      } else {
+        const st = app.batStage;
+        const op3 = st === 0 ? 1 : 0.28, op2 = st === 1 ? 1 : st < 1 ? 0.42 : 0.25, op1 = st === 2 ? 1 : st < 2 ? 0.45 : 0.32, op0 = st === 3 ? 1 : 0.55;
+        const chips = ["3D", "2D", "1D", "0D"].map((lbl, i) => {
+          const cx = 556 + i * 56, act = st === i;
+          return `
+            <g class="step-chip" onclick="event.stopPropagation(); pickBatStage(${i})">
+              <rect x="${cx - 22}" y="407" width="44" height="22" rx="11" fill="${act ? 'rgba(34,211,238,0.28)' : '#060c1a'}" stroke="${act ? '#22d3ee' : 'rgba(148,184,232,0.35)'}" stroke-width="${act ? 1.5 : 1}"/>
+              <text x="${cx}" y="422" text-anchor="middle" fill="${act ? '#fff' : '#94a3b8'}" font-size="10.5" font-weight="700" font-family="ui-monospace, Menlo, monospace">${lbl}</text>
+            </g>
+            ${i < 3 ? `<text x="${cx + 28}" y="421" text-anchor="middle" fill="#475569" font-size="10">→</text>` : ''}
+          `;
+        }).join("");
+        nodesSvg += `
+          <g class="hub-node" onclick="handleBatClick()">
+            <circle cx="640" cy="290" r="118" fill="url(#batHalo)"/>
+            <circle cx="640" cy="290" r="106" fill="#060e20" stroke="#22d3ee" stroke-width="2.2" filter="url(#softGlow)"/>
+            <g opacity="${op3}">
+              <polygon points="640,199 716,239 716,329 640,371 564,329 564,239" fill="rgba(56,189,248,0.10)" stroke="#38bdf8" stroke-width="${st===0?2.4:1.2}"/>
+              <polygon points="640,199 716,239 640,277 564,239" fill="rgba(56,189,248,0.16)" stroke="#38bdf8" stroke-width="1.2"/>
+              <line x1="640" y1="277" x2="640" y2="371" stroke="#38bdf8" stroke-dasharray="3 3" stroke-width="1.2"/>
+              <text x="640" y="221" text-anchor="middle" fill="#7dd3fc" font-size="9.5" font-weight="700" font-family="ui-monospace, Menlo, monospace">3D VOLUME · Q³</text>
+            </g>
+            <g opacity="${op2}">
+              <polygon points="574,293 628,261 666,281 616,323" fill="rgba(52,211,153,0.34)" stroke="#34d399" stroke-width="${st===1?2.3:1.2}"/>
+              <polygon points="628,261 686,273 674,309 616,323" fill="rgba(251,191,36,0.28)" stroke="#fbbf24" stroke-width="${st===1?2.1:1.1}"/>
+              <polygon points="686,273 710,297 674,309" fill="rgba(244,63,94,0.36)" stroke="#fb7185" stroke-width="${st===1?2.1:1.1}"/>
+            </g>
+            <g opacity="${op1}">
+              <line x1="570" y1="299" x2="644" y2="299" stroke="#34d399" stroke-width="${st===2?4.5:2.2}" stroke-linecap="round"/>
+              <line x1="644" y1="299" x2="684" y2="299" stroke="#fbbf24" stroke-width="${st===2?4.5:2.2}" stroke-linecap="round"/>
+              <line x1="684" y1="299" x2="710" y2="299" stroke="#fb7185" stroke-width="${st===2?4.5:2.2}" stroke-linecap="round"/>
+              <circle cx="644" cy="299" r="${st===2?4.2:2.5}" fill="#060c1a" stroke="#fff" stroke-width="1.8"/>
+              <circle cx="684" cy="299" r="${st===2?4.2:2.5}" fill="#060c1a" stroke="#fff" stroke-width="1.8"/>
+            </g>
+            <g opacity="${op0}">
+              <circle cx="614" cy="299" r="${st===3?13:6}" fill="rgba(52,211,153,0.28)"/>
+              <circle cx="614" cy="299" r="${st===3?6.5:3.8}" fill="#34d399" stroke="#fff" stroke-width="2" filter="url(#softGlow)"/>
+            </g>
+            <g class="unfold-pill" onclick="event.stopPropagation(); toggleBatUnfold(false)">
+              <rect x="570" y="157" width="140" height="22" rx="11" fill="#060c1a" stroke="rgba(56,189,248,0.5)"/>
+              <text x="640" y="171.5" text-anchor="middle" fill="#7dd3fc" font-size="10" font-weight="600" font-family="ui-monospace, Menlo, monospace">↺ Fold back to Bat</text>
+            </g>
+            ${chips}
+          </g>
+        `;
+      }
+    } else {
+      const w = 186, h = 64;
+      nodesSvg += `
+        <g class="hub-node ${!active ? 'dim' : ''}" onclick="pickNode('${n.id}')">
+          <rect x="${n.x - w/2}" y="${n.y - h/2}" width="${w}" height="${h}" rx="16"
+            fill="rgba(9, 16, 34, 0.92)"
+            stroke="${isSel ? '#ffffff' : col}"
+            stroke-opacity="${isSel ? 1 : 0.55}"
+            stroke-width="${isSel ? 2.2 : 1.35}"
+            ${n.tier === 'external' ? 'stroke-dasharray="5 3"' : ''}
+            ${isSel ? 'filter="url(#softGlow)"' : ''}/>
+          <circle cx="${n.x - w/2 + 16}" cy="${n.y - 8}" r="4.2" fill="${col}"/>
+          <text x="${n.x - w/2 + 28}" y="${n.y - 4}" fill="#ffffff" font-size="13.5" font-weight="720">${n.label}</text>
+          <text x="${n.x - w/2 + 28}" y="${n.y + 15}" fill="${n.tier === 'premium' ? '#fde68a' : '#94a3b8'}" font-size="10.5" font-family="ui-monospace, Menlo, monospace">${n.tag}</text>
+        </g>
+      `;
+    }
+  });
+
+  svg.innerHTML = `
+    <defs>
+      <filter id="softGlow" x="-30%" y="-30%" width="160%" height="160%">
+        <feGaussianBlur stdDeviation="5" result="b"/>
+        <feMerge><feMergeNode in="b"/><feMergeNode in="SourceGraphic"/></feMerge>
+      </filter>
+      <radialGradient id="batHalo" cx="50%" cy="50%" r="50%">
+        <stop offset="0%" stop-color="#0ea5e9" stop-opacity="0.34"/>
+        <stop offset="100%" stop-color="#040711" stop-opacity="0"/>
+      </radialGradient>
+      <linearGradient id="batL1" x1="0" y1="0" x2="1" y2="1"><stop offset="0%" stop-color="#38BDF8"/><stop offset="100%" stop-color="#0284C7"/></linearGradient>
+      <linearGradient id="batL2" x1="0" y1="0" x2="0" y2="1"><stop offset="0%" stop-color="#1D4ED8"/><stop offset="100%" stop-color="#1E3A8A"/></linearGradient>
+      <linearGradient id="batR1" x1="0" y1="0" x2="1" y2="1"><stop offset="0%" stop-color="#22D3EE"/><stop offset="100%" stop-color="#0369A1"/></linearGradient>
+      <linearGradient id="batR2" x1="0" y1="0" x2="0" y2="1"><stop offset="0%" stop-color="#1E40AF"/><stop offset="100%" stop-color="#172554"/></linearGradient>
+    </defs>
+    ${grid}${rings}${edgesSvg}${particlesSvg}${nodesSvg}
+  `;
+
+  if (app.batUnfolded && app.selectedNode === "graphula") {
+    const cs = COLLAPSE_STAGES[app.batStage];
+    document.getElementById("spotlight").innerHTML = `
+      <div>
+        <div class="spot-meta"><span class="pill-tag sky">${cs.badge}</span><span class="pill-tag open">${cs.eq}</span></div>
+        <div class="spot-title">${cs.title}</div>
+        <div class="spot-desc">${cs.desc}</div>
+      </div>
+      <div class="spot-metrics">${cs.metrics.map(m => `<div class="sm-card"><div class="sm-val">${m.v}</div><div class="sm-lbl">${m.l}</div></div>`).join("")}</div>
+      <div style="display:flex;flex-direction:column;gap:8px">
+        <button class="btn primary sm" onclick="launchCollapse3D()">Animate 3D → 0D &darr;</button>
+        <button class="btn sm" onclick="pickBatStage((app.batStage + 1) % 4)">Next Step (${COLLAPSE_STAGES[(app.batStage + 1) % 4].code}) &rarr;</button>
+      </div>
+    `;
+  } else {
+    const sel = NODES.find(n => n.id === app.selectedNode) || NODES[0];
+    const tcls = sel.tier === "premium" ? "premium" : sel.tier === "preview" ? "preview" : sel.tier === "external" ? "sky" : "open";
+    const tlbl = sel.tier === "premium" ? "Graphula Premium" : sel.tier === "preview" ? "Pro Early Access" : sel.tier === "external" ? "Upstream Perception" : "Open Core · Apache-2.0";
+    const hasVertical = ["graphulai","covoice","traffic","trade"].includes(sel.id);
+    document.getElementById("spotlight").innerHTML = `
+      <div>
+        <div class="spot-meta"><span class="pill-tag ${tcls}">${tlbl}</span><span class="pill-tag sky">${sel.delivery}</span></div>
+        <div class="spot-title">${sel.title}</div>
+        <div class="spot-desc">${sel.desc}</div>
+      </div>
+      <div class="spot-metrics">
+        ${sel.metrics.map(m => `<div class="sm-card"><div class="sm-val ${sel.tier==='premium'?'amber':''}">${m.v}</div><div class="sm-lbl">${m.l}</div></div>`).join("")}
+      </div>
+      ${hasVertical
+        ? `<button class="btn amber sm" onclick="jumpToVertical('${sel.id}')">Inspect ${sel.label} &darr;</button>`
+        : `<button class="btn primary sm" onclick="jumpTo3D('${sel.dim}')">Inspect ${sel.dim.toUpperCase()} in 3D &darr;</button>`}
+    `;
+  }
+}
+
+function renderVerticals() {
+  document.getElementById("suiteTabs").innerHTML = VERTICALS.map(v => `
+    <button class="suite-tab ${app.activeVertical === v.id ? 'active' : ''}" onclick="pickVertical('${v.id}')">
+      <span class="st-name">${v.name}</span>
+      <span class="st-meta">${v.meta}</span>
+    </button>
+  `).join("");
+  const v = VERTICALS.find(x => x.id === app.activeVertical) || VERTICALS[0];
+  document.getElementById("suiteBody").innerHTML = `
+    <div class="suite-info">
+      <span class="pill-tag premium">${v.badge}</span>
+      <h3>${v.headline}</h3>
+      <p>${v.desc}</p>
+      <div class="delivery-row">${v.delivery.map(d => `<div class="del-box"><div class="dk">${d.k}</div><div class="dv">${d.v}</div></div>`).join("")}</div>
+      <div style="display:flex;gap:10px;flex-wrap:wrap">
+        <a class="btn amber sm" href="#early-access" onclick="pickTrack('${v.track}')">Request ${v.name} Access &darr;</a>
+        <a class="btn sm" href="#compare">Compare Tiers &darr;</a>
+      </div>
+    </div>
+    <div class="console-frame">
+      <div class="console-bar">
+        <div class="console-dots"><span></span><span></span><span></span></div>
+        <span>${v.consoleTitle}</span>
+        <span style="color:#34d399">● LIVE PREVIEW</span>
+      </div>
+      <div class="console-content">${v.consoleHtml}</div>
+    </div>
+  `;
+}
+
+// =========================================================================
+// 3. FUSED DIMENSIONAL SPINE + 60FPS INTERACTIVE 3D ENGINE
+// =========================================================================
+const SPINE_STATIONS = [
+  { id: "0d", code: "0D", sub: "Stream", tier: "preview", collapseIdx: 3 },
+  { id: "1d", code: "1D", sub: "Cliffs", tier: "public",  collapseIdx: 2 },
+  { id: "2d", code: "2D", sub: "Prisms", tier: "public",  collapseIdx: 1 },
+  { id: "3d", code: "3D", sub: "Slabs",  tier: "public",  collapseIdx: 0 },
+  { id: "nd", code: "N-D", sub: "Runway", tier: "public", collapseIdx: -1 },
+  { id: "4d", code: "4D+", sub: "Solids", tier: "premium", collapseIdx: -1 }
+];
+
+function renderSpineBar() {
+  const bar = document.getElementById("dimSpineBar");
+  const isCollapse = app.dim === "collapse";
+  const cStage = Math.min(3, Math.round(app.collapseT));
+  bar.innerHTML = `
+    <div class="dim-spine-wrap">
+      <div class="dim-spine-track"></div>
+      ${SPINE_STATIONS.map(d => {
+        const cls = ["spine-node", d.tier === "premium" ? "premium" : d.tier === "preview" ? "preview" : "",
+          app.dim === d.id ? "active" : "", (isCollapse && d.collapseIdx === cStage) ? "tour-hit" : "",
+          (isCollapse && d.collapseIdx >= 0) ? "tour-path" : ""].filter(Boolean).join(" ");
+        return `<button class="${cls}" data-cidx="${d.collapseIdx}" onclick="pickDim('${d.id}')">
+          <span class="spine-dot"></span><span class="spine-code">${d.code}</span><span class="spine-sub">${d.sub}</span>
+        </button>`;
+      }).join("")}
+    </div>
+    <div class="spine-divider"></div>
+    <button class="tour-pill ${isCollapse ? 'active' : ''}" onclick="launchCollapse3D(undefined, false)">
+      <span class="tour-dot"></span>
+      <span>${isCollapse ? 'Replay 3D → 0D Collapse' : 'Watch 3D → 0D Collapse'}</span>
+    </button>
+  `;
+}
+
+function renderDimUI() {
+  renderSpineBar();
+  const k = document.getElementById("hudKicker"), t = document.getElementById("hudTitle"), s = document.getElementById("hudSub"), sl = document.getElementById("hudSliders");
+  if (app.dim === "collapse") {
+    const stIdx = Math.min(3, Math.round(app.collapseT)), cs = COLLAPSE_STAGES[stIdx];
+    k.textContent = `3D → 2D → 1D → 0D // ${cs.badge}`; t.textContent = cs.title; s.textContent = cs.desc;
+    sl.innerHTML = `
+      <button class="play-btn ${app.collapsePlaying ? 'playing' : ''}" onclick="toggleCollapsePlay()">${app.collapsePlaying ? '⏸ Pause' : '▶ Play Collapse'}</button>
+      <div class="mini-toggle">${["3D","2D","1D","0D"].map((l,i)=>`<button class="${stIdx===i?'active':''}" onclick="snapCollapse(${i})">${l}</button>`).join("")}</div>
+      <div class="hs"><span>Scrub</span><input id="collapseRange" type="range" min="0" max="300" value="${Math.round(app.collapseT*100)}" oninput="app.collapsePlaying=false;app.collapseT=this.value/100;updateCollapseLabels();"/><strong id="collapseVal">${cs.code}</strong></div>
+    `;
+  } else if (app.dim === "0d") {
+    k.textContent = "0D // CAUSAL STREAMING · PRO EARLY ACCESS"; t.textContent = "Causal Phase-Space Ribbon";
+    s.textContent = "Tracks live signal crossings through exact horizontal threshold planes with zero future lookahead.";
+    sl.innerHTML = `<div class="hs"><span>Causal t</span><input type="range" min="15" max="100" value="${Math.round(app.d0_t*100)}" oninput="app.d0_t=this.value/100;updateHUDStats()"/><strong>${Math.round(app.d0_t*100)} ms</strong></div>`;
+  } else if (app.dim === "1d") {
+    k.textContent = "1D // GRAPHULA CORE · GRAPHULAAI INTERVALS"; t.textContent = "Exact Rational Cliff Terrace";
+    s.textContent = "Every threshold cliff (100/3, 60, 480/7, 80) is solved in one pass. Optimal witness sits dead-center on the plateau.";
+    sl.innerHTML = `<div class="hs"><span>Probe w</span><input type="range" min="0" max="100" step="0.5" value="${app.d1_w}" oninput="app.d1_w=parseFloat(this.value);updateHUDStats()"/><strong>w = ${app.d1_w.toFixed(1)}</strong></div>`;
+  } else if (app.dim === "2d") {
+    const isOpt = app.d2_sub === "optimize2d";
+    k.textContent = isOpt ? "2D // OPTIMIZE2D · CONSTRAINED BUDGET LP" : "2D // ATLAS2D · EXACT CONVEX PRISMS";
+    t.textContent = isOpt ? "Feasible Budget Prism & Exact Optimal Vertex" : "3D Extruded Convex Decision Prisms";
+    s.textContent = isOpt ? "Clips the feasible region against linear token/budget walls and pins the exact optimal vertex." : "Exact slanted hyperplanes partition the plane into aligned convex prisms (ALLOW, REVIEW, BLOCK).";
+    sl.innerHTML = `
+      <div class="mini-toggle">
+        <button class="${!isOpt?'active':''}" onclick="app.d2_sub='atlas';renderDimUI()">atlas2d Prisms</button>
+        <button class="${isOpt?'active':''}" onclick="app.d2_sub='optimize2d';renderDimUI()">optimize2d LP</button>
+      </div>
+      ${isOpt
+        ? `<div class="hs"><span>Cap</span><input type="range" min="140" max="480" step="10" value="${app.d2_budget}" oninput="app.d2_budget=parseInt(this.value);renderDimUI()"/><strong>${app.d2_budget}k</strong></div>`
+        : `<div class="hs"><span>x</span><input type="range" min="5" max="95" value="${app.d2_px}" oninput="app.d2_px=parseInt(this.value);updateHUDStats()"/><strong>${app.d2_px}</strong></div>
+           <div class="hs"><span>y</span><input type="range" min="5" max="95" value="${app.d2_py}" oninput="app.d2_py=parseInt(this.value);updateHUDStats()"/><strong>${app.d2_py}</strong></div>`}
+    `;
+  } else if (app.dim === "3d") {
+    k.textContent = "3D // GRAPHULA LOOKUP & COVOICE · 8-GON HULL"; t.textContent = "Stacked (x, y) | z Slabs & AI Skip Hull";
+    s.textContent = "Conditional 3D glass slabs shift obliquely across z. When the calibrated 8-gon hull clears the wall, skip the LLM with 0% false invariance.";
+    sl.innerHTML = `
+      <div class="hs"><span>Slice z</span><input type="range" min="0" max="100" value="${app.d3_z}" oninput="app.d3_z=parseInt(this.value);updateHUDStats()"/><strong>z = ${app.d3_z}</strong></div>
+      <div class="hs"><span>Hull x</span><input type="range" min="18" max="82" value="${app.d3_hx}" oninput="app.d3_hx=parseInt(this.value);updateHUDStats()"/><strong>x = ${app.d3_hx}</strong></div>
+    `;
+  } else if (app.dim === "nd") {
+    k.textContent = "N-D // LOCAL-CELL · GRAPHULA TRADE RISK RUNWAY"; t.textContent = "Active Polytope, L∞ Solid Core & Live Runway";
+    s.textContent = "Fences O(n^d) at 50D–250D: inscribes an exact L∞ solid core cube inside the active half-space cell and reports exact headroom to every limit wall.";
+    sl.innerHTML = `
+      <div class="hs"><span>age_s</span><input type="range" min="0" max="9000" step="500" value="${app.nd_age}" oninput="app.nd_age=parseInt(this.value);updateHUDStats()"/><strong>${app.nd_age}s</strong></div>
+      <div class="hs"><span>breaches</span><input type="range" min="0" max="3" step="1" value="${app.nd_err}" oninput="app.nd_err=parseInt(this.value);updateHUDStats()"/><strong>${app.nd_err}</strong></div>
+    `;
+  } else {
+    k.textContent = "4D+ // GRAPHULA TRAFFIC & ENTERPRISE SOLIDS"; t.textContent = "4D-Projected Watertight Consensus Solid";
+    s.textContent = "True 4D rotation projected into 3D over measured physical signal axes — zero decryption, zero neural inference, native microsecond edge hulls.";
+    sl.innerHTML = `<div class="hs"><span>4D plane rotation (XW / ZW)</span><strong style="color:var(--amber)">LIVE AUTO-ORBIT</strong></div>`;
+  }
+  updateHUDStats();
+}
+
+function clipPoly(poly, a, b, c) {
+  const out = [], f = p => a * p[0] + b * p[1] + c;
+  for (let i = 0; i < poly.length; i++) {
+    const p1 = poly[i], p2 = poly[(i + 1) % poly.length], d1 = f(p1), d2 = f(p2);
+    if (d1 <= 1e-9) out.push(p1);
+    if ((d1 < -1e-9 && d2 > 1e-9) || (d1 > 1e-9 && d2 < -1e-9)) {
+      const t = d1 / (d1 - d2);
+      out.push([p1[0] + t * (p2[0] - p1[0]), p1[1] + t * (p2[1] - p1[1])]);
+    }
+  }
+  return out;
+}
+
+function updateCollapseLabels() {
+  if (app.dim !== "collapse") return;
+  const stIdx = Math.min(3, Math.round(app.collapseT)), cs = COLLAPSE_STAGES[stIdx];
+  document.getElementById("hudKicker").textContent = `3D → 2D → 1D → 0D // ${cs.badge}`;
+  document.getElementById("hudTitle").textContent = cs.title;
+  document.getElementById("hudSub").textContent = cs.desc;
+  const rng = document.getElementById("collapseRange");
+  if (rng && document.activeElement !== rng) rng.value = Math.round(app.collapseT * 100);
+  const val = document.getElementById("collapseVal");
+  if (val) val.textContent = cs.code;
+  document.querySelectorAll("#hudSliders .mini-toggle button").forEach((b, i) => b.className = i === stIdx ? "active" : "");
+  document.querySelectorAll("#dimSpineBar .spine-node").forEach(el => {
+    el.classList.toggle("tour-hit", parseInt(el.dataset.cidx, 10) === stIdx);
+  });
+  updateHUDStats();
+}
+
+function updateHUDStats() {
+  const el = document.getElementById("hudStats");
+  const stat = (k, v, c = "#fff") => `<div class="hud-stat"><div class="hk">${k}</div><div class="hv" style="color:${c}">${v}</div></div>`;
+  if (app.dim === "collapse") {
+    const t = app.collapseT;
+    el.innerHTML = t < 0.5 ? stat("Dimension", "3D · Q³", "#38bdf8") + stat("Operation", "Full Polytope", "#22d3ee")
+      : t < 1.5 ? stat("Dimension", "2D · Q²", "#34d399") + stat("Slice Cut", "z = 50 (Exact)", "#38bdf8")
+      : t < 2.5 ? stat("Dimension", "1D · Q¹", "#fbbf24") + stat("Cliffs", "164/3 · 78", "#22d3ee")
+      : stat("Dimension", "0D · Point", "#34d399") + stat("Verdict", "ALLOW (+38/3)", "#34d399");
+  } else if (app.dim === "0d") {
+    const v = 0.25 + 0.55 * Math.sin(app.d0_t * 4.1) * 0.5 + app.d0_t * 0.45;
+    const reg = v < 0.48 ? "CALM" : v < 0.72 ? "ELEVATED" : "ALERT";
+    el.innerHTML = stat("Causal Regime", reg, v < 0.48 ? "#34d399" : v < 0.72 ? "#fbbf24" : "#fb7185") + stat("Lookahead", "0 samples", "#38bdf8");
+  } else if (app.dim === "1d") {
+    const w = app.d1_w;
+    const reg = w < 100/3 ? "FAIL" : w < 60 ? "REVIEW" : w < 480/7 ? "OPT PASS" : w < 80 ? "PASS (FP)" : "CLIFF";
+    el.innerHTML = stat("Regime", reg, reg === "OPT PASS" ? "#34d399" : reg.includes("REVIEW") || reg.includes("FP") ? "#fbbf24" : "#fb7185") + stat("Opt Centroid", "450/7", "#38bdf8");
+  } else if (app.dim === "2d") {
+    if (app.d2_sub === "optimize2d") {
+      const feas = clipPoly([[10,10],[90,10],[90,85],[10,85]], 1.5, 4.0, -app.d2_budget);
+      let best = null, bv = -1e9;
+      feas.forEach(p => { const o = 3*p[0] + 2*p[1]; if (o > bv) { bv = o; best = p; } });
+      el.innerHTML = stat("Opt Vertex", best ? `(${best[0].toFixed(1)}, ${best[1].toFixed(1)})` : "INFEAS", "#22d3ee") + stat("Max Score", best ? bv.toFixed(1) : "—", "#34d399");
+    } else {
+      const x = app.d2_px, y = app.d2_py;
+      const v = (y >= 75 || 0.7*x + 0.3*y >= 66) ? "BLOCK" : (0.6*x + 0.4*y >= 48) ? "REVIEW" : "ALLOW";
+      el.innerHTML = stat("Active Prism", v, v === "ALLOW" ? "#34d399" : v === "REVIEW" ? "#fbbf24" : "#fb7185") + stat("Point (x,y)", `(${x}, ${y})`, "#38bdf8");
+    }
+  } else if (app.dim === "3d") {
+    const rhs = 95 - 0.55 * app.d3_z;
+    const dirs = [[-11,9],[-4,12],[8,4],[13,-4],[11,-9],[4,-12],[-8,-4],[-13,4]];
+    const signs = dirs.map(([dx,dy]) => (app.d3_hx + dx) + 0.6*(38 + dy) >= rhs ? 1 : -1);
+    const cross = signs.some(s => s !== signs[0]);
+    el.innerHTML = stat("8-Gon Hull", cross ? "STRADDLES · ESCALATE" : "INVARIANT · SKIP AI", cross ? "#fb7185" : "#34d399") + stat("Slab Cut", rhs.toFixed(1), "#38bdf8");
+  } else if (app.dim === "nd") {
+    el.innerHTML = stat("Runway -> Stale", `+${Math.max(0,9000-app.nd_age).toLocaleString()}s`, "#fbbf24")
+                 + stat("Runway -> Halt", `+${Math.max(0,3-app.nd_err)} left`, app.nd_err >= 2 ? "#fb7185" : "#34d399")
+                 + stat("TileKV Speed", "~271k q/s", "#22d3ee");
+  } else {
+    el.innerHTML = stat("Topology", "4D Watertight", "#fbbf24") + stat("Inference", "0 ML · µs Edge", "#38bdf8");
+  }
+}
+
+const canvas = document.getElementById("scene3d");
+const ctx = canvas.getContext("2d");
+function project3D(x, y, z, W, H) {
+  const cy = Math.cos(app.yaw), sy = Math.sin(app.yaw), cp = Math.cos(app.pitch), sp = Math.sin(app.pitch);
+  const x1 = x * cy - z * sy, z1 = x * sy + z * cy, y2 = y * cp - z1 * sp, z2 = y * sp + z1 * cp;
+  const f = Math.min(W, H) * 0.72 / (4.6 - z2);
+  return { sx: W * 0.5 + x1 * f, sy: H * 0.52 - y2 * f, depth: z2 };
+}
+
+function draw3DScene() {
+  const dpr = Math.min(window.devicePixelRatio || 1, 2);
+  const rect = canvas.getBoundingClientRect();
+  if (canvas.width !== Math.floor(rect.width * dpr) || canvas.height !== Math.floor(rect.height * dpr)) {
+    canvas.width = Math.floor(rect.width * dpr); canvas.height = Math.floor(rect.height * dpr);
+  }
+  const W = rect.width, H = rect.height;
+  ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+  ctx.clearRect(0, 0, W, H);
+
+  if (app.autoSpin && !app.dragging) app.yaw += 0.0028;
+  app.d4_wrot += 0.012;
+
+  if (app.dim === "collapse" && app.collapsePlaying) {
+    if (app.collapseHold > 0) app.collapseHold--;
+    else if (app.collapseT >= 3.0) { app.collapseT = 0.0; app.collapseHold = 42; updateCollapseLabels(); }
+    else {
+      const prevFloor = Math.floor(app.collapseT + 0.0001);
+      app.collapseT += 0.0075;
+      if (app.collapseT >= 3.0) { app.collapseT = 3.0; app.collapseHold = 88; }
+      else if (Math.floor(app.collapseT) > prevFloor) { app.collapseT = Math.floor(app.collapseT); app.collapseHold = 54; }
+      updateCollapseLabels();
+    }
   }
 
-  tabs.forEach((tab, idx) => {
-    tab.addEventListener('click', () => activateTab(idx));
-  });
+  const faces = [], lines = [], beacons = [], floorY = -0.65;
+  for (let i = -5; i <= 5; i++) {
+    const t = i / 5 * 1.15;
+    lines.push({ a: [t, floorY, -1.15], b: [t, floorY, 1.15], col: "rgba(56,189,248,0.11)", w: 1 });
+    lines.push({ a: [-1.15, floorY, t], b: [1.15, floorY, t], col: "rgba(56,189,248,0.11)", w: 1 });
+  }
+  const addPrism = (poly2d, yBase, yTop, fillTop, fillSide, strokeCol) => {
+    if (poly2d.length < 3) return;
+    const to3 = (p, y) => [(p[0]/100 - 0.5)*2, y, (0.5 - p[1]/100)*2];
+    const tp = poly2d.map(p => to3(p, yTop)), bp = poly2d.map(p => to3(p, yBase));
+    faces.push({ pts: tp, fill: fillTop, stroke: strokeCol, lw: 1.5 });
+    for (let i = 0; i < poly2d.length; i++) {
+      const ni = (i + 1) % poly2d.length;
+      faces.push({ pts: [bp[i], bp[ni], tp[ni], tp[i]], fill: fillSide, stroke: strokeCol, lw: 0.9 });
+    }
+  };
+  const addBox = (x0, x1, y0, y1, z0, z1, fill, stroke, lw = 1.4) => {
+    const v = [[x0,y0,z0],[x1,y0,z0],[x1,y0,z1],[x0,y0,z1],[x0,y1,z0],[x1,y1,z0],[x1,y1,z1],[x0,y1,z1]];
+    [[0,1,2,3],[4,5,6,7],[0,1,5,4],[1,2,6,5],[2,3,7,6],[3,0,4,7]].forEach(q => faces.push({ pts: q.map(i => v[i]), fill, stroke, lw }));
+  };
 
-  // Jump links from Use-Case cards straight to matching live demo tab
-  document.querySelectorAll('[data-jump-tab]').forEach((btn) => {
-    btn.addEventListener('click', () => {
-      activateTab(parseInt(btn.getAttribute('data-jump-tab'), 10));
-      document.getElementById('live-demos').scrollIntoView({ behavior: 'smooth' });
+  if (app.dim === "collapse") {
+    const t = app.collapseT, unit = [[0,0],[100,0],[100,100],[0,100]], ease = v => v*v*(3-2*v), midY = floorY + 0.48;
+    const to3 = (x, y, elev) => [(x/100 - 0.5)*2, elev, (0.5 - y/100)*2];
+    if (t < 1.0) {
+      const u = ease(t), outerA = 1 - u;
+      const zSlabs = [{ z: 15, ty: floorY + 0.08 + u*(midY - (floorY + 0.08)) }, { z: 85, ty: floorY + 0.92 - u*((floorY + 0.92) - midY) }];
+      if (outerA > 0.04) {
+        [[-1,-1],[1,-1],[1,1],[-1,1]].forEach(([cx,cz]) => lines.push({ a: [cx,zSlabs[0].ty,cz], b: [cx,zSlabs[1].ty,cz], col: `rgba(56,189,248,${(0.38*outerA).toFixed(2)})`, w: 1.2 }));
+        zSlabs.forEach(sl => {
+          const r1 = 48 + 0.16*(50-sl.z), r2 = 66 + 0.18*(50-sl.z), below = clipPoly(unit,0,1,-75), topB = clipPoly(unit,0,-1,75);
+          const pA = clipPoly(below,0.6,0.4,-r1), pNA = clipPoly(below,-0.6,-0.4,r1), pR = clipPoly(pNA,0.7,0.3,-r2), pB = clipPoly(pNA,-0.7,-0.3,r2);
+          const a = (0.20*outerA).toFixed(2), sa = (0.52*outerA).toFixed(2);
+          [[pA,`rgba(52,211,153,${a})`,`rgba(52,211,153,${sa})`],[pR,`rgba(251,191,36,${a})`,`rgba(251,191,36,${sa})`],
+           [pB,`rgba(244,63,94,${a})`,`rgba(251,113,133,${sa})`],[topB,`rgba(244,63,94,${a})`,`rgba(251,113,133,${sa})`]].forEach(([p,f,s]) => {
+            if (p.length >= 3) faces.push({ pts: p.map(pt => to3(pt[0], pt[1], sl.ty)), fill: f, stroke: s, lw: 1.1 });
+          });
+        });
+      }
+      const below50 = clipPoly(unit,0,1,-75), top50 = clipPoly(unit,0,-1,75), pA50 = clipPoly(below50,0.6,0.4,-48), pNA50 = clipPoly(below50,-0.6,-0.4,48);
+      const pR50 = clipPoly(pNA50,0.7,0.3,-66), pB50 = clipPoly(pNA50,-0.7,-0.3,66), sh = 0.04 + 0.10*u, fa = (0.22 + 0.16*u).toFixed(2);
+      addPrism(pA50, midY-sh*0.5, midY+sh*0.5, `rgba(52,211,153,${fa})`, "rgba(16,185,129,0.22)", "#34d399");
+      addPrism(pR50, midY-sh*0.5, midY+sh*0.5, `rgba(251,191,36,${fa})`, "rgba(217,119,6,0.20)", "#fbbf24");
+      addPrism(pB50, midY-sh*0.5, midY+sh*0.5, `rgba(244,63,94,${fa})`, "rgba(190,18,60,0.20)", "#fb7185");
+      addPrism(top50, midY-sh*0.5, midY+sh*0.5, `rgba(244,63,94,${fa})`, "rgba(190,18,60,0.20)", "#fb7185");
+      const fPts = [to3(-4,-4,midY), to3(104,-4,midY), to3(104,104,midY), to3(-4,104,midY)];
+      for (let i = 0; i < 4; i++) lines.push({ a: fPts[i], b: fPts[(i+1)%4], col: "#22d3ee", w: 2 });
+      beacons.push({ p: to3(50, 50, midY + 0.38 - 0.16*u), col: "#22d3ee", label: u < 0.45 ? "3D VOLUME (x, y, z) · SLICE z = 50" : "2D POLYGON CROSS-SECTION (z = 50)" });
+    } else if (t < 2.0) {
+      const u = ease(t - 1.0), yT = 38, sq = p => [p[0], p[1]*(1-u) + yT*u];
+      const below50 = clipPoly(unit,0,1,-75), top50 = clipPoly(unit,0,-1,75), pA = clipPoly(below50,0.6,0.4,-48).map(sq), pNA = clipPoly(below50,-0.6,-0.4,48);
+      const pR = clipPoly(pNA,0.7,0.3,-66).map(sq), pB = clipPoly(pNA,-0.7,-0.3,66).map(sq), topS = top50.map(sq);
+      if (u < 0.96) {
+        const pa = (0.36*(1-u*0.85)).toFixed(2), sa = (0.9*(1-u*0.7)).toFixed(2);
+        faces.push({ pts: pA.map(p=>to3(p[0],p[1],midY)), fill: `rgba(52,211,153,${pa})`, stroke: `rgba(52,211,153,${sa})`, lw: 1.4 });
+        faces.push({ pts: pR.map(p=>to3(p[0],p[1],midY)), fill: `rgba(251,191,36,${pa})`, stroke: `rgba(251,191,36,${sa})`, lw: 1.4 });
+        faces.push({ pts: pB.map(p=>to3(p[0],p[1],midY)), fill: `rgba(244,63,94,${pa})`, stroke: `rgba(251,113,133,${sa})`, lw: 1.4 });
+        faces.push({ pts: topS.map(p=>to3(p[0],p[1],midY)), fill: `rgba(244,63,94,${(0.28*(1-u)).toFixed(2)})`, stroke: `rgba(251,113,133,${(0.7*(1-u)).toFixed(2)})`, lw: 1.1 });
+      }
+      const c1 = 164/3, c2 = 78, bh = 0.04 + 0.14*u, cz = (0.5 - yT/100)*2;
+      const seg = (x0,x1,h,col,s) => addBox((x0/100-0.5)*2, (x1/100-0.5)*2, midY, midY+h, cz-0.055, cz+0.055, col, s, 1.7);
+      seg(0, c1, bh*1.35, "rgba(52,211,153,0.46)", "#34d399");
+      seg(c1, c2, bh*0.95, "rgba(251,191,36,0.42)", "#fbbf24");
+      seg(c2, 100, bh*0.65, "rgba(244,63,94,0.44)", "#fb7185");
+      lines.push({ a: [-1.06, midY, cz], b: [1.06, midY, cz], col: "#22d3ee", w: 2.4 });
+      beacons.push({ p: to3(c1, yT, midY + bh*1.35 + 0.14), col: "#fbbf24", label: "CLIFF x = 164/3" });
+      if (u > 0.35) beacons.push({ p: to3(c2, yT, midY + bh*0.95 + 0.14), col: "#fb7185", label: "CLIFF x = 78" });
+    } else {
+      const u = ease(t - 2.0), yT = 38, xE = 42, c1 = 164/3, c2 = 78, cz = (0.5 - yT/100)*2, lx = x => x*(1-u) + xE*u;
+      if (u < 0.94) {
+        const a = (0.44*(1-u*0.85)).toFixed(2), sa = (1-u*0.8).toFixed(2), hw = 0.055*(1-u*0.5);
+        const seg = (x0,x1,h,c,s) => addBox((lx(x0)/100-0.5)*2, (lx(x1)/100-0.5)*2, midY, midY+h*(1-u*0.6), cz-hw, cz+hw, c, s, 1.5);
+        seg(0, c1, 0.24, `rgba(52,211,153,${a})`, `rgba(52,211,153,${sa})`);
+        seg(c1, c2, 0.17, `rgba(251,191,36,${a})`, `rgba(251,191,36,${sa})`);
+        seg(c2, 100, 0.12, `rgba(244,63,94,${a})`, `rgba(251,113,133,${sa})`);
+      }
+      lines.push({ a: to3(0,yT,midY), b: to3(100,yT,midY), col: "rgba(148,184,232,0.22)", w: 1.2 });
+      lines.push({ a: to3(xE,yT,midY+0.02), b: to3(c1,yT,midY+0.02), col: "#34d399", w: 2.6 });
+      if (u > 0.25) {
+        const ru = (u-0.25)/0.75, pts = 26, maxI = Math.max(1, Math.floor(pts*ru));
+        for (let i = 0; i < maxI; i++) {
+          const s0 = i/pts, s1 = (i+1)/pts;
+          lines.push({ a: to3(xE, yT-s0*44, midY+Math.sin(s0*6.5)*0.08*ru), b: to3(xE, yT-s1*44, midY+Math.sin(s1*6.5)*0.08*ru), col: "#22d3ee", w: 2.6 });
+        }
+      }
+      const pt = to3(xE, yT, midY + 0.06), r0 = 0.08 + 0.06*u;
+      const dv = [[pt[0],pt[1]+r0,pt[2]],[pt[0]+r0,pt[1],pt[2]],[pt[0],pt[1],pt[2]+r0],[pt[0]-r0,pt[1],pt[2]],[pt[0],pt[1],pt[2]-r0],[pt[0],pt[1]-r0,pt[2]]];
+      [[0,1,2],[0,2,3],[0,3,4],[0,4,1],[5,1,2],[5,2,3],[5,3,4],[5,4,1]].forEach(f => faces.push({ pts: f.map(k => dv[k]), fill: "rgba(52,211,153,0.52)", stroke: "#fff", lw: 1.4 }));
+      beacons.push({ p: [pt[0], pt[1]+r0+0.14, pt[2]], col: "#34d399", label: "0D POINT (42,38,50) → ALLOW (+38/3)" });
+    }
+  } else if (app.dim === "2d") {
+    const unit = [[0,0],[100,0],[100,100],[0,100]];
+    if (app.d2_sub === "optimize2d") {
+      const dom = [[10,10],[90,10],[90,85],[10,85]], feas = clipPoly(dom,1.5,4,-app.d2_budget), infeas = clipPoly(dom,-1.5,-4,app.d2_budget);
+      addPrism(infeas, floorY, floorY+0.14, "rgba(244,63,94,0.16)", "rgba(244,63,94,0.10)", "rgba(251,113,133,0.4)");
+      if (feas.length >= 3) {
+        const toTop = p => [(p[0]/100-0.5)*2, floorY+0.18+((3*p[0]+2*p[1])/450)*0.95, (0.5-p[1]/100)*2];
+        const toBot = p => [(p[0]/100-0.5)*2, floorY, (0.5-p[1]/100)*2];
+        const tp = feas.map(toTop), bp = feas.map(toBot);
+        faces.push({ pts: tp, fill: "rgba(52,211,153,0.34)", stroke: "#34d399", lw: 2 });
+        for (let i = 0; i < feas.length; i++) { const ni = (i+1)%feas.length; faces.push({ pts: [bp[i],bp[ni],tp[ni],tp[i]], fill: "rgba(16,185,129,0.20)", stroke: "rgba(52,211,153,0.7)", lw: 1.1 }); }
+        let best = null, bv = -1e9;
+        feas.forEach(p => { const o = 3*p[0]+2*p[1]; if (o > bv) { bv = o; best = p; } });
+        if (best) { const b3 = toTop(best); beacons.push({ p: b3, col: "#22d3ee", label: `OPT (${best[0].toFixed(1)}, ${best[1].toFixed(1)})` }); lines.push({ a: [b3[0],floorY,b3[2]], b: [b3[0],b3[1]+0.22,b3[2]], col: "#22d3ee", w: 2 }); }
+      }
+    } else {
+      const below = clipPoly(unit,0,1,-75), topB = clipPoly(unit,0,-1,75), pA = clipPoly(below,0.6,0.4,-48), pNA = clipPoly(below,-0.6,-0.4,48);
+      addPrism(pA, floorY, floorY+0.24, "rgba(52,211,153,0.32)", "rgba(16,185,129,0.20)", "#34d399");
+      addPrism(clipPoly(pNA,0.7,0.3,-66), floorY, floorY+0.62, "rgba(251,191,36,0.30)", "rgba(217,119,6,0.20)", "#fbbf24");
+      addPrism(clipPoly(pNA,-0.7,-0.3,66), floorY, floorY+1.04, "rgba(244,63,94,0.32)", "rgba(190,18,60,0.20)", "#fb7185");
+      addPrism(topB, floorY, floorY+1.04, "rgba(244,63,94,0.30)", "rgba(190,18,60,0.20)", "#fb7185");
+      const x = app.d2_px, y = app.d2_py, isB = (y>=75 || 0.7*x+0.3*y>=66), isR = !isB && (0.6*x+0.4*y>=48);
+      const ph = floorY + (isB?1.04:isR?0.62:0.24), px3 = (x/100-0.5)*2, pz3 = (0.5-y/100)*2;
+      beacons.push({ p: [px3,ph+0.16,pz3], col: "#38bdf8", label: isB?"BLOCK":isR?"REVIEW":"ALLOW" });
+      lines.push({ a: [px3,ph,pz3], b: [px3,ph+0.16,pz3], col: "#38bdf8", w: 2 });
+    }
+  } else if (app.dim === "3d") {
+    const unit = [[0,0],[100,0],[100,100],[0,100]];
+    [15,50,85].forEach((zv, idx) => {
+      const sy = floorY+0.12+idx*0.48, rhs = 95-0.55*zv, to3 = p => [(p[0]/100-0.5)*2, sy, (0.5-p[1]/100)*2];
+      const pA = clipPoly(unit,1,0.6,-rhs), pB = clipPoly(unit,-1,-0.6,rhs);
+      if (pA.length>=3) faces.push({ pts: pA.map(to3), fill: "rgba(52,211,153,0.16)", stroke: "rgba(52,211,153,0.58)", lw: 1.2 });
+      if (pB.length>=3) faces.push({ pts: pB.map(to3), fill: "rgba(244,63,94,0.16)", stroke: "rgba(251,113,133,0.58)", lw: 1.2 });
     });
+    const azY = floorY+0.12+(app.d3_z/100)*0.96, rhs = 95-0.55*app.d3_z;
+    const dirs = [[-11,9],[-4,12],[8,4],[13,-4],[11,-9],[4,-12],[-8,-4],[-13,4]];
+    const hull = dirs.map(([dx,dy]) => [app.d3_hx+dx, 38+dy]);
+    const signs = hull.map(([x,y]) => x+0.6*y >= rhs ? 1 : -1), cross = signs.some(s => s !== signs[0]);
+    const hS = cross ? "#fb7185" : "#34d399";
+    addPrism(hull, azY-0.08, azY+0.12, cross?"rgba(244,63,94,0.45)":"rgba(52,211,153,0.45)", cross?"rgba(244,63,94,0.28)":"rgba(16,185,129,0.28)", hS);
+    beacons.push({ p: [(app.d3_hx/100-0.5)*2, azY+0.24, (0.5-38/100)*2], col: hS, label: cross ? "CLIFF STRADDLE · ESCALATE" : "INVARIANT · SKIP AI" });
+  } else if (app.dim === "nd") {
+    for (let ix = -2; ix <= 1; ix++) for (let iz = -2; iz <= 1; iz++) {
+      const x0 = ix*0.35, z0 = iz*0.35;
+      faces.push({ pts: [[x0,floorY+0.01,z0],[x0+0.33,floorY+0.01,z0],[x0+0.33,floorY+0.01,z0+0.33],[x0,floorY+0.01,z0+0.33]], fill: "rgba(52,211,153,0.20)", stroke: "rgba(52,211,153,0.55)", lw: 0.9 });
+    }
+    const cy = 0.25, r = 0.44, R = 0.88;
+    addBox(-r, r, cy-r, cy+r, -r, r, "rgba(52,211,153,0.16)", "#34d399", 1.8);
+    const ov = [[-R*0.95,cy-0.55,-R*0.6],[R*0.85,cy-0.55,-R*0.8],[R*0.95,cy-0.55,R*0.7],[-R*0.8,cy-0.55,R*0.85],[-R*0.75,cy+0.62,-R*0.75],[R*0.9,cy+0.58,-R*0.55],[R*0.72,cy+0.64,R*0.82],[-R*0.85,cy+0.56,R*0.65]];
+    [[0,1],[1,2],[2,3],[3,0],[4,5],[5,6],[6,7],[7,4],[0,4],[1,5],[2,6],[3,7]].forEach(([a,b]) => lines.push({ a: ov[a], b: ov[b], col: "rgba(56,189,248,0.62)", w: 1.5 }));
+    const px = -r + (app.nd_age/9000)*(2*r), py = (cy-r) + (app.nd_err/3)*(2*r);
+    lines.push({ a: [px,py,0], b: [r,py,0], col: "#fbbf24", w: 2.6 });
+    lines.push({ a: [px,py,0], b: [px,cy+r,0], col: "#fb7185", w: 2.6 });
+    beacons.push({ p: [px,py,0], col: "#22d3ee", label: `RUNWAY: +${Math.max(0,9000-app.nd_age)}s / +${Math.max(0,3-app.nd_err)} left` });
+  } else if (app.dim === "1d") {
+    const bands = [
+      { a: 0, b: 100/3, h: 0.20, col: "rgba(244,63,94,0.34)", s: "#fb7185" },
+      { a: 100/3, b: 60, h: 0.50, col: "rgba(251,191,36,0.32)", s: "#fbbf24" },
+      { a: 60, b: 480/7, h: 0.96, col: "rgba(52,211,153,0.40)", s: "#34d399" },
+      { a: 480/7, b: 80, h: 0.56, col: "rgba(251,191,36,0.30)", s: "#fbbf24" },
+      { a: 80, b: 100, h: 0.25, col: "rgba(244,63,94,0.32)", s: "#fb7185" }
+    ];
+    bands.forEach(b => addBox((b.a/100-0.5)*2.1, (b.b/100-0.5)*2.1, floorY, floorY+b.h, -0.34, 0.34, b.col, b.s, 1.4));
+    const wx = (app.d1_w/100-0.5)*2.1, act = bands.find(b => app.d1_w >= b.a && app.d1_w <= b.b) || bands[0];
+    lines.push({ a: [wx,floorY+act.h,0], b: [wx,floorY+act.h+0.3,0], col: "#38bdf8", w: 2.2 });
+    beacons.push({ p: [wx,floorY+act.h+0.3,0], col: "#38bdf8", label: `w=${app.d1_w.toFixed(1)}` });
+    beacons.push({ p: [((450/7)/100-0.5)*2.1, floorY+1.15, 0], col: "#34d399", label: "CENTROID 450/7" });
+  } else if (app.dim === "0d") {
+    faces.push({ pts: [[-1.1,floorY+0.50,-0.6],[1.1,floorY+0.50,-0.6],[1.1,floorY+0.50,0.6],[-1.1,floorY+0.50,0.6]], fill: "rgba(251,191,36,0.12)", stroke: "rgba(251,191,36,0.5)", lw: 1 });
+    faces.push({ pts: [[-1.1,floorY+0.86,-0.6],[1.1,floorY+0.86,-0.6],[1.1,floorY+0.86,0.6],[-1.1,floorY+0.86,0.6]], fill: "rgba(244,63,94,0.12)", stroke: "rgba(251,113,133,0.5)", lw: 1 });
+    const steps = 40, cutIdx = Math.floor(app.d0_t * steps);
+    for (let i = 0; i < steps; i++) {
+      const t0 = i/steps, t1 = (i+1)/steps;
+      const y0 = floorY+0.15+(0.25+0.55*Math.sin(t0*4.1)*0.5+t0*0.45)*0.95, y1 = floorY+0.15+(0.25+0.55*Math.sin(t1*4.1)*0.5+t1*0.45)*0.95;
+      lines.push({ a: [(t0-0.5)*2.1,y0,Math.cos(t0*3.2)*0.28], b: [(t1-0.5)*2.1,y1,Math.cos(t1*3.2)*0.28], col: i<cutIdx?"#22d3ee":"rgba(148,163,184,0.22)", w: i<cutIdx?3.2:1.2 });
+      if (i === cutIdx) beacons.push({ p: [(t0-0.5)*2.1,y0,Math.cos(t0*3.2)*0.28], col: "#22d3ee", label: `CAUSAL t=${Math.round(app.d0_t*100)}ms` });
+    }
+  } else {
+    const a = app.d4_wrot, ca = Math.cos(a), sa = Math.sin(a), v4 = [];
+    for (let i = 0; i < 16; i++) {
+      const x = (i&1)?0.68:-0.68, y = (i&2)?0.68:-0.68, z = (i&4)?0.68:-0.68, w = (i&8)?0.68:-0.68;
+      const nx = x*ca-w*sa, nw = x*sa+w*ca, nz = z*Math.cos(a*0.6)-nw*Math.sin(a*0.6), fw = z*Math.sin(a*0.6)+nw*Math.cos(a*0.6), p = 1.85/(2.5-fw);
+      v4.push([nx*p, y*p+0.18, nz*p]);
+    }
+    for (let i = 0; i < 16; i++) for (let b = 0; b < 4; b++) { const j = i^(1<<b); if (i < j) lines.push({ a: v4[i], b: v4[j], col: "rgba(251,191,36,0.60)", w: 1.5 }); }
+    const cy = 0.18, r = 0.42, ov = [[0,cy+r,0],[r,cy,0],[0,cy,r],[-r,cy,0],[0,cy,-r],[0,cy-r,0]];
+    [[0,1,2],[0,2,3],[0,3,4],[0,4,1],[5,1,2],[5,2,3],[5,3,4],[5,4,1]].forEach(f => faces.push({ pts: f.map(k => ov[k]), fill: "rgba(56,189,248,0.22)", stroke: "#38bdf8", lw: 1.2 }));
+    beacons.push({ p: [0, cy+r+0.25, 0], col: "#fbbf24", label: "4D CONSENSUS SOLID" });
+  }
+
+  lines.forEach(ln => {
+    const pa = project3D(ln.a[0],ln.a[1],ln.a[2],W,H), pb = project3D(ln.b[0],ln.b[1],ln.b[2],W,H);
+    ctx.beginPath(); ctx.moveTo(pa.sx,pa.sy); ctx.lineTo(pb.sx,pb.sy); ctx.strokeStyle = ln.col; ctx.lineWidth = ln.w; ctx.stroke();
   });
+  faces.map(f => {
+    const pp = f.pts.map(p => project3D(p[0],p[1],p[2],W,H));
+    return { pp, avgD: pp.reduce((s,p)=>s+p.depth,0)/pp.length, fill: f.fill, stroke: f.stroke, lw: f.lw };
+  }).sort((a,b) => a.avgD - b.avgD).forEach(f => {
+    ctx.beginPath(); ctx.moveTo(f.pp[0].sx,f.pp[0].sy);
+    for (let i = 1; i < f.pp.length; i++) ctx.lineTo(f.pp[i].sx,f.pp[i].sy);
+    ctx.closePath(); ctx.fillStyle = f.fill; ctx.fill(); ctx.strokeStyle = f.stroke; ctx.lineWidth = f.lw; ctx.stroke();
+  });
+  beacons.forEach(b => {
+    const p = project3D(b.p[0],b.p[1],b.p[2],W,H);
+    ctx.beginPath(); ctx.arc(p.sx,p.sy,11,0,Math.PI*2); ctx.fillStyle = b.col+"33"; ctx.fill();
+    ctx.beginPath(); ctx.arc(p.sx,p.sy,5,0,Math.PI*2); ctx.fillStyle = b.col; ctx.fill(); ctx.strokeStyle="#fff"; ctx.lineWidth=1.6; ctx.stroke();
+    ctx.font = "700 11px ui-monospace, SF Mono, Menlo, monospace";
+    const tw = ctx.measureText(b.label).width + 16, lx = p.sx - tw/2, ly = p.sy - 28;
+    ctx.fillStyle = "rgba(5,10,22,0.88)"; ctx.strokeStyle = b.col; ctx.lineWidth = 1;
+    ctx.beginPath(); ctx.roundRect(lx,ly,tw,20,6); ctx.fill(); ctx.stroke();
+    ctx.fillStyle = "#f1f6ff"; ctx.textAlign = "center"; ctx.fillText(b.label, p.sx, ly+14);
+  });
+  requestAnimationFrame(draw3DScene);
+}
+
+canvas.addEventListener("pointerdown", e => { app.dragging = true; app.autoSpin = false; app.lastX = e.clientX; app.lastY = e.clientY; });
+window.addEventListener("pointermove", e => {
+  if (!app.dragging) return;
+  app.yaw += (e.clientX - app.lastX) * 0.008;
+  app.pitch = Math.max(0.12, Math.min(1.25, app.pitch + (e.clientY - app.lastY) * 0.007));
+  app.lastX = e.clientX; app.lastY = e.clientY;
+});
+window.addEventListener("pointerup", () => { app.dragging = false; });
+canvas.addEventListener("dblclick", () => { app.yaw = -0.58; app.pitch = 0.48; app.autoSpin = true; });
+
+renderHub();
+renderVerticals();
+renderDimUI();
+requestAnimationFrame(draw3DScene);
 </script>
 </body>
 </html>
