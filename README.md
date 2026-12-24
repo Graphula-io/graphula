@@ -289,7 +289,7 @@ Four clean-room domain pack groups ship in [`fixtures/`](fixtures/) to demonstra
 | `crates/graphula-ir/` | Zero-dependency exact `i128` rational arithmetic, exact sums of any size (`WideSum`), 3-valued `Outcome`, IR types, validator, JSON codec |
 | `crates/graphula-core/` | 1D & 2D piecewise-affine discretizer, optimizer, counterfactuals, transitions, calibration, tuning, oracle client, 2D SVG & 3D WebGL2 HTML export |
 | `crates/graphula-cli/` | `graphula` CLI binary (24 commands, human decimal+exact formatting, canonical `--json`) |
-| [`bindings/go/`](bindings/go/README.md) | **Primary SDK:** zero-dependency, `CGO_ENABLED=0` Go `GraphBuilder` DSL + CLI client across all 23 commands |
+| [`bindings/go/`](bindings/go/README.md) | **Primary SDK:** zero-dependency, `CGO_ENABLED=0` Go `GraphBuilder` DSL + CLI client across all 24 commands |
 | `crates/graphula-ffi/` | Zero-dependency C ABI (`include/graphula.h`) and `wasm32` linear-memory exports across 18 JSON endpoints |
 | `bindings/python/` | Secondary/optional stdlib Python 3 `GraphBuilder` DSL + `ctypes` FFI wrapper (`graphula.py`) |
 | `viz/` | Zero-CDN interactive WebGL2 3D & rule-flow WASM Studio (`sh hack/build-viz.sh` compiles `graphula_ffi.wasm` directly into `viz/`) |

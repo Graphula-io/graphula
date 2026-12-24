@@ -2020,3 +2020,97 @@ func TestExportHTML3DAndTune2D3D(t *testing.T) {
 		t.Fatalf("Tune2D 3D HTML missing WebGL2 3D markers")
 	}
 }
+
+func TestClientLocalCellAndStepWall(t *testing.T) {
+	client := testClient(t)
+	ctx := context.Background()
+	derived := filepath.Join("..", "..", "fixtures", "derived-categorization.json")
+
+	// 1. Full local-cell report across multi-D active axes
+	rep, err := client.LocalCell(ctx, graphula.GraphFile(derived), graphula.LocalCellOptions{
+		Axes: []string{"anomaly_score", "trust_score", "entity_age_days"},
+		Params: map[string]graphula.Scalar{
+			"anomaly_score":   graphula.Int(40),
+			"trust_score":     graphula.Int(60),
+			"entity_age_days": graphula.Int(30),
+		},
+		Outputs: []string{"verdict"},
+	})
+	if err != nil {
+		t.Fatalf("LocalCell failed: %v", err)
+	}
+	if rep.Kind != "local_cell" || rep.Dimension != 3 || !strings.HasPrefix(rep.CellID, "sha256:") {
+		t.Fatalf("unexpected LocalCell header: kind=%q dim=%d cell_id=%q", rep.Kind, rep.Dimension, rep.CellID)
+	}
+	if rep.WallCount == 0 || len(rep.Walls) != rep.WallCount {
+		t.Fatalf("expected non-empty walls, got count=%d len=%d", rep.WallCount, len(rep.Walls))
+	}
+	if len(rep.AxisReaches) != 3 {
+		t.Fatalf("expected 3 axis_reaches entries, got %d", len(rep.AxisReaches))
+	}
+	if rep.SolidCore.LinfRadius == nil {
+		t.Fatalf("expected finite solid_core linf_radius")
+	}
+
+	// 2. Compact wire mode preserves exact cell_id and solid_core while omitting dense axis_reaches
+	compactRep, err := client.LocalCell(ctx, graphula.GraphFile(derived), graphula.LocalCellOptions{
+		Axes: []string{"anomaly_score", "trust_score", "entity_age_days"},
+		Params: map[string]graphula.Scalar{
+			"anomaly_score":   graphula.Int(40),
+			"trust_score":     graphula.Int(60),
+			"entity_age_days": graphula.Int(30),
+		},
+		Outputs: []string{"verdict"},
+		Compact: true,
+	})
+	if err != nil {
+		t.Fatalf("LocalCell compact failed: %v", err)
+	}
+	if compactRep.CellID != rep.CellID {
+		t.Fatalf("compact cell_id %q != full cell_id %q", compactRep.CellID, rep.CellID)
+	}
+	if len(compactRep.AxisReaches) != 0 {
+		t.Fatalf("compact mode should omit axis_reaches, got %d", len(compactRep.AxisReaches))
+	}
+
+	// 3. 1-hop step across the first non-param-bound policy wall
+	policyWall := -1
+	for _, w := range rep.Walls {
+		if !w.IsParamBound {
+			policyWall = w.ID
+			break
+		}
+	}
+	if policyWall < 0 {
+		t.Fatalf("expected at least one policy wall in derived-categorization")
+	}
+	step, err := client.LocalCellStep(ctx, graphula.GraphFile(derived), graphula.LocalCellStepOptions{
+		LocalCellOptions: graphula.LocalCellOptions{
+			Axes: []string{"anomaly_score", "trust_score", "entity_age_days"},
+			Params: map[string]graphula.Scalar{
+				"anomaly_score":   graphula.Int(40),
+				"trust_score":     graphula.Int(60),
+				"entity_age_days": graphula.Int(30),
+			},
+			Outputs: []string{"verdict"},
+		},
+		WallID: policyWall,
+	})
+	if err != nil {
+		t.Fatalf("LocalCellStep failed: %v", err)
+	}
+	if step.Kind != "local_cell_step" || step.FromCellID != rep.CellID || step.SameCell {
+		t.Fatalf("unexpected LocalCellStep: kind=%q same=%v from=%q to=%q", step.Kind, step.SameCell, step.FromCellID, step.ToCellID)
+	}
+
+	// 4. Negative validation fails closed
+	if _, err := client.LocalCellStep(ctx, graphula.GraphFile(derived), graphula.LocalCellStepOptions{WallID: -1}); err == nil {
+		t.Fatalf("expected error for negative WallID")
+	}
+	if _, err := client.LocalCellStep(ctx, graphula.GraphFile(derived), graphula.LocalCellStepOptions{
+		LocalCellOptions: graphula.LocalCellOptions{Compact: true},
+		WallID:           0,
+	}); err == nil {
+		t.Fatalf("expected error for Compact combined with LocalCellStep")
+	}
+}

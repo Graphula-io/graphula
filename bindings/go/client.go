@@ -373,6 +373,25 @@ type EvalOptions struct {
 	Outputs          []string
 }
 
+// LocalCellOptions configures Client.LocalCell.
+type LocalCellOptions struct {
+	Axes             []string
+	Circumstances    map[string]string
+	SetCircumstances map[string][]string
+	Params           map[string]Scalar
+	Outputs          []string
+	StrictMissing    bool
+	NoParamBounds    bool
+	Compact          bool
+}
+
+// LocalCellStepOptions configures Client.LocalCellStep (1-hop neighbor crossing across one cell wall).
+type LocalCellStepOptions struct {
+	LocalCellOptions
+	WallID int
+	Nudge  *Scalar
+}
+
 // AtlasSetOptions configures Client.AtlasSet for a `kind: "set"` circumstance axis.
 type AtlasSetOptions struct {
 	Axis             string
@@ -821,6 +840,89 @@ func (c *Client) Eval(ctx context.Context, graph GraphSource, opts EvalOptions) 
 
 	var out PointEval
 	if err := c.runJSON(ctx, "eval", args, nil, false, false, &out); err != nil {
+		return nil, err
+	}
+	return &out, nil
+}
+
+func buildLocalCellArgs(path string, opts LocalCellOptions) ([]string, error) {
+	args := []string{"local-cell", path}
+	if len(opts.Axes) > 0 {
+		for _, a := range opts.Axes {
+			if strings.TrimSpace(a) == "" {
+				return nil, fmt.Errorf("graphula: LocalCell Axes entries must be non-empty")
+			}
+			args = append(args, "--axis", a)
+		}
+	}
+	if err := appendStateFlags(&args, "--circumstance", opts.Circumstances, "--param", opts.Params); err != nil {
+		return nil, err
+	}
+	if err := appendSetCircFlags(&args, "--circumstance-json", opts.Circumstances, opts.SetCircumstances); err != nil {
+		return nil, err
+	}
+	if err := appendOutputs(&args, opts.Outputs); err != nil {
+		return nil, err
+	}
+	if opts.StrictMissing {
+		args = append(args, "--strict-missing")
+	}
+	if opts.NoParamBounds {
+		args = append(args, "--no-param-bounds")
+	}
+	if opts.Compact {
+		args = append(args, "--compact")
+	}
+	return args, nil
+}
+
+// LocalCell extracts the exact active multi-D half-space cell, per-axis wall headroom,
+// and inscribed L-inf solid core around one point without O(n^d) global enumeration.
+func (c *Client) LocalCell(ctx context.Context, graph GraphSource, opts LocalCellOptions) (*LocalCellReport, error) {
+	path, cleanup, err := materializeRequiredGraph(graph)
+	if err != nil {
+		return nil, err
+	}
+	defer cleanup()
+	args, err := buildLocalCellArgs(path, opts)
+	if err != nil {
+		return nil, err
+	}
+	args = append(args, "--json")
+
+	var out LocalCellReport
+	if err := c.runJSON(ctx, "local-cell", args, nil, false, false, &out); err != nil {
+		return nil, err
+	}
+	return &out, nil
+}
+
+// LocalCellStep crosses one wall of the active multi-D local cell and returns the exact
+// 1-hop neighbor cell and output transitions.
+func (c *Client) LocalCellStep(ctx context.Context, graph GraphSource, opts LocalCellStepOptions) (*LocalCellWallStepReport, error) {
+	if opts.WallID < 0 {
+		return nil, fmt.Errorf("graphula: LocalCellStep WallID must be >= 0, got %d", opts.WallID)
+	}
+	if opts.Compact {
+		return nil, fmt.Errorf("graphula: LocalCellStep cannot combine Compact with WallID step")
+	}
+	path, cleanup, err := materializeRequiredGraph(graph)
+	if err != nil {
+		return nil, err
+	}
+	defer cleanup()
+	args, err := buildLocalCellArgs(path, opts.LocalCellOptions)
+	if err != nil {
+		return nil, err
+	}
+	args = append(args, "--step-wall", strconv.Itoa(opts.WallID))
+	if err := appendOptScalar(&args, "--nudge", opts.Nudge); err != nil {
+		return nil, err
+	}
+	args = append(args, "--json")
+
+	var out LocalCellWallStepReport
+	if err := c.runJSON(ctx, "local-cell", args, nil, false, false, &out); err != nil {
 		return nil, err
 	}
 	return &out, nil

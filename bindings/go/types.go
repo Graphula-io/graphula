@@ -1522,3 +1522,179 @@ type FlipSetReport struct {
 	Best             *SetFlipCandidate        `json:"best"`
 	Candidates       []SetFlipCandidate       `json:"candidates"`
 }
+
+// LocalCellFormula holds one output's exact local affine formula or symbolic/set outcome inside a multi-D cell.
+type LocalCellFormula struct {
+	Status    string            `json:"status"`
+	Type      string            `json:"type,omitempty"`
+	Constant  *Scalar           `json:"constant,omitempty"`
+	Coeffs    map[string]Scalar `json:"coeffs,omitempty"`
+	Formula   string            `json:"formula,omitempty"`
+	Sym       string            `json:"-"`
+	SetValues []string          `json:"-"`
+	Missing   string            `json:"missing,omitempty"`
+	Boundary  string            `json:"boundary,omitempty"`
+}
+
+func (f *LocalCellFormula) UnmarshalJSON(data []byte) error {
+	type alias LocalCellFormula
+	var aux struct {
+		*alias
+		RawValue json.RawMessage `json:"value"`
+	}
+	aux.alias = (*alias)(f)
+	if err := json.Unmarshal(data, &aux); err != nil {
+		return err
+	}
+	if len(aux.RawValue) > 0 && string(aux.RawValue) != "null" {
+		switch f.Type {
+		case "sym":
+			if err := json.Unmarshal(aux.RawValue, &f.Sym); err != nil {
+				return err
+			}
+		case "set":
+			if err := json.Unmarshal(aux.RawValue, &f.SetValues); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
+}
+
+// LocalCellOutput pairs an output's point value with its local affine/symbolic formula inside the active cell.
+type LocalCellOutput struct {
+	Value   OutcomeScalar    `json:"value"`
+	Formula LocalCellFormula `json:"formula"`
+}
+
+// LocalCellAxisClearance gives exact 1-axis clearance to one wall along an active parameter.
+type LocalCellAxisClearance struct {
+	Direction int    `json:"direction"`
+	Distance  Scalar `json:"distance"`
+	HitValue  Scalar `json:"hit_value"`
+}
+
+// LocalCellWallSource identifies the graph node and branch/condition that generated a cell wall.
+type LocalCellWallSource struct {
+	Node   string `json:"node"`
+	Kind   string `json:"kind"`
+	Detail string `json:"detail"`
+}
+
+// LocalCellWall is one exact affine half-space bounding the active multi-D local cell.
+type LocalCellWall struct {
+	ID             int                               `json:"id"`
+	Formula        string                            `json:"formula"`
+	Coeffs         map[string]Scalar                 `json:"coeffs"`
+	Op             string                            `json:"op"`
+	RHS            Scalar                            `json:"rhs"`
+	IsParamBound   bool                              `json:"is_param_bound"`
+	Slack          *Scalar                           `json:"slack,omitempty"`
+	L1Norm         *Scalar                           `json:"l1_norm,omitempty"`
+	LinfClearance  *Scalar                           `json:"linf_clearance,omitempty"`
+	TouchPoint     map[string]Scalar                 `json:"touch_point,omitempty"`
+	AxisClearances map[string]LocalCellAxisClearance `json:"axis_clearances,omitempty"`
+	Sources        []LocalCellWallSource             `json:"sources,omitempty"`
+}
+
+// LocalCellBoxBound is the exact [min, max] extent of one axis in the inscribed L-inf solid core.
+type LocalCellBoxBound struct {
+	Min Scalar `json:"min"`
+	Max Scalar `json:"max"`
+}
+
+// LocalCellSolidCore is the largest inscribed L-inf hypercube guaranteed to lie inside the local cell.
+type LocalCellSolidCore struct {
+	Center              map[string]Scalar            `json:"center"`
+	LinfRadius          *Scalar                      `json:"linf_radius"`
+	Unbounded           bool                         `json:"unbounded"`
+	Closed              bool                         `json:"closed"`
+	OnBoundary          bool                         `json:"on_boundary"`
+	TightestWalls       []int                        `json:"tightest_walls"`
+	BoxBounds           map[string]LocalCellBoxBound `json:"box_bounds,omitempty"`
+	PolicyLinfRadius    *Scalar                      `json:"policy_linf_radius,omitempty"`
+	PolicyClosed        bool                         `json:"policy_closed,omitempty"`
+	TightestPolicyWalls []int                        `json:"tightest_policy_walls,omitempty"`
+}
+
+// LocalCellAxisReach reports exact per-axis headroom/runway to the nearest lower and upper cell walls.
+type LocalCellAxisReach struct {
+	Axis           string  `json:"axis"`
+	At             Scalar  `json:"at"`
+	LowerClearance *Scalar `json:"lower_clearance"`
+	LowerBound     *Scalar `json:"lower_bound"`
+	LowerClosed    bool    `json:"lower_closed"`
+	LowerWallID    *int    `json:"lower_wall_id"`
+	UpperClearance *Scalar `json:"upper_clearance"`
+	UpperBound     *Scalar `json:"upper_bound"`
+	UpperClosed    bool    `json:"upper_closed"`
+	UpperWallID    *int    `json:"upper_wall_id"`
+}
+
+// LocalCellReport is returned by Client.LocalCell.
+type LocalCellReport struct {
+	Schema             string                        `json:"schema"`
+	Kind               string                        `json:"kind"`
+	GraphID            string                        `json:"graph_id"`
+	CellID             string                        `json:"cell_id"`
+	ActiveAxes         []string                      `json:"active_axes"`
+	Dimension          int                           `json:"dimension"`
+	Point              map[string]Scalar             `json:"point"`
+	IncludeParamBounds bool                          `json:"include_param_bounds"`
+	FixedParams        map[string]*Scalar            `json:"fixed_params"`
+	Circumstances      map[string]string             `json:"-"`
+	SetCircumstances   map[string][]string           `json:"-"`
+	Defaulted          []string                      `json:"defaulted"`
+	Outputs            map[string]LocalCellOutput    `json:"outputs"`
+	ActiveBranches     []string                      `json:"active_branches"`
+	Citations          []string                      `json:"citations"`
+	WallCount          int                           `json:"wall_count"`
+	Walls              []LocalCellWall               `json:"walls"`
+	SolidCore          LocalCellSolidCore            `json:"solid_core"`
+	AxisReaches        map[string]LocalCellAxisReach `json:"axis_reaches,omitempty"`
+}
+
+func (r *LocalCellReport) UnmarshalJSON(data []byte) error {
+	type alias LocalCellReport
+	var aux struct {
+		*alias
+		RawCircs map[string]json.RawMessage `json:"circumstances"`
+	}
+	aux.alias = (*alias)(r)
+	if err := json.Unmarshal(data, &aux); err != nil {
+		return err
+	}
+	sc, sets, err := decodeCircumstancesMap(aux.RawCircs)
+	if err != nil {
+		return err
+	}
+	r.Circumstances = sc
+	r.SetCircumstances = sets
+	return nil
+}
+
+// LocalCellOutputChange records one output's exact before/after transition across a wall step.
+type LocalCellOutputChange struct {
+	From OutcomeScalar `json:"from"`
+	To   OutcomeScalar `json:"to"`
+}
+
+// LocalCellWallStepReport is returned by Client.LocalCellStep.
+type LocalCellWallStepReport struct {
+	Schema              string                           `json:"schema"`
+	Kind                string                           `json:"kind"`
+	GraphID             string                           `json:"graph_id"`
+	FromCellID          string                           `json:"from_cell_id"`
+	ToCellID            string                           `json:"to_cell_id"`
+	SameCell            bool                             `json:"same_cell"`
+	WallID              int                              `json:"wall_id"`
+	WallFormula         string                           `json:"wall_formula"`
+	WallKind            string                           `json:"wall_kind"`
+	Nudge               Scalar                           `json:"nudge"`
+	TouchPoint          map[string]Scalar                `json:"touch_point"`
+	CrossPoint          map[string]Scalar                `json:"cross_point"`
+	OutputChanges       map[string]LocalCellOutputChange `json:"output_changes"`
+	ActivatedBranches   []string                         `json:"activated_branches"`
+	DeactivatedBranches []string                         `json:"deactivated_branches"`
+	ToCell              LocalCellReport                  `json:"to_cell"`
+}
