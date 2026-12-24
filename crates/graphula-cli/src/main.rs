@@ -191,10 +191,62 @@ fn usage() -> &'static str {
                        [--3d [--z-output node]] [--output id]... [--out file.html]"
 }
 
+fn subcommand_usage(subcmd: &str) -> Option<String> {
+    let prefix = format!("  graphula {} ", subcmd);
+    let exact = format!("  graphula {}", subcmd);
+    let mut lines: Vec<&str> = Vec::new();
+    let mut capturing = false;
+    for line in usage().lines() {
+        if line.starts_with("  graphula ") {
+            if capturing {
+                break;
+            }
+            if line.starts_with(&prefix) || line == exact {
+                capturing = true;
+                lines.push(line);
+            }
+        } else if capturing {
+            lines.push(line);
+        }
+    }
+    if lines.is_empty() {
+        None
+    } else {
+        Some(format!("Usage:\n{}", lines.join("\n")))
+    }
+}
+
+fn requests_subcommand_help(args: &[String]) -> bool {
+    let mut skip_next = false;
+    for a in args {
+        if skip_next {
+            skip_next = false;
+            continue;
+        }
+        if a == "--oracle" {
+            skip_next = true;
+            continue;
+        }
+        if a == "--" {
+            break;
+        }
+        if a == "-h" || a == "--help" {
+            return true;
+        }
+    }
+    false
+}
+
 fn run(args: &[String]) -> Result<i32, String> {
     if args.is_empty() || args[0] == "-h" || args[0] == "--help" {
         outln!("{}", usage());
         return Ok(0);
+    }
+    if let Some(help_text) = subcommand_usage(args[0].as_str()) {
+        if requests_subcommand_help(&args[1..]) {
+            outln!("{}", help_text);
+            return Ok(0);
+        }
     }
     match args[0].as_str() {
         "version" => cmd_version(&args[1..]).map(|()| 0),
@@ -2373,5 +2425,32 @@ fn print_probe_report(r: &ProbeReport) {
             ProbedModel::UnresolvedSplit => "transition_bracket".to_string(),
         };
         outln!("  Regime #{}: {}  =>  {}", reg.index, reg.interval, desc);
+    }
+}
+
+#[cfg(test)]
+mod cli_help_tests {
+    use super::*;
+
+    #[test]
+    fn subcommand_usage_covers_key_commands_and_skips_oracle_arg() {
+        for sub in ["batch", "tune", "local-cell", "eval", "version"] {
+            let txt = subcommand_usage(sub).unwrap_or_else(|| panic!("missing usage for {sub}"));
+            assert!(
+                txt.contains(&format!("graphula {sub}")),
+                "unexpected usage for {sub}: {txt}"
+            );
+        }
+        assert!(subcommand_usage("nonexistent-subcmd").is_none());
+        assert!(requests_subcommand_help(&["--help".to_string()]));
+        assert!(requests_subcommand_help(&["-h".to_string()]));
+        assert!(!requests_subcommand_help(&[
+            "--oracle".to_string(),
+            "--help".to_string()
+        ]));
+        assert!(!requests_subcommand_help(&[
+            "--".to_string(),
+            "--help".to_string()
+        ]));
     }
 }
