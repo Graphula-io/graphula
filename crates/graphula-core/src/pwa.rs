@@ -1,7 +1,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 
-use graphula_ir::{CmpOp, Outcome, Rational, RationalError};
+use graphula_ir::{CmpOp, Outcome, Rational, RationalError, WideRational};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum CoreError {
@@ -132,8 +132,48 @@ impl Interval {
     }
 
     pub fn midpoint(&self) -> Result<Rational, CoreError> {
-        let sum = self.lo.checked_add(self.hi)?;
-        Ok(sum.checked_div(Rational::from_int(2))?)
+        let lo_w = WideRational::from_rational(self.lo);
+        let hi_w = WideRational::from_rational(self.hi);
+        let sum = lo_w.add(&hi_w);
+        sum.checked_div(Rational::from_int(2))?
+            .to_rational()
+            .ok_or(CoreError::Rational(RationalError::Overflow))
+    }
+
+    /// Picks a human-friendly low-denominator exact rational strictly inside the middle half
+    /// `(lo + w/4, hi - w/4)` (or the centered midpoint whenever its denominator is already at
+    /// least as small), falling back to the full open interval `(lo, hi)` if needed.
+    pub fn simple_witness(&self) -> Result<Rational, CoreError> {
+        if self.lo == self.hi {
+            return Ok(self.lo);
+        }
+        let lo_w = WideRational::from_rational(self.lo);
+        let hi_w = WideRational::from_rational(self.hi);
+        let two = Rational::from_int(2);
+        let four = Rational::from_int(4);
+        let w = hi_w.sub(&lo_w);
+        let mid_w = lo_w.add(&hi_w).checked_div(two)?;
+        let q = w.checked_div(four)?;
+        let q_lo = lo_w.add(&q);
+        let q_hi = hi_w.sub(&q);
+        let mid_r = mid_w.to_rational();
+        let cand_r =
+            WideRational::simplest_in_open_interval(&q_lo, &q_hi).and_then(|c| c.to_rational());
+        match (mid_r, cand_r) {
+            (Some(m), Some(s)) => Ok(if m.den() <= s.den() { m } else { s }),
+            (None, Some(s)) => Ok(s),
+            (m_opt, None) => {
+                if let Some(s_full) = WideRational::simplest_in_open_interval(&lo_w, &hi_w)
+                    .and_then(|c| c.to_rational())
+                {
+                    Ok(s_full)
+                } else if let Some(m) = m_opt {
+                    Ok(m)
+                } else {
+                    Err(CoreError::Rational(RationalError::Overflow))
+                }
+            }
+        }
     }
 
     pub fn to_notation(&self) -> String {

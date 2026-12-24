@@ -806,6 +806,9 @@ pub struct TuneInterval {
     /// Exact normalized box half-width margin `width / (2 * (hi - lo))` in `[0, 1/2]`.
     pub margin: Rational,
     pub witness: Rational,
+    /// Low-denominator exact rational inside the middle half of `interval` (equals `witness`
+    /// whenever the midpoint already has at least as small a denominator).
+    pub simple_witness: Rational,
     pub tp: usize,
     pub fp: usize,
     pub tn: usize,
@@ -1259,6 +1262,7 @@ where
         let width = m.interval.hi.checked_sub(m.interval.lo)?;
         let margin = interval_margin(m.interval, lo, hi)?;
         let witness = m.interval.midpoint()?;
+        let simple_witness = m.interval.simple_witness()?;
         let ev =
             eval_confusion_metrics(c.tp, c.fp, c.tn, c.fn_count, fp_cost, fn_cost, constraints)?;
         let margin_ok = constraints.min_margin.is_none_or(|floor| margin >= floor);
@@ -1270,6 +1274,7 @@ where
             width,
             margin,
             witness,
+            simple_witness,
             tp: c.tp,
             fp: c.fp,
             tn: c.tn,
@@ -2352,5 +2357,66 @@ mod tests {
         assert_eq!(kf_line.folds.len(), 2);
         assert_eq!(kf_line.consensus.intervals, kf_1d.consensus.intervals);
         assert_eq!(kf_line.consensus.witness, kf_1d.consensus.witness);
+    }
+
+    #[test]
+    fn tune_1d_emits_compact_simple_witness_for_70bit_interval() {
+        let two_70 = 1i128 << 70;
+        let lo_cut = Rational::new((37 * two_70) / 100 + 1, two_70).unwrap();
+        let hi_cut = lo_cut.checked_add(Rational::new(1, 1000).unwrap()).unwrap();
+        let g = FormulaGraph::from_json_str(
+            r#"{
+              "schema": "graphula/v1",
+              "id": "simple-witness-test",
+              "title": "Simple witness regression",
+              "params": [
+                {"name": "s", "min": "0", "max": "1", "default": "0"},
+                {"name": "cut", "min": "0", "max": "1", "default": "1/2"}
+              ],
+              "nodes": [
+                {
+                  "id": "verdict",
+                  "expr": {
+                    "op": "when",
+                    "cond": {"op": "cmp", "cmp": ">=", "lhs": {"op": "param", "name": "s"}, "rhs": {"op": "param", "name": "cut"}},
+                    "then": {"op": "sym", "value": "pos"},
+                    "else": {"op": "sym", "value": "neg"}
+                  }
+                }
+              ]
+            }"#,
+        )
+        .unwrap();
+        let mk = |id: &str, s: Rational, label: &str| {
+            let mut state = StateInput::default();
+            state.params.insert("s".to_string(), Some(s));
+            let mut expected = BTreeMap::new();
+            expected.insert("verdict".to_string(), ExpectedValue::Sym(label.to_string()));
+            LabeledRecord {
+                id: id.to_string(),
+                state,
+                expected,
+            }
+        };
+        let recs = vec![mk("neg", lo_cut, "neg"), mk("pos", hi_cut, "pos")];
+        let rep = tune_1d(
+            &g,
+            "cut",
+            Rational::ZERO,
+            Rational::ONE,
+            &recs,
+            "verdict",
+            "pos",
+            TuneObjective::F1,
+            Rational::ONE,
+            Rational::ONE,
+            &TuneConstraints::default(),
+        )
+        .unwrap();
+        let best = rep.best.expect("expected optimal interval");
+        assert!(best.witness.den() > 1_000_000_000);
+        assert!(best.simple_witness.den() <= 2000);
+        assert!(best.interval.contains(best.simple_witness));
+        assert!(best.simple_witness > best.interval.lo && best.simple_witness < best.interval.hi);
     }
 }

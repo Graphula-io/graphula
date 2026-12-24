@@ -388,6 +388,10 @@ fn tune_interval_json(iv: &TuneInterval) -> JsonValue {
         "witness".to_string(),
         JsonValue::Str(iv.witness.to_exact_string()),
     );
+    m.insert(
+        "simple_witness".to_string(),
+        JsonValue::Str(iv.simple_witness.to_exact_string()),
+    );
     m.insert("tp".to_string(), JsonValue::Int(iv.tp as i128));
     m.insert("fp".to_string(), JsonValue::Int(iv.fp as i128));
     m.insert("tn".to_string(), JsonValue::Int(iv.tn as i128));

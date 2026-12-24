@@ -772,6 +772,10 @@ fn tune_interval_to_json(iv: &TuneInterval) -> JsonValue {
         "witness".to_string(),
         JsonValue::Str(iv.witness.to_exact_string()),
     );
+    m.insert(
+        "simple_witness".to_string(),
+        JsonValue::Str(iv.simple_witness.to_exact_string()),
+    );
     m.insert("tp".to_string(), JsonValue::Int(iv.tp as i128));
     m.insert("fp".to_string(), JsonValue::Int(iv.fp as i128));
     m.insert("tn".to_string(), JsonValue::Int(iv.tn as i128));
@@ -1210,6 +1214,14 @@ fn print_tune(r: &TuneReport, held_out: Option<&EvalSummary>, kfold: Option<&KFo
                 b.margin,
                 format_human_rational(b.witness)
             );
+            if b.simple_witness != b.witness {
+                outln!(
+                    "  Simple witness: {}={} (den {})",
+                    r.axis,
+                    b.simple_witness.to_exact_string(),
+                    b.simple_witness.den()
+                );
+            }
             outln!(
                 "  Counts: TP={} FP={} TN={} FN={} (unresolved={}, outsideScope={})",
                 b.tp,

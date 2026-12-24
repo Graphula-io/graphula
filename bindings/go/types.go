@@ -1059,31 +1059,32 @@ type KFoldReport2D struct {
 
 // TuneInterval is one exact constant-confusion 1D interval from Client.Tune.
 type TuneInterval struct {
-	Index        int      `json:"index"`
-	Interval     string   `json:"interval"`
-	Lo           Scalar   `json:"lo"`
-	LoInc        bool     `json:"lo_inc"`
-	Hi           Scalar   `json:"hi"`
-	HiInc        bool     `json:"hi_inc"`
-	Width        Scalar   `json:"width"`
-	Margin       Scalar   `json:"margin"`
-	Witness      Scalar   `json:"witness"`
-	TP           int      `json:"tp"`
-	FP           int      `json:"fp"`
-	TN           int      `json:"tn"`
-	FN           int      `json:"fn"`
-	Unresolved   int      `json:"unresolved"`
-	OutsideScope int      `json:"outside_scope"`
-	Precision    *Scalar  `json:"precision"`
-	Recall       *Scalar  `json:"recall"`
-	FPR          *Scalar  `json:"fpr"`
-	FNR          *Scalar  `json:"fnr"`
-	Accuracy     *Scalar  `json:"accuracy"`
-	F1           *Scalar  `json:"f1"`
-	WeightedCost Scalar   `json:"weighted_cost"`
-	Feasible     bool     `json:"feasible"`
-	LeftFlipIDs  []string `json:"left_flip_ids"`
-	RightFlipIDs []string `json:"right_flip_ids"`
+	Index         int      `json:"index"`
+	Interval      string   `json:"interval"`
+	Lo            Scalar   `json:"lo"`
+	LoInc         bool     `json:"lo_inc"`
+	Hi            Scalar   `json:"hi"`
+	HiInc         bool     `json:"hi_inc"`
+	Width         Scalar   `json:"width"`
+	Margin        Scalar   `json:"margin"`
+	Witness       Scalar   `json:"witness"`
+	SimpleWitness Scalar   `json:"simple_witness"`
+	TP            int      `json:"tp"`
+	FP            int      `json:"fp"`
+	TN            int      `json:"tn"`
+	FN            int      `json:"fn"`
+	Unresolved    int      `json:"unresolved"`
+	OutsideScope  int      `json:"outside_scope"`
+	Precision     *Scalar  `json:"precision"`
+	Recall        *Scalar  `json:"recall"`
+	FPR           *Scalar  `json:"fpr"`
+	FNR           *Scalar  `json:"fnr"`
+	Accuracy      *Scalar  `json:"accuracy"`
+	F1            *Scalar  `json:"f1"`
+	WeightedCost  Scalar   `json:"weighted_cost"`
+	Feasible      bool     `json:"feasible"`
+	LeftFlipIDs   []string `json:"left_flip_ids"`
+	RightFlipIDs  []string `json:"right_flip_ids"`
 }
 
 // TuneReport is returned by Client.Tune.

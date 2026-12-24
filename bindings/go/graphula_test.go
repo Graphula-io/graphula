@@ -761,6 +761,9 @@ func TestClientEndToEndAllCommands(t *testing.T) {
 	if tuned.Best == nil || tuned.Best.F1 == nil || *tuned.Best.F1 != "1" {
 		t.Fatalf("expected optimal F1=1 in Tune, got %+v", tuned.Best)
 	}
+	if tuned.Best.SimpleWitness == "" {
+		t.Fatalf("expected non-empty SimpleWitness in Tune, got %+v", tuned.Best)
+	}
 	htmlBytes, err := os.ReadFile(tuneHTML)
 	if err != nil || !strings.Contains(string(htmlBytes), "<svg") {
 		t.Fatalf("expected Tune HTML output at %s, err=%v", tuneHTML, err)
