@@ -354,6 +354,56 @@ impl WideRational {
         }
     }
 
+    /// Exact Stern-Brocot simplest rational (smallest positive denominator, breaking ties by
+    /// smallest magnitude) strictly inside the open interval `(lo, hi)`. Returns `None` when
+    /// `lo >= hi`.
+    pub fn simplest_in_open_interval(lo: &WideRational, hi: &WideRational) -> Option<WideRational> {
+        if lo >= hi {
+            return None;
+        }
+        if lo.is_negative() && hi.is_positive() {
+            return Some(WideRational::zero());
+        }
+        if !hi.is_positive() {
+            return WideRational::simplest_in_open_interval(&hi.neg(), &lo.neg()).map(|r| r.neg());
+        }
+
+        let (_, mut a_num, mut a_den) = lo.as_wide_parts();
+        let (_, mut b_num, mut b_den) = hi.as_wide_parts();
+        let one = BigUint::one();
+        let mut terms: Vec<BigUint> = Vec::new();
+
+        loop {
+            let (q_a, r_a) = a_num.divrem(&a_den);
+            let k = q_a.add(&one);
+            if k.mul(&b_den).cmp_magnitude(&b_num) == Ordering::Less {
+                terms.push(k);
+                break;
+            }
+            terms.push(q_a.clone());
+            let b_rem_num = b_num.sub(&q_a.mul(&b_den));
+            if r_a.is_zero() {
+                let (q_inv, _) = b_den.divrem(&b_rem_num);
+                terms.push(q_inv.add(&one));
+                break;
+            }
+            let old_a_den = a_den;
+            a_num = b_den;
+            a_den = b_rem_num;
+            b_num = old_a_den;
+            b_den = r_a;
+        }
+
+        let mut num = terms.pop()?;
+        let mut den = one;
+        while let Some(t) = terms.pop() {
+            let next_num = t.mul(&num).add(&den);
+            den = num;
+            num = next_num;
+        }
+        Some(WideRational::reduced(false, num, den))
+    }
+
     pub fn from_rational(r: Rational) -> Self {
         WideRational {
             inner: WideInner::Small(r),
@@ -1341,6 +1391,93 @@ mod tests {
         assert_eq!(
             max_r.checked_div_wide(&WideRational::zero()),
             Err(RationalError::ZeroDenominator)
+        );
+    }
+
+    #[test]
+    fn simplest_in_open_interval_matches_brute_force_and_handles_70bit_endpoints() {
+        assert_eq!(
+            WideRational::simplest_in_open_interval(&WideRational::one(), &WideRational::one()),
+            None
+        );
+        assert_eq!(
+            WideRational::simplest_in_open_interval(
+                &WideRational::from_rational(Rational::new(-3, 2).unwrap()),
+                &WideRational::from_rational(Rational::new(2, 3).unwrap()),
+            )
+            .unwrap(),
+            Rational::ZERO
+        );
+        assert_eq!(
+            WideRational::simplest_in_open_interval(
+                &WideRational::from_rational(Rational::new(-5, 2).unwrap()),
+                &WideRational::from_rational(Rational::new(-1, 2).unwrap()),
+            )
+            .unwrap(),
+            Rational::from_int(-1)
+        );
+        assert_eq!(
+            WideRational::simplest_in_open_interval(
+                &WideRational::from_rational(Rational::new(-7, 4).unwrap()),
+                &WideRational::from_rational(Rational::new(-5, 4).unwrap()),
+            )
+            .unwrap(),
+            Rational::new(-3, 2).unwrap()
+        );
+
+        // Brute-force verify minimality over small denominators.
+        let mut pts = Vec::new();
+        for d in 1..=8i128 {
+            for n in 0..=16i128 {
+                let r = Rational::new(n, d).unwrap();
+                if !pts.contains(&r) {
+                    pts.push(r);
+                }
+            }
+        }
+        pts.sort();
+        for (i, &lo) in pts.iter().enumerate().take(25) {
+            for &hi in pts.iter().skip(i + 1).take(12) {
+                let lo_w = WideRational::from_rational(lo);
+                let hi_w = WideRational::from_rational(hi);
+                let got = WideRational::simplest_in_open_interval(&lo_w, &hi_w)
+                    .unwrap()
+                    .to_rational()
+                    .unwrap();
+                assert!(lo < got && got < hi, "expected {} < {} < {}", lo, got, hi);
+                // No strictly smaller positive denominator exists inside (lo, hi).
+                for d in 1..got.den() {
+                    let lo_n = lo.num() * d;
+                    let n_min = lo_n.div_euclid(lo.den()) + 1;
+                    let cand = Rational::new(n_min, d).unwrap();
+                    assert!(
+                        !(lo < cand && cand < hi),
+                        "found simpler {} (den {}) than {} for ({}, {})",
+                        cand,
+                        d,
+                        got,
+                        lo,
+                        hi
+                    );
+                }
+            }
+        }
+
+        // 70-bit endpoints around 37/100 separated by 1/1000 yield denominator <= 1000.
+        let base_den = 1i128 << 70;
+        let base_num = ((37i128 * (1i128 << 70)) / 100) + 1;
+        let lo_70 = WideRational::from_rational(Rational::new(base_num, base_den).unwrap());
+        let step = WideRational::from_rational(Rational::new(1, 1000).unwrap());
+        let hi_70 = lo_70.add(&step);
+        let simple = WideRational::simplest_in_open_interval(&lo_70, &hi_70)
+            .unwrap()
+            .to_rational()
+            .unwrap();
+        assert!(lo_70 < simple && WideRational::from_rational(simple) < hi_70);
+        assert!(
+            simple.den() <= 1000,
+            "expected compact denominator <= 1000, got {}",
+            simple
         );
     }
 }
