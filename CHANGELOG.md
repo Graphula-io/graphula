@@ -4,7 +4,13 @@ All notable changes to Graphula are recorded in this file.
 
 ## Unreleased
 
-Nothing is pending above the 0.2.0 release notes.
+### Added
+- Multi-dimensional `local-cell` extraction (`SolidCore` inscribed `L∞` hypercube, 1-hop `--step-wall`, `--compact` high-D wire payload) across `graphula-core`, `graphula-cli`, and Go SDK (`Client.LocalCell`, `Client.LocalCellStep`).
+- `WideRational::simplest_in_open_interval` (exact Stern-Brocot continued-fraction search) and `TuneInterval.simple_witness` (`simple_witness` in `tune --json`, C/WASM FFI, Go SDK, and CLI text output when it improves on the midpoint denominator).
+- Subcommand `-h` / `--help` support across all 24 CLI subcommands (for example `graphula batch --help` and `graphula tune --help`), printing that subcommand's usage block cleanly with exit `0`.
+
+### Fixed
+- `Interval::midpoint` computes `(lo + hi) / 2` in `WideRational` so valid endpoints never overflow spuriously before halving.
 
 ## [0.2.0] — 2026-12-13
 
