@@ -829,10 +829,16 @@
             <td class="col-g">Exact optimal intervals &amp; max-margin 2D regions with <code>--held-out</code> &amp; <code>--folds</code> consensus — zero grid blind spots.</td>
           </tr>
           <tr>
-            <td>"My policy has 10–250 knobs — how close is this live case to flipping, and which rule breaks first?"</td>
+            <td>"My policy has 3–250 live knobs — how much runway remains before a rule flips, and which wall breaks first?"</td>
             <td class="cmd-col"><code>graphula local-cell --step-wall</code></td>
             <td class="repo-col"><a href="https://github.com/Graphula-io/graphula">graphula</a></td>
-            <td class="col-g">Extracts only the active cell &amp; exact L<sub>&infin;</sub> solid core (7.4ms @ 250D) plus 1-hop neighbor verdict — no O(n<sup>d</sup>) blowup.</td>
+            <td class="col-g">Computes exact per-axis headroom to every wall on the fly (e.g. seconds before stale, errors before block), exact L<sub>&infin;</sub> solid core (7.4ms @ 250D), &amp; 1-hop neighbor — no O(n<sup>d</sup>) grid precompilation.</td>
+          </tr>
+          <tr>
+            <td>"I need to maximize coverage or throughput under hard linear token, budget, or capacity caps."</td>
+            <td class="cmd-col"><code>graphula optimize2d --maximize --where</code></td>
+            <td class="repo-col"><a href="https://github.com/Graphula-io/graphula">graphula</a></td>
+            <td class="col-g">Solves exact linear budget, schedule, and capacity trade-offs — returning exact feasible polygon vertices and optimal rational coordinates with zero floating-point drift.</td>
           </tr>
           <tr>
             <td>"Missing or null fields might be silently hitting graph defaults and flipping verdicts."</td>
@@ -853,10 +859,10 @@
             <td class="col-g">Streams JSONL in ~4–7 MB RAM with O(1) interval-certified KV tiles (flat ~271k q/s independent of cache size K) &amp; pluggable KV trait.</td>
           </tr>
           <tr>
-            <td>"Audit my RLVR reward rubric, trained tree ensemble, or noisy classifier confidence histograms."</td>
-            <td class="cmd-col"><code>graphula-ml audit-reward</code> · <code>uncertainty</code> · <code>mine-boundary</code></td>
+            <td>"Audit an RLVR rubric, XGBoost/LightGBM ensemble, or verify an LLM-drafted policy before sign-off."</td>
+            <td class="cmd-col"><code>graphula-ml import-xgboost</code> · <code>verify-policy</code> · <code>mcp</code></td>
             <td class="repo-col"><a href="https://github.com/Graphula-io/graphula-ml">graphula-ml</a></td>
-            <td class="col-g">Exact reward cliffs, zero-Monte-Carlo flip probabilities, conformal sets, &amp; minimal-perturbation hard negatives for retraining.</td>
+            <td class="col-g">Zero-dep XGBoost/LightGBM importers with exact rounding bounds, conformal sets, zero-Monte-Carlo uncertainty, &amp; compiler-verified cliff sign-off cards over 9-tool MCP.</td>
           </tr>
           <tr>
             <td>"We're shipping policy v2 — show every customer who flips before we deploy."</td>
