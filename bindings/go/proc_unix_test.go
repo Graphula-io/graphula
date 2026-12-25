@@ -6,6 +6,7 @@ import (
 	"context"
 	"errors"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strconv"
 	"strings"
@@ -20,13 +21,20 @@ import (
 // background child holding stdout open. Killing only the direct child would
 // leave the pipe open and Wait blocked; the client must kill the whole process
 // group, return context.DeadlineExceeded promptly, and leave no child behind.
+//
+// The helper is executed once before the timed call: the first exec of a
+// freshly written script can exceed the client timeout on macOS, killing the
+// helper before it records the background child's pid.
 func TestClientTimeoutKillsProcessGroup(t *testing.T) {
 	dir := t.TempDir()
 	pidFile := filepath.Join(dir, "child.pid")
 	script := filepath.Join(dir, "fake-graphula")
-	body := "#!/bin/sh\nsleep 30 &\necho $! > '" + pidFile + ".tmp'\nmv '" + pidFile + ".tmp' '" + pidFile + "'\nsleep 30\n"
+	body := "#!/bin/sh\n[ \"$1\" = warm ] && exit 0\nsleep 30 &\necho $! > '" + pidFile + ".tmp'\nmv '" + pidFile + ".tmp' '" + pidFile + "'\nsleep 30\n"
 	if err := os.WriteFile(script, []byte(body), 0o755); err != nil {
 		t.Fatalf("write helper: %v", err)
+	}
+	if err := exec.Command(script, "warm").Run(); err != nil {
+		t.Fatalf("warm up helper: %v", err)
 	}
 	c, err := graphula.NewClient(
 		graphula.WithBinary(script),
