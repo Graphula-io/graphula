@@ -313,6 +313,49 @@ fn print_local_cell(rep: &LocalCellReport) {
             srcs
         );
     }
+
+    if !rep.set_axes.is_empty() {
+        outln!();
+        outln!(
+            "Set-Valued Circumstance Boundaries ({} active):",
+            rep.set_axes.len()
+        );
+        for sa in &rep.set_axes {
+            let cur: Vec<&str> = sa.current_set.iter().map(String::as_str).collect();
+            if sa.pruned_zero_influence {
+                outln!(
+                    "  {} = [{}] [PRUNED / zero influence]",
+                    sa.axis,
+                    cur.join(", ")
+                );
+            } else {
+                let flip_desc = match &sa.nearest_flip {
+                    Some(f) => {
+                        let mut edits = Vec::new();
+                        for a in &f.add {
+                            edits.push(format!("+{}", a));
+                        }
+                        for r in &f.remove {
+                            edits.push(format!("-{}", r));
+                        }
+                        format!("min edit dist={} ({})", f.distance, edits.join(", "))
+                    }
+                    None if sa.search_truncated => {
+                        "no 1-edit flip (multi-edit truncated)".to_string()
+                    }
+                    None => "no flip".to_string(),
+                };
+                outln!(
+                    "  {} = [{}] ({} active, {} pruned)  {}",
+                    sa.axis,
+                    cur.join(", "),
+                    sa.active_members.len(),
+                    sa.pruned_members.len(),
+                    flip_desc
+                );
+            }
+        }
+    }
 }
 
 fn print_wall_step(step: &WallStepReport) {

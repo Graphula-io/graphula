@@ -5,9 +5,9 @@ use graphula_core::{
     box_line_bounds, calibrate_corpus, eval_summary_json, evaluate_held_out_1d,
     evaluate_held_out_line, explain_point, format_human_rational, format_pct, kfold_1d_json,
     kfold_tune_1d, kfold_tune_line, parse_labeled_jsonl, point_map_json, render_tune_html,
-    resolve_param_line, tune_1d, tune_line, BinaryMetrics, CalibrateReport, Constraint,
-    EvalSummary, ExplainReport, KFoldReport1D, SingleCalibration, StateInput, TuneConstraints,
-    TuneInterval, TuneLineReport, TuneObjective, TuneReport,
+    resolve_param_line, set_axis_sensitivity_json, tune_1d, tune_line, BinaryMetrics,
+    CalibrateReport, Constraint, EvalSummary, ExplainReport, KFoldReport1D, SingleCalibration,
+    StateInput, TuneConstraints, TuneInterval, TuneLineReport, TuneObjective, TuneReport,
 };
 use graphula_ir::{JsonValue, Rational, SCHEMA_V1};
 
@@ -1025,6 +1025,44 @@ fn explain_to_json(r: &ExplainReport) -> JsonValue {
             None => JsonValue::Null,
         },
     );
+    m.insert(
+        "set_axes".to_string(),
+        JsonValue::Array(
+            r.sensitivity
+                .set_axes
+                .iter()
+                .map(set_axis_sensitivity_json)
+                .collect(),
+        ),
+    );
+    m.insert(
+        "set_recommendation".to_string(),
+        match &r.set_recommendation {
+            Some(rec) => {
+                let mut rm = BTreeMap::new();
+                rm.insert("axis".to_string(), JsonValue::Str(rec.axis.clone()));
+                rm.insert("current_set".to_string(), set_to_json(&rec.current_set));
+                rm.insert("target_set".to_string(), set_to_json(&rec.target_set));
+                rm.insert(
+                    "add".to_string(),
+                    JsonValue::Array(rec.add.iter().map(|s| JsonValue::Str(s.clone())).collect()),
+                );
+                rm.insert(
+                    "remove".to_string(),
+                    JsonValue::Array(
+                        rec.remove
+                            .iter()
+                            .map(|s| JsonValue::Str(s.clone()))
+                            .collect(),
+                    ),
+                );
+                rm.insert("distance".to_string(), JsonValue::Int(rec.distance as i128));
+                rm.insert("summary".to_string(), JsonValue::Str(rec.summary.clone()));
+                JsonValue::Object(rm)
+            }
+            None => JsonValue::Null,
+        },
+    );
     JsonValue::Object(m)
 }
 
@@ -1055,6 +1093,13 @@ fn print_explain(r: &ExplainReport) {
         outln!();
         outln!("How to change the outcome:");
         outln!("  -> {}", rec.summary);
+        if let Some(srec) = &r.set_recommendation {
+            outln!("  -> (set edit) {}", srec.summary);
+        }
+    } else if let Some(srec) = &r.set_recommendation {
+        outln!();
+        outln!("How to change the outcome:");
+        outln!("  -> {}", srec.summary);
     }
     if !r.active_rules.is_empty() {
         outln!();

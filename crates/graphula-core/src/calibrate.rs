@@ -15,6 +15,7 @@ use crate::html::format_human_rational;
 use crate::margin::interval_margin;
 use crate::optimize::{flip_1d, Constraint};
 use crate::pwa::{CellFormula, CoreError, Interval, ScalarValue};
+use crate::set_axis::{flip_set_axis, format_set_exact, SetAxisSensitivity, DEFAULT_MAX_SET_BITS};
 
 // --- Labeled Corpus Parsing ---
 
@@ -1508,6 +1509,17 @@ pub struct ActionableRecommendation {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SetActionableRecommendation {
+    pub axis: String,
+    pub current_set: BTreeSet<String>,
+    pub target_set: BTreeSet<String>,
+    pub add: Vec<String>,
+    pub remove: Vec<String>,
+    pub distance: usize,
+    pub summary: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ExplainReport {
     pub graph_id: String,
     pub graph_title: String,
@@ -1523,6 +1535,7 @@ pub struct ExplainReport {
     pub active_rules: Vec<ActiveRuleNote>,
     pub sensitivity: RankAxesReport,
     pub recommendation: Option<ActionableRecommendation>,
+    pub set_recommendation: Option<SetActionableRecommendation>,
 }
 
 fn format_outcome_plain(outcome: &Outcome<ScalarValue>) -> String {
@@ -1603,8 +1616,10 @@ pub fn explain_point(
     let borderline_cap = Rational::new(1, 10)?;
     let moderate_cap = Rational::new(1, 4)?;
 
-    let all_pruned =
-        !sensitivity.axes.is_empty() && sensitivity.axes.iter().all(|a| a.pruned_zero_influence);
+    let has_any_axis = !sensitivity.axes.is_empty() || !sensitivity.set_axes.is_empty();
+    let all_numeric_pruned = sensitivity.axes.iter().all(|a| a.pruned_zero_influence);
+    let all_set_pruned = sensitivity.set_axes.iter().all(|s| s.pruned_zero_influence);
+    let all_pruned = has_any_axis && all_numeric_pruned && all_set_pruned;
 
     let top_flip_axis = sensitivity.axes.iter().find_map(|a| {
         (!a.pruned_zero_influence)
@@ -1620,9 +1635,14 @@ pub fn explain_point(
             .map(|info| (a, info))
     });
 
-    let stability = if all_pruned {
-        StabilityLevel::LockedByOverride
-    } else if let Some((_, info)) = top_flip_axis.or(top_any_axis) {
+    let top_set_axis = sensitivity.set_axes.iter().find_map(|sa| {
+        (!sa.pruned_zero_influence)
+            .then_some(sa.nearest_flip.as_ref())
+            .flatten()
+            .map(|flip| (sa, flip))
+    });
+
+    let numeric_stability = if let Some((_, info)) = top_flip_axis.or(top_any_axis) {
         let norm = info.normalized_margin;
         if norm <= borderline_cap {
             StabilityLevel::Borderline
@@ -1635,26 +1655,154 @@ pub fn explain_point(
         StabilityLevel::Stable
     };
 
+    let set_stability = match top_set_axis {
+        Some((_, flip)) if flip.distance <= 1 => StabilityLevel::Borderline,
+        Some((_, flip)) if flip.distance == 2 => StabilityLevel::Moderate,
+        _ => StabilityLevel::Stable,
+    };
+
+    let fragility_rank = |lvl: StabilityLevel| -> u8 {
+        match lvl {
+            StabilityLevel::Borderline => 3,
+            StabilityLevel::Moderate => 2,
+            StabilityLevel::Stable => 1,
+            StabilityLevel::LockedByOverride => 0,
+        }
+    };
+
+    let stability = if all_pruned {
+        StabilityLevel::LockedByOverride
+    } else if fragility_rank(set_stability) > fragility_rank(numeric_stability) {
+        set_stability
+    } else {
+        numeric_stability
+    };
+
+    let set_drives_tipping = !all_pruned
+        && top_set_axis.is_some()
+        && (top_flip_axis.or(top_any_axis).is_none()
+            || fragility_rank(set_stability) > fragility_rank(numeric_stability));
+
+    let format_set_edit_phrase = |add: &[String], remove: &[String]| -> String {
+        let mut parts = Vec::new();
+        if !add.is_empty() {
+            let quoted: Vec<String> = add.iter().map(|s| format!("\"{}\"", s)).collect();
+            parts.push(format!("adding {}", quoted.join(", ")));
+        }
+        if !remove.is_empty() {
+            let quoted: Vec<String> = remove.iter().map(|s| format!("\"{}\"", s)).collect();
+            parts.push(format!("removing {}", quoted.join(", ")));
+        }
+        parts.join(" and ")
+    };
+
+    let format_set_flip_outcome = |sa: &SetAxisSensitivity,
+                                   target_outputs: &BTreeMap<String, Outcome<ScalarValue>>|
+     -> String {
+        if let Some(mf) = sa.single_member_flips.first().filter(|mf| {
+            sa.nearest_flip.as_ref().is_some_and(|nf| {
+                nf.distance == 1 && (nf.add.contains(&mf.member) || nf.remove.contains(&mf.member))
+            })
+        }) {
+            if let Some((node, (from_s, to_s))) = mf.label_flips.iter().next() {
+                return format!("flips {} from \"{}\" to \"{}\"", node, from_s, to_s);
+            }
+            if let Some((node, (added, removed))) = mf.tag_flips.iter().next() {
+                let mut changes = Vec::new();
+                for a in added {
+                    changes.push(format!("+{}", a));
+                }
+                for r in removed {
+                    changes.push(format!("-{}", r));
+                }
+                return format!("changes {} tags ({})", node, changes.join(", "));
+            }
+            if let Some((node, jump)) = mf.value_jumps.iter().next() {
+                return format!(
+                    "hits a cliff on {} (jump of {})",
+                    node,
+                    format_human_rational(*jump)
+                );
+            }
+        }
+        for oid in &out_ids {
+            if let (Some(base_v), Some(next_v)) = (ev.outputs.get(oid), target_outputs.get(oid)) {
+                if base_v != next_v {
+                    return format!(
+                        "changes {} from {} to {}",
+                        oid,
+                        format_outcome_plain(base_v),
+                        format_outcome_plain(next_v)
+                    );
+                }
+            }
+        }
+        "changes the decision".to_string()
+    };
+
     let stability_summary = match stability {
-        StabilityLevel::LockedByOverride => format!(
-            "Decision is locked by current categorical circumstances — all {} bounded numeric signals were pruned to zero influence.",
-            sensitivity.axes.len()
-        ),
+        StabilityLevel::LockedByOverride => {
+            if sensitivity.set_axes.is_empty() {
+                format!(
+                    "Decision is locked by current categorical circumstances — all {} bounded numeric signals were pruned to zero influence.",
+                    sensitivity.axes.len()
+                )
+            } else if sensitivity.axes.is_empty() {
+                format!(
+                    "Decision is locked by current categorical circumstances — all {} set-valued circumstances were pruned to zero influence.",
+                    sensitivity.set_axes.len()
+                )
+            } else {
+                format!(
+                    "Decision is locked by current categorical circumstances — all {} bounded numeric signals and {} set-valued circumstances were pruned to zero influence.",
+                    sensitivity.axes.len(),
+                    sensitivity.set_axes.len()
+                )
+            }
+        }
+        StabilityLevel::Borderline if set_drives_tipping => {
+            let (sa, _) = top_set_axis.unwrap();
+            format!(
+                "Decision is borderline: a 1-member edit on set circumstance '{}' flips the outcome.",
+                sa.axis
+            )
+        }
         StabilityLevel::Borderline => {
             "Decision is borderline: a small movement (<= 10% of range) on a single signal flips the outcome.".to_string()
+        }
+        StabilityLevel::Moderate if set_drives_tipping => {
+            let (sa, flip) = top_set_axis.unwrap();
+            format!(
+                "Decision has a moderate safety margin: a {}-member edit on set circumstance '{}' flips the outcome.",
+                flip.distance, sa.axis
+            )
         }
         StabilityLevel::Moderate => {
             "Decision has a moderate safety margin (10%–25% of range to the nearest single-signal flip).".to_string()
         }
         StabilityLevel::Stable => {
-            "Decision is stable: no single bounded signal is close to flipping the outcome.".to_string()
+            "Decision is stable: no single bounded signal or set edit is close to flipping the outcome.".to_string()
         }
     };
 
     let closest_tipping_point = if all_pruned {
         Some(format!(
-            "No numeric tipping point exists under current circumstances (all {} bounded axes are pruned).",
-            sensitivity.axes.len()
+            "No numeric or set-edit tipping point exists under current circumstances (all {} bounded numeric axes and {} set axes are pruned).",
+            sensitivity.axes.len(),
+            sensitivity.set_axes.len()
+        ))
+    } else if set_drives_tipping {
+        let (sa, flip) = top_set_axis.unwrap();
+        let edit_phrase = format_set_edit_phrase(&flip.add, &flip.remove);
+        let outcome_phrase = format_set_flip_outcome(sa, &flip.outputs_at_target);
+        Some(format!(
+            "{} on {} (from {} to {}) {} ({}-member set edit).",
+            edit_phrase,
+            sa.axis,
+            format_set_exact(&sa.current_set),
+            format_set_exact(&flip.target_set),
+            outcome_phrase,
+            flip.distance
         ))
     } else if let Some((ax, info)) = top_flip_axis.or(top_any_axis) {
         let verb = if info.signed_delta.is_negative() {
@@ -1701,10 +1849,11 @@ pub fn explain_point(
         None
     };
 
+    let target_desc: Vec<String> = targets.iter().map(|t| t.to_expr_string()).collect();
+    let target_joined = target_desc.join(" and ");
+
     let recommendation = if !targets.is_empty() {
         let mut best_rec: Option<(Rational, ActionableRecommendation)> = None;
-        let target_desc: Vec<String> = targets.iter().map(|t| t.to_expr_string()).collect();
-        let target_joined = target_desc.join(" and ");
 
         for ax in &sensitivity.axes {
             let span = ax.hi.checked_sub(ax.lo)?;
@@ -1807,6 +1956,73 @@ pub fn explain_point(
         None
     };
 
+    let set_recommendation = if !targets.is_empty() && !sensitivity.set_axes.is_empty() {
+        let mut best_set_rec: Option<SetActionableRecommendation> = None;
+        for sa in &sensitivity.set_axes {
+            let rep = match flip_set_axis(
+                graph,
+                &sa.axis,
+                state,
+                targets,
+                &out_ids,
+                DEFAULT_MAX_SET_BITS,
+            ) {
+                Ok(r) => r,
+                Err(CoreError::CellLimitExceeded(_)) => continue,
+                Err(e) => return Err(e),
+            };
+            if rep.already_satisfied {
+                best_set_rec = Some(SetActionableRecommendation {
+                    axis: sa.axis.clone(),
+                    current_set: sa.current_set.clone(),
+                    target_set: sa.current_set.clone(),
+                    add: Vec::new(),
+                    remove: Vec::new(),
+                    distance: 0,
+                    summary: format!(
+                        "Target ({}) is already satisfied at the current state.",
+                        target_joined
+                    ),
+                });
+                break;
+            }
+            if let Some(cand) = rep.best {
+                let edit_phrase = format_set_edit_phrase(&cand.add, &cand.remove);
+                let summary = format!(
+                    "To achieve {}, update {} by {} (from {} to {}; {}-member set edit).",
+                    target_joined,
+                    sa.axis,
+                    edit_phrase,
+                    format_set_exact(&sa.current_set),
+                    format_set_exact(&cand.target_set),
+                    cand.distance
+                );
+                let rec = SetActionableRecommendation {
+                    axis: sa.axis.clone(),
+                    current_set: sa.current_set.clone(),
+                    target_set: cand.target_set,
+                    add: cand.add,
+                    remove: cand.remove,
+                    distance: cand.distance,
+                    summary,
+                };
+                let take = match &best_set_rec {
+                    None => true,
+                    Some(prev) => {
+                        rec.distance < prev.distance
+                            || (rec.distance == prev.distance && rec.axis < prev.axis)
+                    }
+                };
+                if take {
+                    best_set_rec = Some(rec);
+                }
+            }
+        }
+        best_set_rec
+    } else {
+        None
+    };
+
     let headline = format!(
         "Decision: {} ({})",
         headline_parts.join(", "),
@@ -1828,6 +2044,7 @@ pub fn explain_point(
         active_rules,
         sensitivity,
         recommendation,
+        set_recommendation,
     })
 }
 

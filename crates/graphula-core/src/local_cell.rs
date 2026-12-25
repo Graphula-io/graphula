@@ -32,6 +32,9 @@ use crate::engine::{select_outputs, StateInput};
 use crate::pwa::{
     first_refusal, is_refusal, prunes, settle_owned, CellVal, CoreError, ScalarValue,
 };
+use crate::set_axis::{
+    analyze_set_axis_sensitivity, set_axis_sensitivity_json, SetAxisSensitivity,
+};
 
 /// Exact d-dimensional rational affine expression `constant + sum_k coeffs[k] * p_k`.
 ///
@@ -425,6 +428,7 @@ pub struct LocalCellReport {
     pub graph_id: String,
     pub cell_id: String,
     pub active_axes: Vec<String>,
+    pub active_set_axes: Vec<String>,
     pub point: BTreeMap<String, Rational>,
     pub fixed_params: BTreeMap<String, Option<Rational>>,
     pub circumstances: BTreeMap<String, String>,
@@ -438,6 +442,7 @@ pub struct LocalCellReport {
     pub walls: Vec<HalfSpaceWall>,
     pub solid_core: SolidCore,
     pub axis_reaches: BTreeMap<String, AxisReach>,
+    pub set_axes: Vec<SetAxisSensitivity>,
 }
 
 /// Report produced by stepping across one wall of a local cell into its adjacent cell.
@@ -1608,6 +1613,7 @@ fn resolve_active_axes(
 ) -> Result<
     (
         Vec<String>,
+        Vec<String>,
         BTreeMap<String, Rational>,
         BTreeMap<String, Option<Rational>>,
         crate::engine::ResolvedInputs,
@@ -1616,15 +1622,26 @@ fn resolve_active_axes(
 > {
     let resolved = state.resolve_inputs(graph, &[])?;
     let mut active_axes = Vec::new();
+    let mut active_set_axes = Vec::new();
     if config.active_axes.is_empty() {
         for p in &graph.params {
             if let Some(Some(_)) = resolved.params.get(&p.name) {
                 active_axes.push(p.name.clone());
             }
         }
-        if active_axes.is_empty() {
+        for c in &graph.circumstances {
+            if c.is_set()
+                && resolved
+                    .set_circumstances
+                    .get(&c.name)
+                    .is_some_and(|v| v.is_some())
+            {
+                active_set_axes.push(c.name.clone());
+            }
+        }
+        if active_axes.is_empty() && active_set_axes.is_empty() {
             return Err(CoreError::InvalidInput(format!(
-                "graph '{}' has no concrete numeric parameters at this state",
+                "graph '{}' has no concrete numeric parameters or set-valued circumstances at this state",
                 graph.id
             )));
         }
@@ -1637,22 +1654,43 @@ fn resolve_active_axes(
                     axis
                 )));
             }
-            if graph.param_def(axis).is_none() {
+            if graph.param_def(axis).is_some() {
+                if resolved.params.get(axis).copied().flatten().is_none() {
+                    return Err(CoreError::InvalidInput(format!(
+                        "active axis '{}' is missing at the evaluation point",
+                        axis
+                    )));
+                }
+                active_axes.push(axis.clone());
+            } else if let Some(cdef) = graph.circumstance_def(axis) {
+                if !cdef.is_set() {
+                    return Err(CoreError::InvalidInput(format!(
+                        "circumstance '{}' is scalar-valued; local-cell active axes accept numeric params or kind 'set' circumstances",
+                        axis
+                    )));
+                }
+                if resolved
+                    .set_circumstances
+                    .get(axis)
+                    .and_then(|v| v.as_ref())
+                    .is_none()
+                {
+                    return Err(CoreError::InvalidInput(format!(
+                        "active set axis '{}' is missing at the evaluation point",
+                        axis
+                    )));
+                }
+                active_set_axes.push(axis.clone());
+            } else {
                 return Err(CoreError::InvalidInput(format!(
-                    "unknown parameter '{}' in active axes for graph '{}'",
+                    "unknown parameter or set circumstance '{}' in active axes for graph '{}'",
                     axis, graph.id
                 )));
             }
-            if resolved.params.get(axis).copied().flatten().is_none() {
-                return Err(CoreError::InvalidInput(format!(
-                    "active axis '{}' is missing at the evaluation point",
-                    axis
-                )));
-            }
-            active_axes.push(axis.clone());
         }
     }
     active_axes.sort();
+    active_set_axes.sort();
 
     let mut point = BTreeMap::new();
     let mut fixed_params = BTreeMap::new();
@@ -1688,7 +1726,7 @@ fn resolve_active_axes(
         }
     }
 
-    Ok((active_axes, point, fixed_params, resolved))
+    Ok((active_axes, active_set_axes, point, fixed_params, resolved))
 }
 
 /// Extracts the exact multi-dimensional local cell `P(x_0)`, its inscribed L-infinity solid
@@ -1722,7 +1760,8 @@ fn extract_local_cell_inner(
     compact: bool,
 ) -> Result<LocalCellReport, CoreError> {
     let output_ids = select_outputs(graph, requested_outputs)?;
-    let (active_axes, point, fixed_params, resolved) = resolve_active_axes(graph, state, config)?;
+    let (active_axes, active_set_axes, point, fixed_params, resolved) =
+        resolve_active_axes(graph, state, config)?;
 
     let mut ctx = LocalCtx {
         graph,
@@ -1936,6 +1975,25 @@ fn extract_local_cell_inner(
     };
 
     let (circumstances, set_circumstances, missing_circumstances) = resolved.split_circumstances();
+    let mut set_axes = Vec::new();
+    if !compact && !active_set_axes.is_empty() {
+        let base_scalar_outputs: BTreeMap<String, Outcome<ScalarValue>> = outputs
+            .iter()
+            .map(|(k, v)| (k.clone(), v.value.clone()))
+            .collect();
+        for saxis in &active_set_axes {
+            if let Some(cur_set) = set_circumstances.get(saxis) {
+                set_axes.push(analyze_set_axis_sensitivity(
+                    graph,
+                    saxis,
+                    state,
+                    &base_scalar_outputs,
+                    cur_set,
+                    &output_ids,
+                )?);
+            }
+        }
+    }
     let cell_id = compute_cell_id(
         &graph.id,
         &active_axes,
@@ -1952,6 +2010,7 @@ fn extract_local_cell_inner(
         graph_id: graph.id.clone(),
         cell_id,
         active_axes,
+        active_set_axes,
         point,
         fixed_params,
         circumstances,
@@ -1965,6 +2024,7 @@ fn extract_local_cell_inner(
         walls,
         solid_core,
         axis_reaches,
+        set_axes,
     })
 }
 
@@ -3053,6 +3113,29 @@ fn local_cell_report_json_inner(rep: &LocalCellReport, compact: bool) -> JsonVal
             reaches.insert(axis.clone(), axis_reach_to_json(ar));
         }
         root.insert("axis_reaches".to_string(), JsonValue::Object(reaches));
+        root.insert(
+            "active_set_axes".to_string(),
+            JsonValue::Array(
+                rep.active_set_axes
+                    .iter()
+                    .map(|a| JsonValue::Str(a.clone()))
+                    .collect(),
+            ),
+        );
+        root.insert(
+            "set_axes".to_string(),
+            JsonValue::Array(rep.set_axes.iter().map(set_axis_sensitivity_json).collect()),
+        );
+    } else if !rep.active_set_axes.is_empty() {
+        root.insert(
+            "active_set_axes".to_string(),
+            JsonValue::Array(
+                rep.active_set_axes
+                    .iter()
+                    .map(|a| JsonValue::Str(a.clone()))
+                    .collect(),
+            ),
+        );
     }
 
     JsonValue::Object(root)

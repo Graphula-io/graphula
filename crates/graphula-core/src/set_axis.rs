@@ -4,7 +4,7 @@ use graphula_ir::{
     CircumstanceKind, Condition, Expr, FormulaGraph, JsonValue, Outcome, Rational, SCHEMA_V1,
 };
 
-use crate::engine::{eval_point, select_outputs, StateInput};
+use crate::engine::{eval_point, select_outputs, BoundaryKind, StateInput};
 use crate::optimize::Constraint;
 use crate::pwa::{CoreError, ScalarValue};
 
@@ -1575,6 +1575,231 @@ pub fn set_axis_sensitivity_json(s: &SetAxisSensitivity) -> JsonValue {
         ),
     );
     JsonValue::Object(m)
+}
+
+/// Proximity to discrete set-edit cliffs around a concrete starting set on a `kind: "set"` axis.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SetCliffProximity {
+    pub at_set: BTreeSet<String>,
+    pub active_regime: usize,
+    pub min_flip_distance: Option<usize>,
+    pub nearest_flip: Option<SetFlipCandidate>,
+    pub single_member_flips: Vec<SetMemberFlip>,
+    pub search_truncated: bool,
+}
+
+/// Exact cliff/transition report over a discrete `kind: "set"` circumstance axis.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SetCliffReport {
+    pub atlas: SetAtlas,
+    pub proximity: Option<SetCliffProximity>,
+}
+
+fn classify_set_transition_kind(
+    a: &BTreeMap<String, Outcome<ScalarValue>>,
+    b: &BTreeMap<String, Outcome<ScalarValue>>,
+    value_jumps: &BTreeMap<String, Rational>,
+    label_flips: &BTreeMap<String, (String, String)>,
+    tag_flips: &BTreeMap<String, (BTreeSet<String>, BTreeSet<String>)>,
+) -> BoundaryKind {
+    let status_changed = a.iter().any(|(oid, va)| {
+        b.get(oid)
+            .is_some_and(|vb| va.status_tag() != vb.status_tag())
+    });
+    if status_changed {
+        BoundaryKind::StatusChange
+    } else if !value_jumps.is_empty() {
+        BoundaryKind::Cliff
+    } else if !label_flips.is_empty() || !tag_flips.is_empty() {
+        BoundaryKind::LabelFlip
+    } else {
+        BoundaryKind::RuleChange
+    }
+}
+
+/// Computes exact single-member regime boundaries and optional `--at` proximity on a `kind: "set"` axis.
+pub fn analyze_set_cliffs(
+    graph: &FormulaGraph,
+    axis: &str,
+    state: &StateInput,
+    at_set: Option<&BTreeSet<String>>,
+    requested_outputs: &[String],
+    max_bits: usize,
+) -> Result<SetCliffReport, CoreError> {
+    let atlas = discretize_set_axis(graph, axis, state, requested_outputs, max_bits)?;
+    let proximity = match at_set {
+        None => None,
+        Some(cur_set) => {
+            let cdef = graph.circumstance_def(axis).ok_or_else(|| {
+                CoreError::InvalidInput(format!(
+                    "axis '{}' is not a declared circumstance of '{}'",
+                    axis, graph.id
+                ))
+            })?;
+            for m in cur_set {
+                if !cdef.values.contains(m) {
+                    return Err(CoreError::InvalidInput(format!(
+                        "set circumstance '{}' member '{}' is not in declared universe {:?}",
+                        axis, m, cdef.values
+                    )));
+                }
+            }
+            let mut at_state = state.clone();
+            at_state.missing_circumstances.remove(axis);
+            at_state
+                .set_circumstances
+                .insert(axis.to_string(), cur_set.clone());
+            let ev = eval_point(graph, &at_state, None, &atlas.outputs)?;
+            let sig = make_sig(&ev.outputs, &ev.active_branches, &ev.citations);
+            let active_regime = atlas
+                .regimes
+                .iter()
+                .find(|r| make_sig(&r.outputs, &r.active_branches, &r.citations) == sig)
+                .map(|r| r.index)
+                .ok_or_else(|| {
+                    CoreError::Internal(format!(
+                        "--at set {:?} on '{}' not covered by set atlas",
+                        cur_set, axis
+                    ))
+                })?;
+            let sens = analyze_set_axis_sensitivity(
+                graph,
+                axis,
+                &at_state,
+                &ev.outputs,
+                cur_set,
+                &atlas.outputs,
+            )?;
+            Some(SetCliffProximity {
+                at_set: cur_set.clone(),
+                active_regime,
+                min_flip_distance: sens.min_flip_distance,
+                nearest_flip: sens.nearest_flip,
+                single_member_flips: sens.single_member_flips,
+                search_truncated: sens.search_truncated,
+            })
+        }
+    };
+    Ok(SetCliffReport { atlas, proximity })
+}
+
+pub fn set_cliff_report_json(rep: &SetCliffReport) -> JsonValue {
+    let a = &rep.atlas;
+    let mut root = BTreeMap::new();
+    root.insert("schema".to_string(), JsonValue::Str(SCHEMA_V1.to_string()));
+    root.insert("graph_id".to_string(), JsonValue::Str(a.graph_id.clone()));
+    root.insert("axis".to_string(), JsonValue::Str(a.axis.clone()));
+    root.insert("axis_kind".to_string(), JsonValue::Str("set".to_string()));
+    root.insert("universe".to_string(), str_slice_json(&a.universe));
+    root.insert(
+        "active_members".to_string(),
+        str_slice_json(&a.active_members),
+    );
+    root.insert(
+        "pruned_members".to_string(),
+        str_slice_json(&a.pruned_members),
+    );
+    root.insert(
+        "regime_count".to_string(),
+        JsonValue::Int(a.regimes.len() as i128),
+    );
+    let boundaries = a
+        .transitions
+        .iter()
+        .map(|t| {
+            let kind = classify_set_transition_kind(
+                &a.regimes[t.from_regime].outputs,
+                &a.regimes[t.to_regime].outputs,
+                &t.value_jumps,
+                &t.label_flips,
+                &t.tag_flips,
+            );
+            let mut m = BTreeMap::new();
+            m.insert(
+                "from_regime".to_string(),
+                JsonValue::Int(t.from_regime as i128),
+            );
+            m.insert("to_regime".to_string(), JsonValue::Int(t.to_regime as i128));
+            m.insert("member".to_string(), JsonValue::Str(t.member.clone()));
+            m.insert("action".to_string(), JsonValue::Str(t.action.clone()));
+            m.insert(
+                "kind".to_string(),
+                JsonValue::Str(kind.as_str().to_string()),
+            );
+            m.insert("witness_from".to_string(), str_set_json(&t.witness_from));
+            m.insert("witness_to".to_string(), str_set_json(&t.witness_to));
+            m.insert("value_jumps".to_string(), value_jumps_json(&t.value_jumps));
+            m.insert("label_flips".to_string(), label_flips_json(&t.label_flips));
+            m.insert("tag_flips".to_string(), tag_flips_json(&t.tag_flips));
+            m.insert(
+                "activated_branches".to_string(),
+                str_set_json(&t.activated_branches),
+            );
+            m.insert(
+                "deactivated_branches".to_string(),
+                str_set_json(&t.deactivated_branches),
+            );
+            JsonValue::Object(m)
+        })
+        .collect();
+    root.insert("boundaries".to_string(), JsonValue::Array(boundaries));
+    root.insert(
+        "proximity".to_string(),
+        match &rep.proximity {
+            None => JsonValue::Null,
+            Some(p) => {
+                let mut pm = BTreeMap::new();
+                pm.insert("at".to_string(), str_set_json(&p.at_set));
+                pm.insert(
+                    "active_regime".to_string(),
+                    JsonValue::Int(p.active_regime as i128),
+                );
+                pm.insert(
+                    "min_flip_distance".to_string(),
+                    match p.min_flip_distance {
+                        Some(d) => JsonValue::Int(d as i128),
+                        None => JsonValue::Null,
+                    },
+                );
+                pm.insert(
+                    "search_truncated".to_string(),
+                    JsonValue::Bool(p.search_truncated),
+                );
+                pm.insert(
+                    "nearest_flip".to_string(),
+                    match &p.nearest_flip {
+                        Some(f) => set_flip_candidate_json(f),
+                        None => JsonValue::Null,
+                    },
+                );
+                pm.insert(
+                    "single_member_flips".to_string(),
+                    JsonValue::Array(
+                        p.single_member_flips
+                            .iter()
+                            .map(|mf| {
+                                let mut fm = BTreeMap::new();
+                                fm.insert("member".to_string(), JsonValue::Str(mf.member.clone()));
+                                fm.insert("action".to_string(), JsonValue::Str(mf.action.clone()));
+                                fm.insert(
+                                    "label_flips".to_string(),
+                                    label_flips_json(&mf.label_flips),
+                                );
+                                fm.insert("tag_flips".to_string(), tag_flips_json(&mf.tag_flips));
+                                fm.insert(
+                                    "value_jumps".to_string(),
+                                    value_jumps_json(&mf.value_jumps),
+                                );
+                                JsonValue::Object(fm)
+                            })
+                            .collect(),
+                    ),
+                );
+                JsonValue::Object(pm)
+            }
+        },
+    );
+    JsonValue::Object(root)
 }
 
 pub fn set_atlas_json(a: &SetAtlas) -> JsonValue {

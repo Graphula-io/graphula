@@ -406,5 +406,220 @@ fn cli_set_circumstances_end_to_end_atlas_batch_transition_rank_flip_omissions()
         ])
     );
 
+    // 10. cliffs on a set-valued circumstance axis (with and without --at, plus --min rejection)
+    let cliffs_out = Command::new(bin())
+        .args([
+            "cliffs",
+            v1_path.to_str().unwrap(),
+            "--axis",
+            "surface",
+            "--at",
+            "web",
+            "--json",
+        ])
+        .output()
+        .unwrap();
+    assert!(
+        cliffs_out.status.success(),
+        "cliffs set stderr={}",
+        String::from_utf8_lossy(&cliffs_out.stderr)
+    );
+    let cliffs_j = parse_json(&String::from_utf8(cliffs_out.stdout).unwrap()).unwrap();
+    assert_eq!(
+        json_field(&cliffs_j, "axis_kind"),
+        &JsonValue::Str("set".into())
+    );
+    let prox = json_field(&cliffs_j, "proximity");
+    assert_eq!(json_field(prox, "min_flip_distance"), &JsonValue::Int(1));
+    assert_eq!(
+        json_field(prox, "at"),
+        &JsonValue::Array(vec![JsonValue::Str("web".into())])
+    );
+    let bad_cliffs_min = Command::new(bin())
+        .args([
+            "cliffs",
+            v1_path.to_str().unwrap(),
+            "--axis",
+            "surface",
+            "--min",
+            "0",
+        ])
+        .output()
+        .unwrap();
+    assert!(!bad_cliffs_min.status.success());
+
+    // 11. local-cell on a pure set-valued graph (0 numeric params) and explicit --axis surface
+    let lc_out = Command::new(bin())
+        .args([
+            "local-cell",
+            v1_path.to_str().unwrap(),
+            "-c",
+            "surface=web",
+            "--json",
+        ])
+        .output()
+        .unwrap();
+    assert!(
+        lc_out.status.success(),
+        "local-cell pure set stderr={}",
+        String::from_utf8_lossy(&lc_out.stderr)
+    );
+    let lc_j = parse_json(&String::from_utf8(lc_out.stdout).unwrap()).unwrap();
+    assert_eq!(
+        json_field(&lc_j, "active_set_axes"),
+        &JsonValue::Array(vec![JsonValue::Str("surface".into())])
+    );
+    let JsonValue::Array(lc_set_axes) = json_field(&lc_j, "set_axes") else {
+        panic!("expected set_axes array in local-cell JSON");
+    };
+    assert_eq!(lc_set_axes.len(), 1);
+    assert_eq!(
+        json_field(&lc_set_axes[0], "min_flip_distance"),
+        &JsonValue::Int(1)
+    );
+
+    // 12. explain MUST NOT report STABLE when a 1-member set edit flips the outcome!
+    let exp_out = Command::new(bin())
+        .args([
+            "explain",
+            v1_path.to_str().unwrap(),
+            "-c",
+            "surface=web",
+            "--target",
+            "controls~encrypt",
+            "--json",
+        ])
+        .output()
+        .unwrap();
+    assert!(
+        exp_out.status.success(),
+        "explain set stderr={}",
+        String::from_utf8_lossy(&exp_out.stderr)
+    );
+    let exp_j = parse_json(&String::from_utf8(exp_out.stdout).unwrap()).unwrap();
+    assert_eq!(
+        json_field(&exp_j, "stability"),
+        &JsonValue::Str("borderline".into()),
+        "explain must report borderline when a 1-member set edit flips the outcome"
+    );
+    let JsonValue::Str(tip) = json_field(&exp_j, "closest_tipping_point") else {
+        panic!("expected string closest_tipping_point");
+    };
+    assert!(
+        tip.contains("surface"),
+        "expected set-axis tipping point, got: {}",
+        tip
+    );
+    let srec = json_field(&exp_j, "set_recommendation");
+    assert_eq!(json_field(srec, "axis"), &JsonValue::Str("surface".into()));
+    assert_eq!(json_field(srec, "distance"), &JsonValue::Int(1));
+
+    // Under override=exempt, surface is pruned to zero influence -> locked_by_override!
+    let exp_locked = Command::new(bin())
+        .args([
+            "explain",
+            v1_path.to_str().unwrap(),
+            "-c",
+            "override=exempt",
+            "-c",
+            "surface=web",
+            "--json",
+        ])
+        .output()
+        .unwrap();
+    assert!(exp_locked.status.success());
+    let exp_locked_j = parse_json(&String::from_utf8(exp_locked.stdout).unwrap()).unwrap();
+    assert_eq!(
+        json_field(&exp_locked_j, "stability"),
+        &JsonValue::Str("locked_by_override".into())
+    );
+
+    // 13. Hybrid graph (stable numeric axis + borderline 1-edit set axis) in explain & local-cell
+    let hybrid_path = tmp.join("hybrid.json");
+    fs::write(
+        &hybrid_path,
+        r#"{
+  "schema": "graphula/v1",
+  "id": "hybrid-set-num",
+  "title": "Hybrid Numeric + Set",
+  "params": [{"name": "score", "min": "0", "max": "100", "default": "10"}],
+  "circumstances": [
+    {"name": "flags", "kind": "set", "values": ["vip", "sanctioned", "unused"], "default": ["vip"]}
+  ],
+  "nodes": [
+    {
+      "id": "verdict",
+      "expr": {
+        "op": "first_match",
+        "label": "policy",
+        "cases": [
+          {"name": "sanction", "cond": {"op": "set_intersects", "name": "flags", "values": ["sanctioned"]}, "then": {"op": "sym", "value": "block"}},
+          {"name": "high_score", "cond": {"op": "cmp", "cmp": ">=", "lhs": {"op": "param", "name": "score"}, "rhs": {"op": "const", "value": "90"}}, "then": {"op": "sym", "value": "review"}}
+        ],
+        "default": {"op": "sym", "value": "allow"}
+      }
+    }
+  ]
+}"#,
+    )
+    .unwrap();
+    // score=10 is 80% of range away from 90 (numeric alone would say STABLE),
+    // but adding "sanctioned" flips allow -> block in 1 edit => MUST be borderline!
+    let hyb_exp = Command::new(bin())
+        .args([
+            "explain",
+            hybrid_path.to_str().unwrap(),
+            "-p",
+            "score=10",
+            "-c",
+            "flags=vip",
+            "--json",
+        ])
+        .output()
+        .unwrap();
+    assert!(hyb_exp.status.success());
+    let hyb_exp_j = parse_json(&String::from_utf8(hyb_exp.stdout).unwrap()).unwrap();
+    assert_eq!(
+        json_field(&hyb_exp_j, "stability"),
+        &JsonValue::Str("borderline".into())
+    );
+    let JsonValue::Str(hyb_tip) = json_field(&hyb_exp_j, "closest_tipping_point") else {
+        panic!("expected string closest_tipping_point");
+    };
+    assert!(
+        hyb_tip.contains("sanctioned"),
+        "expected sanctioned set flip in tipping point, got: {}",
+        hyb_tip
+    );
+
+    let hyb_lc = Command::new(bin())
+        .args([
+            "local-cell",
+            hybrid_path.to_str().unwrap(),
+            "--axes",
+            "score,flags",
+            "-p",
+            "score=10",
+            "-c",
+            "flags=vip",
+            "--json",
+        ])
+        .output()
+        .unwrap();
+    assert!(
+        hyb_lc.status.success(),
+        "hybrid local-cell stderr={}",
+        String::from_utf8_lossy(&hyb_lc.stderr)
+    );
+    let hyb_lc_j = parse_json(&String::from_utf8(hyb_lc.stdout).unwrap()).unwrap();
+    assert_eq!(
+        json_field(&hyb_lc_j, "active_axes"),
+        &JsonValue::Array(vec![JsonValue::Str("score".into())])
+    );
+    assert_eq!(
+        json_field(&hyb_lc_j, "active_set_axes"),
+        &JsonValue::Array(vec![JsonValue::Str("flags".into())])
+    );
+
     let _ = fs::remove_dir_all(&tmp);
 }

@@ -809,6 +809,39 @@ pub fn dispatch_explain(req_json: &str) -> String {
                 None => JsonValue::Null,
             },
         );
+        out.insert(
+            "set_axes".to_string(),
+            JsonValue::Array(
+                rep.sensitivity
+                    .set_axes
+                    .iter()
+                    .map(graphula_core::set_axis_sensitivity_json)
+                    .collect(),
+            ),
+        );
+        out.insert(
+            "set_recommendation".to_string(),
+            match rep.set_recommendation {
+                Some(rec) => {
+                    let mut rm = BTreeMap::new();
+                    rm.insert("axis".to_string(), JsonValue::Str(rec.axis));
+                    rm.insert("current_set".to_string(), set_json(&rec.current_set));
+                    rm.insert("target_set".to_string(), set_json(&rec.target_set));
+                    rm.insert(
+                        "add".to_string(),
+                        JsonValue::Array(rec.add.into_iter().map(JsonValue::Str).collect()),
+                    );
+                    rm.insert(
+                        "remove".to_string(),
+                        JsonValue::Array(rec.remove.into_iter().map(JsonValue::Str).collect()),
+                    );
+                    rm.insert("distance".to_string(), JsonValue::Int(rec.distance as i128));
+                    rm.insert("summary".to_string(), JsonValue::Str(rec.summary));
+                    JsonValue::Object(rm)
+                }
+                None => JsonValue::Null,
+            },
+        );
         Ok(JsonValue::Object(out))
     };
     match run() {

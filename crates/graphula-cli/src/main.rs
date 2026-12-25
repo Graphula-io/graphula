@@ -29,10 +29,11 @@ use std::process;
 use std::sync::atomic::{AtomicBool, Ordering};
 
 use graphula_core::{
-    analyze_cliffs, diff_scenarios, discretize_1d, discretize_2d, discretize_set_axis, eval_point,
-    format_pct, probe_oracle_1d, set_atlas_json, verify_against_oracle, Atlas, Atlas2D, Boundary,
-    CellFormula, CellFormula2D, CliffReport, Interval, Point2D, PointEval, ProbeReport,
-    ProbedModel, ScalarValue, ScenarioDiff, SetAtlas, StateInput, VerifyReport,
+    analyze_cliffs, analyze_set_cliffs, diff_scenarios, discretize_1d, discretize_2d,
+    discretize_set_axis, eval_point, format_pct, format_set_exact, probe_oracle_1d, set_atlas_json,
+    set_cliff_report_json, verify_against_oracle, Atlas, Atlas2D, Boundary, CellFormula,
+    CellFormula2D, CliffReport, Interval, Point2D, PointEval, ProbeReport, ProbedModel,
+    ScalarValue, ScenarioDiff, SetAtlas, SetCliffReport, StateInput, VerifyReport,
     DEFAULT_MAX_CELLS_2D, DEFAULT_MAX_SET_BITS, MAX_PROBE_DEPTH,
 };
 use graphula_ir::{FormulaGraph, JsonValue, Outcome, Rational, SCHEMA_V1, WITNESS_SCHEMA_V1};
@@ -875,6 +876,37 @@ fn cmd_atlas2d(args: &[String]) -> Result<(), String> {
     Ok(())
 }
 
+fn parse_set_at_arg(raw: &str, declared_values: &[String]) -> Result<BTreeSet<String>, String> {
+    let trimmed = raw.trim();
+    if trimmed.starts_with('[') && trimmed.ends_with(']') {
+        if let Ok(JsonValue::Array(items)) = graphula_ir::parse_json(trimmed) {
+            let mut set = BTreeSet::new();
+            for item in items {
+                match item {
+                    JsonValue::Str(s) => {
+                        set.insert(s);
+                    }
+                    _ => {
+                        return Err(
+                            "--at JSON array for set axis must contain only strings".to_string()
+                        )
+                    }
+                }
+            }
+            return Ok(set);
+        }
+    }
+    if !declared_values.iter().any(|v| v == trimmed)
+        && (trimmed.is_empty() || trimmed == "[]" || trimmed == "{}")
+    {
+        return Ok(BTreeSet::new());
+    }
+    Ok(trimmed
+        .split(',')
+        .map(|part| part.trim().to_string())
+        .collect())
+}
+
 fn cmd_cliffs(args: &[String]) -> Result<(), String> {
     let mut path: Option<String> = None;
     let mut state = StateInput::default();
@@ -882,7 +914,7 @@ fn cmd_cliffs(args: &[String]) -> Result<(), String> {
     let mut axis: Option<String> = None;
     let mut min_val: Option<Rational> = None;
     let mut max_val: Option<Rational> = None;
-    let mut at_val: Option<Rational> = None;
+    let mut at_raw: Option<String> = None;
     let mut outputs: Vec<String> = Vec::new();
     let mut json = false;
 
@@ -918,12 +950,7 @@ fn cmd_cliffs(args: &[String]) -> Result<(), String> {
                         .map_err(|e| e.to_string())?,
                 )
             }
-            "--at" => {
-                at_val = Some(
-                    Rational::parse_exact(next_arg(args, &mut i, "--at")?)
-                        .map_err(|e| e.to_string())?,
-                )
-            }
+            "--at" => at_raw = Some(next_arg(args, &mut i, "--at")?.to_string()),
             "--output" | "-o" => outputs.push(next_arg(args, &mut i, "--output")?.to_string()),
             "--json" => json = true,
             a if a.starts_with('-') => return Err(format!("unknown flag '{}'", a)),
@@ -939,9 +966,40 @@ fn cmd_cliffs(args: &[String]) -> Result<(), String> {
     }
 
     let path = path.ok_or_else(|| "cliffs requires <graph.json>".to_string())?;
-    let axis = axis.ok_or_else(|| "cliffs requires --axis <param>".to_string())?;
+    let axis = axis.ok_or_else(|| "cliffs requires --axis <param|set_circumstance>".to_string())?;
     let graph = load_graph(&path)?;
     apply_circumstance_args(&graph, &mut state, &raw_circs)?;
+    if let Some(cdef) = graph.circumstance_def(&axis).filter(|c| c.is_set()) {
+        if min_val.is_some() || max_val.is_some() {
+            return Err(format!(
+                "--min/--max do not apply to discrete set-circumstance axis '{}'",
+                axis
+            ));
+        }
+        let at_set = match at_raw.as_deref() {
+            Some(raw) => Some(parse_set_at_arg(raw, &cdef.values)?),
+            None => state.set_circumstances.get(&axis).cloned(),
+        };
+        let report = analyze_set_cliffs(
+            &graph,
+            &axis,
+            &state,
+            at_set.as_ref(),
+            &outputs,
+            DEFAULT_MAX_SET_BITS,
+        )
+        .map_err(|e| e.to_string())?;
+        if json {
+            outln!("{}", set_cliff_report_json(&report).to_pretty_string());
+        } else {
+            print_set_cliff_report(&report);
+        }
+        return Ok(());
+    }
+    let at_val = match at_raw.as_deref() {
+        Some(raw) => Some(Rational::parse_exact(raw).map_err(|e| e.to_string())?),
+        None => None,
+    };
     let (lo, hi) = resolve_axis_bounds(&graph, &axis, min_val, max_val)?;
     let report = analyze_cliffs(&graph, &axis, lo, hi, &state, at_val, &outputs)
         .map_err(|e| e.to_string())?;
@@ -2272,6 +2330,69 @@ fn print_boundary_line(b: &Boundary) {
             format!("({})", diff.join(" "))
         }
     );
+}
+
+fn print_set_cliff_report(r: &SetCliffReport) {
+    outln!(
+        "Graphula Set-Axis Cliff & Boundary Radar — {} (axis: {}, {} active / {} pruned)",
+        r.atlas.graph_id,
+        r.atlas.axis,
+        r.atlas.active_members.len(),
+        r.atlas.pruned_members.len()
+    );
+    if let Some(p) = &r.proximity {
+        outln!(
+            "Current set: {} = {} (Regime #{})",
+            r.atlas.axis,
+            format_set_exact(&p.at_set),
+            p.active_regime
+        );
+        if let Some(nf) = &p.nearest_flip {
+            let mut edits = Vec::new();
+            for a in &nf.add {
+                edits.push(format!("+{}", a));
+            }
+            for rem in &nf.remove {
+                edits.push(format!("-{}", rem));
+            }
+            outln!(
+                "  Nearest flip: distance {} ({}) -> {}",
+                nf.distance,
+                edits.join(", "),
+                format_set_exact(&nf.target_set)
+            );
+        } else {
+            outln!("  Nearest flip: none");
+        }
+        if !p.single_member_flips.is_empty() {
+            outln!("  Single-member cliffs ({}):", p.single_member_flips.len());
+            for mf in &p.single_member_flips {
+                let sign = if mf.action == "add" { "+" } else { "-" };
+                outln!("    {}{}", sign, mf.member);
+            }
+        }
+        outln!();
+    }
+    if r.atlas.transitions.is_empty() {
+        outln!("No single-member regime transitions.");
+    } else {
+        outln!(
+            "All single-member boundaries ({}):",
+            r.atlas.transitions.len()
+        );
+        for t in &r.atlas.transitions {
+            let sign = if t.action == "add" { "+" } else { "-" };
+            outln!(
+                "  Regime #{} -> #{}: {}{} ({} -> {})",
+                t.from_regime,
+                t.to_regime,
+                sign,
+                t.member,
+                format_set_exact(&t.witness_from),
+                format_set_exact(&t.witness_to)
+            );
+        }
+    }
 }
 
 fn print_cliff_report(r: &CliffReport) {

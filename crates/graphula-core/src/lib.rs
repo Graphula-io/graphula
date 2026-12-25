@@ -28,8 +28,8 @@ pub use calibrate::{
     format_pct_wide, line_point_at, parse_labeled_jsonl, tune_1d, tune_line,
     ActionableRecommendation, ActiveRuleNote, BinaryMetrics, BranchBlame, CalibrateComparison,
     CalibrateReport, ErrorForensic, ErrorKind, ExpectedValue, ExplainReport, LabeledRecord,
-    MarginClass, SingleCalibration, StabilityLevel, TuneConstraints, TuneInterval, TuneLineReport,
-    TuneObjective, TuneReport,
+    MarginClass, SetActionableRecommendation, SingleCalibration, StabilityLevel, TuneConstraints,
+    TuneInterval, TuneLineReport, TuneObjective, TuneReport,
 };
 pub use descent::{
     build_direction_set, compare_objective_eval, descent, descent_report_json, point_map_json,
@@ -83,10 +83,11 @@ pub use pwa::{
     Segment,
 };
 pub use set_axis::{
-    analyze_set_axis_sensitivity, collect_read_set_members, discretize_set_axis, flip_set_axis,
-    flip_set_json, format_set_exact, set_atlas_json, set_axis_sensitivity_json,
-    set_flip_candidate_json, set_transition_json, transition_set_axis, FlipSetReport, SetAtlas,
-    SetAxisSensitivity, SetFlipCandidate, SetMemberFlip, SetMigration, SetRegime, SetTransition,
+    analyze_set_axis_sensitivity, analyze_set_cliffs, collect_read_set_members,
+    discretize_set_axis, flip_set_axis, flip_set_json, format_set_exact, set_atlas_json,
+    set_axis_sensitivity_json, set_cliff_report_json, set_flip_candidate_json, set_transition_json,
+    transition_set_axis, FlipSetReport, SetAtlas, SetAxisSensitivity, SetCliffProximity,
+    SetCliffReport, SetFlipCandidate, SetMemberFlip, SetMigration, SetRegime, SetTransition,
     SetTransitionReport, DEFAULT_MAX_SET_BITS, MAX_SET_BITS_CEILING,
 };
 pub use tune2d::{
