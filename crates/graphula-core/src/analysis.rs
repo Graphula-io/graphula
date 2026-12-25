@@ -479,6 +479,20 @@ pub fn batch_eval(
         requested_outputs.to_vec()
     };
 
+    let plan_a = crate::plan::EvalPlan::compile(graph_a)?;
+    let out_indices_a = plan_a.select_output_indices(&out_ids)?;
+    let plan_b = match graph_b {
+        Some(gb) => Some((crate::plan::EvalPlan::compile(gb)?, gb)),
+        None => None,
+    };
+    let out_indices_b = match &plan_b {
+        Some((pb, _)) => Some(pb.select_output_indices(&out_ids)?),
+        None => None,
+    };
+
+    let mut scratch_a = crate::plan::EvalScratch::new();
+    let mut scratch_b = crate::plan::EvalScratch::new();
+
     let mut items = Vec::with_capacity(records.len());
     let mut defaulted_records = 0usize;
     let mut drifted_records = 0usize;
@@ -488,7 +502,7 @@ pub fn batch_eval(
     let mut max_numeric_deltas: BTreeMap<String, (String, Rational)> = BTreeMap::new();
 
     for rec in records {
-        let ea = eval_point(graph_a, &rec.state, None, &out_ids)?;
+        let ea = plan_a.eval_point_slim(&rec.state, &out_indices_a, &mut scratch_a, true)?;
         if !ea.defaulted.is_empty() {
             defaulted_records += 1;
         }
@@ -514,8 +528,8 @@ pub fn batch_eval(
         let mut numeric_deltas = BTreeMap::new();
         let mut tag_changes = BTreeMap::new();
 
-        if let Some(gb) = graph_b {
-            let eb = eval_point(gb, &rec.state, None, &out_ids)?;
+        if let (Some((pb, _)), Some(ob_idx)) = (&plan_b, &out_indices_b) {
+            let eb = pb.eval_point_slim(&rec.state, ob_idx, &mut scratch_b, false)?;
             for oid in &out_ids {
                 let va = &ea.outputs[oid];
                 let vb = &eb.outputs[oid];

@@ -1,15 +1,18 @@
 use std::collections::{BTreeMap, BTreeSet};
 
-use graphula_ir::{
-    CircumstanceKind, CmpOp, Condition, Expr, FormulaGraph, MatchCase, Outcome, Rational,
-};
+use graphula_ir::{CircumstanceKind, Condition, Expr, FormulaGraph, Outcome, Rational};
+#[cfg(test)]
+use graphula_ir::{CmpOp, MatchCase};
 
+use crate::plan::{EvalPlan, EvalScratch};
+#[cfg(test)]
+use crate::pwa::settle_owned;
 use crate::pwa::{
     first_refusal, is_refusal, prunes, pwa_add, pwa_bool_and, pwa_bool_not, pwa_bool_or,
     pwa_brackets, pwa_cmp, pwa_has_tag, pwa_linear_phaseout, pwa_minmax, pwa_mul, pwa_num_to_val,
     pwa_scale, pwa_set_diff, pwa_set_union, pwa_sub, pwa_sym_pred, pwa_tag_if, pwa_val_as_num,
-    pwa_when_val, refine_outputs, settle_owned, Affine, CellFormula, CellVal, CoreError, Interval,
-    Pwa, PwaBool, PwaVal, ScalarValue,
+    pwa_when_val, refine_outputs, Affine, CellFormula, CellVal, CoreError, Interval, Pwa, PwaBool,
+    PwaVal, ScalarValue,
 };
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -1230,6 +1233,19 @@ pub fn eval_point(
         });
     }
 
+    let plan = EvalPlan::compile(graph)?;
+    let mut scratch = EvalScratch::new();
+    plan.eval_point_by_names(state, requested_outputs, &mut scratch)
+}
+
+#[cfg(test)]
+pub(crate) fn eval_point_legacy(
+    graph: &FormulaGraph,
+    state: &StateInput,
+    requested_outputs: &[String],
+) -> Result<PointEval, CoreError> {
+    let resolved = state.resolve_inputs(graph, &[])?;
+    let output_ids = select_outputs(graph, requested_outputs)?;
     let mut ctx = PointCtx {
         graph,
         circumstances: &resolved.circumstances,
@@ -1264,6 +1280,7 @@ pub fn eval_point(
     })
 }
 
+#[cfg(test)]
 struct PointCtx<'a> {
     graph: &'a FormulaGraph,
     circumstances: &'a BTreeMap<String, Option<String>>,
@@ -1272,6 +1289,7 @@ struct PointCtx<'a> {
     node_values: BTreeMap<&'a str, CellVal<ScalarValue>>,
 }
 
+#[cfg(test)]
 fn scalar_cmp(lhs: Rational, op: CmpOp, rhs: Rational) -> bool {
     match op {
         CmpOp::Lt => lhs < rhs,
@@ -1282,6 +1300,7 @@ fn scalar_cmp(lhs: Rational, op: CmpOp, rhs: Rational) -> bool {
     }
 }
 
+#[cfg(test)]
 fn scalar_as_num(v: CellVal<ScalarValue>) -> Result<CellVal<Rational>, CoreError> {
     let outcome = match v.outcome {
         Outcome::Determined(ScalarValue::Num(r)) => Outcome::Determined(r),
@@ -1297,10 +1316,12 @@ fn scalar_as_num(v: CellVal<ScalarValue>) -> Result<CellVal<Rational>, CoreError
     Ok(CellVal::with_provenance(outcome, v.branches, v.citations))
 }
 
+#[cfg(test)]
 fn scalar_num_to_val(v: CellVal<Rational>) -> CellVal<ScalarValue> {
     CellVal::with_provenance(v.outcome.map(ScalarValue::Num), v.branches, v.citations)
 }
 
+#[cfg(test)]
 impl<'a> PointCtx<'a> {
     fn eval_node(&mut self, node_id: &str) -> Result<CellVal<ScalarValue>, CoreError> {
         if let Some(cached) = self.node_values.get(node_id) {
