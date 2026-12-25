@@ -2054,6 +2054,10 @@ func TestClientLocalCellAndStepWall(t *testing.T) {
 	if rep.SolidCore.LinfRadius == nil {
 		t.Fatalf("expected finite solid_core linf_radius")
 	}
+	verdictOut, ok := rep.Outputs["verdict"]
+	if !ok || verdictOut.Value.Status != "determined" || verdictOut.Value.Type != "sym" || verdictOut.Value.Sym == "" || verdictOut.Value.Value != "" {
+		t.Fatalf("expected sym LocalCell output decoded into Value.Sym (not Value.Value), got %+v", verdictOut.Value)
+	}
 
 	// 2. Compact wire mode preserves exact cell_id and solid_core while omitting dense axis_reaches
 	compactRep, err := client.LocalCell(ctx, graphula.GraphFile(derived), graphula.LocalCellOptions{
@@ -2115,5 +2119,144 @@ func TestClientLocalCellAndStepWall(t *testing.T) {
 		WallID:           0,
 	}); err == nil {
 		t.Fatalf("expected error for Compact combined with LocalCellStep")
+	}
+}
+
+func TestClientSetLocalCellExplainCliffsAndBatchStream(t *testing.T) {
+	client := testClient(t)
+	ctx := context.Background()
+
+	// Pure-set graph with BOTH sym and set-typed outputs.
+	setGraphJSON := []byte(`{
+	  "schema": "graphula/v1",
+	  "id": "go-set-sdk-test",
+	  "title": "Go Set SDK Parity Test",
+	  "circumstances": [
+	    {"name": "surface", "kind": "set", "values": ["web", "db", "admin"], "default": ["web"]}
+	  ],
+	  "params": [],
+	  "nodes": [
+	    {
+	      "id": "controls",
+	      "expr": {
+	        "op": "set_union",
+	        "args": [
+	          {"op": "tag_if", "label": "web_tag", "cond": {"op": "set_contains", "name": "surface", "values": ["web"]}, "tag": "waf"},
+	          {"op": "tag_if", "label": "db_tag", "cond": {"op": "set_contains", "name": "surface", "values": ["db"]}, "tag": "encrypt"}
+	        ]
+	      }
+	    },
+	    {
+	      "id": "tier",
+	      "expr": {
+	        "op": "when",
+	        "label": "db_gate",
+	        "cond": {"op": "set_contains", "name": "surface", "values": ["db"]},
+	        "then": {"op": "sym", "value": "strict"},
+	        "else": {"op": "sym", "value": "standard"}
+	      }
+	    }
+	  ]
+	}`)
+
+	// 1. LocalCell decodes set-typed output into Value.Tags and sym into Value.Sym; pure-set unbounded=false.
+	lc, err := client.LocalCell(ctx, graphula.GraphJSON(setGraphJSON), graphula.LocalCellOptions{
+		Axes:             []string{"surface"},
+		SetCircumstances: map[string][]string{"surface": {"web", "db"}},
+		Outputs:          []string{"controls", "tier"},
+	})
+	if err != nil {
+		t.Fatalf("LocalCell pure-set failed: %v", err)
+	}
+	if lc.Dimension != 0 || len(lc.ActiveSetAxes) != 1 || lc.ActiveSetAxes[0] != "surface" {
+		t.Fatalf("unexpected pure-set LocalCell axes: dim=%d set_axes=%v", lc.Dimension, lc.ActiveSetAxes)
+	}
+	if lc.SolidCore.Unbounded {
+		t.Fatalf("pure-set LocalCell must not report solid_core.unbounded=true")
+	}
+	ctrlOut := lc.Outputs["controls"].Value
+	if ctrlOut.Type != "set" || len(ctrlOut.Tags) != 2 || ctrlOut.Value != "" {
+		t.Fatalf("expected set LocalCell output in Value.Tags, got %+v", ctrlOut)
+	}
+	tierOut := lc.Outputs["tier"].Value
+	if tierOut.Type != "sym" || tierOut.Sym != "strict" || tierOut.Value != "" {
+		t.Fatalf("expected sym LocalCell output in Value.Sym, got %+v", tierOut)
+	}
+	rawRoundTrip, err := json.Marshal(lc)
+	if err != nil {
+		t.Fatalf("Marshal LocalCellReport failed: %v", err)
+	}
+	var lcDecoded graphula.LocalCellReport
+	if err := json.Unmarshal(rawRoundTrip, &lcDecoded); err != nil {
+		t.Fatalf("Unmarshal LocalCellReport round-trip failed: %v", err)
+	}
+	if len(lcDecoded.SetCircumstances["surface"]) != 2 {
+		t.Fatalf("LocalCellReport MarshalJSON lost SetCircumstances: %+v", lcDecoded.SetCircumstances)
+	}
+
+	// 2. Explain decodes SetAxes and SetRecommendation.
+	exp, err := client.Explain(ctx, graphula.GraphJSON(setGraphJSON), graphula.ExplainOptions{
+		SetCircumstances: map[string][]string{"surface": {"web"}},
+		Outputs:          []string{"tier"},
+		Targets:          []string{"tier==strict"},
+	})
+	if err != nil {
+		t.Fatalf("Explain set graph failed: %v", err)
+	}
+	if exp.Stability != "borderline" || len(exp.SetAxes) != 1 || exp.SetRecommendation == nil || exp.SetRecommendation.Distance != 1 {
+		t.Fatalf("unexpected Explain set fields: stability=%q set_axes=%d rec=%+v", exp.Stability, len(exp.SetAxes), exp.SetRecommendation)
+	}
+
+	// 3. CliffsSet decodes boundaries and --at proximity.
+	cs, err := client.CliffsSet(ctx, graphula.GraphJSON(setGraphJSON), graphula.CliffsSetOptions{
+		Axis:    "surface",
+		At:      []string{"web"},
+		HasAt:   true,
+		Outputs: []string{"tier"},
+	})
+	if err != nil {
+		t.Fatalf("CliffsSet failed: %v", err)
+	}
+	if cs.AxisKind != "set" || cs.Proximity == nil || cs.Proximity.MinFlipDistance == nil || *cs.Proximity.MinFlipDistance != 1 {
+		t.Fatalf("unexpected CliffsSet result: %+v", cs)
+	}
+
+	// 4. Batch with Jobs=4 and BatchStream (--jsonl) agree with Batch.
+	webCat := filepath.Join("..", "..", "fixtures", "web-categorization.json")
+	jsonlPayload := "{\"id\":\"r1\",\"params\":{\"lexical_entropy\":\"20\",\"brand_similarity\":\"10\",\"script_obfuscation\":\"5\"}}\n" +
+		"{\"id\":\"r2\",\"params\":{\"lexical_entropy\":\"85\",\"brand_similarity\":\"90\",\"script_obfuscation\":\"80\"}}\n" +
+		"{\"id\":\"r3\",\"params\":{\"lexical_entropy\":\"55\",\"brand_similarity\":\"50\",\"script_obfuscation\":\"40\"}}\n"
+	docRep, err := client.Batch(ctx, graphula.GraphFile(webCat), graphula.JSONLReader(strings.NewReader(jsonlPayload)), graphula.BatchOptions{Jobs: 4})
+	if err != nil {
+		t.Fatalf("Batch Jobs=4 failed: %v", err)
+	}
+	var streamed []graphula.BatchItem
+	sum, err := client.BatchStream(ctx, graphula.GraphFile(webCat), graphula.JSONLReader(strings.NewReader(jsonlPayload)), graphula.BatchOptions{Jobs: 4}, func(it graphula.BatchItem) error {
+		streamed = append(streamed, it)
+		return nil
+	})
+	if err != nil {
+		t.Fatalf("BatchStream failed: %v", err)
+	}
+	if sum.TotalRecords != docRep.TotalRecords || len(streamed) != len(docRep.Items) {
+		t.Fatalf("BatchStream mismatch: summary=%+v items=%d vs doc=%d", sum, len(streamed), len(docRep.Items))
+	}
+
+	// 5. Atlas2DRegime preserves optional EdgeStrict across JSON round-trip.
+	reg := graphula.Atlas2DRegime{
+		Index:      0,
+		Vertices:   []graphula.Point2D{{X: "0", Y: "0"}, {X: "10", Y: "0"}, {X: "10", Y: "10"}},
+		EdgeStrict: []bool{false, true, false},
+	}
+	b, err := json.Marshal(reg)
+	if err != nil {
+		t.Fatalf("marshal Atlas2DRegime: %v", err)
+	}
+	var regBack graphula.Atlas2DRegime
+	if err := json.Unmarshal(b, &regBack); err != nil {
+		t.Fatalf("unmarshal Atlas2DRegime: %v", err)
+	}
+	if len(regBack.EdgeStrict) != 3 || !regBack.EdgeStrict[1] || regBack.EdgeStrict[0] {
+		t.Fatalf("Atlas2DRegime EdgeStrict lost on round-trip: %+v", regBack.EdgeStrict)
 	}
 }

@@ -126,6 +126,10 @@ type Interval struct {
 
 // OutcomeScalar is a 3-valued scalar evaluation outcome: determined (num, sym,
 // or set), unresolved, or outsideScope.
+//
+// UnmarshalJSON accepts both canonical graphula/v1 fields ("sym", "tags") and
+// local-cell's unified "value" encoding so Client.LocalCell and Client.LocalCellStep
+// decode num, sym, and set outputs cleanly.
 type OutcomeScalar struct {
 	Status   string   `json:"status"`
 	Type     string   `json:"type,omitempty"`
@@ -134,6 +138,55 @@ type OutcomeScalar struct {
 	Tags     []string `json:"tags,omitempty"`
 	Missing  string   `json:"missing,omitempty"`
 	Boundary string   `json:"boundary,omitempty"`
+}
+
+func (o *OutcomeScalar) UnmarshalJSON(data []byte) error {
+	var aux struct {
+		Status   string          `json:"status"`
+		Type     string          `json:"type,omitempty"`
+		RawValue json.RawMessage `json:"value,omitempty"`
+		Sym      string          `json:"sym,omitempty"`
+		Tags     []string        `json:"tags,omitempty"`
+		Missing  string          `json:"missing,omitempty"`
+		Boundary string          `json:"boundary,omitempty"`
+	}
+	if err := json.Unmarshal(data, &aux); err != nil {
+		return err
+	}
+	o.Status = aux.Status
+	o.Type = aux.Type
+	o.Value = ""
+	o.Sym = aux.Sym
+	o.Tags = aux.Tags
+	o.Missing = aux.Missing
+	o.Boundary = aux.Boundary
+	if len(aux.RawValue) > 0 && string(aux.RawValue) != "null" {
+		switch aux.Type {
+		case "sym":
+			if o.Sym == "" {
+				var s string
+				if err := json.Unmarshal(aux.RawValue, &s); err != nil {
+					return err
+				}
+				o.Sym = s
+			}
+		case "set":
+			if len(o.Tags) == 0 {
+				var tags []string
+				if err := json.Unmarshal(aux.RawValue, &tags); err != nil {
+					return err
+				}
+				o.Tags = tags
+			}
+		default:
+			var sc Scalar
+			if err := json.Unmarshal(aux.RawValue, &sc); err != nil {
+				return err
+			}
+			o.Value = sc
+		}
+	}
+	return nil
 }
 
 // ParseRat parses the exact numeric Value as a *big.Rat when Status=="determined"
@@ -390,6 +443,7 @@ type Regime2DOutput struct {
 type Atlas2DRegime struct {
 	Index          int                       `json:"index"`
 	Vertices       []Point2D                 `json:"vertices"`
+	EdgeStrict     []bool                    `json:"edge_strict,omitempty"`
 	Area           Scalar                    `json:"area"`
 	AreaFraction   Scalar                    `json:"area_fraction"`
 	Witness        Point2D                   `json:"witness"`
@@ -482,6 +536,46 @@ type CliffReport struct {
 	RegimeCount int             `json:"regime_count"`
 	Boundaries  []Boundary      `json:"boundaries"`
 	Proximity   *CliffProximity `json:"proximity"`
+}
+
+// SetCliffBoundary describes a 1-member set transition in SetCliffReport.
+type SetCliffBoundary struct {
+	FromRegime          int                  `json:"from_regime"`
+	ToRegime            int                  `json:"to_regime"`
+	Member              string               `json:"member"`
+	Action              string               `json:"action"`
+	Kind                string               `json:"kind"`
+	WitnessFrom         []string             `json:"witness_from"`
+	WitnessTo           []string             `json:"witness_to"`
+	ValueJumps          map[string]Scalar    `json:"value_jumps"`
+	LabelFlips          map[string]LabelFlip `json:"label_flips"`
+	TagFlips            map[string]TagFlip   `json:"tag_flips"`
+	ActivatedBranches   []string             `json:"activated_branches"`
+	DeactivatedBranches []string             `json:"deactivated_branches"`
+}
+
+// SetCliffProximity reports Hamming distance from --at to nearest set-axis flips.
+type SetCliffProximity struct {
+	At                []string          `json:"at"`
+	ActiveRegime      int               `json:"active_regime"`
+	MinFlipDistance   *int              `json:"min_flip_distance"`
+	NearestFlip       *SetFlipCandidate `json:"nearest_flip"`
+	SingleMemberFlips []SetMemberFlip   `json:"single_member_flips"`
+	SearchTruncated   bool              `json:"search_truncated"`
+}
+
+// SetCliffReport is returned by Client.CliffsSet.
+type SetCliffReport struct {
+	Schema        string             `json:"schema"`
+	GraphID       string             `json:"graph_id"`
+	Axis          string             `json:"axis"`
+	AxisKind      string             `json:"axis_kind"`
+	Universe      []string           `json:"universe"`
+	ActiveMembers []string           `json:"active_members"`
+	PrunedMembers []string           `json:"pruned_members"`
+	RegimeCount   int                `json:"regime_count"`
+	Boundaries    []SetCliffBoundary `json:"boundaries"`
+	Proximity     *SetCliffProximity `json:"proximity"`
 }
 
 // ScenarioDiff is returned by Client.Diff.
@@ -846,6 +940,21 @@ type BatchItem struct {
 	TagChanges     map[string]TagFlip       `json:"tag_changes,omitempty"`
 }
 
+// BatchSummary is the final summary object emitted by Client.BatchStream (--jsonl).
+type BatchSummary struct {
+	Schema           string                    `json:"schema"`
+	Kind             string                    `json:"kind"`
+	GraphAID         string                    `json:"graph_a_id"`
+	GraphBID         *string                   `json:"graph_b_id"`
+	TotalRecords     int                       `json:"total_records"`
+	DriftedRecords   int                       `json:"drifted_records"`
+	DefaultedRecords int                       `json:"defaulted_records,omitempty"`
+	StatusCounts     map[string]map[string]int `json:"status_counts"`
+	CategoryCounts   map[string]map[string]int `json:"category_counts"`
+	TransitionMatrix map[string]map[string]int `json:"transition_matrix"`
+	MaxNumericDeltas map[string]MaxRecordDelta `json:"max_numeric_deltas"`
+}
+
 // BatchReport is returned by Client.Batch.
 type BatchReport struct {
 	Schema           string                    `json:"schema"`
@@ -881,21 +990,34 @@ type ExplainRecommendation struct {
 	Summary          string  `json:"summary"`
 }
 
+// ExplainSetRecommendation summarizes the smallest verified set-edit flip for ExplainReport.
+type ExplainSetRecommendation struct {
+	Axis       string   `json:"axis"`
+	CurrentSet []string `json:"current_set"`
+	TargetSet  []string `json:"target_set"`
+	Add        []string `json:"add"`
+	Remove     []string `json:"remove"`
+	Distance   int      `json:"distance"`
+	Summary    string   `json:"summary"`
+}
+
 // ExplainReport is returned by Client.Explain.
 type ExplainReport struct {
-	Schema              string                   `json:"schema"`
-	GraphID             string                   `json:"graph_id"`
-	GraphTitle          string                   `json:"graph_title"`
-	Stability           string                   `json:"stability"`
-	Headline            string                   `json:"headline"`
-	DecisionLines       []string                 `json:"decision_lines"`
-	StabilitySummary    string                   `json:"stability_summary"`
-	ClosestTippingPoint *string                  `json:"closest_tipping_point"`
-	Defaulted           []string                 `json:"defaulted,omitempty"`
-	BaseOutputs         map[string]OutcomeScalar `json:"base_outputs"`
-	ActiveBranches      []string                 `json:"active_branches"`
-	ActiveRules         []ActiveRule             `json:"active_rules"`
-	Recommendation      *ExplainRecommendation   `json:"recommendation"`
+	Schema              string                    `json:"schema"`
+	GraphID             string                    `json:"graph_id"`
+	GraphTitle          string                    `json:"graph_title"`
+	Stability           string                    `json:"stability"`
+	Headline            string                    `json:"headline"`
+	DecisionLines       []string                  `json:"decision_lines"`
+	StabilitySummary    string                    `json:"stability_summary"`
+	ClosestTippingPoint *string                   `json:"closest_tipping_point"`
+	Defaulted           []string                  `json:"defaulted,omitempty"`
+	BaseOutputs         map[string]OutcomeScalar  `json:"base_outputs"`
+	ActiveBranches      []string                  `json:"active_branches"`
+	ActiveRules         []ActiveRule              `json:"active_rules"`
+	Recommendation      *ExplainRecommendation    `json:"recommendation"`
+	SetAxes             []SetAxisSensitivity      `json:"set_axes,omitempty"`
+	SetRecommendation   *ExplainSetRecommendation `json:"set_recommendation,omitempty"`
 }
 
 // BinaryMetrics holds exact rational binary classification metrics.
@@ -1655,6 +1777,21 @@ type LocalCellReport struct {
 	SolidCore          LocalCellSolidCore            `json:"solid_core"`
 	AxisReaches        map[string]LocalCellAxisReach `json:"axis_reaches,omitempty"`
 	SetAxes            []SetAxisSensitivity          `json:"set_axes,omitempty"`
+}
+
+func (r LocalCellReport) MarshalJSON() ([]byte, error) {
+	type alias LocalCellReport
+	circs, err := encodeCircumstancesMap(r.Circumstances, r.SetCircumstances)
+	if err != nil {
+		return nil, err
+	}
+	return json.Marshal(struct {
+		alias
+		Circumstances map[string]any `json:"circumstances"`
+	}{
+		alias:         alias(r),
+		Circumstances: circs,
+	})
 }
 
 func (r *LocalCellReport) UnmarshalJSON(data []byte) error {

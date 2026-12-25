@@ -1,6 +1,7 @@
 package graphula
 
 import (
+	"bufio"
 	"bytes"
 	"context"
 	"encoding/json"
@@ -625,12 +626,25 @@ type RankAxesOptions struct {
 	Outputs          []string
 }
 
-// BatchOptions configures Client.Batch.
+// CliffsSetOptions configures Client.CliffsSet for a set-valued circumstance axis.
+type CliffsSetOptions struct {
+	Axis             string
+	At               []string
+	HasAt            bool
+	Circumstances    map[string]string
+	SetCircumstances map[string][]string
+	Params           map[string]Scalar
+	StrictMissing    bool
+	Outputs          []string
+}
+
+// BatchOptions configures Client.Batch and Client.BatchStream.
 type BatchOptions struct {
 	Compare       GraphSource
 	Outputs       []string
 	DriftedOnly   bool
 	StrictMissing bool
+	Jobs          int
 }
 
 // OmissionsOptions configures Client.Omissions.
@@ -1048,6 +1062,48 @@ func (c *Client) Cliffs(ctx context.Context, graph GraphSource, opts CliffsOptio
 	args = append(args, "--json")
 
 	var out CliffReport
+	if err := c.runJSON(ctx, "cliffs", args, nil, false, false, &out); err != nil {
+		return nil, err
+	}
+	return &out, nil
+}
+
+// CliffsSet enumerates every 1-member boundary and flip proximity along a set-valued circumstance axis.
+func (c *Client) CliffsSet(ctx context.Context, graph GraphSource, opts CliffsSetOptions) (*SetCliffReport, error) {
+	if opts.Axis == "" {
+		return nil, fmt.Errorf("graphula: CliffsSet requires Axis")
+	}
+	path, cleanup, err := materializeRequiredGraph(graph)
+	if err != nil {
+		return nil, err
+	}
+	defer cleanup()
+	args := []string{"cliffs", path, "--axis", opts.Axis}
+	if opts.HasAt || len(opts.At) > 0 {
+		rawAt, err := json.Marshal(opts.At)
+		if err != nil {
+			return nil, fmt.Errorf("graphula: marshal --at set: %w", err)
+		}
+		if opts.At == nil {
+			rawAt = []byte("[]")
+		}
+		args = append(args, "--at", string(rawAt))
+	}
+	if err := appendStateFlags(&args, "--circumstance", opts.Circumstances, "--param", opts.Params); err != nil {
+		return nil, err
+	}
+	if err := appendSetCircFlags(&args, "--circumstance-json", opts.Circumstances, opts.SetCircumstances); err != nil {
+		return nil, err
+	}
+	if err := appendOutputs(&args, opts.Outputs); err != nil {
+		return nil, err
+	}
+	if opts.StrictMissing {
+		args = append(args, "--strict-missing")
+	}
+	args = append(args, "--json")
+
+	var out SetCliffReport
 	if err := c.runJSON(ctx, "cliffs", args, nil, false, false, &out); err != nil {
 		return nil, err
 	}
@@ -1650,6 +1706,9 @@ func (c *Client) Batch(ctx context.Context, graph GraphSource, records RecordSou
 	if opts.StrictMissing {
 		args = append(args, "--strict-missing")
 	}
+	if opts.Jobs > 0 {
+		args = append(args, "--jobs", strconv.Itoa(opts.Jobs))
+	}
 	args = append(args, "--json")
 
 	var out BatchReport
@@ -1657,6 +1716,133 @@ func (c *Client) Batch(ctx context.Context, graph GraphSource, records RecordSou
 		return nil, err
 	}
 	return &out, nil
+}
+
+// BatchStream evaluates a record corpus in constant-memory streaming JSONL mode (--jsonl),
+// invoking onItem for each emitted BatchItem in exact input order and returning the final BatchSummary.
+func (c *Client) BatchStream(ctx context.Context, graph GraphSource, records RecordSource, opts BatchOptions, onItem func(BatchItem) error) (*BatchSummary, error) {
+	if records == nil {
+		return nil, fmt.Errorf("graphula: BatchStream requires records")
+	}
+	path, cleanup, err := materializeRequiredGraph(graph)
+	if err != nil {
+		return nil, err
+	}
+	defer cleanup()
+	inputFlag, stdin, err := records.bindInput()
+	if err != nil {
+		return nil, err
+	}
+	args := []string{"batch", path, "--input", inputFlag}
+	if opts.Compare != nil {
+		cmpPath, cmpCleanup, err := opts.Compare.materializeGraph()
+		if err != nil {
+			return nil, err
+		}
+		defer cmpCleanup()
+		args = append(args, "--compare", cmpPath)
+	}
+	if err := appendOutputs(&args, opts.Outputs); err != nil {
+		return nil, err
+	}
+	if opts.DriftedOnly {
+		args = append(args, "--drifted-only")
+	}
+	if opts.StrictMissing {
+		args = append(args, "--strict-missing")
+	}
+	if opts.Jobs > 0 {
+		args = append(args, "--jobs", strconv.Itoa(opts.Jobs))
+	}
+	args = append(args, "--jsonl")
+
+	runCtx := ctx
+	var cancel context.CancelFunc
+	if _, hasDeadline := ctx.Deadline(); !hasDeadline {
+		timeout := c.timeout
+		if timeout <= 0 {
+			timeout = DefaultTimeout
+		}
+		runCtx, cancel = context.WithTimeout(ctx, timeout)
+		defer cancel()
+	}
+	cmd := exec.CommandContext(runCtx, c.binary, args...)
+	if c.cleanEnv {
+		cmd.Env = append([]string(nil), c.env...)
+	} else if len(c.env) > 0 {
+		cmd.Env = append(os.Environ(), c.env...)
+	}
+	if stdin != nil {
+		cmd.Stdin = stdin
+	}
+	stdoutPipe, err := cmd.StdoutPipe()
+	if err != nil {
+		return nil, fmt.Errorf("graphula: BatchStream stdout pipe: %w", err)
+	}
+	var stderrBuf bytes.Buffer
+	cmd.Stderr = &stderrBuf
+	if err := cmd.Start(); err != nil {
+		return nil, fmt.Errorf("graphula: BatchStream start: %w", err)
+	}
+
+	reader := bufio.NewReaderSize(stdoutPipe, 64*1024)
+	var summary *BatchSummary
+	var cbErr error
+	for {
+		line, readErr := reader.ReadBytes('\n')
+		trimmed := bytes.TrimSpace(line)
+		if len(trimmed) > 0 {
+			var probe struct {
+				Kind     string `json:"kind"`
+				GraphAID string `json:"graph_a_id"`
+			}
+			if err := json.Unmarshal(trimmed, &probe); err != nil {
+				cbErr = fmt.Errorf("graphula: BatchStream decode line: %w", err)
+				break
+			}
+			if probe.Kind == "batch_summary" || probe.GraphAID != "" {
+				var s BatchSummary
+				if err := json.Unmarshal(trimmed, &s); err != nil {
+					cbErr = fmt.Errorf("graphula: BatchStream decode summary: %w", err)
+					break
+				}
+				summary = &s
+			} else if onItem != nil {
+				var item BatchItem
+				if err := json.Unmarshal(trimmed, &item); err != nil {
+					cbErr = fmt.Errorf("graphula: BatchStream decode item: %w", err)
+					break
+				}
+				if err := onItem(item); err != nil {
+					cbErr = err
+					break
+				}
+			}
+		}
+		if readErr == io.EOF {
+			break
+		}
+		if readErr != nil {
+			cbErr = fmt.Errorf("graphula: BatchStream read: %w", readErr)
+			break
+		}
+	}
+
+	if cbErr != nil {
+		_ = stdoutPipe.Close()
+		if cmd.Process != nil {
+			_ = cmd.Process.Kill()
+		}
+		_ = cmd.Wait()
+		return nil, cbErr
+	}
+	if err := cmd.Wait(); err != nil {
+		return nil, fmt.Errorf("graphula: BatchStream failed: %w: %s", err, strings.TrimSpace(stderrBuf.String()))
+	}
+	if summary == nil {
+		return nil, fmt.Errorf("graphula: BatchStream exited without batch_summary line")
+	}
+	return summary, nil
 }
 
 // Omissions audits omitted, missing, and default-valued inputs across a corpus of records.
