@@ -5,12 +5,17 @@ All notable changes to Graphula are recorded in this file.
 ## Unreleased
 
 ### Added
-- Multi-dimensional `local-cell` extraction (`SolidCore` inscribed `L∞` hypercube, 1-hop `--step-wall`, `--compact` high-D wire payload) across `graphula-core`, `graphula-cli`, and Go SDK (`Client.LocalCell`, `Client.LocalCellStep`).
+- Precompiled indexed `EvalPlan` + reusable `EvalScratch` + iterative unconditional chain unwinding (`crates/graphula-core/src/plan.rs`) hoisted across `batch`, `set_axis`, `calibrate`, `omissions`, and `tune2d` loops.
+- Streaming `batch --jsonl` with zero-dependency multi-core `--jobs N` worker-formatted chunk output (`1 <= N <= 256`, byte-identical to `--jobs 1`, `O(1)` memory, immediate `BrokenPipe` cancellation, Go SDK `BatchOptions.Jobs` and `Client.BatchStream`).
+- Set-valued circumstance support in `cliffs`, `local-cell` (pure-set + hybrid), and `explain` (borderline 1-member flips, `set_recommendation`, truncated-search guards, Go SDK `Client.CliffsSet` and `ExplainReport.{SetAxes,SetRecommendation}`).
+- Multi-dimensional `local-cell` extraction (`SolidCore` inscribed `L∞` hypercube, 1-hop `--step-wall`, `--compact` high-D wire payload) across `graphula-core`, `graphula-cli`, C99/WASM FFI (`graphula_local_cell_json`, `graphula_wasm_local_cell`), Python `GraphulaFFI.local_cell`, Go SDK (`Client.LocalCell`, `Client.LocalCellStep`), `spec/graphula-v1.md` §5, and `hack/acceptance/local_cell.sh`.
+- Optional per-regime `edge_strict` open-edge field documented in `spec/graphula-v1.md` §4 and preserved in Go `Atlas2DRegime.EdgeStrict`.
 - `WideRational::simplest_in_open_interval` (exact Stern-Brocot continued-fraction search) and `TuneInterval.simple_witness` (`simple_witness` in `tune --json`, C/WASM FFI, Go SDK, and CLI text output when it improves on the midpoint denominator).
 - Subcommand `-h` / `--help` support across all 24 CLI subcommands (for example `graphula batch --help` and `graphula tune --help`), printing that subcommand's usage block cleanly with exit `0`.
 
 ### Fixed
 - `Interval::midpoint` computes `(lo + hi) / 2` in `WideRational` so valid endpoints never overflow spuriously before halving.
+- Go `OutcomeScalar.UnmarshalJSON` decodes both canonical `graphula/v1` `"sym"`/`"tags"` and `local-cell`'s unified `"value"` encoding cleanly on `Sym` and `Set` outputs.
 
 ## [0.2.0] — 2026-12-13
 

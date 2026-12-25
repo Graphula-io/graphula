@@ -13,8 +13,8 @@ const char *graphula_version(void);
  *   When true, omitted parameters and circumstances stay unresolved instead of taking defaults.
  * - "circumstances" maps circumstance names to a string (scalar kind), a JSON array of strings
  *   (set kind, e.g. ["web","payment"] or []), or null (explicitly missing / unresolved).
- * - "eval", "atlas", "atlas2d", and "explain" responses include "defaulted": [...] listing
- *   input names filled from graph defaults; "batch" responses include "defaulted_records"
+ * - "eval", "atlas", "atlas2d", "explain", and "local_cell" responses include "defaulted": [...]
+ *   listing input names filled from graph defaults; "batch" responses include "defaulted_records"
  *   (count) and per-item "defaulted": [...].
  * - Internal panics are caught at the C ABI boundary and returned as {"ok":false,"error":"..."}. */
 
@@ -185,8 +185,9 @@ char *graphula_descent_json(const char *request_json);
  * request_json: {"graph": {...}, "axes": ["p1", "p2", ...], "circumstances": {...},
  *                "params": {...}, "outputs": [...], "include_param_bounds": true,
  *                "compact": false, "step_wall": 0, "nudge": "1/1000"}
- * "compact": true omits dense O(d^2) fields (touch_point, axis_clearances, box_bounds,
- * axis_reaches) and cannot be combined with "step_wall".
+ * "compact": true omits dense per-wall and core detail fields (slack, l1_norm, linf_clearance,
+ * sources, touch_point, axis_clearances, box_bounds, policy_linf_radius, policy_closed,
+ * tightest_policy_walls, axis_reaches, and set_axes) and cannot be combined with "step_wall".
  * Caller MUST free the returned pointer with graphula_free_string(). */
 char *graphula_local_cell_json(const char *request_json);
 
