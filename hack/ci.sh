@@ -106,6 +106,9 @@ for mid, row in rows.items():
         print(f"  [{mid}] PASS ({gate})")
 PY
 
+echo "==> [ci] 5b. local-cell FFI/Python/C-ABI parity and streaming batch acceptance"
+sh "$ROOT/hack/acceptance/local_cell.sh"
+
 echo "==> [ci] 6. DCO sign-off check"
 if GIT_CONFIG_NOSYSTEM=1 GIT_CONFIG_GLOBAL=/dev/null git rev-parse --verify HEAD >/dev/null 2>&1; then
   BAD_COMMITS=""
