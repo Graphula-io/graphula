@@ -247,6 +247,247 @@ impl BufRead for RepeatingJsonlReader {
 }
 
 #[test]
+fn eval_plan_matches_legacy_on_programmatic_set_contains_unknown_and_kind_mismatch() {
+    let _guard = TEST_SERIAL.lock().unwrap();
+    use graphula_core::{eval_point, ScalarValue, StateInput};
+    use graphula_ir::{
+        CircumstanceDef, CircumstanceKind, Condition, Expr, FormulaGraph, NodeDef, Outcome,
+        ValueType,
+    };
+    use std::collections::BTreeSet;
+
+    // 1. Programmatic SetContains referencing an undeclared member must return false (never true).
+    let g_unknown = FormulaGraph {
+        schema: "graphula/v1".to_string(),
+        id: "prog-unknown-set-member".to_string(),
+        title: "Unknown Set Member".to_string(),
+        description: None,
+        domain: None,
+        params: vec![],
+        circumstances: vec![CircumstanceDef {
+            name: "s".to_string(),
+            kind: CircumstanceKind::Set,
+            values: vec!["a".to_string(), "b".to_string()],
+            default: None,
+            default_set: Some(BTreeSet::from(["a".to_string()])),
+        }],
+        nodes: vec![NodeDef {
+            id: "out".to_string(),
+            value_type: ValueType::Sym,
+            description: None,
+            citations: vec![],
+            expr: Expr::When {
+                label: Some("chk".to_string()),
+                cond: Condition::SetContains {
+                    name: "s".to_string(),
+                    values: vec!["bogus".to_string()],
+                },
+                then_expr: Box::new(Expr::Sym("bad_true".to_string())),
+                else_expr: Box::new(Expr::Sym("ok_false".to_string())),
+            },
+        }],
+    };
+    let mut st = StateInput::default();
+    st.set_circumstances
+        .insert("s".to_string(), BTreeSet::from(["a".to_string()]));
+    let ev = eval_point(&g_unknown, &st, None, &["out".to_string()]).expect("eval");
+    assert_eq!(
+        ev.outputs["out"],
+        Outcome::Determined(ScalarValue::Sym("ok_false".to_string()))
+    );
+
+    // 2. Programmatic CircumstanceEq targeting a Set circumstance must fail with InvalidInput.
+    let g_mismatch = FormulaGraph {
+        schema: "graphula/v1".to_string(),
+        id: "prog-kind-mismatch".to_string(),
+        title: "Kind Mismatch".to_string(),
+        description: None,
+        domain: None,
+        params: vec![],
+        circumstances: vec![CircumstanceDef {
+            name: "s".to_string(),
+            kind: CircumstanceKind::Set,
+            values: vec!["a".to_string()],
+            default: None,
+            default_set: Some(BTreeSet::from(["a".to_string()])),
+        }],
+        nodes: vec![NodeDef {
+            id: "out".to_string(),
+            value_type: ValueType::Sym,
+            description: None,
+            citations: vec![],
+            expr: Expr::When {
+                label: Some("chk".to_string()),
+                cond: Condition::CircumstanceEq {
+                    name: "s".to_string(),
+                    value: "a".to_string(),
+                },
+                then_expr: Box::new(Expr::Sym("t".to_string())),
+                else_expr: Box::new(Expr::Sym("f".to_string())),
+            },
+        }],
+    };
+    assert!(
+        eval_point(&g_mismatch, &st, None, &["out".to_string()]).is_err(),
+        "CircumstanceEq on Set circumstance must fail with InvalidInput"
+    );
+}
+
+#[test]
+fn hybrid_local_cell_and_explain_soundness_regressions() {
+    let _guard = TEST_SERIAL.lock().unwrap();
+    use graphula_core::{
+        explain_point, extract_local_cell, local_cell_report_json, LocalCellConfig, StabilityLevel,
+        StateInput,
+    };
+    use graphula_ir::{
+        CircumstanceDef, CircumstanceKind, CmpOp, Condition, Expr, FormulaGraph, JsonValue,
+        NodeDef, ParamDef, Rational, ValueType,
+    };
+    use std::collections::BTreeSet;
+
+    // 1. Hybrid AND: when(x >= 50 && set_contains(s, ["a"]), "block", "allow")
+    let g_hybrid = FormulaGraph {
+        schema: "graphula/v1".to_string(),
+        id: "hybrid-and-soundness".to_string(),
+        title: "Hybrid AND".to_string(),
+        description: None,
+        domain: None,
+        params: vec![ParamDef {
+            name: "x".to_string(),
+            unit: None,
+            min: Some(Rational::from_int(0)),
+            max: Some(Rational::from_int(100)),
+            default: Some(Rational::from_int(10)),
+        }],
+        circumstances: vec![CircumstanceDef {
+            name: "s".to_string(),
+            kind: CircumstanceKind::Set,
+            values: vec!["a".to_string(), "b".to_string()],
+            default: None,
+            default_set: Some(BTreeSet::new()),
+        }],
+        nodes: vec![NodeDef {
+            id: "out".to_string(),
+            value_type: ValueType::Sym,
+            description: None,
+            citations: vec![],
+            expr: Expr::When {
+                label: Some("gate".to_string()),
+                cond: Condition::And(vec![
+                    Condition::Cmp {
+                        op: CmpOp::Ge,
+                        lhs: Box::new(Expr::Param("x".to_string())),
+                        rhs: Box::new(Expr::Const(Rational::from_int(50))),
+                    },
+                    Condition::SetContains {
+                        name: "s".to_string(),
+                        values: vec!["a".to_string()],
+                    },
+                ]),
+                then_expr: Box::new(Expr::Sym("block".to_string())),
+                else_expr: Box::new(Expr::Sym("allow".to_string())),
+            },
+        }],
+    };
+
+    let mut st10 = StateInput::default();
+    st10.params
+        .insert("x".to_string(), Some(Rational::from_int(10)));
+    st10.set_circumstances
+        .insert("s".to_string(), BTreeSet::new());
+    let mut st90 = st10.clone();
+    st90.params
+        .insert("x".to_string(), Some(Rational::from_int(90)));
+
+    let cfg = LocalCellConfig {
+        active_axes: vec!["x".to_string(), "s".to_string()],
+        include_param_bounds: true,
+    };
+    let lc10 = extract_local_cell(&g_hybrid, &st10, &cfg, &["out".to_string()]).expect("lc10");
+    let lc90 = extract_local_cell(&g_hybrid, &st90, &cfg, &["out".to_string()]).expect("lc90");
+    assert_ne!(
+        lc10.cell_id, lc90.cell_id,
+        "x=10 and x=90 have different set_axes sensitivity and must have distinct cell_ids"
+    );
+    assert!(lc10.set_axes[0].pruned_zero_influence);
+    assert_eq!(lc90.set_axes[0].min_flip_distance, Some(1));
+
+    // explain_point at (x=10, s=[]) must NOT falsely report LockedByOverride (no scalar override!)
+    let exp10 = explain_point(&g_hybrid, &st10, &["out".to_string()], &[], None).expect("exp10");
+    assert_ne!(
+        exp10.stability,
+        StabilityLevel::LockedByOverride,
+        "hybrid AND without scalar override must not claim LockedByOverride"
+    );
+
+    // 2. Pure-set local-cell must report solid_core.unbounded == false
+    let cfg_pure = LocalCellConfig {
+        active_axes: vec!["s".to_string()],
+        include_param_bounds: true,
+    };
+    let lc_pure =
+        extract_local_cell(&g_hybrid, &st90, &cfg_pure, &["out".to_string()]).expect("pure");
+    let j = local_cell_report_json(&lc_pure);
+    let JsonValue::Object(root) = &j else {
+        panic!("expected object");
+    };
+    let JsonValue::Object(sc) = root.get("solid_core").unwrap() else {
+        panic!("expected solid_core object");
+    };
+    assert_eq!(sc.get("unbounded"), Some(&JsonValue::Bool(false)));
+
+    // 3. Search-truncated (>16 active members) set axis must NOT falsely claim standard Stable summary
+    let members: Vec<String> = (0..17).map(|i| format!("m{}", i)).collect();
+    let g_trunc = FormulaGraph {
+        schema: "graphula/v1".to_string(),
+        id: "truncated-set-explain".to_string(),
+        title: "Truncated Set".to_string(),
+        description: None,
+        domain: None,
+        params: vec![],
+        circumstances: vec![CircumstanceDef {
+            name: "flags".to_string(),
+            kind: CircumstanceKind::Set,
+            values: members.clone(),
+            default: None,
+            default_set: Some(BTreeSet::new()),
+        }],
+        nodes: vec![NodeDef {
+            id: "out".to_string(),
+            value_type: ValueType::Sym,
+            description: None,
+            citations: vec![],
+            expr: Expr::When {
+                label: Some("all_or_pair".to_string()),
+                cond: Condition::Or(vec![
+                    Condition::SetContains {
+                        name: "flags".to_string(),
+                        values: vec!["m0".to_string(), "m1".to_string()],
+                    },
+                    Condition::SetContains {
+                        name: "flags".to_string(),
+                        values: members[2..].to_vec(),
+                    },
+                ]),
+                then_expr: Box::new(Expr::Sym("hit".to_string())),
+                else_expr: Box::new(Expr::Sym("miss".to_string())),
+            },
+        }],
+    };
+    let mut st_t = StateInput::default();
+    st_t.set_circumstances
+        .insert("flags".to_string(), BTreeSet::new());
+    let exp_t = explain_point(&g_trunc, &st_t, &["out".to_string()], &[], None).expect("exp_t");
+    assert_ne!(exp_t.stability, StabilityLevel::LockedByOverride);
+    assert!(
+        exp_t.stability_summary.contains("truncated"),
+        "expected truncated warning in summary, got: {}",
+        exp_t.stability_summary
+    );
+}
+
+#[test]
 fn streaming_batch_peak_live_bytes_is_constant_from_1000_to_100000_records() {
     let _guard = TEST_SERIAL.lock().unwrap();
     let g1 = FormulaGraph::from_json_str(include_str!("../../../fixtures/web-categorization.json"))

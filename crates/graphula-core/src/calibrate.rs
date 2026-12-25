@@ -1617,9 +1617,30 @@ pub fn explain_point(
     let moderate_cap = Rational::new(1, 4)?;
 
     let has_any_axis = !sensitivity.axes.is_empty() || !sensitivity.set_axes.is_empty();
+    let all_outputs_determined = ev
+        .outputs
+        .values()
+        .all(|o| matches!(o, Outcome::Determined(_)));
+    let has_skipped_axes = !sensitivity.skipped_unbounded_axes.is_empty();
+    let truncated_set_axes: Vec<&str> = sensitivity
+        .set_axes
+        .iter()
+        .filter(|sa| sa.search_truncated && sa.nearest_flip.is_none())
+        .map(|sa| sa.axis.as_str())
+        .collect();
+    let has_truncated_set_axis = !truncated_set_axes.is_empty();
+    let has_scalar_circumstance = graph
+        .circumstances
+        .iter()
+        .any(|c| c.kind == graphula_ir::CircumstanceKind::Scalar);
     let all_numeric_pruned = sensitivity.axes.iter().all(|a| a.pruned_zero_influence);
     let all_set_pruned = sensitivity.set_axes.iter().all(|s| s.pruned_zero_influence);
-    let all_pruned = has_any_axis && all_numeric_pruned && all_set_pruned;
+    let all_pruned_single_axes =
+        has_any_axis && all_numeric_pruned && all_set_pruned && !has_truncated_set_axis;
+    let locked_by_override = all_pruned_single_axes
+        && all_outputs_determined
+        && !has_skipped_axes
+        && has_scalar_circumstance;
 
     let top_flip_axis = sensitivity.axes.iter().find_map(|a| {
         (!a.pruned_zero_influence)
@@ -1670,7 +1691,7 @@ pub fn explain_point(
         }
     };
 
-    let stability = if all_pruned {
+    let stability = if locked_by_override {
         StabilityLevel::LockedByOverride
     } else if fragility_rank(set_stability) > fragility_rank(numeric_stability) {
         set_stability
@@ -1678,7 +1699,7 @@ pub fn explain_point(
         numeric_stability
     };
 
-    let set_drives_tipping = !all_pruned
+    let set_drives_tipping = !locked_by_override
         && top_set_axis.is_some()
         && (top_flip_axis.or(top_any_axis).is_none()
             || fragility_rank(set_stability) > fragility_rank(numeric_stability));
@@ -1699,7 +1720,7 @@ pub fn explain_point(
     let format_set_flip_outcome = |sa: &SetAxisSensitivity,
                                    target_outputs: &BTreeMap<String, Outcome<ScalarValue>>|
      -> String {
-        if let Some(mf) = sa.single_member_flips.first().filter(|mf| {
+        if let Some(mf) = sa.single_member_flips.iter().find(|mf| {
             sa.nearest_flip.as_ref().is_some_and(|nf| {
                 nf.distance == 1 && (nf.add.contains(&mf.member) || nf.remove.contains(&mf.member))
             })
@@ -1780,17 +1801,32 @@ pub fn explain_point(
         StabilityLevel::Moderate => {
             "Decision has a moderate safety margin (10%–25% of range to the nearest single-signal flip).".to_string()
         }
+        StabilityLevel::Stable if has_truncated_set_axis => {
+            format!(
+                "No 1-member set flip found, but set search was truncated (>16 active members) on {}; edits of distance >= 2 were not exhaustively checked.",
+                truncated_set_axes.join(", ")
+            )
+        }
+        StabilityLevel::Stable if all_pruned_single_axes && !locked_by_override => {
+            if !all_outputs_determined || has_skipped_axes {
+                "No single bounded signal or set edit flips the current outcome (some inputs are missing or unresolved).".to_string()
+            } else {
+                "No single bounded signal or set edit flips the outcome (joint multi-axis edits were not searched).".to_string()
+            }
+        }
         StabilityLevel::Stable => {
             "Decision is stable: no single bounded signal or set edit is close to flipping the outcome.".to_string()
         }
     };
 
-    let closest_tipping_point = if all_pruned {
+    let closest_tipping_point = if locked_by_override {
         Some(format!(
             "No numeric or set-edit tipping point exists under current circumstances (all {} bounded numeric axes and {} set axes are pruned).",
             sensitivity.axes.len(),
             sensitivity.set_axes.len()
         ))
+    } else if all_pruned_single_axes {
+        None
     } else if set_drives_tipping {
         let (sa, flip) = top_set_axis.unwrap();
         let edit_phrase = format_set_edit_phrase(&flip.add, &flip.remove);

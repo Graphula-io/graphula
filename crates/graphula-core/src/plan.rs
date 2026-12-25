@@ -483,6 +483,7 @@ enum PlanCond {
     SetContains {
         circ_idx: usize,
         mask: IdSet,
+        impossible: bool,
     },
     SetSubset {
         circ_idx: usize,
@@ -887,14 +888,16 @@ fn compile_cond(
             tag_id: intern.tag_map[tag],
         },
         Condition::CircumstanceEq { name, value } => match circ_index.get(name).copied() {
-            Some(circ_idx) => PlanCond::CircumstanceEq {
-                circ_idx,
-                val_idx: circs[circ_idx].value_index.get(value).copied(),
-            },
-            None => PlanCond::MissingCirc(name.clone()),
+            Some(circ_idx) if circs[circ_idx].kind == CircumstanceKind::Scalar => {
+                PlanCond::CircumstanceEq {
+                    circ_idx,
+                    val_idx: circs[circ_idx].value_index.get(value).copied(),
+                }
+            }
+            _ => PlanCond::MissingCirc(name.clone()),
         },
         Condition::CircumstanceIn { name, values } => match circ_index.get(name).copied() {
-            Some(circ_idx) => {
+            Some(circ_idx) if circs[circ_idx].kind == CircumstanceKind::Scalar => {
                 let val_set = IdSet::from_ids(
                     values
                         .iter()
@@ -902,10 +905,10 @@ fn compile_cond(
                 );
                 PlanCond::CircumstanceIn { circ_idx, val_set }
             }
-            None => PlanCond::MissingCirc(name.clone()),
+            _ => PlanCond::MissingCirc(name.clone()),
         },
         Condition::SetIntersects { name, values } => match circ_index.get(name).copied() {
-            Some(circ_idx) => {
+            Some(circ_idx) if circs[circ_idx].kind == CircumstanceKind::Set => {
                 let mask = IdSet::from_ids(
                     values
                         .iter()
@@ -913,21 +916,28 @@ fn compile_cond(
                 );
                 PlanCond::SetIntersects { circ_idx, mask }
             }
-            None => PlanCond::MissingSetCirc(name.clone()),
+            _ => PlanCond::MissingSetCirc(name.clone()),
         },
         Condition::SetContains { name, values } => match circ_index.get(name).copied() {
-            Some(circ_idx) => {
+            Some(circ_idx) if circs[circ_idx].kind == CircumstanceKind::Set => {
+                let impossible = values
+                    .iter()
+                    .any(|v| !circs[circ_idx].value_index.contains_key(v));
                 let mask = IdSet::from_ids(
                     values
                         .iter()
                         .filter_map(|v| circs[circ_idx].value_index.get(v).copied()),
                 );
-                PlanCond::SetContains { circ_idx, mask }
+                PlanCond::SetContains {
+                    circ_idx,
+                    mask,
+                    impossible,
+                }
             }
-            None => PlanCond::MissingSetCirc(name.clone()),
+            _ => PlanCond::MissingSetCirc(name.clone()),
         },
         Condition::SetSubset { name, values } => match circ_index.get(name).copied() {
-            Some(circ_idx) => {
+            Some(circ_idx) if circs[circ_idx].kind == CircumstanceKind::Set => {
                 let mask = IdSet::from_ids(
                     values
                         .iter()
@@ -935,7 +945,7 @@ fn compile_cond(
                 );
                 PlanCond::SetSubset { circ_idx, mask }
             }
-            None => PlanCond::MissingSetCirc(name.clone()),
+            _ => PlanCond::MissingSetCirc(name.clone()),
         },
         Condition::ParamMissing(name) => PlanCond::ParamMissing {
             param_idx: param_index.get(name).copied(),
@@ -2241,9 +2251,13 @@ impl<'a> PlanCtx<'a> {
                     ))),
                 }
             }
-            PlanCond::SetContains { circ_idx, mask } => match &self.scratch.set_circs[*circ_idx] {
+            PlanCond::SetContains {
+                circ_idx,
+                mask,
+                impossible,
+            } => match &self.scratch.set_circs[*circ_idx] {
                 Some(actual) => Ok(PlanCellVal::new(Outcome::Determined(
-                    actual.is_superset_of(mask),
+                    !*impossible && actual.is_superset_of(mask),
                 ))),
                 None => Ok(PlanCellVal::new(Outcome::Unresolved(
                     self.plan.circumstances[*circ_idx].name.clone(),

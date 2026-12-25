@@ -489,6 +489,7 @@ struct LocalNum {
 struct LocalCond {
     cell: CellVal<bool>,
     walls: Vec<RawWall>,
+    touches_active_set: bool,
 }
 
 /// Canonical scale-invariant key `(coeffs / |first_coeff|, rhs / |first_coeff|)`.
@@ -681,6 +682,7 @@ struct LocalCtx<'a> {
     graph: &'a FormulaGraph,
     circumstances: &'a BTreeMap<String, Option<String>>,
     set_circumstances: &'a BTreeMap<String, Option<BTreeSet<String>>>,
+    active_set_axes: BTreeSet<&'a str>,
     fixed_params: &'a BTreeMap<String, Option<Rational>>,
     active_point: &'a BTreeMap<String, Rational>,
     node_values: BTreeMap<&'a str, LocalVal>,
@@ -713,17 +715,21 @@ impl<'a> LocalCtx<'a> {
         let mut refusals: Vec<CoreError> = Vec::new();
         for c in args {
             match self.eval_cond(c) {
-                Ok(v) if prunes(&v.cell, settles) && v.walls.is_empty() => return Ok(v),
+                Ok(v)
+                    if prunes(&v.cell, settles) && v.walls.is_empty() && !v.touches_active_set =>
+                {
+                    return Ok(v)
+                }
                 Ok(v) => evaluated.push(v),
                 Err(e) if is_refusal(&e) => refusals.push(e),
                 Err(e) => return Err(e),
             }
         }
 
-        // Any operand that settles with empty provenance (branches & citations) makes
-        // all other operands irrelevant inside its walls — even if another operand would
-        // have raised a refusal such as NonAffineSweep. Choose the settling operand with
-        // the largest minimum L-infinity clearance (tie-breaking canonically).
+        // Any operand that settles with empty provenance (branches & citations) and does not
+        // depend on an active set axis makes all other operands irrelevant inside its walls —
+        // even if another operand would have raised a refusal such as NonAffineSweep. Choose the
+        // settling operand with the largest minimum L-infinity clearance (tie-breaking canonically).
         type PrunerCandidate = (
             Option<Rational>,
             Vec<(CanonicalPlaneKey, HalfSpaceOp)>,
@@ -731,7 +737,7 @@ impl<'a> LocalCtx<'a> {
         );
         let mut best_pruner: Option<PrunerCandidate> = None;
         for v in &evaluated {
-            if prunes(&v.cell, settles) {
+            if prunes(&v.cell, settles) && !v.touches_active_set {
                 let min_r = raw_walls_min_clearance(&v.walls, self.active_point)?;
                 let sig = raw_walls_canonical_signature(&v.walls)?;
                 let replace = match &best_pruner {
@@ -764,8 +770,10 @@ impl<'a> LocalCtx<'a> {
         // and keep all evaluated operands' walls so outcome and provenance remain invariant.
         let mut acc: Option<CellVal<bool>> = None;
         let mut walls: Vec<RawWall> = Vec::new();
+        let mut touches_active_set = false;
         for v in evaluated {
             walls.extend(v.walls);
+            touches_active_set |= v.touches_active_set;
             acc = Some(match acc.take() {
                 None => v.cell,
                 Some(held) => settle_owned(held, v.cell, settles),
@@ -773,7 +781,11 @@ impl<'a> LocalCtx<'a> {
         }
         let cell =
             acc.ok_or_else(|| CoreError::Internal("a condition has no operand".to_string()))?;
-        Ok(LocalCond { cell, walls })
+        Ok(LocalCond {
+            cell,
+            walls,
+            touches_active_set,
+        })
     }
 
     fn eval_cond(&mut self, cond: &Condition) -> Result<LocalCond, CoreError> {
@@ -812,6 +824,7 @@ impl<'a> LocalCtx<'a> {
                 Ok(LocalCond {
                     cell: CellVal::with_provenance(outcome, l.cell.branches, l.cell.citations),
                     walls: l.walls,
+                    touches_active_set: false,
                 })
             }
             Condition::SymEq { expr, value } => {
@@ -830,6 +843,7 @@ impl<'a> LocalCtx<'a> {
                 Ok(LocalCond {
                     cell: CellVal::with_provenance(outcome, v.cell.branches, v.cell.citations),
                     walls: v.walls,
+                    touches_active_set: false,
                 })
             }
             Condition::SymIn { expr, values } => {
@@ -850,6 +864,7 @@ impl<'a> LocalCtx<'a> {
                 Ok(LocalCond {
                     cell: CellVal::with_provenance(outcome, v.cell.branches, v.cell.citations),
                     walls: v.walls,
+                    touches_active_set: false,
                 })
             }
             Condition::HasTag { expr, tag } => {
@@ -870,16 +885,19 @@ impl<'a> LocalCtx<'a> {
                 Ok(LocalCond {
                     cell: CellVal::with_provenance(outcome, v.cell.branches, v.cell.citations),
                     walls: v.walls,
+                    touches_active_set: false,
                 })
             }
             Condition::CircumstanceEq { name, value } => match self.circumstances.get(name) {
                 Some(Some(actual)) => Ok(LocalCond {
                     cell: CellVal::new(Outcome::Determined(actual == value)),
                     walls: Vec::new(),
+                    touches_active_set: false,
                 }),
                 Some(None) => Ok(LocalCond {
                     cell: CellVal::new(Outcome::Unresolved(name.clone())),
                     walls: Vec::new(),
+                    touches_active_set: false,
                 }),
                 None => Err(CoreError::InvalidInput(format!(
                     "missing circumstance '{}'",
@@ -890,70 +908,88 @@ impl<'a> LocalCtx<'a> {
                 Some(Some(actual)) => Ok(LocalCond {
                     cell: CellVal::new(Outcome::Determined(values.contains(actual))),
                     walls: Vec::new(),
+                    touches_active_set: false,
                 }),
                 Some(None) => Ok(LocalCond {
                     cell: CellVal::new(Outcome::Unresolved(name.clone())),
                     walls: Vec::new(),
+                    touches_active_set: false,
                 }),
                 None => Err(CoreError::InvalidInput(format!(
                     "missing circumstance '{}'",
                     name
                 ))),
             },
-            Condition::SetIntersects { name, values } => match self.set_circumstances.get(name) {
-                Some(Some(actual)) => Ok(LocalCond {
-                    cell: CellVal::new(Outcome::Determined(
-                        values.iter().any(|v| actual.contains(v)),
-                    )),
-                    walls: Vec::new(),
-                }),
-                Some(None) => Ok(LocalCond {
-                    cell: CellVal::new(Outcome::Unresolved(name.clone())),
-                    walls: Vec::new(),
-                }),
-                None => Err(CoreError::InvalidInput(format!(
-                    "missing set circumstance '{}'",
-                    name
-                ))),
-            },
-            Condition::SetContains { name, values } => match self.set_circumstances.get(name) {
-                Some(Some(actual)) => Ok(LocalCond {
-                    cell: CellVal::new(Outcome::Determined(
-                        values.iter().all(|v| actual.contains(v)),
-                    )),
-                    walls: Vec::new(),
-                }),
-                Some(None) => Ok(LocalCond {
-                    cell: CellVal::new(Outcome::Unresolved(name.clone())),
-                    walls: Vec::new(),
-                }),
-                None => Err(CoreError::InvalidInput(format!(
-                    "missing set circumstance '{}'",
-                    name
-                ))),
-            },
-            Condition::SetSubset { name, values } => match self.set_circumstances.get(name) {
-                Some(Some(actual)) => Ok(LocalCond {
-                    cell: CellVal::new(Outcome::Determined(
-                        actual.iter().all(|v| values.contains(v)),
-                    )),
-                    walls: Vec::new(),
-                }),
-                Some(None) => Ok(LocalCond {
-                    cell: CellVal::new(Outcome::Unresolved(name.clone())),
-                    walls: Vec::new(),
-                }),
-                None => Err(CoreError::InvalidInput(format!(
-                    "missing set circumstance '{}'",
-                    name
-                ))),
-            },
+            Condition::SetIntersects { name, values } => {
+                let touches = self.active_set_axes.contains(name.as_str());
+                match self.set_circumstances.get(name) {
+                    Some(Some(actual)) => Ok(LocalCond {
+                        cell: CellVal::new(Outcome::Determined(
+                            values.iter().any(|v| actual.contains(v)),
+                        )),
+                        walls: Vec::new(),
+                        touches_active_set: touches,
+                    }),
+                    Some(None) => Ok(LocalCond {
+                        cell: CellVal::new(Outcome::Unresolved(name.clone())),
+                        walls: Vec::new(),
+                        touches_active_set: touches,
+                    }),
+                    None => Err(CoreError::InvalidInput(format!(
+                        "missing set circumstance '{}'",
+                        name
+                    ))),
+                }
+            }
+            Condition::SetContains { name, values } => {
+                let touches = self.active_set_axes.contains(name.as_str());
+                match self.set_circumstances.get(name) {
+                    Some(Some(actual)) => Ok(LocalCond {
+                        cell: CellVal::new(Outcome::Determined(
+                            values.iter().all(|v| actual.contains(v)),
+                        )),
+                        walls: Vec::new(),
+                        touches_active_set: touches,
+                    }),
+                    Some(None) => Ok(LocalCond {
+                        cell: CellVal::new(Outcome::Unresolved(name.clone())),
+                        walls: Vec::new(),
+                        touches_active_set: touches,
+                    }),
+                    None => Err(CoreError::InvalidInput(format!(
+                        "missing set circumstance '{}'",
+                        name
+                    ))),
+                }
+            }
+            Condition::SetSubset { name, values } => {
+                let touches = self.active_set_axes.contains(name.as_str());
+                match self.set_circumstances.get(name) {
+                    Some(Some(actual)) => Ok(LocalCond {
+                        cell: CellVal::new(Outcome::Determined(
+                            actual.iter().all(|v| values.contains(v)),
+                        )),
+                        walls: Vec::new(),
+                        touches_active_set: touches,
+                    }),
+                    Some(None) => Ok(LocalCond {
+                        cell: CellVal::new(Outcome::Unresolved(name.clone())),
+                        walls: Vec::new(),
+                        touches_active_set: touches,
+                    }),
+                    None => Err(CoreError::InvalidInput(format!(
+                        "missing set circumstance '{}'",
+                        name
+                    ))),
+                }
+            }
             Condition::ParamMissing(name) => {
                 let missing = !self.active_point.contains_key(name)
                     && self.fixed_params.get(name).copied().flatten().is_none();
                 Ok(LocalCond {
                     cell: CellVal::new(Outcome::Determined(missing)),
                     walls: Vec::new(),
+                    touches_active_set: false,
                 })
             }
             Condition::And(args) => self.settle(args, false),
@@ -1767,6 +1803,7 @@ fn extract_local_cell_inner(
         graph,
         circumstances: &resolved.circumstances,
         set_circumstances: &resolved.set_circumstances,
+        active_set_axes: active_set_axes.iter().map(String::as_str).collect(),
         fixed_params: &fixed_params,
         active_point: &point,
         node_values: BTreeMap::new(),
@@ -1997,6 +2034,9 @@ fn extract_local_cell_inner(
     let cell_id = compute_cell_id(
         &graph.id,
         &active_axes,
+        &active_set_axes,
+        &fixed_params,
+        config.include_param_bounds,
         &circumstances,
         &set_circumstances,
         &missing_circumstances,
@@ -2470,6 +2510,9 @@ pub fn step_across_wall(
 fn compute_cell_id(
     graph_id: &str,
     active_axes: &[String],
+    active_set_axes: &[String],
+    fixed_params: &BTreeMap<String, Option<Rational>>,
+    include_param_bounds: bool,
     circumstances: &BTreeMap<String, String>,
     set_circumstances: &BTreeMap<String, BTreeSet<String>>,
     missing_circumstances: &BTreeSet<String>,
@@ -2484,6 +2527,22 @@ fn compute_cell_id(
     push_usize(&mut buf, active_axes.len());
     for a in active_axes {
         push_str(&mut buf, a);
+    }
+    push_usize(&mut buf, active_set_axes.len());
+    for a in active_set_axes {
+        push_str(&mut buf, a);
+    }
+    buf.push(if include_param_bounds { 1 } else { 0 });
+    push_usize(&mut buf, fixed_params.len());
+    for (k, v) in fixed_params {
+        push_str(&mut buf, k);
+        match v {
+            Some(r) => {
+                buf.push(1);
+                push_str(&mut buf, &r.to_exact_string());
+            }
+            None => buf.push(0),
+        }
     }
     push_usize(&mut buf, circumstances.len());
     for (k, v) in circumstances {
@@ -2843,7 +2902,7 @@ fn solid_core_to_json(sc: &SolidCore) -> JsonValue {
     );
     m.insert(
         "unbounded".to_string(),
-        JsonValue::Bool(sc.linf_radius.is_none()),
+        JsonValue::Bool(sc.linf_radius.is_none() && !sc.center.is_empty()),
     );
     m.insert("closed".to_string(), JsonValue::Bool(sc.closed));
     m.insert("on_boundary".to_string(), JsonValue::Bool(sc.on_boundary));
@@ -2964,7 +3023,7 @@ fn solid_core_to_compact_json(sc: &SolidCore) -> JsonValue {
     );
     m.insert(
         "unbounded".to_string(),
-        JsonValue::Bool(sc.linf_radius.is_none()),
+        JsonValue::Bool(sc.linf_radius.is_none() && !sc.center.is_empty()),
     );
     m.insert("closed".to_string(), JsonValue::Bool(sc.closed));
     m.insert("on_boundary".to_string(), JsonValue::Bool(sc.on_boundary));
