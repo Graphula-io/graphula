@@ -498,6 +498,7 @@ class GraphulaFFI:
     _JSON_ENDPOINTS = (
         "graphula_validate_json",
         "graphula_eval_json",
+        "graphula_local_cell_json",
         "graphula_atlas_json",
         "graphula_atlas2d_json",
         "graphula_optimize_json",
@@ -566,6 +567,46 @@ class GraphulaFFI:
         }
         _apply_strict_missing(req, strict_missing)
         return self._call("graphula_eval_json", json.dumps(req, separators=(",", ":")))
+
+    def local_cell(
+        self,
+        graph: GraphInput,
+        axes: Optional[Sequence[str]] = None,
+        circumstances: Optional[Dict[str, CircumstanceValue]] = None,
+        params: Optional[Dict[str, Optional[ExactScalar]]] = None,
+        outputs: Optional[List[str]] = None,
+        *,
+        include_param_bounds: bool = True,
+        compact: bool = False,
+        step_wall: Optional[int] = None,
+        nudge: Optional[ExactScalar] = None,
+        strict_missing: bool = False,
+    ) -> Dict[str, Any]:
+        if not isinstance(include_param_bounds, bool):
+            raise TypeError(
+                f"include_param_bounds must be a bool, got {type(include_param_bounds).__name__}"
+            )
+        if not isinstance(compact, bool):
+            raise TypeError(f"compact must be a bool, got {type(compact).__name__}")
+        req: Dict[str, Any] = {
+            "graph": _to_graph_payload(graph),
+            "circumstances": _norm_circumstances(circumstances),
+            "params": _norm_params(params),
+            "outputs": outputs or [],
+            "include_param_bounds": include_param_bounds,
+        }
+        if axes is not None:
+            if isinstance(axes, (str, bytes)):
+                raise TypeError("axes must be a sequence of axis names, not str or bytes")
+            req["axes"] = [str(a) for a in axes]
+        if compact:
+            req["compact"] = True
+        if step_wall is not None:
+            req["step_wall"] = _require_int("step_wall", step_wall)
+        if nudge is not None:
+            req["nudge"] = exact(nudge)
+        _apply_strict_missing(req, strict_missing)
+        return self._call("graphula_local_cell_json", json.dumps(req, separators=(",", ":")))
 
     def atlas(
         self,

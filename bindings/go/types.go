@@ -1639,6 +1639,7 @@ type LocalCellReport struct {
 	GraphID            string                        `json:"graph_id"`
 	CellID             string                        `json:"cell_id"`
 	ActiveAxes         []string                      `json:"active_axes"`
+	ActiveSetAxes      []string                      `json:"active_set_axes,omitempty"`
 	Dimension          int                           `json:"dimension"`
 	Point              map[string]Scalar             `json:"point"`
 	IncludeParamBounds bool                          `json:"include_param_bounds"`
@@ -1653,6 +1654,7 @@ type LocalCellReport struct {
 	Walls              []LocalCellWall               `json:"walls"`
 	SolidCore          LocalCellSolidCore            `json:"solid_core"`
 	AxisReaches        map[string]LocalCellAxisReach `json:"axis_reaches,omitempty"`
+	SetAxes            []SetAxisSensitivity          `json:"set_axes,omitempty"`
 }
 
 func (r *LocalCellReport) UnmarshalJSON(data []byte) error {

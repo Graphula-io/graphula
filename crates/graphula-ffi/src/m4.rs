@@ -1919,3 +1919,70 @@ pub fn dispatch_omissions(req_json: &str) -> String {
         Err(e) => err_json(&e),
     }
 }
+
+pub fn dispatch_local_cell(req_json: &str) -> String {
+    let run = || -> Result<JsonValue, String> {
+        let root = parse_json(req_json).map_err(|e| e.to_string())?;
+        let obj = match &root {
+            JsonValue::Object(m) => m,
+            _ => return Err("request must be a JSON object".to_string()),
+        };
+        let graph = parse_graph_field(obj)?;
+        let state = parse_state(obj)?;
+        let active_axes = parse_string_list(obj, "axes")?;
+        let outputs = parse_string_list(obj, "outputs")?;
+        let include_param_bounds = match obj.get("include_param_bounds") {
+            None | Some(JsonValue::Null) => true,
+            Some(JsonValue::Bool(b)) => *b,
+            _ => return Err("'include_param_bounds' must be a boolean".to_string()),
+        };
+        let compact = get_opt_bool(obj, "compact")?;
+        let step_wall = match obj.get("step_wall") {
+            None | Some(JsonValue::Null) => None,
+            Some(JsonValue::Int(n)) if *n >= 0 => Some(
+                usize::try_from(*n).map_err(|_| "'step_wall' out of usize range".to_string())?,
+            ),
+            _ => return Err("'step_wall' must be a non-negative integer".to_string()),
+        };
+        let nudge = get_opt_rat(obj, "nudge")?;
+        if nudge.is_some() && step_wall.is_none() {
+            return Err("'nudge' requires 'step_wall'".to_string());
+        }
+        if compact && step_wall.is_some() {
+            return Err("'compact' cannot be combined with 'step_wall'".to_string());
+        }
+
+        let config = graphula_core::LocalCellConfig {
+            active_axes,
+            include_param_bounds,
+        };
+        let val = if compact {
+            let rep = graphula_core::extract_local_cell_compact(&graph, &state, &config, &outputs)
+                .map_err(|e| e.to_string())?;
+            graphula_core::local_cell_report_compact_json(&rep)
+        } else {
+            let rep = graphula_core::extract_local_cell(&graph, &state, &config, &outputs)
+                .map_err(|e| e.to_string())?;
+            if let Some(wall_id) = step_wall {
+                let step_nudge =
+                    nudge.unwrap_or_else(|| Rational::new(1, 1000).expect("valid rational"));
+                let step = graphula_core::step_across_wall(
+                    &graph, &state, &config, &outputs, &rep, wall_id, step_nudge,
+                )
+                .map_err(|e| e.to_string())?;
+                graphula_core::wall_step_report_json(&step)
+            } else {
+                graphula_core::local_cell_report_json(&rep)
+            }
+        };
+        let JsonValue::Object(mut out) = val else {
+            unreachable!("local_cell report JSON is always a JsonValue::Object");
+        };
+        out.insert("ok".to_string(), JsonValue::Bool(true));
+        Ok(JsonValue::Object(out))
+    };
+    match run() {
+        Ok(v) => v.to_compact_string(),
+        Err(e) => err_json(&e),
+    }
+}

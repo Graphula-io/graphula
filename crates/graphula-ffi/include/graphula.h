@@ -179,6 +179,17 @@ char *graphula_tune_line_json(const char *request_json);
  * Caller MUST free the returned pointer with graphula_free_string(). */
 char *graphula_descent_json(const char *request_json);
 
+/* Extracts an exact multi-dimensional local half-space cell, inscribed L-infinity solid core,
+ * canonical SHA-256 cell_id, discrete set-circumstance boundaries, and optional 1-hop wall
+ * crossing ("step_wall") around one operating point without enumerating the full arrangement.
+ * request_json: {"graph": {...}, "axes": ["p1", "p2", ...], "circumstances": {...},
+ *                "params": {...}, "outputs": [...], "include_param_bounds": true,
+ *                "compact": false, "step_wall": 0, "nudge": "1/1000"}
+ * "compact": true omits dense O(d^2) fields (touch_point, axis_clearances, box_bounds,
+ * axis_reaches) and cannot be combined with "step_wall".
+ * Caller MUST free the returned pointer with graphula_free_string(). */
+char *graphula_local_cell_json(const char *request_json);
+
 /* Renders a zero-CDN interactive HTML chart (mode: "atlas1d", "atlas2d", "atlas2d_3d",
  * "tune", "tune2d", or "tune2d_3d"). Modes "atlas2d_3d" and "tune2d_3d" emit standalone
  * WebGL2 3D explorers (with automatic 2D Canvas fallback); "atlas2d_3d" accepts optional

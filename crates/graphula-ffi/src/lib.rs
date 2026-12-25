@@ -13,8 +13,8 @@ use graphula_ir::{parse_json, FormulaGraph, JsonValue, Outcome, Rational};
 
 pub use m4::{
     dispatch_atlas2d, dispatch_batch, dispatch_calibrate, dispatch_descent, dispatch_explain,
-    dispatch_export_html, dispatch_omissions, dispatch_transition, dispatch_tune, dispatch_tune2d,
-    dispatch_tune_line,
+    dispatch_export_html, dispatch_local_cell, dispatch_omissions, dispatch_transition,
+    dispatch_tune, dispatch_tune2d, dispatch_tune_line,
 };
 
 const VERSION_CSTR: &[u8] = concat!(env!("CARGO_PKG_VERSION"), "\0").as_bytes();
@@ -1011,6 +1011,17 @@ pub unsafe extern "C" fn graphula_descent_json(request_json: *const c_char) -> *
     c_json_call(request_json, dispatch_descent)
 }
 
+/// Extracts an exact multi-D local half-space cell, inscribed L-infinity solid core, and
+/// optional 1-hop wall crossing (`step_wall`) around a concrete evaluation point.
+///
+/// # Safety
+/// `request_json` must be either null or a valid, NUL-terminated C string readable for the
+/// duration of this call. Non-null return values must be freed with [`graphula_free_string`].
+#[no_mangle]
+pub unsafe extern "C" fn graphula_local_cell_json(request_json: *const c_char) -> *mut c_char {
+    c_json_call(request_json, dispatch_local_cell)
+}
+
 /// Renders a zero-CDN interactive HTML+SVG chart.
 ///
 /// # Safety
@@ -1292,6 +1303,17 @@ mod wasm_abi {
     #[no_mangle]
     pub unsafe extern "C" fn graphula_wasm_descent(ptr: *const u8, len: usize) -> u64 {
         wasm_json_call(ptr, len, dispatch_descent)
+    }
+
+    /// Extracts an exact multi-D local half-space cell (or 1-hop wall crossing) from a UTF-8 JSON
+    /// request in linear memory.
+    ///
+    /// # Safety
+    /// If `ptr` is non-null and `len <= isize::MAX as usize`, `ptr` must be valid for reads of
+    /// `len` initialized bytes.
+    #[no_mangle]
+    pub unsafe extern "C" fn graphula_wasm_local_cell(ptr: *const u8, len: usize) -> u64 {
+        wasm_json_call(ptr, len, dispatch_local_cell)
     }
 
     /// Exports an interactive HTML+SVG chart from a UTF-8 JSON request in linear memory.
@@ -2750,6 +2772,91 @@ mod tests {
         assert!(
             saw_affine,
             "expected at least one regime with exact string affine coefficients"
+        );
+    }
+
+    #[test]
+    fn ffi_local_cell_full_compact_step_wall_and_set_valued_inputs() {
+        let g = include_str!("../../../fixtures/multi-signal-scoring.json");
+        let full_req = format!(
+            r#"{{"graph":{},"axes":["weight_a","weight_b","weight_c","alert_threshold"],"params":{{"signal_a":"80","signal_b":"40","signal_c":"20","signal_d":"10","weight_a":"30","weight_b":"25","weight_c":"15","alert_threshold":"50"}},"outputs":["weighted_score","verdict"]}}"#,
+            g
+        );
+        let full_raw = dispatch_local_cell(&full_req);
+        let full = parse_json(&full_raw).unwrap();
+        let JsonValue::Object(fobj) = &full else {
+            panic!("expected object");
+        };
+        assert_eq!(fobj.get("ok"), Some(&JsonValue::Bool(true)));
+        assert_eq!(
+            fobj.get("kind"),
+            Some(&JsonValue::Str("local_cell".to_string()))
+        );
+        assert_eq!(fobj.get("dimension"), Some(&JsonValue::Int(4)));
+        assert!(fobj.contains_key("axis_reaches"));
+        let cell_id = fobj.get("cell_id").cloned().unwrap();
+
+        let compact_req = format!(
+            r#"{{"graph":{},"axes":["weight_a","weight_b","weight_c","alert_threshold"],"params":{{"signal_a":"80","signal_b":"40","signal_c":"20","signal_d":"10","weight_a":"30","weight_b":"25","weight_c":"15","alert_threshold":"50"}},"outputs":["weighted_score","verdict"],"compact":true}}"#,
+            g
+        );
+        let compact = parse_json(&dispatch_local_cell(&compact_req)).unwrap();
+        let JsonValue::Object(cobj) = &compact else {
+            panic!("expected object");
+        };
+        assert_eq!(cobj.get("ok"), Some(&JsonValue::Bool(true)));
+        assert_eq!(cobj.get("cell_id"), Some(&cell_id));
+        assert!(!cobj.contains_key("axis_reaches"));
+
+        // Find a non-param-bound policy wall and step across it.
+        let JsonValue::Array(walls) = fobj.get("walls").unwrap() else {
+            panic!("expected walls");
+        };
+        let policy_wall_id = walls
+            .iter()
+            .find_map(|w| {
+                let JsonValue::Object(wm) = w else {
+                    return None;
+                };
+                if wm.get("is_param_bound") == Some(&JsonValue::Bool(false)) {
+                    if let Some(JsonValue::Int(id)) = wm.get("id") {
+                        return Some(*id);
+                    }
+                }
+                None
+            })
+            .expect("expected policy wall");
+        let step_req = format!(
+            r#"{{"graph":{},"axes":["weight_a","weight_b","weight_c","alert_threshold"],"params":{{"signal_a":"80","signal_b":"40","signal_c":"20","signal_d":"10","weight_a":"30","weight_b":"25","weight_c":"15","alert_threshold":"50"}},"outputs":["weighted_score","verdict"],"step_wall":{},"nudge":"1/100"}}"#,
+            g, policy_wall_id
+        );
+        let step = parse_json(&dispatch_local_cell(&step_req)).unwrap();
+        let JsonValue::Object(sobj) = &step else {
+            panic!("expected object");
+        };
+        assert_eq!(sobj.get("ok"), Some(&JsonValue::Bool(true)));
+        assert_eq!(
+            sobj.get("kind"),
+            Some(&JsonValue::Str("local_cell_step".to_string()))
+        );
+        assert_eq!(sobj.get("same_cell"), Some(&JsonValue::Bool(false)));
+
+        // Reject compact + step_wall and nudge without step_wall fail-closed.
+        let bad1 = parse_json(&dispatch_local_cell(&format!(
+            r#"{{"graph":{},"compact":true,"step_wall":0}}"#,
+            g
+        )))
+        .unwrap();
+        assert!(
+            matches!(bad1, JsonValue::Object(m) if m.get("ok") == Some(&JsonValue::Bool(false)))
+        );
+        let bad2 = parse_json(&dispatch_local_cell(&format!(
+            r#"{{"graph":{},"nudge":"1/10"}}"#,
+            g
+        )))
+        .unwrap();
+        assert!(
+            matches!(bad2, JsonValue::Object(m) if m.get("ok") == Some(&JsonValue::Bool(false)))
         );
     }
 }
