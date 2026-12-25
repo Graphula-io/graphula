@@ -434,12 +434,14 @@ pub fn discretize_set_axis(
     let total_raw = 1usize << k;
 
     // Prepare base sweep state with `axis` driven by enumeration.
+    let plan = crate::plan::EvalPlan::compile(graph)?;
+    let mut scratch = crate::plan::EvalScratch::new();
     let mut sweep_state = state.clone();
     sweep_state.missing_circumstances.remove(axis);
     sweep_state
         .set_circumstances
         .insert(axis.to_string(), BTreeSet::new());
-    let base_check = eval_point(graph, &sweep_state, None, &out_ids)?;
+    let base_check = plan.eval_point_by_names(&sweep_state, &out_ids, &mut scratch)?;
 
     type EvalTuple = (
         BTreeMap<String, Outcome<ScalarValue>>,
@@ -462,7 +464,7 @@ pub fn discretize_set_axis(
         sweep_state
             .set_circumstances
             .insert(axis.to_string(), mask_to_set(&read_members, mask));
-        let ev = eval_point(graph, &sweep_state, None, &out_ids)?;
+        let ev = plan.eval_point_by_names(&sweep_state, &out_ids, &mut scratch)?;
         sigs.push(make_sig(&ev.outputs, &ev.active_branches, &ev.citations));
         evals.push((ev.outputs, ev.active_branches, ev.citations));
     }
@@ -773,12 +775,17 @@ pub fn transition_set_axis(
     let mut keys_pair: Vec<(BTreeMap<String, OutcomeKey>, BTreeMap<String, OutcomeKey>)> =
         Vec::with_capacity(total_raw);
 
+    let plan_a = crate::plan::EvalPlan::compile(graph_a)?;
+    let plan_b = crate::plan::EvalPlan::compile(graph_b)?;
+    let mut scratch_a = crate::plan::EvalScratch::new();
+    let mut scratch_b = crate::plan::EvalScratch::new();
+
     for mask in 0..total_raw {
         let s = mask_to_set(&read_members, mask);
         st_a.set_circumstances.insert(axis.to_string(), s.clone());
         st_b.set_circumstances.insert(axis.to_string(), s);
-        let eva = eval_point(graph_a, &st_a, None, &out_ids)?;
-        let evb = eval_point(graph_b, &st_b, None, &out_ids)?;
+        let eva = plan_a.eval_point_by_names(&st_a, &out_ids, &mut scratch_a)?;
+        let evb = plan_b.eval_point_by_names(&st_b, &out_ids, &mut scratch_b)?;
         let ka: BTreeMap<String, OutcomeKey> = eva
             .outputs
             .iter()
@@ -1019,7 +1026,9 @@ pub fn flip_set_axis(
     let target_nodes: Vec<String> = target_node_set.into_iter().collect();
     let node_list: Vec<String> = req_nodes.into_iter().collect();
 
-    let start_eval = eval_point(graph, state, None, &node_list)?;
+    let plan = crate::plan::EvalPlan::compile(graph)?;
+    let mut scratch = crate::plan::EvalScratch::new();
+    let start_eval = plan.eval_point_by_names(state, &node_list, &mut scratch)?;
     let start_set = start_eval
         .set_circumstances
         .get(axis)
@@ -1084,7 +1093,7 @@ pub fn flip_set_axis(
             probe_state
                 .set_circumstances
                 .insert(axis.to_string(), cand_set.clone());
-            let ev = eval_point(graph, &probe_state, None, &node_list)?;
+            let ev = plan.eval_point_by_names(&probe_state, &node_list, &mut scratch)?;
             let ok = targets.iter().all(|c| {
                 ev.outputs
                     .get(c.node_id())
@@ -1181,6 +1190,8 @@ pub fn analyze_set_axis_sensitivity(
 
     let mut probe_state = state.clone();
     probe_state.missing_circumstances.remove(axis);
+    let plan = crate::plan::EvalPlan::compile(graph)?;
+    let mut scratch = crate::plan::EvalScratch::new();
 
     // Always evaluate all single-member toggles (distance 1) in O(|read_members|).
     let mut single_member_flips = Vec::new();
@@ -1191,7 +1202,7 @@ pub fn analyze_set_axis_sensitivity(
         probe_state
             .set_circumstances
             .insert(axis.to_string(), cand_set.clone());
-        let ev = eval_point(graph, &probe_state, None, out_ids)?;
+        let ev = plan.eval_point_by_names(&probe_state, out_ids, &mut scratch)?;
         if out_ids
             .iter()
             .any(|oid| ev.outputs[oid] != base_outputs[oid])
@@ -1238,7 +1249,7 @@ pub fn analyze_set_axis_sensitivity(
                     probe_state
                         .set_circumstances
                         .insert(axis.to_string(), cand_set.clone());
-                    let ev = eval_point(graph, &probe_state, None, out_ids)?;
+                    let ev = plan.eval_point_by_names(&probe_state, out_ids, &mut scratch)?;
                     if out_ids
                         .iter()
                         .any(|oid| ev.outputs[oid] != base_outputs[oid])
@@ -1316,6 +1327,8 @@ pub(crate) fn find_nearest_set_flips_for_omission(
     let read_members: Vec<String> = read_set.iter().cloned().collect();
     let mut probe_state = rec_state.clone();
     probe_state.missing_circumstances.remove(axis);
+    let plan = crate::plan::EvalPlan::compile(graph)?;
+    let mut scratch = crate::plan::EvalScratch::new();
 
     let mut flips: BTreeMap<String, (BTreeSet<String>, Option<usize>, Outcome<ScalarValue>)> =
         BTreeMap::new();
@@ -1331,7 +1344,7 @@ pub(crate) fn find_nearest_set_flips_for_omission(
                 probe_state
                     .set_circumstances
                     .insert(axis.to_string(), cand_set.clone());
-                let ev = eval_point(graph, &probe_state, None, out_ids)?;
+                let ev = plan.eval_point_by_names(&probe_state, out_ids, &mut scratch)?;
                 for oid in out_ids {
                     if !remaining.contains(oid) {
                         continue;
@@ -1367,7 +1380,7 @@ pub(crate) fn find_nearest_set_flips_for_omission(
                 probe_state
                     .set_circumstances
                     .insert(axis.to_string(), cand_set.clone());
-                let ev = eval_point(graph, &probe_state, None, out_ids)?;
+                let ev = plan.eval_point_by_names(&probe_state, out_ids, &mut scratch)?;
                 for oid in out_ids {
                     if !remaining.contains(oid) {
                         continue;

@@ -425,6 +425,8 @@ fn calibrate_single(
     let mut branch_map: BTreeMap<String, BranchBlame> = BTreeMap::new();
     let mut error_forensics: Vec<ErrorForensic> = Vec::new();
     let mut row_correct: BTreeMap<String, bool> = BTreeMap::new();
+    let plan = crate::plan::EvalPlan::compile(graph)?;
+    let mut scratch = crate::plan::EvalScratch::new();
 
     for rec in records {
         let Some(exp) = rec.expected.get(output) else {
@@ -432,7 +434,7 @@ fn calibrate_single(
         };
         labeled_records += 1;
 
-        let ev = eval_point(graph, &rec.state, None, &out_list)?;
+        let ev = plan.eval_point_by_names(&rec.state, &out_list, &mut scratch)?;
         let out_val = ev.outputs.get(output).ok_or_else(|| {
             CoreError::Internal(format!("missing output '{}' in point eval", output))
         })?;

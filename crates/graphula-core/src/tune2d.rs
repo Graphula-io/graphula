@@ -11,7 +11,7 @@ use crate::calibrate::{
     ensure_categorical_output, eval_confusion_metrics, ConfusionEval, LabeledRecord, PredClass,
     TuneConstraints, TuneObjective,
 };
-use crate::engine::{eval_point, StateInput};
+use crate::engine::StateInput;
 use crate::margin::{cell_bbox_margin_upper_bound, region_max_margin};
 use crate::poly2d::{discretize_2d_output_cells, shared_edge, CellFormula2D, Point2D, Polygon};
 use crate::pwa::{CoreError, ScalarValue};
@@ -1009,13 +1009,15 @@ fn count_by_evaluation(
     let axis_y_key = axis_y.to_string();
     let mut tuples = Vec::with_capacity(cells.len());
     let mut classes = Vec::with_capacity(cells.len());
+    let plan = crate::plan::EvalPlan::compile(graph)?;
+    let mut scratch = crate::plan::EvalScratch::new();
     for (witness, _) in cells {
         let mut tuple = Tuple::default();
         let mut of_cell = Vec::with_capacity(records.len());
         for (st, truth_pos) in records.iter_mut() {
             st.params.insert(axis_x_key.clone(), Some(witness.x));
             st.params.insert(axis_y_key.clone(), Some(witness.y));
-            let ev = eval_point(graph, st, None, &out_list)?;
+            let ev = plan.eval_point_by_names(st, &out_list, &mut scratch)?;
             counters.point_evaluations += 1;
             let out_val = ev.outputs.get(output).ok_or_else(|| {
                 CoreError::Internal(format!("missing output '{}' in 2D witness eval", output))

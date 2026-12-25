@@ -1178,10 +1178,9 @@ pub fn eval_point(
     axis_window: Option<(&str, Rational, Rational)>,
     requested_outputs: &[String],
 ) -> Result<PointEval, CoreError> {
-    let resolved = state.resolve_inputs(graph, &[])?;
-    let output_ids = select_outputs(graph, requested_outputs)?;
-
     if let Some((axis, lo, hi)) = axis_window {
+        let resolved = state.resolve_inputs(graph, &[])?;
+        let output_ids = select_outputs(graph, requested_outputs)?;
         let axis_val = resolved
             .params
             .get(axis)

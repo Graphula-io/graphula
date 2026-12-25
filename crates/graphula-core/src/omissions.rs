@@ -3,7 +3,9 @@ use std::collections::{BTreeMap, BTreeSet};
 use graphula_ir::{CircumstanceKind, FormulaGraph, JsonValue, Outcome, Rational, SCHEMA_V1};
 
 use crate::analysis::BatchRecord;
-use crate::engine::{discretize_1d, eval_point, select_outputs, Regime};
+#[cfg(test)]
+use crate::engine::eval_point;
+use crate::engine::{discretize_1d, select_outputs, Regime};
 use crate::pwa::{CellFormula, CoreError, Interval, ScalarValue};
 use crate::set_axis::{find_nearest_set_flips_for_omission, format_set_exact};
 
@@ -247,13 +249,15 @@ pub fn audit_omissions(
     let mut all_changes = Vec::new();
     let mut records_with_changes = 0usize;
     let mut records_with_unproven = 0usize;
+    let plan = crate::plan::EvalPlan::compile(graph)?;
+    let mut scratch = crate::plan::EvalScratch::new();
 
     for rec in records {
         let mut rec_state = rec.state.clone();
         if config.strict_missing {
             rec_state.strict_missing = true;
         }
-        let base = eval_point(graph, &rec_state, None, &out_ids)?;
+        let base = plan.eval_point_by_names(&rec_state, &out_ids, &mut scratch)?;
         let mut audited_inputs = Vec::new();
         let mut candidate_safe: Vec<SafeCandidate> = Vec::new();
         let mut sensitive_set = BTreeSet::new();
@@ -293,7 +297,8 @@ pub fn audit_omissions(
                     let mut probe_state = rec_state.clone();
                     probe_state.set_circumstances.remove(&cdef.name);
                     probe_state.missing_circumstances.insert(cdef.name.clone());
-                    let probe_eval = eval_point(graph, &probe_state, None, &out_ids)?;
+                    let probe_eval =
+                        plan.eval_point_by_names(&probe_state, &out_ids, &mut scratch)?;
                     for oid in &out_ids {
                         if probe_eval.outputs[oid] != base.outputs[oid] {
                             rec_changes.push(OmissionChange {
@@ -333,7 +338,8 @@ pub fn audit_omissions(
                     probe_state
                         .set_circumstances
                         .insert(cdef.name.clone(), bound_set.clone());
-                    let probe_eval = eval_point(graph, &probe_state, None, &out_ids)?;
+                    let probe_eval =
+                        plan.eval_point_by_names(&probe_state, &out_ids, &mut scratch)?;
                     for oid in &out_ids {
                         if probe_eval.outputs[oid] != base.outputs[oid] {
                             rec_changes.push(OmissionChange {
@@ -452,7 +458,7 @@ pub fn audit_omissions(
                 let mut probe_state = rec_state.clone();
                 probe_state.circumstances.remove(&cdef.name);
                 probe_state.missing_circumstances.insert(cdef.name.clone());
-                let probe_eval = eval_point(graph, &probe_state, None, &out_ids)?;
+                let probe_eval = plan.eval_point_by_names(&probe_state, &out_ids, &mut scratch)?;
                 for oid in &out_ids {
                     if probe_eval.outputs[oid] != base.outputs[oid] {
                         rec_changes.push(OmissionChange {
@@ -484,7 +490,7 @@ pub fn audit_omissions(
                 probe_state
                     .circumstances
                     .insert(cdef.name.clone(), alt.clone());
-                let probe_eval = eval_point(graph, &probe_state, None, &out_ids)?;
+                let probe_eval = plan.eval_point_by_names(&probe_state, &out_ids, &mut scratch)?;
                 for oid in &out_ids {
                     if probe_eval.outputs[oid] != base.outputs[oid] {
                         rec_changes.push(OmissionChange {
@@ -552,7 +558,7 @@ pub fn audit_omissions(
             if base_val.is_some() {
                 let mut probe_state = rec_state.clone();
                 probe_state.params.insert(pdef.name.clone(), None);
-                match eval_point(graph, &probe_state, None, &out_ids) {
+                match plan.eval_point_by_names(&probe_state, &out_ids, &mut scratch) {
                     Ok(probe_eval) => {
                         for oid in &out_ids {
                             if probe_eval.outputs[oid] != base.outputs[oid] {
@@ -599,7 +605,7 @@ pub fn audit_omissions(
                 probe_state
                     .params
                     .insert(pdef.name.clone(), Some(bound_val));
-                match eval_point(graph, &probe_state, None, &out_ids) {
+                match plan.eval_point_by_names(&probe_state, &out_ids, &mut scratch) {
                     Ok(probe_eval) => {
                         for oid in &out_ids {
                             if probe_eval.outputs[oid] != base.outputs[oid] {
@@ -683,15 +689,18 @@ pub fn audit_omissions(
                                         let mut eval_pt = if attained { at } else { mid };
                                         let mut probe_state = rec_state.clone();
                                         probe_state.params.insert(pdef.name.clone(), Some(eval_pt));
-                                        let mut probe_eval =
-                                            match eval_point(graph, &probe_state, None, &out_ids) {
-                                                Ok(ev) => ev,
-                                                Err(CoreError::Rational(_)) => {
-                                                    sweep_overflow = true;
-                                                    continue;
-                                                }
-                                                Err(e) => return Err(e),
-                                            };
+                                        let mut probe_eval = match plan.eval_point_by_names(
+                                            &probe_state,
+                                            &out_ids,
+                                            &mut scratch,
+                                        ) {
+                                            Ok(ev) => ev,
+                                            Err(CoreError::Rational(_)) => {
+                                                sweep_overflow = true;
+                                                continue;
+                                            }
+                                            Err(e) => return Err(e),
+                                        };
                                         if probe_eval.outputs[oid] == *base_out {
                                             // Sloped affine regime whose endpoint or midpoint hits
                                             // the unique root f(eval_pt) == base_out: step to a
@@ -713,11 +722,10 @@ pub fn audit_omissions(
                                             probe_state
                                                 .params
                                                 .insert(pdef.name.clone(), Some(eval_pt));
-                                            probe_eval = match eval_point(
-                                                graph,
+                                            probe_eval = match plan.eval_point_by_names(
                                                 &probe_state,
-                                                None,
                                                 &out_ids,
+                                                &mut scratch,
                                             ) {
                                                 Ok(ev) => ev,
                                                 Err(CoreError::Rational(_)) => {
@@ -749,15 +757,18 @@ pub fn audit_omissions(
                                         let mut eval_pt = mid;
                                         let mut probe_state = rec_state.clone();
                                         probe_state.params.insert(pdef.name.clone(), Some(eval_pt));
-                                        let mut probe_eval =
-                                            match eval_point(graph, &probe_state, None, &out_ids) {
-                                                Ok(ev) => ev,
-                                                Err(CoreError::Rational(_)) => {
-                                                    sweep_overflow = true;
-                                                    continue;
-                                                }
-                                                Err(e) => return Err(e),
-                                            };
+                                        let mut probe_eval = match plan.eval_point_by_names(
+                                            &probe_state,
+                                            &out_ids,
+                                            &mut scratch,
+                                        ) {
+                                            Ok(ev) => ev,
+                                            Err(CoreError::Rational(_)) => {
+                                                sweep_overflow = true;
+                                                continue;
+                                            }
+                                            Err(e) => return Err(e),
+                                        };
                                         if probe_eval.outputs[oid] == *base_out {
                                             let alt_pt = match pick_interior_witness_avoiding(
                                                 &reg.interval,
@@ -775,11 +786,10 @@ pub fn audit_omissions(
                                             probe_state
                                                 .params
                                                 .insert(pdef.name.clone(), Some(eval_pt));
-                                            probe_eval = match eval_point(
-                                                graph,
+                                            probe_eval = match plan.eval_point_by_names(
                                                 &probe_state,
-                                                None,
                                                 &out_ids,
+                                                &mut scratch,
                                             ) {
                                                 Ok(ev) => ev,
                                                 Err(CoreError::Rational(_)) => {
@@ -897,7 +907,8 @@ pub fn audit_omissions(
                     }
                 }
             }
-            let joint_changed = match eval_point(graph, &joint_state, None, &out_ids) {
+            let joint_changed = match plan.eval_point_by_names(&joint_state, &out_ids, &mut scratch)
+            {
                 Ok(joint_eval) => out_ids
                     .iter()
                     .any(|oid| joint_eval.outputs[oid] != base.outputs[oid]),

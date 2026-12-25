@@ -2841,7 +2841,7 @@ mod tests {
         );
         assert_eq!(sobj.get("same_cell"), Some(&JsonValue::Bool(false)));
 
-        // Reject compact + step_wall and nudge without step_wall fail-closed.
+        // Reject compact + step_wall, nudge without step_wall, and negative step_wall fail-closed.
         let bad1 = parse_json(&dispatch_local_cell(&format!(
             r#"{{"graph":{},"compact":true,"step_wall":0}}"#,
             g
@@ -2858,5 +2858,60 @@ mod tests {
         assert!(
             matches!(bad2, JsonValue::Object(m) if m.get("ok") == Some(&JsonValue::Bool(false)))
         );
+        let bad3 = parse_json(&dispatch_local_cell(&format!(
+            r#"{{"graph":{},"step_wall":-1}}"#,
+            g
+        )))
+        .unwrap();
+        assert!(
+            matches!(bad3, JsonValue::Object(m) if m.get("ok") == Some(&JsonValue::Bool(false)))
+        );
+
+        // Set-valued pure-set graph exercised directly through the extern "C" ABI + NULL/bad UTF-8 guards.
+        let set_graph = r#"{"schema":"graphula/v1","id":"ffi-set-lc","title":"FFI Set","circumstances":[{"name":"surface","kind":"set","values":["web","db"],"default":["web"]}],"params":[],"nodes":[{"id":"tier","expr":{"op":"when","label":"db_g","cond":{"op":"set_contains","name":"surface","values":["db"]},"then":{"op":"sym","value":"strict"},"else":{"op":"sym","value":"standard"}}}]}"#;
+        let set_req = format!(
+            r#"{{"graph":{},"axes":["surface"],"set_circumstances":{{"surface":["web"]}},"outputs":["tier"]}}"#,
+            set_graph
+        );
+        let c_req = CString::new(set_req).unwrap();
+        let raw_ptr = unsafe { graphula_local_cell_json(c_req.as_ptr()) };
+        assert!(!raw_ptr.is_null());
+        let set_resp = unsafe { CStr::from_ptr(raw_ptr).to_string_lossy().into_owned() };
+        unsafe { graphula_free_string(raw_ptr) };
+        let JsonValue::Object(set_obj) = parse_json(&set_resp).unwrap() else {
+            panic!("expected object");
+        };
+        assert_eq!(set_obj.get("ok"), Some(&JsonValue::Bool(true)));
+        assert_eq!(set_obj.get("dimension"), Some(&JsonValue::Int(0)));
+        assert_eq!(
+            set_obj.get("active_set_axes"),
+            Some(&JsonValue::Array(vec![JsonValue::Str(
+                "surface".to_string()
+            )]))
+        );
+        let JsonValue::Array(sa) = set_obj.get("set_axes").unwrap() else {
+            panic!("expected set_axes array");
+        };
+        assert_eq!(sa.len(), 1);
+
+        // C ABI NULL and invalid UTF-8 inputs must return ok:false JSON without panicking.
+        let null_ptr = unsafe { graphula_local_cell_json(std::ptr::null()) };
+        assert!(!null_ptr.is_null());
+        let null_resp = unsafe { CStr::from_ptr(null_ptr).to_string_lossy().into_owned() };
+        unsafe { graphula_free_string(null_ptr) };
+        assert!(matches!(
+            parse_json(&null_resp).unwrap(),
+            JsonValue::Object(m) if m.get("ok") == Some(&JsonValue::Bool(false))
+        ));
+
+        let bad_utf8: [u8; 3] = [0xff, 0xfe, 0x00];
+        let utf8_ptr = unsafe { graphula_local_cell_json(bad_utf8.as_ptr() as *const c_char) };
+        assert!(!utf8_ptr.is_null());
+        let utf8_resp = unsafe { CStr::from_ptr(utf8_ptr).to_string_lossy().into_owned() };
+        unsafe { graphula_free_string(utf8_ptr) };
+        assert!(matches!(
+            parse_json(&utf8_resp).unwrap(),
+            JsonValue::Object(m) if m.get("ok") == Some(&JsonValue::Bool(false))
+        ));
     }
 }

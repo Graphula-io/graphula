@@ -3,9 +3,10 @@ use std::fs::File;
 use std::io::{self, BufReader, BufWriter, Write};
 
 use graphula_core::{
-    batch_eval_parallel, batch_eval_stream, format_human_rational, format_pct, parse_batch_jsonl,
-    rank_axes, set_axis_sensitivity_json, BatchEvalItem, BatchReport, BatchSummary,
-    BoundaryJumpInfo, CoreError, RankAxesReport, ScalarValue, StateInput, MAX_BATCH_JOBS,
+    batch_eval_parallel, batch_eval_stream_formatted, format_human_rational, format_pct,
+    parse_batch_jsonl, rank_axes, set_axis_sensitivity_json, BatchEvalItem, BatchReport,
+    BatchSummary, BoundaryJumpInfo, CoreError, RankAxesReport, ScalarValue, StateInput,
+    MAX_BATCH_JOBS,
 };
 use graphula_ir::{
     write_escaped_json_string, FormulaGraph, JsonValue, Outcome, Rational, SCHEMA_V1,
@@ -173,77 +174,67 @@ fn run_batch_stream_jsonl(
     jobs: usize,
 ) -> Result<(), String> {
     let mut writer = BufWriter::with_capacity(64 * 1024, io::stdout().lock());
-    let mut line_buf = String::with_capacity(1024);
-    let mut broken_pipe = false;
 
-    let mut write_line = |buf: &str| -> Result<(), CoreError> {
-        if broken_pipe {
-            return Ok(());
+    let format_item = |it: &BatchEvalItem, out: &mut String| {
+        if drifted_only && !it.drifted {
+            return;
         }
+        write_batch_item_compact(out, it);
+        out.push('\n');
+    };
+
+    let mut write_chunk = |buf: &str| -> Result<bool, CoreError> {
         if let Err(err) = writer.write_all(buf.as_bytes()) {
             if err.kind() == io::ErrorKind::BrokenPipe {
-                broken_pipe = true;
-                return Ok(());
+                return Ok(false);
             }
             return Err(CoreError::InvalidInput(format!(
                 "failed writing to stdout: {}",
                 err
             )));
         }
-        Ok(())
+        Ok(true)
     };
 
-    let summary = if input_path == "-" {
+    let (summary, stopped_early) = if input_path == "-" {
         let reader = BufReader::with_capacity(64 * 1024, io::stdin());
-        batch_eval_stream(
+        batch_eval_stream_formatted(
             graph_a,
             graph_b,
             reader,
             outputs,
             strict_missing,
             jobs,
-            |it| {
-                if drifted_only && !it.drifted {
-                    return Ok(());
-                }
-                line_buf.clear();
-                write_batch_item_compact(&mut line_buf, it);
-                line_buf.push('\n');
-                write_line(&line_buf)
-            },
+            format_item,
+            &mut write_chunk,
         )
         .map_err(|e| e.to_string())?
     } else {
         let file = File::open(input_path)
             .map_err(|e| format!("failed to read '{}': {}", input_path, e))?;
         let reader = BufReader::with_capacity(64 * 1024, file);
-        batch_eval_stream(
+        batch_eval_stream_formatted(
             graph_a,
             graph_b,
             reader,
             outputs,
             strict_missing,
             jobs,
-            |it| {
-                if drifted_only && !it.drifted {
-                    return Ok(());
-                }
-                line_buf.clear();
-                write_batch_item_compact(&mut line_buf, it);
-                line_buf.push('\n');
-                write_line(&line_buf)
-            },
+            format_item,
+            &mut write_chunk,
         )
         .map_err(|e| e.to_string())?
     };
 
-    let mut summary_line = batch_summary_to_json(&summary).to_compact_string();
-    summary_line.push('\n');
-    write_line(&summary_line).map_err(|e| e.to_string())?;
-    if !broken_pipe {
-        if let Err(err) = writer.flush() {
-            if err.kind() != io::ErrorKind::BrokenPipe {
-                return Err(format!("failed flushing stdout: {}", err));
+    if !stopped_early {
+        let mut summary_line = batch_summary_to_json(&summary).to_compact_string();
+        summary_line.push('\n');
+        let ok = write_chunk(&summary_line).map_err(|e| e.to_string())?;
+        if ok {
+            if let Err(err) = writer.flush() {
+                if err.kind() != io::ErrorKind::BrokenPipe {
+                    return Err(format!("failed flushing stdout: {}", err));
+                }
             }
         }
     }

@@ -319,3 +319,112 @@ fn batch_rejects_invalid_jobs_and_conflicting_json_jsonl_flags() {
         assert!(!out.status.success(), "expected failure for {:?}", bad_args);
     }
 }
+
+#[test]
+fn batch_jsonl_midstream_error_and_broken_pipe_under_jobs_4() {
+    use std::io::{BufRead, BufReader};
+    use std::process::Stdio;
+
+    let g1 = fixture("web-categorization.json");
+    let pid = std::process::id();
+
+    // 1. Malformed line at record 600 of 1,500 fails cleanly under --jobs 4 without deadlock
+    let bad_path = std::env::temp_dir().join(format!("graphula_bad_mid_{}.jsonl", pid));
+    let mut bad_buf = String::new();
+    for i in 0..1500 {
+        if i == 600 {
+            bad_buf.push_str("{\"id\":\"r-bad\",\"params\":{\"lexical_entropy\":12.5}}\n");
+        } else {
+            bad_buf.push_str(&format!(
+                "{{\"id\":\"r-{}\",\"params\":{{\"lexical_entropy\":\"{}\",\"brand_similarity\":\"30\",\"script_obfuscation\":\"20\"}}}}\n",
+                i,
+                i % 100
+            ));
+        }
+    }
+    std::fs::write(&bad_path, &bad_buf).unwrap();
+    let bad_s = bad_path.to_str().unwrap().to_string();
+    for jobs in ["1", "4"] {
+        let out = Command::new(bin())
+            .args(["batch", &g1, "--input", &bad_s, "--jsonl", "--jobs", jobs])
+            .output()
+            .unwrap();
+        assert!(
+            !out.status.success(),
+            "jobs={} must fail on mid-stream float",
+            jobs
+        );
+        let stderr = String::from_utf8_lossy(&out.stderr);
+        assert!(
+            stderr.contains("601"),
+            "jobs={} expected line 601 error, got: {}",
+            jobs,
+            stderr
+        );
+    }
+    let _ = std::fs::remove_file(&bad_path);
+
+    // 2. Empty (0-record) stream succeeds cleanly under --jobs 1 and --jobs 4
+    let empty_path = std::env::temp_dir().join(format!("graphula_empty_{}.jsonl", pid));
+    std::fs::write(&empty_path, "\n  \n").unwrap();
+    let empty_s = empty_path.to_str().unwrap().to_string();
+    for jobs in ["1", "4"] {
+        let out = Command::new(bin())
+            .args(["batch", &g1, "--input", &empty_s, "--jsonl", "--jobs", jobs])
+            .output()
+            .unwrap();
+        assert!(
+            out.status.success(),
+            "empty stream failed for jobs={}",
+            jobs
+        );
+        let (items, sum) = parse_jsonl_stream(&String::from_utf8(out.stdout).unwrap());
+        assert!(items.is_empty());
+        let JsonValue::Object(m) = sum else {
+            panic!("expected summary object");
+        };
+        assert_eq!(m.get("total_records"), Some(&JsonValue::Int(0)));
+    }
+    let _ = std::fs::remove_file(&empty_path);
+
+    // 3. BrokenPipe on stdout cancels --jobs 4 cleanly with exit 0
+    let big_path = std::env::temp_dir().join(format!("graphula_pipe_{}.jsonl", pid));
+    let mut big_buf = String::with_capacity(200_000);
+    for i in 0..2000 {
+        big_buf.push_str(&format!(
+            "{{\"id\":\"p-{}\",\"params\":{{\"lexical_entropy\":\"{}\",\"brand_similarity\":\"40\",\"script_obfuscation\":\"25\"}}}}\n",
+            i,
+            i % 100
+        ));
+    }
+    std::fs::write(&big_path, &big_buf).unwrap();
+    let mut child = Command::new(bin())
+        .args([
+            "batch",
+            &g1,
+            "--input",
+            big_path.to_str().unwrap(),
+            "--jsonl",
+            "--jobs",
+            "4",
+        ])
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    {
+        let stdout = child.stdout.take().unwrap();
+        let mut reader = BufReader::new(stdout);
+        let mut line = String::new();
+        let n = reader.read_line(&mut line).unwrap();
+        assert!(n > 0);
+        // Drop stdout pipe immediately after reading 1 line
+    }
+    let status = child.wait().unwrap();
+    assert!(
+        status.success(),
+        "BrokenPipe on batch --jsonl --jobs 4 should exit 0 cleanly, got {:?}",
+        status
+    );
+    let _ = std::fs::remove_file(&big_path);
+}

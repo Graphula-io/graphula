@@ -794,7 +794,7 @@ pub fn parse_batch_jsonl(jsonl: &str) -> Result<Vec<BatchRecord>, CoreError> {
 fn outcome_bucket_label(o: &Outcome<ScalarValue>) -> String {
     match o {
         Outcome::Determined(ScalarValue::Sym(s)) => s.clone(),
-        Outcome::Determined(ScalarValue::Num(r)) => r.to_exact_string(),
+        Outcome::Determined(ScalarValue::Num(_)) => "determined:num".to_string(),
         Outcome::Determined(ScalarValue::Set(set)) => {
             let items: Vec<&str> = set.iter().map(|s| s.as_str()).collect();
             format!("{{{}}}", items.join(","))
@@ -1220,4 +1220,250 @@ where
     });
 
     Ok((collector_res?, worker_counts))
+}
+
+/// Streams JSONL records in constant memory across `jobs` stdlib threads, formatting each
+/// record on the worker thread into a per-chunk buffer (eliminating cross-thread `BatchEvalItem`
+/// deallocation and single-thread serialization bottlenecks) and delivering formatted chunks in
+/// strict input order.
+///
+/// Returning `Ok(false)` from `on_chunk` cancels workers immediately (e.g. on `BrokenPipe`) and
+/// returns `Ok((summary, true))`.
+#[allow(clippy::too_many_arguments)]
+pub fn batch_eval_stream_formatted<R, F, W>(
+    graph_a: &FormulaGraph,
+    graph_b: Option<&FormulaGraph>,
+    mut reader: R,
+    requested_outputs: &[String],
+    strict_missing: bool,
+    jobs: usize,
+    format_item: F,
+    mut on_chunk: W,
+) -> Result<(BatchSummary, bool), CoreError>
+where
+    R: BufRead + Send,
+    F: Fn(&BatchEvalItem, &mut String) + Sync,
+    W: FnMut(&str) -> Result<bool, CoreError>,
+{
+    let jobs = validate_jobs(jobs)?;
+    let engine = BatchEngine::compile(graph_a, graph_b, requested_outputs)?;
+    if jobs == 1 {
+        let mut scratch_a = EvalScratch::new();
+        let mut scratch_b = EvalScratch::new();
+        let mut summary = engine.new_summary();
+        let mut line_buf = String::new();
+        let mut out_buf = String::with_capacity(64 * 1024);
+        let mut line_num = 0usize;
+        let mut stopped_early = false;
+        loop {
+            line_buf.clear();
+            let n = reader.read_line(&mut line_buf).map_err(|e| {
+                CoreError::InvalidInput(format!("failed reading batch stream: {}", e))
+            })?;
+            if n == 0 {
+                break;
+            }
+            line_num += 1;
+            let Some(rec) = parse_batch_line(&line_buf, line_num, strict_missing)? else {
+                continue;
+            };
+            let item = engine.eval_record(&rec, &mut scratch_a, &mut scratch_b)?;
+            summary.record_item(&item)?;
+            format_item(&item, &mut out_buf);
+            if out_buf.len() >= 32 * 1024 {
+                if !on_chunk(&out_buf)? {
+                    stopped_early = true;
+                    break;
+                }
+                out_buf.clear();
+            }
+        }
+        if !stopped_early && !out_buf.is_empty() && !on_chunk(&out_buf)? {
+            stopped_early = true;
+        }
+        return Ok((summary, stopped_early));
+    }
+
+    let max_inflight = jobs.saturating_mul(2).max(2);
+    let queue = BoundedWorkQueue::new(max_inflight);
+    let (tx, rx) = mpsc::channel::<(u64, Result<(String, BatchSummary), CoreError>)>();
+    let engine_ref = &engine;
+    let queue_ref = &queue;
+    let format_ref = &format_item;
+
+    let res = std::thread::scope(|s| {
+        let reader_handle = std::thread::Builder::new()
+            .spawn_scoped(s, move || {
+                let mut seq = 0u64;
+                let mut line_num = 0usize;
+                let mut line_buf = String::with_capacity(512);
+                let mut lines: Vec<(usize, String)> = Vec::with_capacity(STREAM_CHUNK_LINES);
+                loop {
+                    if queue_ref.cancel.load(Ordering::Acquire) {
+                        queue_ref.finish_reader(None);
+                        return;
+                    }
+                    line_buf.clear();
+                    match reader.read_line(&mut line_buf) {
+                        Ok(0) => {
+                            if !lines.is_empty() {
+                                let _ = queue_ref.push(StreamChunk { seq, lines });
+                            }
+                            queue_ref.finish_reader(None);
+                            return;
+                        }
+                        Ok(_) => {
+                            line_num += 1;
+                            if line_buf.trim().is_empty() {
+                                continue;
+                            }
+                            lines.push((line_num, line_buf.clone()));
+                            if lines.len() >= STREAM_CHUNK_LINES {
+                                let batch = std::mem::replace(
+                                    &mut lines,
+                                    Vec::with_capacity(STREAM_CHUNK_LINES),
+                                );
+                                if !queue_ref.push(StreamChunk { seq, lines: batch }) {
+                                    queue_ref.finish_reader(None);
+                                    return;
+                                }
+                                seq += 1;
+                            }
+                        }
+                        Err(e) => {
+                            if !lines.is_empty() {
+                                let _ = queue_ref.push(StreamChunk { seq, lines });
+                            }
+                            queue_ref.finish_reader(Some(CoreError::InvalidInput(format!(
+                                "failed reading batch stream: {}",
+                                e
+                            ))));
+                            return;
+                        }
+                    }
+                }
+            })
+            .expect("failed to spawn batch reader thread");
+
+        let mut worker_handles = Vec::with_capacity(jobs);
+        for _ in 0..jobs {
+            let tx_w = tx.clone();
+            let handle = std::thread::Builder::new()
+                .stack_size(8 * 1024 * 1024)
+                .spawn_scoped(s, move || {
+                    let mut scratch_a = EvalScratch::new();
+                    let mut scratch_b = EvalScratch::new();
+                    while let Some(chunk) = queue_ref.pop() {
+                        let mut chunk_buf = String::with_capacity(chunk.lines.len() * 192);
+                        let mut partial = engine_ref.new_summary();
+                        let mut chunk_err: Option<CoreError> = None;
+                        for (ln, raw) in chunk.lines {
+                            if queue_ref.cancel.load(Ordering::Acquire) {
+                                break;
+                            }
+                            match parse_batch_line(&raw, ln, strict_missing) {
+                                Ok(Some(rec)) => {
+                                    match engine_ref.eval_record(
+                                        &rec,
+                                        &mut scratch_a,
+                                        &mut scratch_b,
+                                    ) {
+                                        Ok(item) => {
+                                            if let Err(e) = partial.record_item(&item) {
+                                                chunk_err = Some(e);
+                                                break;
+                                            }
+                                            format_ref(&item, &mut chunk_buf);
+                                        }
+                                        Err(e) => {
+                                            chunk_err = Some(e);
+                                            break;
+                                        }
+                                    }
+                                }
+                                Ok(None) => {}
+                                Err(e) => {
+                                    chunk_err = Some(e);
+                                    break;
+                                }
+                            }
+                        }
+                        let payload = match chunk_err {
+                            Some(e) => Err(e),
+                            None => Ok((chunk_buf, partial)),
+                        };
+                        if tx_w.send((chunk.seq, payload)).is_err() {
+                            break;
+                        }
+                    }
+                })
+                .expect("failed to spawn batch worker thread");
+            worker_handles.push(handle);
+        }
+        drop(tx);
+
+        let mut summary = engine_ref.new_summary();
+        let mut pending: BTreeMap<u64, Result<(String, BatchSummary), CoreError>> = BTreeMap::new();
+        let mut next_seq = 0u64;
+        let mut first_err: Option<CoreError> = None;
+        let mut stopped_early = false;
+
+        while let Ok((seq, res)) = rx.recv() {
+            pending.insert(seq, res);
+            while let Some(ordered_res) = pending.remove(&next_seq) {
+                next_seq += 1;
+                queue_ref.retire_one();
+                match ordered_res {
+                    Ok((chunk_buf, partial)) => {
+                        if !chunk_buf.is_empty() {
+                            match on_chunk(&chunk_buf) {
+                                Ok(true) => {}
+                                Ok(false) => {
+                                    stopped_early = true;
+                                    queue_ref.cancel();
+                                    break;
+                                }
+                                Err(e) => {
+                                    first_err = Some(e);
+                                    queue_ref.cancel();
+                                    break;
+                                }
+                            }
+                        }
+                        if let Err(e) = summary.merge(partial) {
+                            first_err = Some(e);
+                            queue_ref.cancel();
+                            break;
+                        }
+                    }
+                    Err(e) => {
+                        first_err = Some(e);
+                        queue_ref.cancel();
+                        break;
+                    }
+                }
+            }
+            if first_err.is_some() || stopped_early {
+                break;
+            }
+        }
+
+        drop(rx);
+        reader_handle.join().expect("batch reader thread panicked");
+        for h in worker_handles {
+            h.join().expect("batch worker thread panicked");
+        }
+
+        if let Some(e) = first_err {
+            Err(e)
+        } else if stopped_early {
+            Ok((summary, true))
+        } else if let Some(e) = queue_ref.take_reader_err() {
+            Err(e)
+        } else {
+            Ok((summary, false))
+        }
+    });
+
+    res
 }
