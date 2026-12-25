@@ -1,10 +1,14 @@
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeMap, BTreeSet, VecDeque};
+use std::io::BufRead;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{mpsc, Condvar, Mutex};
 
 use graphula_ir::{parse_json, CircumstanceKind, FormulaGraph, JsonValue, Outcome, Rational};
 
 use crate::engine::{
     analyze_cliffs, eval_point, select_outputs, Boundary, BoundaryKind, StateInput,
 };
+use crate::plan::{EvalPlan, EvalScratch};
 use crate::pwa::{CoreError, ScalarValue};
 use crate::set_axis::{analyze_set_axis_sensitivity, SetAxisSensitivity};
 
@@ -254,6 +258,369 @@ pub struct BatchEvalItem {
     pub tag_changes: BTreeMap<String, (BTreeSet<String>, BTreeSet<String>)>,
 }
 
+/// Upper ceiling on worker thread count for `batch --jobs N`.
+pub const MAX_BATCH_JOBS: usize = 256;
+
+const STREAM_CHUNK_LINES: usize = 256;
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct BatchSummary {
+    pub graph_a_id: String,
+    pub graph_b_id: Option<String>,
+    pub outputs: Vec<String>,
+    pub total_records: usize,
+    pub defaulted_records: usize,
+    pub drifted_records: usize,
+    pub status_counts: BTreeMap<String, BTreeMap<String, usize>>,
+    pub category_counts: BTreeMap<String, BTreeMap<String, usize>>,
+    pub transition_matrix: BTreeMap<String, BTreeMap<String, usize>>,
+    pub max_numeric_deltas: BTreeMap<String, (String, Rational)>,
+}
+
+impl BatchSummary {
+    pub fn new(graph_a_id: String, graph_b_id: Option<String>, outputs: Vec<String>) -> Self {
+        Self {
+            graph_a_id,
+            graph_b_id,
+            outputs,
+            total_records: 0,
+            defaulted_records: 0,
+            drifted_records: 0,
+            status_counts: BTreeMap::new(),
+            category_counts: BTreeMap::new(),
+            transition_matrix: BTreeMap::new(),
+            max_numeric_deltas: BTreeMap::new(),
+        }
+    }
+
+    pub fn record_item(&mut self, item: &BatchEvalItem) -> Result<(), CoreError> {
+        self.total_records += 1;
+        if !item.defaulted.is_empty() {
+            self.defaulted_records += 1;
+        }
+        for oid in &self.outputs {
+            let val = &item.outputs[oid];
+            *self
+                .status_counts
+                .entry(oid.clone())
+                .or_default()
+                .entry(val.status_tag().to_string())
+                .or_insert(0) += 1;
+            if let Outcome::Determined(ScalarValue::Sym(sym)) = val {
+                *self
+                    .category_counts
+                    .entry(oid.clone())
+                    .or_default()
+                    .entry(sym.clone())
+                    .or_insert(0) += 1;
+            }
+        }
+        if let Some(comp) = &item.compare_outputs {
+            for oid in &self.outputs {
+                let va = &item.outputs[oid];
+                let vb = &comp[oid];
+                match (va, vb) {
+                    (
+                        Outcome::Determined(ScalarValue::Num(_)),
+                        Outcome::Determined(ScalarValue::Num(_)),
+                    ) => {
+                        if let Some(&delta) = item.numeric_deltas.get(oid) {
+                            let abs_d = delta.checked_abs()?;
+                            let replace = match self.max_numeric_deltas.get(oid) {
+                                None => true,
+                                Some((_, prev)) => abs_d > prev.checked_abs()?,
+                            };
+                            if replace {
+                                self.max_numeric_deltas
+                                    .insert(oid.clone(), (item.id.clone(), delta));
+                            }
+                        }
+                    }
+                    (
+                        Outcome::Determined(ScalarValue::Sym(sa)),
+                        Outcome::Determined(ScalarValue::Sym(sb)),
+                    ) => {
+                        let key = format!("{} -> {}", sa, sb);
+                        *self
+                            .transition_matrix
+                            .entry(oid.clone())
+                            .or_default()
+                            .entry(key)
+                            .or_insert(0) += 1;
+                    }
+                    (
+                        Outcome::Determined(ScalarValue::Set(_)),
+                        Outcome::Determined(ScalarValue::Set(_)),
+                    ) => {}
+                    _ => {
+                        let key = format!(
+                            "{} -> {}",
+                            outcome_bucket_label(va),
+                            outcome_bucket_label(vb)
+                        );
+                        *self
+                            .transition_matrix
+                            .entry(oid.clone())
+                            .or_default()
+                            .entry(key)
+                            .or_insert(0) += 1;
+                    }
+                }
+            }
+            if item.drifted {
+                self.drifted_records += 1;
+            }
+        }
+        Ok(())
+    }
+
+    /// Merges a strictly-later chunk's summary into `self`, preserving exact input-order
+    /// first-record tie-breaking on `max_numeric_deltas`.
+    pub fn merge(&mut self, later: BatchSummary) -> Result<(), CoreError> {
+        self.total_records += later.total_records;
+        self.defaulted_records += later.defaulted_records;
+        self.drifted_records += later.drifted_records;
+        for (oid, inner) in later.status_counts {
+            let dst = self.status_counts.entry(oid).or_default();
+            for (k, v) in inner {
+                *dst.entry(k).or_insert(0) += v;
+            }
+        }
+        for (oid, inner) in later.category_counts {
+            let dst = self.category_counts.entry(oid).or_default();
+            for (k, v) in inner {
+                *dst.entry(k).or_insert(0) += v;
+            }
+        }
+        for (oid, inner) in later.transition_matrix {
+            let dst = self.transition_matrix.entry(oid).or_default();
+            for (k, v) in inner {
+                *dst.entry(k).or_insert(0) += v;
+            }
+        }
+        for (oid, (rid, delta)) in later.max_numeric_deltas {
+            let abs_d = delta.checked_abs()?;
+            let replace = match self.max_numeric_deltas.get(&oid) {
+                None => true,
+                Some((_, prev)) => abs_d > prev.checked_abs()?,
+            };
+            if replace {
+                self.max_numeric_deltas.insert(oid, (rid, delta));
+            }
+        }
+        Ok(())
+    }
+
+    pub fn into_report(self, items: Vec<BatchEvalItem>) -> BatchReport {
+        BatchReport {
+            graph_a_id: self.graph_a_id,
+            graph_b_id: self.graph_b_id,
+            outputs: self.outputs,
+            total_records: self.total_records,
+            defaulted_records: self.defaulted_records,
+            drifted_records: self.drifted_records,
+            status_counts: self.status_counts,
+            category_counts: self.category_counts,
+            transition_matrix: self.transition_matrix,
+            max_numeric_deltas: self.max_numeric_deltas,
+            items,
+        }
+    }
+}
+
+/// Precompiled, immutable (`Send + Sync`) evaluator for single- and multi-core batch runs.
+#[derive(Debug, Clone)]
+pub struct BatchEngine {
+    plan_a: EvalPlan,
+    out_indices_a: Vec<usize>,
+    plan_b: Option<(EvalPlan, Vec<usize>)>,
+    out_ids: Vec<String>,
+}
+
+impl BatchEngine {
+    pub fn compile(
+        graph_a: &FormulaGraph,
+        graph_b: Option<&FormulaGraph>,
+        requested_outputs: &[String],
+    ) -> Result<Self, CoreError> {
+        let out_ids = if requested_outputs.is_empty() {
+            let a_ids = select_outputs(graph_a, &[])?;
+            match graph_b {
+                Some(gb) => {
+                    let b_set: BTreeSet<String> = gb.nodes.iter().map(|n| n.id.clone()).collect();
+                    let common: Vec<String> =
+                        a_ids.into_iter().filter(|id| b_set.contains(id)).collect();
+                    if common.is_empty() {
+                        return Err(CoreError::InvalidInput(
+                            "graphs share no common output nodes; pass --output explicitly"
+                                .to_string(),
+                        ));
+                    }
+                    common
+                }
+                None => a_ids,
+            }
+        } else {
+            for o in requested_outputs {
+                if graph_a.node_def(o).is_none() {
+                    return Err(CoreError::InvalidInput(format!(
+                        "output '{}' not found in graph '{}'",
+                        o, graph_a.id
+                    )));
+                }
+                if let Some(gb) = graph_b {
+                    if gb.node_def(o).is_none() {
+                        return Err(CoreError::InvalidInput(format!(
+                            "output '{}' not found in compare graph '{}'",
+                            o, gb.id
+                        )));
+                    }
+                }
+            }
+            requested_outputs.to_vec()
+        };
+
+        let plan_a = EvalPlan::compile(graph_a)?;
+        let out_indices_a = plan_a.select_output_indices(&out_ids)?;
+        let plan_b = match graph_b {
+            Some(gb) => {
+                let pb = EvalPlan::compile(gb)?;
+                let ob = pb.select_output_indices(&out_ids)?;
+                Some((pb, ob))
+            }
+            None => None,
+        };
+        Ok(Self {
+            plan_a,
+            out_indices_a,
+            plan_b,
+            out_ids,
+        })
+    }
+
+    pub fn new_summary(&self) -> BatchSummary {
+        BatchSummary::new(
+            self.plan_a.graph_id().to_string(),
+            self.plan_b
+                .as_ref()
+                .map(|(pb, _)| pb.graph_id().to_string()),
+            self.out_ids.clone(),
+        )
+    }
+
+    pub fn eval_record(
+        &self,
+        rec: &BatchRecord,
+        scratch_a: &mut EvalScratch,
+        scratch_b: &mut EvalScratch,
+    ) -> Result<BatchEvalItem, CoreError> {
+        let ea = self
+            .plan_a
+            .eval_point_slim(&rec.state, &self.out_indices_a, scratch_a, true)?;
+
+        let mut compare_outputs = None;
+        let mut drifted = false;
+        let mut label_changes = BTreeMap::new();
+        let mut numeric_deltas = BTreeMap::new();
+        let mut tag_changes = BTreeMap::new();
+
+        if let Some((pb, ob_idx)) = &self.plan_b {
+            let eb = pb.eval_point_slim(&rec.state, ob_idx, scratch_b, false)?;
+            for oid in &self.out_ids {
+                let va = &ea.outputs[oid];
+                let vb = &eb.outputs[oid];
+                if va != vb {
+                    drifted = true;
+                }
+                match (va, vb) {
+                    (
+                        Outcome::Determined(ScalarValue::Num(na)),
+                        Outcome::Determined(ScalarValue::Num(nb)),
+                    ) => {
+                        let delta = nb.checked_sub(*na)?;
+                        if !delta.is_zero() {
+                            numeric_deltas.insert(oid.clone(), delta);
+                        }
+                    }
+                    (
+                        Outcome::Determined(ScalarValue::Sym(sa)),
+                        Outcome::Determined(ScalarValue::Sym(sb)),
+                    ) => {
+                        if sa != sb {
+                            label_changes.insert(oid.clone(), (sa.clone(), sb.clone()));
+                        }
+                    }
+                    (
+                        Outcome::Determined(ScalarValue::Set(sa)),
+                        Outcome::Determined(ScalarValue::Set(sb)),
+                    ) => {
+                        let added: BTreeSet<String> = sb.difference(sa).cloned().collect();
+                        let removed: BTreeSet<String> = sa.difference(sb).cloned().collect();
+                        if !added.is_empty() || !removed.is_empty() {
+                            tag_changes.insert(oid.clone(), (added, removed));
+                        }
+                    }
+                    _ => {}
+                }
+            }
+            compare_outputs = Some(eb.outputs);
+        }
+
+        Ok(BatchEvalItem {
+            id: rec.id.clone(),
+            outputs: ea.outputs,
+            defaulted: ea.defaulted,
+            active_branches: ea.active_branches,
+            compare_outputs,
+            drifted,
+            label_changes,
+            numeric_deltas,
+            tag_changes,
+        })
+    }
+}
+
+/// Parses a single JSONL record line (1-indexed `line_num`). Returns `Ok(None)` for blank lines.
+pub fn parse_batch_line(
+    raw_line: &str,
+    line_num: usize,
+    strict_missing: bool,
+) -> Result<Option<BatchRecord>, CoreError> {
+    let line = raw_line.trim();
+    if line.is_empty() {
+        return Ok(None);
+    }
+    let val = parse_json(line)
+        .map_err(|e| CoreError::InvalidInput(format!("batch JSONL line {}: {}", line_num, e)))?;
+    let obj = match &val {
+        JsonValue::Object(m) => m,
+        _ => {
+            return Err(CoreError::InvalidInput(format!(
+                "batch JSONL line {}: expected JSON object",
+                line_num
+            )))
+        }
+    };
+    let id = match obj.get("id") {
+        Some(JsonValue::Str(s)) if !s.trim().is_empty() => s.clone(),
+        _ => format!("row-{}", line_num),
+    };
+    let ctx = record_context("batch", line_num, obj);
+    let mut state = parse_record_state(obj, &ctx)?;
+    state.strict_missing = strict_missing;
+    Ok(Some(BatchRecord { id, state }))
+}
+
+fn validate_jobs(jobs: usize) -> Result<usize, CoreError> {
+    if jobs == 0 || jobs > MAX_BATCH_JOBS {
+        return Err(CoreError::InvalidInput(format!(
+            "--jobs must be between 1 and {}, got {}",
+            MAX_BATCH_JOBS, jobs
+        )));
+    }
+    Ok(jobs)
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct BatchReport {
     pub graph_a_id: String,
@@ -443,185 +810,414 @@ pub fn batch_eval(
     records: &[BatchRecord],
     requested_outputs: &[String],
 ) -> Result<BatchReport, CoreError> {
-    let out_ids = if requested_outputs.is_empty() {
-        let a_ids = select_outputs(graph_a, &[])?;
-        match graph_b {
-            Some(gb) => {
-                let b_set: BTreeSet<String> = gb.nodes.iter().map(|n| n.id.clone()).collect();
-                let common: Vec<String> =
-                    a_ids.into_iter().filter(|id| b_set.contains(id)).collect();
-                if common.is_empty() {
-                    return Err(CoreError::InvalidInput(
-                        "graphs share no common output nodes; pass --output explicitly".to_string(),
-                    ));
-                }
-                common
-            }
-            None => a_ids,
+    batch_eval_parallel(graph_a, graph_b, records, requested_outputs, 1)
+}
+
+/// Evaluates `records` in deterministic input order using `jobs` stdlib threads (`1..=MAX_BATCH_JOBS`).
+pub fn batch_eval_parallel(
+    graph_a: &FormulaGraph,
+    graph_b: Option<&FormulaGraph>,
+    records: &[BatchRecord],
+    requested_outputs: &[String],
+    jobs: usize,
+) -> Result<BatchReport, CoreError> {
+    let jobs = validate_jobs(jobs)?;
+    let engine = BatchEngine::compile(graph_a, graph_b, requested_outputs)?;
+    if jobs == 1 || records.len() < 64 {
+        let mut scratch_a = EvalScratch::new();
+        let mut scratch_b = EvalScratch::new();
+        let mut summary = engine.new_summary();
+        let mut items = Vec::with_capacity(records.len());
+        for rec in records {
+            let item = engine.eval_record(rec, &mut scratch_a, &mut scratch_b)?;
+            summary.record_item(&item)?;
+            items.push(item);
         }
-    } else {
-        for o in requested_outputs {
-            if graph_a.node_def(o).is_none() {
-                return Err(CoreError::InvalidInput(format!(
-                    "output '{}' not found in graph '{}'",
-                    o, graph_a.id
-                )));
-            }
-            if let Some(gb) = graph_b {
-                if gb.node_def(o).is_none() {
-                    return Err(CoreError::InvalidInput(format!(
-                        "output '{}' not found in compare graph '{}'",
-                        o, gb.id
-                    )));
-                }
-            }
-        }
-        requested_outputs.to_vec()
-    };
-
-    let plan_a = crate::plan::EvalPlan::compile(graph_a)?;
-    let out_indices_a = plan_a.select_output_indices(&out_ids)?;
-    let plan_b = match graph_b {
-        Some(gb) => Some((crate::plan::EvalPlan::compile(gb)?, gb)),
-        None => None,
-    };
-    let out_indices_b = match &plan_b {
-        Some((pb, _)) => Some(pb.select_output_indices(&out_ids)?),
-        None => None,
-    };
-
-    let mut scratch_a = crate::plan::EvalScratch::new();
-    let mut scratch_b = crate::plan::EvalScratch::new();
-
-    let mut items = Vec::with_capacity(records.len());
-    let mut defaulted_records = 0usize;
-    let mut drifted_records = 0usize;
-    let mut status_counts: BTreeMap<String, BTreeMap<String, usize>> = BTreeMap::new();
-    let mut category_counts: BTreeMap<String, BTreeMap<String, usize>> = BTreeMap::new();
-    let mut transition_matrix: BTreeMap<String, BTreeMap<String, usize>> = BTreeMap::new();
-    let mut max_numeric_deltas: BTreeMap<String, (String, Rational)> = BTreeMap::new();
-
-    for rec in records {
-        let ea = plan_a.eval_point_slim(&rec.state, &out_indices_a, &mut scratch_a, true)?;
-        if !ea.defaulted.is_empty() {
-            defaulted_records += 1;
-        }
-        for oid in &out_ids {
-            let val = &ea.outputs[oid];
-            *status_counts
-                .entry(oid.clone())
-                .or_default()
-                .entry(val.status_tag().to_string())
-                .or_insert(0) += 1;
-            if let Outcome::Determined(ScalarValue::Sym(sym)) = val {
-                *category_counts
-                    .entry(oid.clone())
-                    .or_default()
-                    .entry(sym.clone())
-                    .or_insert(0) += 1;
-            }
-        }
-
-        let mut compare_outputs = None;
-        let mut drifted = false;
-        let mut label_changes = BTreeMap::new();
-        let mut numeric_deltas = BTreeMap::new();
-        let mut tag_changes = BTreeMap::new();
-
-        if let (Some((pb, _)), Some(ob_idx)) = (&plan_b, &out_indices_b) {
-            let eb = pb.eval_point_slim(&rec.state, ob_idx, &mut scratch_b, false)?;
-            for oid in &out_ids {
-                let va = &ea.outputs[oid];
-                let vb = &eb.outputs[oid];
-                if va != vb {
-                    drifted = true;
-                }
-                match (va, vb) {
-                    (
-                        Outcome::Determined(ScalarValue::Num(na)),
-                        Outcome::Determined(ScalarValue::Num(nb)),
-                    ) => {
-                        let delta = nb.checked_sub(*na)?;
-                        if !delta.is_zero() {
-                            numeric_deltas.insert(oid.clone(), delta);
-                            let abs_d = delta.checked_abs()?;
-                            let replace = match max_numeric_deltas.get(oid) {
-                                None => true,
-                                Some((_, prev)) => abs_d > prev.checked_abs()?,
-                            };
-                            if replace {
-                                max_numeric_deltas.insert(oid.clone(), (rec.id.clone(), delta));
-                            }
-                        }
-                    }
-                    (
-                        Outcome::Determined(ScalarValue::Sym(sa)),
-                        Outcome::Determined(ScalarValue::Sym(sb)),
-                    ) => {
-                        let key = format!("{} -> {}", sa, sb);
-                        *transition_matrix
-                            .entry(oid.clone())
-                            .or_default()
-                            .entry(key)
-                            .or_insert(0) += 1;
-                        if sa != sb {
-                            label_changes.insert(oid.clone(), (sa.clone(), sb.clone()));
-                        }
-                    }
-                    (
-                        Outcome::Determined(ScalarValue::Set(sa)),
-                        Outcome::Determined(ScalarValue::Set(sb)),
-                    ) => {
-                        let added: BTreeSet<String> = sb.difference(sa).cloned().collect();
-                        let removed: BTreeSet<String> = sa.difference(sb).cloned().collect();
-                        if !added.is_empty() || !removed.is_empty() {
-                            tag_changes.insert(oid.clone(), (added, removed));
-                        }
-                    }
-                    _ => {
-                        let key = format!(
-                            "{} -> {}",
-                            outcome_bucket_label(va),
-                            outcome_bucket_label(vb)
-                        );
-                        *transition_matrix
-                            .entry(oid.clone())
-                            .or_default()
-                            .entry(key)
-                            .or_insert(0) += 1;
-                    }
-                }
-            }
-            if drifted {
-                drifted_records += 1;
-            }
-            compare_outputs = Some(eb.outputs);
-        }
-
-        items.push(BatchEvalItem {
-            id: rec.id.clone(),
-            outputs: ea.outputs,
-            defaulted: ea.defaulted,
-            active_branches: ea.active_branches,
-            compare_outputs,
-            drifted,
-            label_changes,
-            numeric_deltas,
-            tag_changes,
-        });
+        return Ok(summary.into_report(items));
     }
 
-    Ok(BatchReport {
-        graph_a_id: graph_a.id.clone(),
-        graph_b_id: graph_b.map(|g| g.id.clone()),
-        outputs: out_ids,
-        total_records: records.len(),
-        defaulted_records,
-        drifted_records,
-        status_counts,
-        category_counts,
-        transition_matrix,
-        max_numeric_deltas,
-        items,
-    })
+    let worker_count = jobs.min(records.len());
+    let chunk_size = records.len().div_ceil(worker_count);
+    let chunks: Vec<&[BatchRecord]> = records.chunks(chunk_size).collect();
+    let engine_ref = &engine;
+
+    let chunk_results: Vec<Result<(Vec<BatchEvalItem>, BatchSummary), CoreError>> =
+        std::thread::scope(|s| {
+            let mut handles = Vec::with_capacity(chunks.len());
+            for slice in chunks {
+                let handle = std::thread::Builder::new()
+                    .stack_size(8 * 1024 * 1024)
+                    .spawn_scoped(s, move || {
+                        let mut scratch_a = EvalScratch::new();
+                        let mut scratch_b = EvalScratch::new();
+                        let mut summary = engine_ref.new_summary();
+                        let mut items = Vec::with_capacity(slice.len());
+                        for rec in slice {
+                            let item =
+                                engine_ref.eval_record(rec, &mut scratch_a, &mut scratch_b)?;
+                            summary.record_item(&item)?;
+                            items.push(item);
+                        }
+                        Ok((items, summary))
+                    })
+                    .expect("failed to spawn batch worker thread");
+                handles.push(handle);
+            }
+            handles
+                .into_iter()
+                .map(|h| h.join().expect("batch worker thread panicked"))
+                .collect()
+        });
+
+    let mut summary = engine.new_summary();
+    let mut items = Vec::with_capacity(records.len());
+    for res in chunk_results {
+        let (chunk_items, chunk_summary) = res?;
+        items.extend(chunk_items);
+        summary.merge(chunk_summary)?;
+    }
+    Ok(summary.into_report(items))
+}
+
+struct StreamChunk {
+    seq: u64,
+    lines: Vec<(usize, String)>,
+}
+
+struct WorkQueueState {
+    chunks: VecDeque<StreamChunk>,
+    in_flight: usize,
+    closed: bool,
+    reader_err: Option<CoreError>,
+}
+
+struct BoundedWorkQueue {
+    state: Mutex<WorkQueueState>,
+    not_empty: Condvar,
+    not_full: Condvar,
+    max_inflight: usize,
+    cancel: AtomicBool,
+}
+
+impl BoundedWorkQueue {
+    fn new(max_inflight: usize) -> Self {
+        Self {
+            state: Mutex::new(WorkQueueState {
+                chunks: VecDeque::new(),
+                in_flight: 0,
+                closed: false,
+                reader_err: None,
+            }),
+            not_empty: Condvar::new(),
+            not_full: Condvar::new(),
+            max_inflight,
+            cancel: AtomicBool::new(false),
+        }
+    }
+
+    fn cancel(&self) {
+        self.cancel.store(true, Ordering::Release);
+        let _guard = self.state.lock().unwrap();
+        self.not_empty.notify_all();
+        self.not_full.notify_all();
+    }
+
+    fn push(&self, chunk: StreamChunk) -> bool {
+        let mut st = self.state.lock().unwrap();
+        while st.in_flight >= self.max_inflight && !self.cancel.load(Ordering::Acquire) {
+            st = self.not_full.wait(st).unwrap();
+        }
+        if self.cancel.load(Ordering::Acquire) {
+            return false;
+        }
+        st.chunks.push_back(chunk);
+        st.in_flight += 1;
+        self.not_empty.notify_one();
+        true
+    }
+
+    fn pop(&self) -> Option<StreamChunk> {
+        let mut st = self.state.lock().unwrap();
+        loop {
+            if self.cancel.load(Ordering::Acquire) {
+                return None;
+            }
+            if let Some(chunk) = st.chunks.pop_front() {
+                return Some(chunk);
+            }
+            if st.closed {
+                return None;
+            }
+            st = self.not_empty.wait(st).unwrap();
+        }
+    }
+
+    fn retire_one(&self) {
+        let mut st = self.state.lock().unwrap();
+        st.in_flight = st.in_flight.saturating_sub(1);
+        self.not_full.notify_one();
+    }
+
+    fn finish_reader(&self, err: Option<CoreError>) {
+        let mut st = self.state.lock().unwrap();
+        st.closed = true;
+        if let Some(e) = err {
+            st.reader_err = Some(e);
+        }
+        self.not_empty.notify_all();
+    }
+
+    fn take_reader_err(&self) -> Option<CoreError> {
+        self.state.lock().unwrap().reader_err.take()
+    }
+}
+
+/// Streams JSONL records in constant memory (bounded in-flight chunks) across `jobs` stdlib
+/// threads, invoking `on_item` strictly in input order and returning the exact aggregate summary.
+pub fn batch_eval_stream<R, F>(
+    graph_a: &FormulaGraph,
+    graph_b: Option<&FormulaGraph>,
+    reader: R,
+    requested_outputs: &[String],
+    strict_missing: bool,
+    jobs: usize,
+    on_item: F,
+) -> Result<BatchSummary, CoreError>
+where
+    R: BufRead + Send,
+    F: FnMut(&BatchEvalItem) -> Result<(), CoreError>,
+{
+    let (summary, _) = batch_eval_stream_with_stats(
+        graph_a,
+        graph_b,
+        reader,
+        requested_outputs,
+        strict_missing,
+        jobs,
+        on_item,
+    )?;
+    Ok(summary)
+}
+
+/// Like [`batch_eval_stream`], also returning per-worker evaluated record counts (length `jobs`).
+pub fn batch_eval_stream_with_stats<R, F>(
+    graph_a: &FormulaGraph,
+    graph_b: Option<&FormulaGraph>,
+    mut reader: R,
+    requested_outputs: &[String],
+    strict_missing: bool,
+    jobs: usize,
+    mut on_item: F,
+) -> Result<(BatchSummary, Vec<usize>), CoreError>
+where
+    R: BufRead + Send,
+    F: FnMut(&BatchEvalItem) -> Result<(), CoreError>,
+{
+    let jobs = validate_jobs(jobs)?;
+    let engine = BatchEngine::compile(graph_a, graph_b, requested_outputs)?;
+    if jobs == 1 {
+        let mut scratch_a = EvalScratch::new();
+        let mut scratch_b = EvalScratch::new();
+        let mut summary = engine.new_summary();
+        let mut line_buf = String::new();
+        let mut line_num = 0usize;
+        let mut count = 0usize;
+        loop {
+            line_buf.clear();
+            let n = reader.read_line(&mut line_buf).map_err(|e| {
+                CoreError::InvalidInput(format!("failed reading batch stream: {}", e))
+            })?;
+            if n == 0 {
+                break;
+            }
+            line_num += 1;
+            let Some(rec) = parse_batch_line(&line_buf, line_num, strict_missing)? else {
+                continue;
+            };
+            let item = engine.eval_record(&rec, &mut scratch_a, &mut scratch_b)?;
+            summary.record_item(&item)?;
+            on_item(&item)?;
+            count += 1;
+        }
+        return Ok((summary, vec![count]));
+    }
+
+    let max_inflight = jobs.saturating_mul(2).max(2);
+    let queue = BoundedWorkQueue::new(max_inflight);
+    let (tx, rx) = mpsc::channel::<(u64, Result<(Vec<BatchEvalItem>, BatchSummary), CoreError>)>();
+    let engine_ref = &engine;
+    let queue_ref = &queue;
+
+    let (collector_res, worker_counts) = std::thread::scope(|s| {
+        let reader_handle = std::thread::Builder::new()
+            .spawn_scoped(s, move || {
+                let mut seq = 0u64;
+                let mut line_num = 0usize;
+                let mut lines: Vec<(usize, String)> = Vec::with_capacity(STREAM_CHUNK_LINES);
+                loop {
+                    if queue_ref.cancel.load(Ordering::Acquire) {
+                        queue_ref.finish_reader(None);
+                        return;
+                    }
+                    let mut raw = String::new();
+                    match reader.read_line(&mut raw) {
+                        Ok(0) => {
+                            if !lines.is_empty() {
+                                let _ = queue_ref.push(StreamChunk { seq, lines });
+                            }
+                            queue_ref.finish_reader(None);
+                            return;
+                        }
+                        Ok(_) => {
+                            line_num += 1;
+                            if raw.trim().is_empty() {
+                                continue;
+                            }
+                            lines.push((line_num, raw));
+                            if lines.len() >= STREAM_CHUNK_LINES {
+                                let batch = std::mem::replace(
+                                    &mut lines,
+                                    Vec::with_capacity(STREAM_CHUNK_LINES),
+                                );
+                                if !queue_ref.push(StreamChunk { seq, lines: batch }) {
+                                    queue_ref.finish_reader(None);
+                                    return;
+                                }
+                                seq += 1;
+                            }
+                        }
+                        Err(e) => {
+                            if !lines.is_empty() {
+                                let _ = queue_ref.push(StreamChunk { seq, lines });
+                            }
+                            queue_ref.finish_reader(Some(CoreError::InvalidInput(format!(
+                                "failed reading batch stream: {}",
+                                e
+                            ))));
+                            return;
+                        }
+                    }
+                }
+            })
+            .expect("failed to spawn batch reader thread");
+
+        let mut worker_handles = Vec::with_capacity(jobs);
+        for _ in 0..jobs {
+            let tx_w = tx.clone();
+            let handle = std::thread::Builder::new()
+                .stack_size(8 * 1024 * 1024)
+                .spawn_scoped(s, move || {
+                    let mut scratch_a = EvalScratch::new();
+                    let mut scratch_b = EvalScratch::new();
+                    let mut processed = 0usize;
+                    while let Some(chunk) = queue_ref.pop() {
+                        let mut items = Vec::with_capacity(chunk.lines.len());
+                        let mut partial = engine_ref.new_summary();
+                        let mut chunk_err: Option<CoreError> = None;
+                        for (ln, raw) in chunk.lines {
+                            if queue_ref.cancel.load(Ordering::Acquire) {
+                                break;
+                            }
+                            match parse_batch_line(&raw, ln, strict_missing) {
+                                Ok(Some(rec)) => {
+                                    match engine_ref.eval_record(
+                                        &rec,
+                                        &mut scratch_a,
+                                        &mut scratch_b,
+                                    ) {
+                                        Ok(item) => {
+                                            if let Err(e) = partial.record_item(&item) {
+                                                chunk_err = Some(e);
+                                                break;
+                                            }
+                                            items.push(item);
+                                            processed += 1;
+                                        }
+                                        Err(e) => {
+                                            chunk_err = Some(e);
+                                            break;
+                                        }
+                                    }
+                                }
+                                Ok(None) => {}
+                                Err(e) => {
+                                    chunk_err = Some(e);
+                                    break;
+                                }
+                            }
+                        }
+                        let payload = match chunk_err {
+                            Some(e) => Err(e),
+                            None => Ok((items, partial)),
+                        };
+                        if tx_w.send((chunk.seq, payload)).is_err() {
+                            break;
+                        }
+                    }
+                    processed
+                })
+                .expect("failed to spawn batch worker thread");
+            worker_handles.push(handle);
+        }
+        drop(tx);
+
+        let mut summary = engine_ref.new_summary();
+        let mut pending: BTreeMap<u64, Result<(Vec<BatchEvalItem>, BatchSummary), CoreError>> =
+            BTreeMap::new();
+        let mut next_seq = 0u64;
+        let mut first_err: Option<CoreError> = None;
+
+        while let Ok((seq, res)) = rx.recv() {
+            pending.insert(seq, res);
+            while let Some(ordered_res) = pending.remove(&next_seq) {
+                next_seq += 1;
+                queue_ref.retire_one();
+                match ordered_res {
+                    Ok((items, partial)) => {
+                        for item in &items {
+                            if let Err(e) = on_item(item) {
+                                first_err = Some(e);
+                                queue_ref.cancel();
+                                break;
+                            }
+                        }
+                        if first_err.is_some() {
+                            break;
+                        }
+                        if let Err(e) = summary.merge(partial) {
+                            first_err = Some(e);
+                            queue_ref.cancel();
+                            break;
+                        }
+                    }
+                    Err(e) => {
+                        first_err = Some(e);
+                        queue_ref.cancel();
+                        break;
+                    }
+                }
+            }
+            if first_err.is_some() {
+                break;
+            }
+        }
+
+        drop(rx);
+        reader_handle.join().expect("batch reader thread panicked");
+        let counts: Vec<usize> = worker_handles
+            .into_iter()
+            .map(|h| h.join().expect("batch worker thread panicked"))
+            .collect();
+
+        let final_res = if let Some(e) = first_err {
+            Err(e)
+        } else if let Some(e) = queue_ref.take_reader_err() {
+            Err(e)
+        } else {
+            Ok(summary)
+        };
+        (final_res, counts)
+    });
+
+    Ok((collector_res?, worker_counts))
 }

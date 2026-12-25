@@ -305,7 +305,7 @@ pub fn parse_json(input: &str) -> Result<JsonValue, JsonError> {
     Ok(val)
 }
 
-fn write_escaped_json_string(out: &mut String, s: &str) {
+pub fn write_escaped_json_string(out: &mut String, s: &str) {
     out.push('"');
     let bytes = s.as_bytes();
     let mut start = 0usize;

@@ -1,10 +1,15 @@
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
+use std::fs::File;
+use std::io::{self, BufReader, BufWriter, Write};
 
 use graphula_core::{
-    batch_eval, format_human_rational, format_pct, parse_batch_jsonl, rank_axes,
-    set_axis_sensitivity_json, BatchReport, BoundaryJumpInfo, RankAxesReport, StateInput,
+    batch_eval_parallel, batch_eval_stream, format_human_rational, format_pct, parse_batch_jsonl,
+    rank_axes, set_axis_sensitivity_json, BatchEvalItem, BatchReport, BatchSummary,
+    BoundaryJumpInfo, CoreError, RankAxesReport, ScalarValue, StateInput, MAX_BATCH_JOBS,
 };
-use graphula_ir::{JsonValue, Outcome, Rational, SCHEMA_V1};
+use graphula_ir::{
+    write_escaped_json_string, FormulaGraph, JsonValue, Outcome, Rational, SCHEMA_V1,
+};
 
 use crate::{
     apply_circumstance_args, label_flips_to_json, load_graph, next_arg, outcome_scalar_to_json,
@@ -64,6 +69,19 @@ pub fn cmd_rank_axes(args: &[String]) -> Result<(), String> {
     Ok(())
 }
 
+fn parse_jobs(raw: &str) -> Result<usize, String> {
+    let n = raw
+        .parse::<usize>()
+        .map_err(|_| format!("--jobs expects a positive integer, got '{}'", raw))?;
+    if n == 0 || n > MAX_BATCH_JOBS {
+        return Err(format!(
+            "--jobs must be between 1 and {}, got {}",
+            MAX_BATCH_JOBS, n
+        ));
+    }
+    Ok(n)
+}
+
 pub fn cmd_batch(args: &[String]) -> Result<(), String> {
     let mut path_a: Option<String> = None;
     let mut compare_path: Option<String> = None;
@@ -72,6 +90,8 @@ pub fn cmd_batch(args: &[String]) -> Result<(), String> {
     let mut drifted_only = false;
     let mut strict_missing = false;
     let mut json = false;
+    let mut jsonl = false;
+    let mut jobs: usize = 1;
 
     let mut i = 0;
     while i < args.len() {
@@ -82,6 +102,8 @@ pub fn cmd_batch(args: &[String]) -> Result<(), String> {
             "--drifted-only" => drifted_only = true,
             "--strict-missing" => strict_missing = true,
             "--json" => json = true,
+            "--jsonl" => jsonl = true,
+            "--jobs" | "-j" => jobs = parse_jobs(next_arg(args, &mut i, "--jobs")?)?,
             a if a.starts_with('-') => return Err(format!("unknown flag '{}'", a)),
             a => {
                 if path_a.is_none() {
@@ -94,6 +116,10 @@ pub fn cmd_batch(args: &[String]) -> Result<(), String> {
         i += 1;
     }
 
+    if json && jsonl {
+        return Err("--json and --jsonl are mutually exclusive".to_string());
+    }
+
     let path_a = path_a.ok_or_else(|| "batch requires <graph.json>".to_string())?;
     let input_path =
         input_path.ok_or_else(|| "batch requires --input <file.jsonl|->".to_string())?;
@@ -103,6 +129,18 @@ pub fn cmd_batch(args: &[String]) -> Result<(), String> {
         None => None,
     };
 
+    if jsonl {
+        return run_batch_stream_jsonl(
+            &graph_a,
+            graph_b.as_ref(),
+            &input_path,
+            &outputs,
+            drifted_only,
+            strict_missing,
+            jobs,
+        );
+    }
+
     let raw_jsonl = read_jsonl_input(&input_path)?;
 
     let mut records = parse_batch_jsonl(&raw_jsonl).map_err(|e| e.to_string())?;
@@ -111,8 +149,8 @@ pub fn cmd_batch(args: &[String]) -> Result<(), String> {
             rec.state.strict_missing = true;
         }
     }
-    let report =
-        batch_eval(&graph_a, graph_b.as_ref(), &records, &outputs).map_err(|e| e.to_string())?;
+    let report = batch_eval_parallel(&graph_a, graph_b.as_ref(), &records, &outputs, jobs)
+        .map_err(|e| e.to_string())?;
 
     if json {
         outln!(
@@ -123,6 +161,262 @@ pub fn cmd_batch(args: &[String]) -> Result<(), String> {
         print_batch(&report, drifted_only);
     }
     Ok(())
+}
+
+fn run_batch_stream_jsonl(
+    graph_a: &FormulaGraph,
+    graph_b: Option<&FormulaGraph>,
+    input_path: &str,
+    outputs: &[String],
+    drifted_only: bool,
+    strict_missing: bool,
+    jobs: usize,
+) -> Result<(), String> {
+    let mut writer = BufWriter::with_capacity(64 * 1024, io::stdout().lock());
+    let mut line_buf = String::with_capacity(1024);
+    let mut broken_pipe = false;
+
+    let mut write_line = |buf: &str| -> Result<(), CoreError> {
+        if broken_pipe {
+            return Ok(());
+        }
+        if let Err(err) = writer.write_all(buf.as_bytes()) {
+            if err.kind() == io::ErrorKind::BrokenPipe {
+                broken_pipe = true;
+                return Ok(());
+            }
+            return Err(CoreError::InvalidInput(format!(
+                "failed writing to stdout: {}",
+                err
+            )));
+        }
+        Ok(())
+    };
+
+    let summary = if input_path == "-" {
+        let reader = BufReader::with_capacity(64 * 1024, io::stdin());
+        batch_eval_stream(
+            graph_a,
+            graph_b,
+            reader,
+            outputs,
+            strict_missing,
+            jobs,
+            |it| {
+                if drifted_only && !it.drifted {
+                    return Ok(());
+                }
+                line_buf.clear();
+                write_batch_item_compact(&mut line_buf, it);
+                line_buf.push('\n');
+                write_line(&line_buf)
+            },
+        )
+        .map_err(|e| e.to_string())?
+    } else {
+        let file = File::open(input_path)
+            .map_err(|e| format!("failed to read '{}': {}", input_path, e))?;
+        let reader = BufReader::with_capacity(64 * 1024, file);
+        batch_eval_stream(
+            graph_a,
+            graph_b,
+            reader,
+            outputs,
+            strict_missing,
+            jobs,
+            |it| {
+                if drifted_only && !it.drifted {
+                    return Ok(());
+                }
+                line_buf.clear();
+                write_batch_item_compact(&mut line_buf, it);
+                line_buf.push('\n');
+                write_line(&line_buf)
+            },
+        )
+        .map_err(|e| e.to_string())?
+    };
+
+    let mut summary_line = batch_summary_to_json(&summary).to_compact_string();
+    summary_line.push('\n');
+    write_line(&summary_line).map_err(|e| e.to_string())?;
+    if !broken_pipe {
+        if let Err(err) = writer.flush() {
+            if err.kind() != io::ErrorKind::BrokenPipe {
+                return Err(format!("failed flushing stdout: {}", err));
+            }
+        }
+    }
+    Ok(())
+}
+
+fn write_string_set_compact(out: &mut String, set: &BTreeSet<String>) {
+    out.push('[');
+    for (idx, s) in set.iter().enumerate() {
+        if idx > 0 {
+            out.push(',');
+        }
+        write_escaped_json_string(out, s);
+    }
+    out.push(']');
+}
+
+fn write_outcome_scalar_compact(out: &mut String, o: &Outcome<ScalarValue>) {
+    match o {
+        Outcome::Determined(ScalarValue::Num(r)) => {
+            out.push_str("{\"status\":\"determined\",\"type\":\"num\",\"value\":");
+            write_escaped_json_string(out, &r.to_exact_string());
+            out.push('}');
+        }
+        Outcome::Determined(ScalarValue::Sym(s)) => {
+            out.push_str("{\"status\":\"determined\",\"sym\":");
+            write_escaped_json_string(out, s);
+            out.push_str(",\"type\":\"sym\"}");
+        }
+        Outcome::Determined(ScalarValue::Set(set)) => {
+            out.push_str("{\"status\":\"determined\",\"tags\":");
+            write_string_set_compact(out, set);
+            out.push_str(",\"type\":\"set\"}");
+        }
+        Outcome::Unresolved(m) => {
+            out.push_str("{\"missing\":");
+            write_escaped_json_string(out, m);
+            out.push_str(",\"status\":\"unresolved\"}");
+        }
+        Outcome::OutsideScope(b) => {
+            out.push_str("{\"boundary\":");
+            write_escaped_json_string(out, b);
+            out.push_str(",\"status\":\"outsideScope\"}");
+        }
+    }
+}
+
+fn write_outputs_map_compact(out: &mut String, map: &BTreeMap<String, Outcome<ScalarValue>>) {
+    out.push('{');
+    for (idx, (k, v)) in map.iter().enumerate() {
+        if idx > 0 {
+            out.push(',');
+        }
+        write_escaped_json_string(out, k);
+        out.push(':');
+        write_outcome_scalar_compact(out, v);
+    }
+    out.push('}');
+}
+
+fn write_batch_item_compact(out: &mut String, it: &BatchEvalItem) {
+    // Keys emitted in strict alphabetical order to match `JsonValue::Object(BTreeMap)` byte-for-byte.
+    out.push_str("{\"active_branches\":");
+    write_string_set_compact(out, &it.active_branches);
+    if let Some(comp) = &it.compare_outputs {
+        out.push_str(",\"compare_outputs\":");
+        write_outputs_map_compact(out, comp);
+        out.push_str(",\"defaulted\":");
+        write_string_set_compact(out, &it.defaulted);
+        out.push_str(",\"drifted\":");
+        out.push_str(if it.drifted { "true" } else { "false" });
+        out.push_str(",\"id\":");
+        write_escaped_json_string(out, &it.id);
+        out.push_str(",\"label_changes\":{");
+        for (idx, (k, (from, to))) in it.label_changes.iter().enumerate() {
+            if idx > 0 {
+                out.push(',');
+            }
+            write_escaped_json_string(out, k);
+            out.push_str(":{\"from\":");
+            write_escaped_json_string(out, from);
+            out.push_str(",\"to\":");
+            write_escaped_json_string(out, to);
+            out.push('}');
+        }
+        out.push_str("},\"numeric_deltas\":{");
+        for (idx, (k, v)) in it.numeric_deltas.iter().enumerate() {
+            if idx > 0 {
+                out.push(',');
+            }
+            write_escaped_json_string(out, k);
+            out.push(':');
+            write_escaped_json_string(out, &v.to_exact_string());
+        }
+        out.push_str("},\"outputs\":");
+        write_outputs_map_compact(out, &it.outputs);
+        out.push_str(",\"tag_changes\":{");
+        for (idx, (k, (added, removed))) in it.tag_changes.iter().enumerate() {
+            if idx > 0 {
+                out.push(',');
+            }
+            write_escaped_json_string(out, k);
+            out.push_str(":{\"added\":");
+            write_string_set_compact(out, added);
+            out.push_str(",\"removed\":");
+            write_string_set_compact(out, removed);
+            out.push('}');
+        }
+        out.push_str("}}");
+    } else {
+        out.push_str(",\"defaulted\":");
+        write_string_set_compact(out, &it.defaulted);
+        out.push_str(",\"id\":");
+        write_escaped_json_string(out, &it.id);
+        out.push_str(",\"outputs\":");
+        write_outputs_map_compact(out, &it.outputs);
+        out.push('}');
+    }
+}
+
+fn batch_summary_to_json(sum: &BatchSummary) -> JsonValue {
+    let mut root = BTreeMap::new();
+    root.insert("schema".to_string(), JsonValue::Str(SCHEMA_V1.to_string()));
+    root.insert(
+        "graph_a_id".to_string(),
+        JsonValue::Str(sum.graph_a_id.clone()),
+    );
+    root.insert(
+        "graph_b_id".to_string(),
+        match &sum.graph_b_id {
+            Some(id) => JsonValue::Str(id.clone()),
+            None => JsonValue::Null,
+        },
+    );
+    root.insert(
+        "total_records".to_string(),
+        JsonValue::Int(sum.total_records as i128),
+    );
+    root.insert(
+        "defaulted_records".to_string(),
+        JsonValue::Int(sum.defaulted_records as i128),
+    );
+    root.insert(
+        "drifted_records".to_string(),
+        JsonValue::Int(sum.drifted_records as i128),
+    );
+    root.insert(
+        "status_counts".to_string(),
+        nested_counts_to_json(&sum.status_counts),
+    );
+    root.insert(
+        "category_counts".to_string(),
+        nested_counts_to_json(&sum.category_counts),
+    );
+    root.insert(
+        "transition_matrix".to_string(),
+        nested_counts_to_json(&sum.transition_matrix),
+    );
+    root.insert(
+        "max_numeric_deltas".to_string(),
+        JsonValue::Object(
+            sum.max_numeric_deltas
+                .iter()
+                .map(|(k, (rid, delta))| {
+                    let mut m = BTreeMap::new();
+                    m.insert("record_id".to_string(), JsonValue::Str(rid.clone()));
+                    m.insert("delta".to_string(), JsonValue::Str(delta.to_exact_string()));
+                    (k.clone(), JsonValue::Object(m))
+                })
+                .collect(),
+        ),
+    );
+    JsonValue::Object(root)
 }
 
 // --- JSON Serializers ---

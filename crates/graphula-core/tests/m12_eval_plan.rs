@@ -1,10 +1,14 @@
 //! M12 §3.3 verification: per-record allocation ceiling and 10k-rule graph evaluation parity.
 
 use std::alloc::{GlobalAlloc, Layout, System};
+use std::io::{self, BufRead, Read};
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::Mutex;
 
-use graphula_core::{parse_batch_jsonl, EvalPlan, EvalScratch, ScalarValue, StateInput};
+use graphula_core::{
+    batch_eval_stream, batch_eval_stream_with_stats, parse_batch_jsonl, EvalPlan, EvalScratch,
+    ScalarValue, StateInput,
+};
 use graphula_ir::{
     CmpOp, Condition, Expr, FormulaGraph, NodeDef, Outcome, ParamDef, Rational, ValueType,
     SCHEMA_V1,
@@ -182,4 +186,182 @@ fn eval_plan_evaluates_10000_threshold_rules_without_stack_overflow() {
         Outcome::Determined(ScalarValue::Num(Rational::from_int(5001)))
     );
     assert_eq!(res.active_branches.len(), n);
+}
+
+/// Zero-buffering synthetic JSONL line generator implementing `BufRead` so the counting allocator
+/// measures only `batch_eval_stream`'s live memory (not a pre-materialized input buffer).
+struct RepeatingJsonlReader {
+    lines: Vec<String>,
+    total: usize,
+    emitted: usize,
+    cur: Vec<u8>,
+    pos: usize,
+}
+
+impl RepeatingJsonlReader {
+    fn new(templates: Vec<String>, total: usize) -> Self {
+        Self {
+            lines: templates,
+            total,
+            emitted: 0,
+            cur: Vec::new(),
+            pos: 0,
+        }
+    }
+
+    fn refill(&mut self) {
+        if self.pos < self.cur.len() || self.emitted >= self.total {
+            return;
+        }
+        self.cur.clear();
+        self.pos = 0;
+        let idx = self.emitted;
+        let tpl = &self.lines[idx % self.lines.len()];
+        // Rewrite the record id deterministically in place without buffering past one line.
+        let line = tpl.replace("__ID__", &format!("rec-{:06}", idx));
+        self.cur.extend_from_slice(line.as_bytes());
+        self.cur.push(b'\n');
+        self.emitted += 1;
+    }
+}
+
+impl Read for RepeatingJsonlReader {
+    fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
+        let avail = self.fill_buf()?;
+        let n = avail.len().min(buf.len());
+        buf[..n].copy_from_slice(&avail[..n]);
+        self.consume(n);
+        Ok(n)
+    }
+}
+
+impl BufRead for RepeatingJsonlReader {
+    fn fill_buf(&mut self) -> io::Result<&[u8]> {
+        self.refill();
+        Ok(&self.cur[self.pos..])
+    }
+
+    fn consume(&mut self, amt: usize) {
+        self.pos = (self.pos + amt).min(self.cur.len());
+    }
+}
+
+#[test]
+fn streaming_batch_peak_live_bytes_is_constant_from_1000_to_100000_records() {
+    let _guard = TEST_SERIAL.lock().unwrap();
+    let g1 = FormulaGraph::from_json_str(include_str!("../../../fixtures/web-categorization.json"))
+        .unwrap();
+    let g2 =
+        FormulaGraph::from_json_str(include_str!("../../../fixtures/web-categorization-v2.json"))
+            .unwrap();
+    let outs = vec![
+        "risk_score".to_string(),
+        "content_category".to_string(),
+        "action".to_string(),
+    ];
+    let templates = vec![
+        r#"{"id":"__ID__","params":{"lexical_entropy":"60","domain_age_days":"10","brand_similarity":"70","script_obfuscation":"40","reputation_score":"20"}}"#.to_string(),
+        r#"{"id":"__ID__","circumstances":{"policy_override":"blocklist"},"params":{"lexical_entropy":"10"}}"#.to_string(),
+        r#"{"id":"__ID__","params":{"lexical_entropy":null,"domain_age_days":"200","brand_similarity":"5"}}"#.to_string(),
+        r#"{"id":"__ID__","circumstances":{"policy_override":"none"},"params":{"lexical_entropy":"25","domain_age_days":"400","brand_similarity":"10","script_obfuscation":"5","reputation_score":"80"}}"#.to_string(),
+    ];
+
+    let measure_peak = |count: usize| -> usize {
+        let reader = RepeatingJsonlReader::new(templates.clone(), count);
+        let base_live = LIVE_BYTES.load(Ordering::SeqCst);
+        PEAK_BYTES.store(base_live, Ordering::SeqCst);
+        let mut seen = 0usize;
+        let summary = batch_eval_stream(&g1, Some(&g2), reader, &outs, false, 1, |_item| {
+            seen += 1;
+            Ok(())
+        })
+        .unwrap();
+        assert_eq!(seen, count);
+        assert_eq!(summary.total_records, count);
+        let peak = PEAK_BYTES.load(Ordering::SeqCst);
+        peak.saturating_sub(base_live)
+    };
+
+    // Warm up once before comparing 1,000 vs 100,000.
+    let _ = measure_peak(200);
+    let peak_1k = measure_peak(1_000);
+    let peak_100k = measure_peak(100_000);
+
+    // 100x more records must stay strictly O(1) in live heap bytes (within 64 KiB margin).
+    assert!(
+        peak_100k <= peak_1k + 64 * 1024,
+        "streaming batch live heap grew with input size: peak_1k={} B, peak_100k={} B",
+        peak_1k,
+        peak_100k
+    );
+}
+
+#[test]
+fn parallel_stream_uses_multiple_workers_and_matches_single_core_identically() {
+    let _guard = TEST_SERIAL.lock().unwrap();
+    let g1 = FormulaGraph::from_json_str(include_str!("../../../fixtures/web-categorization.json"))
+        .unwrap();
+    let g2 =
+        FormulaGraph::from_json_str(include_str!("../../../fixtures/web-categorization-v2.json"))
+            .unwrap();
+    let outs = vec![
+        "risk_score".to_string(),
+        "content_category".to_string(),
+        "action".to_string(),
+    ];
+    let templates = vec![
+        r#"{"id":"__ID__","params":{"lexical_entropy":"60","domain_age_days":"10","brand_similarity":"70","script_obfuscation":"40","reputation_score":"20"}}"#.to_string(),
+        r#"{"id":"__ID__","circumstances":{"policy_override":"blocklist"},"params":{"lexical_entropy":"10"}}"#.to_string(),
+        r#"{"id":"__ID__","params":{"lexical_entropy":null,"domain_age_days":"200","brand_similarity":"5"}}"#.to_string(),
+        r#"{"id":"__ID__","circumstances":{"policy_override":"allowlist"},"params":{"lexical_entropy":"80","brand_similarity":"90"}}"#.to_string(),
+    ];
+
+    let n = 2_000usize;
+    let mut items_1 = Vec::with_capacity(n);
+    let (sum_1, counts_1) = batch_eval_stream_with_stats(
+        &g1,
+        Some(&g2),
+        RepeatingJsonlReader::new(templates.clone(), n),
+        &outs,
+        false,
+        1,
+        |it| {
+            items_1.push(it.clone());
+            Ok(())
+        },
+    )
+    .unwrap();
+    assert_eq!(counts_1, vec![n]);
+
+    for jobs in [2usize, 4usize] {
+        let mut items_j = Vec::with_capacity(n);
+        let (sum_j, counts_j) = batch_eval_stream_with_stats(
+            &g1,
+            Some(&g2),
+            RepeatingJsonlReader::new(templates.clone(), n),
+            &outs,
+            false,
+            jobs,
+            |it| {
+                items_j.push(it.clone());
+                Ok(())
+            },
+        )
+        .unwrap();
+        assert_eq!(sum_j, sum_1, "summary mismatch for jobs={}", jobs);
+        assert_eq!(
+            items_j, items_1,
+            "item ordering/value mismatch for jobs={}",
+            jobs
+        );
+        assert_eq!(counts_j.len(), jobs);
+        assert_eq!(counts_j.iter().sum::<usize>(), n);
+        let active_workers = counts_j.iter().filter(|&&c| c > 0).count();
+        assert!(
+            active_workers >= 2,
+            "expected >= 2 workers to evaluate records for jobs={}, got {:?}",
+            jobs,
+            counts_j
+        );
+    }
 }

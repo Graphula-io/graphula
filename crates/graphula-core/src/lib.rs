@@ -19,8 +19,9 @@ pub mod tune2d;
 pub mod validation;
 
 pub use analysis::{
-    batch_eval, parse_batch_jsonl, rank_axes, AxisSensitivity, BatchEvalItem, BatchRecord,
-    BatchReport, BoundaryJumpInfo, RankAxesReport,
+    batch_eval, batch_eval_parallel, batch_eval_stream, batch_eval_stream_with_stats,
+    parse_batch_jsonl, parse_batch_line, rank_axes, AxisSensitivity, BatchEngine, BatchEvalItem,
+    BatchRecord, BatchReport, BatchSummary, BoundaryJumpInfo, RankAxesReport, MAX_BATCH_JOBS,
 };
 pub use calibrate::{
     box_line_bounds, calibrate_corpus, compare_objective_1d, explain_point, format_pct,

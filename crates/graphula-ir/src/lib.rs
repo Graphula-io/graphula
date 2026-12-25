@@ -4,7 +4,7 @@ pub mod outcome;
 pub mod rational;
 pub mod wide;
 
-pub use json::{parse_json, JsonError, JsonValue};
+pub use json::{parse_json, write_escaped_json_string, JsonError, JsonValue};
 pub use model::{
     BracketTier, CircumstanceDef, CircumstanceKind, CmpOp, Condition, Expr, FormulaGraph, IrError,
     MatchCase, NodeDef, ParamDef, ValueType, SCHEMA_V1, WITNESS_SCHEMA_V1,

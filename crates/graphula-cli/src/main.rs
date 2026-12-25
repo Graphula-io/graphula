@@ -154,7 +154,8 @@ fn usage() -> &'static str {
   graphula rank-axes <graph.json> [--circumstance k=v|missing]... [--param k=v|missing]...
                      [--strict-missing] [--output id]... [--json]
   graphula batch <graph.json> --input <file.jsonl|-> [--compare <graph_b.json>]
-                 [--output id]... [--drifted-only] [--strict-missing] [--json]
+                 [--output id]... [--drifted-only] [--strict-missing]
+                 [--jobs N] [--json | --jsonl]
   graphula omissions <graph.json> --input <file.jsonl|-> [--output id]...
                      [--absent-only] [--strict-missing] [--fail-on-assumed] [--json]
   graphula explain <graph.json> [--circumstance k=v|missing]... [--param k=v|missing]...
