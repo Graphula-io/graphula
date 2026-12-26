@@ -115,7 +115,7 @@ Every quantity is a pure rational function (zero floats, zero square roots).
 
 - Add `hack/generate_brand_corpus.py` (stdlib Python `python3 -I -B`, fixed seed, zero floats, pure exact integer JSONL) generating deterministic `train.jsonl` (120 synthetic brand-impersonation candidates) and `heldout.jsonl` (80 synthetic candidates, including `unresolved` and `outsideScope` cases) against `fixtures/brand-impersonation.json`.
 - Rewrite `docs/case-study-pareto-wall.md` to walk through:
-  1. Threshold Pareto wall on the 120-record train split vs. continuous `visual_weight` breakthrough with exact box margin and 80-record held-out evaluation.
+  1. Threshold Pareto frontier on the 120-record train split vs. continuous `visual_weight` breakthrough with exact box margin and 80-record held-out evaluation.
   2. Exact 2D joint `(impersonation_threshold, visual_weight)` tuning showing the optimal region, its exact max-margin witness vs. M5 centroid, `--min-margin` enforcement, held-out generalization, and 5-fold exact consensus intersection.
 - Every numerical figure in `docs/case-study-pareto-wall.md` is asserted mechanically in `hack/acceptance/m8.sh`.
 

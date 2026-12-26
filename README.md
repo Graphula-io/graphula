@@ -294,7 +294,7 @@ Four clean-room domain pack groups ship in [`fixtures/`](fixtures/) to demonstra
 | `bindings/python/` | Secondary/optional stdlib Python 3 `GraphBuilder` DSL + `ctypes` FFI wrapper (`graphula.py`) |
 | `viz/` | Zero-CDN interactive WebGL2 3D & rule-flow WASM Studio (`sh hack/build-viz.sh` compiles `graphula_ffi.wasm` directly into `viz/`) |
 | `fixtures/` | Clean-room reference domain packs (tax/CraneQ parity, cited 2024 statutory pack, 8-signal web categorization, brand impersonation, 4-parameter multi-signal scoring) |
-| [`docs/`](docs/user/README.md) | [Pareto-Wall Case Study](docs/case-study-pareto-wall.md), user guides ([quickstart](docs/user/quickstart.md), [concepts](docs/user/concepts.md), [limitations](docs/user/limitations.md)), [lineage](docs/lineage.md), [DESIGN.md](docs/DESIGN.md), and [PHASES.md](docs/PHASES.md) |
+| [`docs/`](docs/user/README.md) | [Pareto Frontier Case Study](docs/case-study-pareto-wall.md), user guides ([quickstart](docs/user/quickstart.md), [concepts](docs/user/concepts.md), [limitations](docs/user/limitations.md)), [lineage](docs/lineage.md), [DESIGN.md](docs/DESIGN.md), and [PHASES.md](docs/PHASES.md) |
 | [`hack/ci.sh`](hack/ci.sh) | Single commit gate (`cargo fmt`, `cargo clippy`, `cargo test`, `wasm32`, `bindings/go` `gofmt`/`go vet`/`CGO_ENABLED=0 go test`, `M0`–`M11` acceptance gates with `M10.2` blocked on an external witness runner, DCO) mirrored by [`.github/workflows/ci.yml`](.github/workflows/ci.yml), plus [`hack/bench.sh`](hack/bench.sh) release benchmarks |
 
 ## Maturity & boundaries

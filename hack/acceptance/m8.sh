@@ -158,7 +158,7 @@ assert (Fraction(bh["precision"]), Fraction(bh["recall"]), Fraction(bh["fpr"]), 
     Fraction(5, 7), Fraction(15, 16), Fraction(3, 11), Fraction(30, 37)
 )
 
-# --- 2. Case study Step 2: 1D threshold Pareto wall + empty 5-fold consensus + infeasible min-margin ---
+# --- 2. Case study Step 2: 1D threshold Pareto frontier + empty 5-fold consensus + infeasible min-margin ---
 t_thr = json.loads(run_cli([
     "tune", str(graph_path), "--input", str(train_path),
     "--held-out", str(held_path), "--folds", "5",
