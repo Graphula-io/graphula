@@ -8,12 +8,12 @@ use graphula_core::{
     optimize_1d, optimize_2d, parse_batch_jsonl, parse_labeled_jsonl, point_map_json,
     render_atlas_1d_html, render_atlas_2d_3d_html, render_atlas_2d_html, render_tune_2d_3d_html,
     render_tune_2d_html, render_tune_html, resolve_param_bounds, resolve_param_line,
-    set_transition_json, transition_1d, transition_set_axis, tune_1d, tune_2d, tune_line,
-    BatchRecord, BinaryMetrics, CellFormula2D, Constraint, DescentConfig, DirectionPreset,
-    LabeledRecord, OmissionConfig, OptDirection, Point2D, SingleCalibration, StateInput,
-    TuneCell2D, TuneConstraints, TuneInterval, TuneObjective, DEFAULT_DESCENT_ITERS,
-    DEFAULT_DESCENT_RESTARTS, DEFAULT_MAX_CELLS_2D, DEFAULT_MAX_SET_BITS,
-    DEFAULT_MAX_TUNE_CELLS_2D,
+    set_transition_json, transition_1d, transition_set_axis, tune_1d, tune_2d,
+    tune_2d_with_border_limit, tune_line, BatchRecord, BinaryMetrics, CellFormula2D, Constraint,
+    DescentConfig, DirectionPreset, LabeledRecord, OmissionConfig, OptDirection, Point2D,
+    SingleCalibration, StateInput, TuneCell2D, TuneConstraints, TuneInterval, TuneObjective,
+    DEFAULT_DESCENT_ITERS, DEFAULT_DESCENT_RESTARTS, DEFAULT_MAX_BORDER_RECORDS,
+    DEFAULT_MAX_CELLS_2D, DEFAULT_MAX_SET_BITS, DEFAULT_MAX_TUNE_CELLS_2D,
 };
 use graphula_ir::{parse_json, FormulaGraph, JsonValue, Outcome, Rational, ValueType};
 
@@ -1490,6 +1490,31 @@ pub fn dispatch_tune2d(req_json: &str) -> String {
             DEFAULT_MAX_TUNE_CELLS_2D,
             graphula_core::MAX_TUNE_CELLS_CEILING,
         )?;
+        let all_border_records = match obj.get("all_border_records") {
+            None | Some(JsonValue::Null) => false,
+            Some(JsonValue::Bool(b)) => *b,
+            _ => return Err("'all_border_records' must be a boolean".to_string()),
+        };
+        let max_border_flag = match obj.get("max_border_records") {
+            None | Some(JsonValue::Null) => None,
+            Some(JsonValue::Int(n)) if *n == 0 => Some(None),
+            Some(JsonValue::Int(n)) if *n > 0 => {
+                Some(Some(usize::try_from(*n).map_err(|_| {
+                    "'max_border_records' out of range".to_string()
+                })?))
+            }
+            _ => return Err("'max_border_records' must be a non-negative integer".to_string()),
+        };
+        if all_border_records && max_border_flag.is_some() {
+            return Err(
+                "'all_border_records' and 'max_border_records' are mutually exclusive".to_string(),
+            );
+        }
+        let max_border_records = if all_border_records {
+            None
+        } else {
+            max_border_flag.unwrap_or(Some(DEFAULT_MAX_BORDER_RECORDS))
+        };
         let records = parse_records_labeled(obj)?;
         let output = get_req_str(obj, "output")?;
         let positive = get_req_str(obj, "positive")?;
@@ -1498,7 +1523,7 @@ pub fn dispatch_tune2d(req_json: &str) -> String {
             parse_records_labeled_keys(obj, "held_out_jsonl", "held_out_records")?;
         let folds = parse_opt_folds(obj)?;
 
-        let rep = tune_2d(
+        let rep = tune_2d_with_border_limit(
             &graph,
             axis_x,
             x_lo,
@@ -1514,6 +1539,7 @@ pub fn dispatch_tune2d(req_json: &str) -> String {
             fn_cost,
             &constraints,
             max_cells,
+            max_border_records,
         )
         .map_err(|e| e.to_string())?;
 

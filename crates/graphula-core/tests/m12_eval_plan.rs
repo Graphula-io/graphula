@@ -1,6 +1,7 @@
 //! M12 §3.3 verification: per-record allocation ceiling and 10k-rule graph evaluation parity.
 
 use std::alloc::{GlobalAlloc, Layout, System};
+use std::collections::BTreeMap;
 use std::io::{self, BufRead, Read};
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::Mutex;
@@ -742,4 +743,192 @@ fn fired_only_omits_non_firing_tag_branches_and_matches_full_outputs() {
         .collect();
     assert_eq!(dc_sparse.active_branches, expected_dc);
     assert!(dc_sparse.active_branches.len() < dc_full.active_branches.len());
+}
+
+#[test]
+fn tune2d_bounds_border_witness_lists_while_preserving_exact_changes_count() {
+    let _guard = TEST_SERIAL.lock().unwrap();
+    use graphula_core::{
+        tune_2d_with_border_limit, ExpectedValue, LabeledRecord, TuneConstraints, TuneObjective,
+        DEFAULT_MAX_BORDER_RECORDS,
+    };
+    use graphula_ir::{CmpOp, Condition, Expr, FormulaGraph, NodeDef, ParamDef, ValueType};
+
+    // Simple 2D threshold graph: verdict = if x >= a && y >= b then "pos" else "neg".
+    let g = FormulaGraph {
+        schema: "graphula/v1".to_string(),
+        id: "border-cap-2d".to_string(),
+        title: "Border Cap 2D".to_string(),
+        description: None,
+        domain: None,
+        params: vec![
+            ParamDef {
+                name: "x".to_string(),
+                unit: None,
+                min: Some(Rational::from_int(0)),
+                max: Some(Rational::from_int(100)),
+                default: Some(Rational::from_int(50)),
+            },
+            ParamDef {
+                name: "y".to_string(),
+                unit: None,
+                min: Some(Rational::from_int(0)),
+                max: Some(Rational::from_int(100)),
+                default: Some(Rational::from_int(50)),
+            },
+            ParamDef {
+                name: "tx".to_string(),
+                unit: None,
+                min: Some(Rational::from_int(0)),
+                max: Some(Rational::from_int(100)),
+                default: Some(Rational::from_int(50)),
+            },
+            ParamDef {
+                name: "ty".to_string(),
+                unit: None,
+                min: Some(Rational::from_int(0)),
+                max: Some(Rational::from_int(100)),
+                default: Some(Rational::from_int(50)),
+            },
+        ],
+        circumstances: vec![],
+        nodes: vec![NodeDef {
+            id: "verdict".to_string(),
+            value_type: ValueType::Sym,
+            description: None,
+            citations: vec![],
+            expr: Expr::When {
+                label: Some("cut".to_string()),
+                cond: Condition::And(vec![
+                    Condition::Cmp {
+                        op: CmpOp::Ge,
+                        lhs: Box::new(Expr::Param("x".to_string())),
+                        rhs: Box::new(Expr::Param("tx".to_string())),
+                    },
+                    Condition::Cmp {
+                        op: CmpOp::Ge,
+                        lhs: Box::new(Expr::Param("y".to_string())),
+                        rhs: Box::new(Expr::Param("ty".to_string())),
+                    },
+                ]),
+                then_expr: Box::new(Expr::Sym("pos".to_string())),
+                else_expr: Box::new(Expr::Sym("neg".to_string())),
+            },
+        }],
+    };
+
+    // 30 identical-threshold records all flipping across tx = 50 -> one border with 30 changes!
+    let mut recs = Vec::with_capacity(30);
+    for i in 0..30 {
+        let mut st = StateInput::default();
+        st.params
+            .insert("x".to_string(), Some(Rational::from_int(50)));
+        st.params
+            .insert("y".to_string(), Some(Rational::from_int(80)));
+        recs.push(LabeledRecord {
+            id: format!("rec-{:02}", i),
+            state: st,
+            expected: BTreeMap::from([(
+                "verdict".to_string(),
+                ExpectedValue::Sym("pos".to_string()),
+            )]),
+        });
+    }
+
+    let constraints = TuneConstraints::default();
+    let rep_default = tune_2d_with_border_limit(
+        &g,
+        "tx",
+        Rational::ZERO,
+        Rational::from_int(100),
+        "ty",
+        Rational::ZERO,
+        Rational::from_int(100),
+        &recs,
+        "verdict",
+        "pos",
+        TuneObjective::F1,
+        Rational::ONE,
+        Rational::ONE,
+        &constraints,
+        1024,
+        Some(DEFAULT_MAX_BORDER_RECORDS),
+    )
+    .unwrap();
+    let rep_cap4 = tune_2d_with_border_limit(
+        &g,
+        "tx",
+        Rational::ZERO,
+        Rational::from_int(100),
+        "ty",
+        Rational::ZERO,
+        Rational::from_int(100),
+        &recs,
+        "verdict",
+        "pos",
+        TuneObjective::F1,
+        Rational::ONE,
+        Rational::ONE,
+        &constraints,
+        1024,
+        Some(4),
+    )
+    .unwrap();
+    let rep_all = tune_2d_with_border_limit(
+        &g,
+        "tx",
+        Rational::ZERO,
+        Rational::from_int(100),
+        "ty",
+        Rational::ZERO,
+        Rational::from_int(100),
+        &recs,
+        "verdict",
+        "pos",
+        TuneObjective::F1,
+        Rational::ONE,
+        Rational::ONE,
+        &constraints,
+        1024,
+        None,
+    )
+    .unwrap();
+
+    assert_eq!(rep_default.max_border_records, Some(16));
+    assert_eq!(rep_cap4.max_border_records, Some(4));
+    assert_eq!(rep_all.max_border_records, None);
+    assert_eq!(rep_default.regions.len(), 2);
+
+    let b_def = &rep_default.regions[0].boundaries[0];
+    let b_4 = &rep_cap4.regions[0].boundaries[0];
+    let b_all = &rep_all.regions[0].boundaries[0];
+    assert_eq!(b_def.changes_count, 30);
+    assert_eq!(b_def.changes.len(), 16);
+    assert_eq!(b_4.changes_count, 30);
+    assert_eq!(b_4.changes.len(), 4);
+    assert_eq!(b_all.changes_count, 30);
+    assert_eq!(b_all.changes.len(), 30);
+    assert_eq!(b_def.changes, b_all.changes[..16]);
+    assert_eq!(b_4.changes, b_all.changes[..4]);
+
+    // Some(0) is rejected fail-closed at the Rust API boundary.
+    assert!(tune_2d_with_border_limit(
+        &g,
+        "tx",
+        Rational::ZERO,
+        Rational::from_int(100),
+        "ty",
+        Rational::ZERO,
+        Rational::from_int(100),
+        &recs,
+        "verdict",
+        "pos",
+        TuneObjective::F1,
+        Rational::ONE,
+        Rational::ONE,
+        &constraints,
+        1024,
+        Some(0),
+    )
+    .is_err());
 }

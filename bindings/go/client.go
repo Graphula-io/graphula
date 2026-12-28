@@ -744,27 +744,29 @@ type DescentOptions struct {
 
 // Tune2DOptions configures Client.Tune2D.
 type Tune2DOptions struct {
-	ParamX        string
-	MinX          *Scalar
-	MaxX          *Scalar
-	ParamY        string
-	MinY          *Scalar
-	MaxY          *Scalar
-	MaxCells      int
-	Output        string
-	Positive      string
-	Objective     TuneObjective
-	FPCost        *Scalar
-	FNCost        *Scalar
-	MaxFPR        *Scalar
-	MinPrecision  *Scalar
-	MinRecall     *Scalar
-	MinMargin     *Scalar
-	HeldOut       RecordSource
-	Folds         int
-	StrictMissing bool
-	HTMLOut       string
-	HTML3DOut     string
+	ParamX           string
+	MinX             *Scalar
+	MaxX             *Scalar
+	ParamY           string
+	MinY             *Scalar
+	MaxY             *Scalar
+	MaxCells         int
+	MaxBorderRecords *int
+	AllBorderRecords bool
+	Output           string
+	Positive         string
+	Objective        TuneObjective
+	FPCost           *Scalar
+	FNCost           *Scalar
+	MaxFPR           *Scalar
+	MinPrecision     *Scalar
+	MinRecall        *Scalar
+	MinMargin        *Scalar
+	HeldOut          RecordSource
+	Folds            int
+	StrictMissing    bool
+	HTMLOut          string
+	HTML3DOut        string
 }
 
 // ExportHTMLOptions configures Client.ExportHTML.
@@ -2095,6 +2097,17 @@ func (c *Client) Tune2D(ctx context.Context, graph GraphSource, records RecordSo
 	}
 	if err := appendOptPositiveInt(&args, "--max-cells", opts.MaxCells); err != nil {
 		return nil, err
+	}
+	if opts.AllBorderRecords && opts.MaxBorderRecords != nil {
+		return nil, fmt.Errorf("graphula: AllBorderRecords and MaxBorderRecords are mutually exclusive")
+	}
+	if opts.AllBorderRecords {
+		args = append(args, "--all-border-records")
+	} else if opts.MaxBorderRecords != nil {
+		if *opts.MaxBorderRecords < 0 {
+			return nil, fmt.Errorf("graphula: MaxBorderRecords must be >= 0, got %d", *opts.MaxBorderRecords)
+		}
+		args = append(args, "--max-border-records", strconv.Itoa(*opts.MaxBorderRecords))
 	}
 	if opts.Objective != "" {
 		args = append(args, "--objective", string(opts.Objective))

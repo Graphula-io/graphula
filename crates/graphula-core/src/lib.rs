@@ -95,9 +95,10 @@ pub use set_axis::{
 };
 pub use tune2d::{
     compare_objective_2d, compare_tune_2d_candidates, tune_2d, tune_2d_by_evaluation,
-    tune_2d_by_walk, tune_2d_listing, tune_regions_2d_json, RegionBoundary2D, RegionChange2D,
-    TuneCell2D, TuneCounters2D, TuneRegion2D, TuneReport2D, DEFAULT_MAX_TUNE_CELLS_2D,
-    MAX_LISTED_TUNE_CELLS_2D, MAX_TUNE_CELLS_CEILING,
+    tune_2d_by_walk, tune_2d_listing, tune_2d_with_border_limit, tune_regions_2d_json,
+    RegionBoundary2D, RegionChange2D, TuneCell2D, TuneCounters2D, TuneRegion2D, TuneReport2D,
+    DEFAULT_MAX_BORDER_RECORDS, DEFAULT_MAX_TUNE_CELLS_2D, MAX_LISTED_TUNE_CELLS_2D,
+    MAX_TUNE_CELLS_CEILING,
 };
 pub use validation::{
     eval_summary_json, evaluate_held_out_1d, evaluate_held_out_2d, evaluate_held_out_line,

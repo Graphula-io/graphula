@@ -1042,7 +1042,15 @@ class GraphulaFFI:
         held_out_jsonl: Optional[str] = None,
         folds: Optional[int] = None,
         strict_missing: bool = False,
+        max_border_records: Optional[int] = None,
+        all_border_records: bool = False,
     ) -> Dict[str, Any]:
+        if not isinstance(all_border_records, bool):
+            raise TypeError(
+                f"all_border_records must be a bool, got {type(all_border_records).__name__}"
+            )
+        if all_border_records and max_border_records is not None:
+            raise ValueError("all_border_records and max_border_records are mutually exclusive")
         req: Dict[str, Any] = {
             "graph": _to_graph_payload(graph),
             "axis_x": axis_x,
@@ -1054,6 +1062,10 @@ class GraphulaFFI:
             "fn_cost": exact(fn_cost),
         }
         _apply_strict_missing(req, strict_missing)
+        if all_border_records:
+            req["all_border_records"] = True
+        elif max_border_records is not None:
+            req["max_border_records"] = _require_int("max_border_records", max_border_records)
         if min_x is not None:
             req["min_x"] = exact(min_x)
         if max_x is not None:

@@ -173,6 +173,7 @@ fn usage() -> &'static str {
                 [--strict-missing] [--html file.html] [--json]
   graphula tune2d <graph.json> --input <file.jsonl|-> --param-x <ax> [--min-x lo] [--max-x hi]
                   --param-y <ay> [--min-y lo] [--max-y hi] [--max-cells N]
+                  [--max-border-records K | --all-border-records]
                   --output <node> --positive <label>
                   [--objective f1|cost|recall|precision|accuracy]
                   [--fp-cost 1] [--fn-cost 1] [--max-fpr q] [--min-precision q] [--min-recall q]

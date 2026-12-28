@@ -1278,8 +1278,9 @@ type RegionBoundaryChange struct {
 
 // RegionBoundary2D describes the border between a region and a neighboring region.
 type RegionBoundary2D struct {
-	Neighbor int                    `json:"neighbor"`
-	Changes  []RegionBoundaryChange `json:"changes"`
+	Neighbor     int                    `json:"neighbor"`
+	ChangesCount int                    `json:"changes_count"`
+	Changes      []RegionBoundaryChange `json:"changes"`
 }
 
 // TuneRegion2D is a maximal union of adjacent 2D cells with identical record classes.
@@ -1321,6 +1322,7 @@ type TuneReport2D struct {
 	Counters             TuneCounters2D `json:"counters"`
 	RegionsCount         int            `json:"regions_count"`
 	OptimalRegionsCount  int            `json:"optimal_regions_count"`
+	MaxBorderRecords     *int           `json:"max_border_records"`
 	BestRegion           *TuneRegion2D  `json:"best_region"`
 	Regions              []TuneRegion2D `json:"regions"`
 	OptimalAreaFraction  Scalar         `json:"optimal_area_fraction"`

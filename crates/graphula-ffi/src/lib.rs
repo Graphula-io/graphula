@@ -2969,5 +2969,56 @@ mod tests {
             batch_bad,
             JsonValue::Object(ref m) if m.get("ok") == Some(&JsonValue::Bool(false))
         ));
+
+        // M12 §3.5: FFI tune2d honors max_border_records and all_border_records and rejects conflicts.
+        let bi_graph = std::fs::read_to_string(
+            std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+                .join("../../fixtures/brand-impersonation.json"),
+        )
+        .unwrap();
+        let bi_jsonl = std::fs::read_to_string(
+            std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+                .join("../../fixtures/brand-impersonation-labeled.jsonl"),
+        )
+        .unwrap();
+        let bi_jsonl_escaped = JsonValue::Str(bi_jsonl).to_compact_string();
+        let t2d_cap = parse_json(&dispatch_tune2d(&format!(
+            r#"{{"graph":{},"axis_x":"lexical_similarity","axis_y":"domain_age_days","output":"verdict","positive":"impersonation","objective":"precision","jsonl":{},"max_border_records":2}}"#,
+            bi_graph, bi_jsonl_escaped
+        )))
+        .unwrap();
+        let JsonValue::Object(t2d_map) = t2d_cap else {
+            panic!("expected object");
+        };
+        assert_eq!(t2d_map.get("ok"), Some(&JsonValue::Bool(true)));
+        assert_eq!(t2d_map.get("max_border_records"), Some(&JsonValue::Int(2)));
+        let JsonValue::Object(br) = t2d_map.get("best_region").unwrap() else {
+            panic!("expected best_region");
+        };
+        let JsonValue::Array(bnds) = br.get("boundaries").unwrap() else {
+            panic!("expected boundaries");
+        };
+        assert!(!bnds.is_empty());
+        for b in bnds {
+            let JsonValue::Object(bm) = b else {
+                panic!("expected boundary object");
+            };
+            let JsonValue::Int(cnt) = bm.get("changes_count").unwrap() else {
+                panic!("expected changes_count");
+            };
+            let JsonValue::Array(ch) = bm.get("changes").unwrap() else {
+                panic!("expected changes");
+            };
+            assert!(ch.len() <= 2 && *cnt as usize >= ch.len());
+        }
+        let t2d_conflict = parse_json(&dispatch_tune2d(&format!(
+            r#"{{"graph":{},"axis_x":"lexical_similarity","axis_y":"domain_age_days","output":"verdict","positive":"impersonation","jsonl":{},"max_border_records":2,"all_border_records":true}}"#,
+            bi_graph, bi_jsonl_escaped
+        )))
+        .unwrap();
+        assert!(matches!(
+            t2d_conflict,
+            JsonValue::Object(ref m) if m.get("ok") == Some(&JsonValue::Bool(false))
+        ));
     }
 }

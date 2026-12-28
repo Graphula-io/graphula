@@ -213,8 +213,10 @@ pub struct RegionChange2D {
 pub struct RegionBoundary2D {
     /// The index of the neighboring region.
     pub neighbor: usize,
-    /// Every record whose class differs between the two regions, in corpus order. It is the same
-    /// on every edge the two regions share, and it is never empty.
+    /// Exact total number of records whose class differs between the two regions.
+    pub changes_count: usize,
+    /// Up to `max_border_records` records whose class differs between the two regions, in corpus
+    /// order (or every differing record when `max_border_records` is `None`). Never empty.
     pub changes: Vec<RegionChange2D>,
 }
 
@@ -295,10 +297,18 @@ pub struct TuneReport2D {
     pub best_region: Option<TuneRegion2D>,
     /// How many regions share the best objective value.
     pub optimal_regions_count: usize,
+    /// Maximum number of differing records listed per region border (`None` = unlimited).
+    pub max_border_records: Option<usize>,
     /// One cell for every point of the frontier: the largest cell of the largest region there.
     pub pareto_frontier: Vec<TuneCell2D>,
     pub counters: TuneCounters2D,
 }
+
+/// Default per-border cap on listed records in a 2D tuning report (`M12 §3.5`).
+///
+/// Every border still reports its exact total (`changes_count`); callers that want every record
+/// pass `None` (`--all-border-records` / `--max-border-records 0`).
+pub const DEFAULT_MAX_BORDER_RECORDS: usize = 16;
 
 /// The most cells a report lists. The default cell budget of `v0.1.0` was this number, so a run
 /// that `v0.1.0` accepted under its default budget lists every cell.
@@ -419,6 +429,10 @@ fn region_2d_json(region: &TuneRegion2D, cell: &dyn Fn(&TuneCell2D) -> JsonValue
                 "neighbor".to_string(),
                 JsonValue::Int(boundary.neighbor as i128),
             );
+            b.insert(
+                "changes_count".to_string(),
+                JsonValue::Int(boundary.changes_count as i128),
+            );
             b.insert("changes".to_string(), JsonValue::Array(changes));
             JsonValue::Object(b)
         })
@@ -428,8 +442,9 @@ fn region_2d_json(region: &TuneRegion2D, cell: &dyn Fn(&TuneCell2D) -> JsonValue
 }
 
 /// The entries a JSON report of 2D tuning gives for the regions: `regions_count`,
-/// `optimal_regions_count`, `best_region` and `regions`. `cell` renders a cell the way the
-/// caller renders the cells of the report. The CLI and the C interface both insert these.
+/// `optimal_regions_count`, `max_border_records`, `best_region` and `regions`. `cell` renders a
+/// cell the way the caller renders the cells of the report. The CLI and the C interface both
+/// insert these.
 pub fn tune_regions_2d_json(
     report: &TuneReport2D,
     cell: &dyn Fn(&TuneCell2D) -> JsonValue,
@@ -442,6 +457,13 @@ pub fn tune_regions_2d_json(
         (
             "optimal_regions_count".to_string(),
             JsonValue::Int(report.optimal_regions_count as i128),
+        ),
+        (
+            "max_border_records".to_string(),
+            match report.max_border_records {
+                Some(k) => JsonValue::Int(k as i128),
+                None => JsonValue::Null,
+            },
         ),
         (
             "best_region".to_string(),
@@ -1071,6 +1093,53 @@ pub fn tune_2d(
     constraints: &TuneConstraints,
     max_cells: usize,
 ) -> Result<TuneReport2D, CoreError> {
+    tune_2d_with_border_limit(
+        graph,
+        axis_x,
+        x_lo,
+        x_hi,
+        axis_y,
+        y_lo,
+        y_hi,
+        records,
+        output,
+        positive_label,
+        objective,
+        fp_cost,
+        fn_cost,
+        constraints,
+        max_cells,
+        Some(DEFAULT_MAX_BORDER_RECORDS),
+    )
+}
+
+/// Like [`tune_2d`], with an explicit per-border record cap (`None` lists every record on every
+/// border; `Some(k)` with `k >= 1` lists the first `k` records in corpus order alongside the exact
+/// total `changes_count`).
+#[allow(clippy::too_many_arguments)]
+pub fn tune_2d_with_border_limit(
+    graph: &FormulaGraph,
+    axis_x: &str,
+    x_lo: Rational,
+    x_hi: Rational,
+    axis_y: &str,
+    y_lo: Rational,
+    y_hi: Rational,
+    records: &[LabeledRecord],
+    output: &str,
+    positive_label: &str,
+    objective: TuneObjective,
+    fp_cost: Rational,
+    fn_cost: Rational,
+    constraints: &TuneConstraints,
+    max_cells: usize,
+    max_border_records: Option<usize>,
+) -> Result<TuneReport2D, CoreError> {
+    if matches!(max_border_records, Some(0)) {
+        return Err(CoreError::InvalidInput(
+            "max_border_records must be >= 1 when set (use None for unlimited)".to_string(),
+        ));
+    }
     tune_2d_counting(
         graph,
         axis_x,
@@ -1089,6 +1158,7 @@ pub fn tune_2d(
         max_cells,
         Counting::Sweep,
         MAX_LISTED_TUNE_CELLS_2D,
+        max_border_records,
     )
 }
 
@@ -1134,6 +1204,7 @@ pub fn tune_2d_listing(
         max_cells,
         Counting::Sweep,
         max_listed,
+        Some(DEFAULT_MAX_BORDER_RECORDS),
     )
 }
 
@@ -1180,6 +1251,7 @@ pub fn tune_2d_by_walk(
         max_cells,
         Counting::Walk,
         usize::MAX,
+        Some(DEFAULT_MAX_BORDER_RECORDS),
     )
 }
 
@@ -1226,6 +1298,7 @@ pub fn tune_2d_by_evaluation(
         max_cells,
         Counting::Evaluation,
         usize::MAX,
+        Some(DEFAULT_MAX_BORDER_RECORDS),
     )
 }
 
@@ -1248,6 +1321,7 @@ fn tune_2d_counting(
     max_cells: usize,
     counting: Counting,
     max_listed: usize,
+    max_border_records: Option<usize>,
 ) -> Result<TuneReport2D, CoreError> {
     if axis_x == axis_y {
         return Err(CoreError::InvalidInput(format!(
@@ -1317,7 +1391,7 @@ fn tune_2d_counting(
     let mut counters = TuneCounters2D::default();
     let selection = match counting {
         Counting::Sweep => {
-            let mut sink = RegionSink::new(&scoring, max_listed);
+            let mut sink = RegionSink::with_border_limit(&scoring, max_listed, max_border_records);
             sweep_cells(
                 &corpus,
                 x_lo,
@@ -1334,8 +1408,15 @@ fn tune_2d_counting(
             let placed = build_cells(domain, &corpus.lines, max_cells)?;
             counters.cells = placed.len();
             let tuples = count_by_walk(&corpus, &placed, x_lo, x_hi, y_lo, y_hi, &mut counters)?;
-            let (keys, edges, phantom) =
-                regions_by_owner_entries(&corpus, &placed, x_lo, x_hi, y_lo, y_hi)?;
+            let (keys, edges, phantom) = regions_by_owner_entries(
+                &corpus,
+                &placed,
+                x_lo,
+                x_hi,
+                y_lo,
+                y_hi,
+                max_border_records,
+            )?;
             counters.phantom_edges = phantom;
             select_among_all(&scoring, &corpus.ids, placed, tuples, &keys, &edges)?
         }
@@ -1352,8 +1433,15 @@ fn tune_2d_counting(
                 &placed,
                 &mut counters,
             )?;
-            let (keys, edges, phantom) =
-                regions_by_class_vectors(&classes, &placed, x_lo, x_hi, y_lo, y_hi)?;
+            let (keys, edges, phantom) = regions_by_class_vectors(
+                &classes,
+                &placed,
+                x_lo,
+                x_hi,
+                y_lo,
+                y_hi,
+                max_border_records,
+            )?;
             counters.phantom_edges = phantom;
             select_among_all(&scoring, &corpus.ids, placed, tuples, &keys, &edges)?
         }
@@ -1391,6 +1479,7 @@ fn tune_2d_counting(
         regions: selection.regions,
         best_region: selection.best_region,
         optimal_regions_count: selection.optimal_regions_count,
+        max_border_records,
         pareto_frontier: selection.pareto_frontier,
         counters,
     })
@@ -1554,12 +1643,61 @@ struct Selection {
     wide_sums: usize,
 }
 
-/// An edge between two cells on which some record changes class. `changes` gives each such
-/// record its class in `a` as `below` and its class in `b` as `above`.
+/// An edge between two cells on which some record changes class. `changes` holds the sorted
+/// prefix (capped by `max_border_records` when bounded) while `total_changes` and the exact
+/// FNV-1a digests cover every differing record so border consistency checks remain complete
+/// without holding unbounded lists in memory (`M12 §3.5`).
 struct RealEdge {
     a: usize,
     b: usize,
+    total_changes: usize,
+    forward_digest: u64,
+    backward_digest: u64,
     changes: Vec<ClassChange>,
+}
+
+fn hash_class_changes(sorted: &[ClassChange], reverse: bool) -> u64 {
+    let mut h: u64 = 0xcbf2_9ce4_8422_2325;
+    for c in sorted {
+        let (from, to) = if reverse {
+            (c.above, c.below)
+        } else {
+            (c.below, c.above)
+        };
+        for byte in (c.record as u64).to_le_bytes() {
+            h ^= byte as u64;
+            h = h.wrapping_mul(0x0000_0100_0000_01b3);
+        }
+        h ^= (from as u64) | ((to as u64) << 4);
+        h = h.wrapping_mul(0x0000_0100_0000_01b3);
+    }
+    h
+}
+
+impl RealEdge {
+    fn from_changes(
+        a: usize,
+        b: usize,
+        raw: &[ClassChange],
+        max_border_records: Option<usize>,
+    ) -> Self {
+        let mut sorted = raw.to_vec();
+        sorted.sort_by_key(|c| c.record);
+        let total_changes = sorted.len();
+        let forward_digest = hash_class_changes(&sorted, false);
+        let backward_digest = hash_class_changes(&sorted, true);
+        if let Some(cap) = max_border_records {
+            sorted.truncate(cap);
+        }
+        RealEdge {
+            a,
+            b,
+            total_changes,
+            forward_digest,
+            backward_digest,
+            changes: sorted,
+        }
+    }
 }
 
 /// A region as the selection weighs it.
@@ -1714,7 +1852,7 @@ fn list_regions(
 
     // What separates each pair of neighboring regions. Every record has one class throughout a
     // region, so every edge two regions share names the same records with the same classes.
-    let mut between: BTreeMap<(usize, usize), Vec<ClassChange>> = BTreeMap::new();
+    let mut between: BTreeMap<(usize, usize), (usize, u64, Vec<ClassChange>)> = BTreeMap::new();
     for edge in edges {
         let (ra, rb) = (region_of(edge.a)?, region_of(edge.b)?);
         if ra == rb {
@@ -1722,11 +1860,10 @@ fn list_regions(
                 "a record changes class across an edge inside one region",
             ));
         }
-        if edge.changes.is_empty() {
+        if edge.total_changes == 0 || edge.changes.is_empty() {
             return Err(internal("an edge between two regions changes no record"));
         }
-        let mut forward = edge.changes.clone();
-        forward.sort_by_key(|c| c.record);
+        let forward = edge.changes.clone();
         let backward: Vec<ClassChange> = forward
             .iter()
             .map(|c| ClassChange {
@@ -1735,12 +1872,18 @@ fn list_regions(
                 above: c.below,
             })
             .collect();
-        for (pair, changes) in [((ra, rb), forward), ((rb, ra), backward)] {
+        for (pair, total, digest, changes) in [
+            ((ra, rb), edge.total_changes, edge.forward_digest, forward),
+            ((rb, ra), edge.total_changes, edge.backward_digest, backward),
+        ] {
             match between.get(&pair) {
                 None => {
-                    between.insert(pair, changes);
+                    between.insert(pair, (total, digest, changes));
                 }
-                Some(held) if *held == changes => {}
+                Some((held_total, held_digest, held_changes))
+                    if *held_total == total
+                        && *held_digest == digest
+                        && *held_changes == changes => {}
                 Some(_) => {
                     return Err(internal(
                         "two edges between the same two regions change different records",
@@ -1763,17 +1906,20 @@ fn list_regions(
             .map_err(|_| internal("the largest cell of a region is not among the listed cells"))?;
         let boundaries = between
             .range((index, 0)..=(index, usize::MAX))
-            .map(|((_, neighbor), changes)| RegionBoundary2D {
-                neighbor: *neighbor,
-                changes: changes
-                    .iter()
-                    .map(|c| RegionChange2D {
-                        id: ids[c.record].clone(),
-                        from: c.below.name(),
-                        to: c.above.name(),
-                    })
-                    .collect(),
-            })
+            .map(
+                |((_, neighbor), (total, _digest, changes))| RegionBoundary2D {
+                    neighbor: *neighbor,
+                    changes_count: *total,
+                    changes: changes
+                        .iter()
+                        .map(|c| RegionChange2D {
+                            id: ids[c.record].clone(),
+                            from: c.below.name(),
+                            to: c.above.name(),
+                        })
+                        .collect(),
+                },
+            )
             .collect();
         regions.push(TuneRegion2D {
             index,
@@ -2300,6 +2446,9 @@ impl<'a> Collector<'a> {
                     placed_edges.push(RealEdge {
                         a: place(edge.a)?,
                         b: place(edge.b)?,
+                        total_changes: edge.total_changes,
+                        forward_digest: edge.forward_digest,
+                        backward_digest: edge.backward_digest,
                         changes: edge.changes,
                     });
                 }
@@ -2352,17 +2501,29 @@ struct RegionSink<'a> {
     scoring: &'a Scoring<'a>,
     tracker: RegionTracker,
     collector: Collector<'a>,
+    /// Per-border record cap applied directly as edges arrive (`None` = unlimited).
+    max_border_records: Option<usize>,
     /// The real edges while the cells are few enough to list, their cells under the numbers the
     /// sweep gave them.
     edges: Option<Vec<RealEdge>>,
 }
 
 impl<'a> RegionSink<'a> {
+    #[cfg(test)]
     fn new(scoring: &'a Scoring<'a>, max_listed: usize) -> Self {
+        Self::with_border_limit(scoring, max_listed, Some(DEFAULT_MAX_BORDER_RECORDS))
+    }
+
+    fn with_border_limit(
+        scoring: &'a Scoring<'a>,
+        max_listed: usize,
+        max_border_records: Option<usize>,
+    ) -> Self {
         RegionSink {
             scoring,
             tracker: RegionTracker::new(),
             collector: Collector::new(scoring, max_listed),
+            max_border_records,
             edges: Some(Vec::new()),
         }
     }
@@ -2394,11 +2555,12 @@ impl SweepSink for RegionSink<'_> {
         self.tracker.edge(below, above, !changes.is_empty())?;
         if !changes.is_empty() {
             if let Some(edges) = &mut self.edges {
-                edges.push(RealEdge {
-                    a: below,
-                    b: above,
-                    changes: changes.to_vec(),
-                });
+                edges.push(RealEdge::from_changes(
+                    below,
+                    above,
+                    changes,
+                    self.max_border_records,
+                ));
             }
         }
         Ok(())
@@ -2488,6 +2650,7 @@ fn regions_by_owner_entries(
     x_hi: Rational,
     y_lo: Rational,
     y_hi: Rational,
+    max_border_records: Option<usize>,
 ) -> Result<(Vec<usize>, Vec<RealEdge>, usize), CoreError> {
     let owners = owner_entries(&corpus.class_edges, &|line, p| Ok(line.position(p)))?;
     let mut parent: Vec<usize> = (0..cells.len()).collect();
@@ -2519,11 +2682,12 @@ fn regions_by_owner_entries(
             phantom += 1;
             join(&mut parent, negative, positive);
         } else {
-            real.push(RealEdge {
-                a: negative,
-                b: positive,
-                changes,
-            });
+            real.push(RealEdge::from_changes(
+                negative,
+                positive,
+                &changes,
+                max_border_records,
+            ));
         }
     }
     let keys = (0..cells.len()).map(|c| least_of(&mut parent, c)).collect();
@@ -2542,6 +2706,7 @@ fn regions_by_class_vectors(
     x_hi: Rational,
     y_lo: Rational,
     y_hi: Rational,
+    max_border_records: Option<usize>,
 ) -> Result<(Vec<usize>, Vec<RealEdge>, usize), CoreError> {
     let records = classes.first().map_or(0, |of_cell| of_cell.len());
     let mut parent: Vec<usize> = (0..cells.len()).collect();
@@ -2560,11 +2725,12 @@ fn regions_by_class_vectors(
             phantom += 1;
             join(&mut parent, edge.left, edge.right);
         } else {
-            real.push(RealEdge {
-                a: edge.left,
-                b: edge.right,
-                changes,
-            });
+            real.push(RealEdge::from_changes(
+                edge.left,
+                edge.right,
+                &changes,
+                max_border_records,
+            ));
         }
     }
     let keys = (0..cells.len()).map(|c| least_of(&mut parent, c)).collect();
@@ -3241,6 +3407,7 @@ mod tests {
             rest.boundaries,
             vec![RegionBoundary2D {
                 neighbor: 1,
+                changes_count: 1,
                 changes: vec![change("negative", "positive")],
             }]
         );
@@ -3248,6 +3415,7 @@ mod tests {
             quarter.boundaries,
             vec![RegionBoundary2D {
                 neighbor: 0,
+                changes_count: 1,
                 changes: vec![change("positive", "negative")],
             }]
         );
@@ -3590,7 +3758,9 @@ mod tests {
             below: PredClass::Negative,
             above: PredClass::Positive,
         };
-        let edge = |a: usize, b: usize, changes: Vec<ClassChange>| RealEdge { a, b, changes };
+        let edge = |a: usize, b: usize, changes: Vec<ClassChange>| {
+            RealEdge::from_changes(a, b, &changes, None)
+        };
 
         // Both cells in one region, and an edge between them on which a record changes class.
         assert_eq!(

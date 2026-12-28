@@ -3,9 +3,10 @@ use std::fs;
 
 use graphula_core::{
     eval_summary_json, evaluate_held_out_2d, format_human_rational, format_pct_wide, kfold_2d_json,
-    kfold_tune_2d, parse_labeled_jsonl, render_tune_2d_3d_html, render_tune_2d_html, tune_2d,
-    tune_regions_2d_json, EvalSummary, KFoldReport2D, TuneCell2D, TuneConstraints, TuneObjective,
-    TuneReport2D, DEFAULT_MAX_TUNE_CELLS_2D, MAX_LISTED_TUNE_CELLS_2D,
+    kfold_tune_2d, parse_labeled_jsonl, render_tune_2d_3d_html, render_tune_2d_html,
+    tune_2d_with_border_limit, tune_regions_2d_json, EvalSummary, KFoldReport2D, TuneCell2D,
+    TuneConstraints, TuneObjective, TuneReport2D, DEFAULT_MAX_BORDER_RECORDS,
+    DEFAULT_MAX_TUNE_CELLS_2D, MAX_LISTED_TUNE_CELLS_2D,
 };
 use graphula_ir::{JsonValue, Rational, SCHEMA_V1};
 
@@ -24,6 +25,8 @@ pub fn cmd_tune2d(args: &[String]) -> Result<i32, String> {
     let mut min_y: Option<Rational> = None;
     let mut max_y: Option<Rational> = None;
     let mut max_cells = DEFAULT_MAX_TUNE_CELLS_2D;
+    let mut max_border_records_flag: Option<Option<usize>> = None;
+    let mut all_border_records = false;
     let mut output: Option<String> = None;
     let mut positive: Option<String> = None;
     let mut objective = TuneObjective::F1;
@@ -77,6 +80,17 @@ pub fn cmd_tune2d(args: &[String]) -> Result<i32, String> {
                     graphula_core::MAX_TUNE_CELLS_CEILING,
                 )?;
             }
+            "--max-border-records" => {
+                let raw = next_arg(args, &mut i, "--max-border-records")?;
+                let k: usize = raw.parse().map_err(|_| {
+                    format!(
+                        "invalid --max-border-records value '{}': expected non-negative integer (0 = all)",
+                        raw
+                    )
+                })?;
+                max_border_records_flag = Some(if k == 0 { None } else { Some(k) });
+            }
+            "--all-border-records" => all_border_records = true,
             "--output" | "-o" => output = Some(next_arg(args, &mut i, "--output")?.to_string()),
             "--positive" => positive = Some(next_arg(args, &mut i, "--positive")?.to_string()),
             "--objective" => {
@@ -152,6 +166,17 @@ pub fn cmd_tune2d(args: &[String]) -> Result<i32, String> {
     let output = output.ok_or_else(|| "tune2d requires --output <node>".to_string())?;
     let positive = positive.ok_or_else(|| "tune2d requires --positive <label>".to_string())?;
 
+    if all_border_records && max_border_records_flag.is_some() {
+        return Err(
+            "--all-border-records and --max-border-records are mutually exclusive".to_string(),
+        );
+    }
+    let max_border_records = if all_border_records {
+        None
+    } else {
+        max_border_records_flag.unwrap_or(Some(DEFAULT_MAX_BORDER_RECORDS))
+    };
+
     if input_path == "-" && held_out_path.as_deref() == Some("-") {
         return Err("--input and --held-out cannot both read from stdin ('-')".to_string());
     }
@@ -179,7 +204,7 @@ pub fn cmd_tune2d(args: &[String]) -> Result<i32, String> {
         None => None,
     };
 
-    let report = tune_2d(
+    let report = tune_2d_with_border_limit(
         &graph,
         &ax,
         x_lo,
@@ -195,6 +220,7 @@ pub fn cmd_tune2d(args: &[String]) -> Result<i32, String> {
         fn_cost,
         &constraints,
         max_cells,
+        max_border_records,
     )
     .map_err(|e| e.to_string())?;
 
@@ -536,14 +562,14 @@ fn print_tune2d(r: &TuneReport2D, held_out: Option<&EvalSummary>, kfold: Option<
                         .take(4)
                         .map(|c| format!("{} {}->{}", c.id, c.from, c.to))
                         .collect();
-                    let more = boundary.changes.len().saturating_sub(shown.len());
+                    let more = boundary.changes_count.saturating_sub(shown.len());
                     outln!(
                         "    borders #R{}: {} ({}{})",
                         boundary.neighbor,
-                        if boundary.changes.len() == 1 {
+                        if boundary.changes_count == 1 {
                             "1 record changes class".to_string()
                         } else {
-                            format!("{} records change class", boundary.changes.len())
+                            format!("{} records change class", boundary.changes_count)
                         },
                         shown.join(", "),
                         if more > 0 {

@@ -795,12 +795,23 @@ fn check_regions(
                 .iter()
                 .map(|ch| (ch.id.as_str(), ch.from, ch.to))
                 .collect();
-            if got != expected || got.is_empty() {
+            let expected_prefix = match report.max_border_records {
+                Some(cap) => &expected[..expected.len().min(cap)],
+                None => &expected[..],
+            };
+            if boundary.changes_count != expected.len() || got != expected_prefix || got.is_empty()
+            {
                 return fail(
                     "regions",
                     format!(
-                        "the boundary of region {} with region {} lists {:?}; the classes differ in {:?}",
-                        region.index, boundary.neighbor, got, expected
+                        "the boundary of region {} with region {} lists {} of {} ({:?}); the classes differ in {} ({:?})",
+                        region.index,
+                        boundary.neighbor,
+                        got.len(),
+                        boundary.changes_count,
+                        got,
+                        expected.len(),
+                        expected_prefix
                     ),
                 );
             }

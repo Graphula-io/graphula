@@ -205,8 +205,9 @@ for axis_x, axis_y in itertools.combinations(bounded, 2):
             totals["phantom"] += 1
 
     # Two regions that share an edge differ in the class of at least one record, and the boundary
-    # names exactly the records that differ, with the class on each side.
+    # carries the exact differing count plus the first K records (or all when unbounded).
     listed = set()
+    border_cap = doc["max_border_records"]
     for region in regions:
         here = classes[region["index"]]
         for boundary in region["boundaries"]:
@@ -216,7 +217,9 @@ for axis_x, axis_y in itertools.combinations(bounded, 2):
                 for r, a, b in zip(labeled, here, there)
                 if a != b
             ]
-            assert differing and boundary["changes"] == differing, (where, region["index"], boundary["neighbor"])
+            expected_changes = differing if border_cap is None else differing[:border_cap]
+            assert differing and boundary["changes_count"] == len(differing), (where, region["index"], boundary["neighbor"])
+            assert boundary["changes"] == expected_changes, (where, region["index"], boundary["neighbor"])
             listed.add((region["index"], boundary["neighbor"]))
             totals["boundaries"] += 1
     assert listed == neighbors, (where, sorted(listed ^ neighbors)[:4])
@@ -270,13 +273,14 @@ def check_text(doc, axis_x, axis_y, extra):
     assert len(borders) == len(region["boundaries"]) > 0, (len(borders), len(region["boundaries"]))
     for line, boundary in zip(borders, region["boundaries"]):
         changes = boundary["changes"]
-        n = len(changes)
+        n = boundary["changes_count"]
         said = "1 record changes class" if n == 1 else f"{n} records change class"
-        # A border prints its first four records and says how many more there are.
-        shown = ", ".join(f"{c['id']} {c['from']}->{c['to']}" for c in changes[:4])
-        more = f", and {n - 4} more" if n > 4 else ""
+        # A border prints its first four records (or fewer if capped below 4) and says how many more there are.
+        shown_items = changes[:4]
+        shown = ", ".join(f"{c['id']} {c['from']}->{c['to']}" for c in shown_items)
+        more = f", and {n - len(shown_items)} more" if n > len(shown_items) else ""
         assert line == f"borders #R{boundary['neighbor']}: {said} ({shown}{more})", (line, boundary)
-    return max(len(b["changes"]) for b in region["boundaries"])
+    return max(b["changes_count"] for b in region["boundaries"])
 
 
 check_text(doc, "login_form_score", "domain_age_days", [])
@@ -295,6 +299,35 @@ other = json.loads(subprocess.run(
 (tmp / "plateau.json").write_text(json.dumps(other), encoding="utf-8")
 assert 1 < other["best_region"]["pieces"] < other["optimal_cells_count"], (other["best_region"]["pieces"], other["optimal_cells_count"])
 assert check_text(other, "lexical_similarity", "domain_age_days", ["--objective", "precision"]) > 4
+
+# M12 §3.5: bounded border witness lists (--max-border-records / --all-border-records) preserve exact counts.
+capped = json.loads(subprocess.run(
+    [cli_bin, "tune2d", str(graph_path), "--input", str(jsonl_path), "--param-x", "lexical_similarity",
+     "--param-y", "domain_age_days", "--output", OUTPUT, "--positive", POSITIVE, "--objective", "precision",
+     "--max-border-records", "2", "--json"],
+    capture_output=True, text=True, check=True,
+).stdout)
+assert capped["max_border_records"] == 2
+assert check_text(capped, "lexical_similarity", "domain_age_days", ["--objective", "precision", "--max-border-records", "2"]) > 4
+for b_cap, b_full in zip(capped["best_region"]["boundaries"], other["best_region"]["boundaries"]):
+    assert b_cap["changes_count"] == b_full["changes_count"]
+    assert b_cap["changes"] == b_full["changes"][:2]
+unbounded = json.loads(subprocess.run(
+    [cli_bin, "tune2d", str(graph_path), "--input", str(jsonl_path), "--param-x", "lexical_similarity",
+     "--param-y", "domain_age_days", "--output", OUTPUT, "--positive", POSITIVE, "--objective", "precision",
+     "--all-border-records", "--json"],
+    capture_output=True, text=True, check=True,
+).stdout)
+assert unbounded["max_border_records"] is None
+for b_all in unbounded["best_region"]["boundaries"]:
+    assert len(b_all["changes"]) == b_all["changes_count"]
+conflict = subprocess.run(
+    [cli_bin, "tune2d", str(graph_path), "--input", str(jsonl_path), "--param-x", "lexical_similarity",
+     "--param-y", "domain_age_days", "--output", OUTPUT, "--positive", POSITIVE,
+     "--max-border-records", "2", "--all-border-records", "--json"],
+    capture_output=True, text=True,
+)
+assert conflict.returncode != 0, "mutually exclusive border flags must fail closed"
 PY
 
 echo "[m7] 3. the C interface, the Python binding and the HTML export give the regions the CLI prints"

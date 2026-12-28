@@ -2301,4 +2301,47 @@ func TestClientSetLocalCellExplainCliffsAndBatchStream(t *testing.T) {
 	if len(sparseStream) != 1 || len(sparseStream[0].ActiveBranches) != len(evSparse.ActiveBranches) {
 		t.Fatalf("BatchStream FiredOnly mismatch: %+v vs %+v", sparseStream, evSparse.ActiveBranches)
 	}
+
+	// 7. Tune2D MaxBorderRecords and AllBorderRecords decode ChangesCount and cap Changes.
+	biGraph := filepath.Join("..", "..", "fixtures", "brand-impersonation.json")
+	biRecs := filepath.Join("..", "..", "fixtures", "brand-impersonation-labeled.jsonl")
+	cap2 := 2
+	t2Cap, err := client.Tune2D(ctx, graphula.GraphFile(biGraph), graphula.JSONLFile(biRecs), graphula.Tune2DOptions{
+		ParamX:           "lexical_similarity",
+		ParamY:           "domain_age_days",
+		Output:           "verdict",
+		Positive:         "impersonation",
+		Objective:        graphula.ObjectivePrecision,
+		MaxBorderRecords: &cap2,
+	})
+	if err != nil {
+		t.Fatalf("Tune2D MaxBorderRecords=2 failed: %v", err)
+	}
+	if t2Cap.MaxBorderRecords == nil || *t2Cap.MaxBorderRecords != 2 || t2Cap.BestRegion == nil || len(t2Cap.BestRegion.Boundaries) == 0 {
+		t.Fatalf("unexpected Tune2D capped border report: cap=%v best=%+v", t2Cap.MaxBorderRecords, t2Cap.BestRegion)
+	}
+	for _, b := range t2Cap.BestRegion.Boundaries {
+		if len(b.Changes) > 2 || b.ChangesCount < len(b.Changes) {
+			t.Fatalf("border cap violated: changes=%d changes_count=%d", len(b.Changes), b.ChangesCount)
+		}
+	}
+	t2All, err := client.Tune2D(ctx, graphula.GraphFile(biGraph), graphula.JSONLFile(biRecs), graphula.Tune2DOptions{
+		ParamX:           "lexical_similarity",
+		ParamY:           "domain_age_days",
+		Output:           "verdict",
+		Positive:         "impersonation",
+		Objective:        graphula.ObjectivePrecision,
+		AllBorderRecords: true,
+	})
+	if err != nil {
+		t.Fatalf("Tune2D AllBorderRecords failed: %v", err)
+	}
+	if t2All.MaxBorderRecords != nil || t2All.BestRegion == nil {
+		t.Fatalf("expected nil MaxBorderRecords for AllBorderRecords=true, got %v", t2All.MaxBorderRecords)
+	}
+	for _, b := range t2All.BestRegion.Boundaries {
+		if b.ChangesCount != len(b.Changes) {
+			t.Fatalf("expected full border list under AllBorderRecords, got %d of %d", len(b.Changes), b.ChangesCount)
+		}
+	}
 }
