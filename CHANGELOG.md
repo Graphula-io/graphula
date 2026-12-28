@@ -16,6 +16,7 @@ All notable changes to Graphula are recorded in this file.
 ### Fixed
 - `Interval::midpoint` computes `(lo + hi) / 2` in `WideRational` so valid endpoints never overflow spuriously before halving.
 - Go `OutcomeScalar.UnmarshalJSON` decodes both canonical `graphula/v1` `"sym"`/`"tags"` and `local-cell`'s unified `"value"` encoding cleanly on `Sym` and `Set` outputs.
+- `local-cell` keeps each distinct wall once in the list a node hands on (`crates/graphula-core/src/local_cell.rs`), so its memory follows the distinct walls of a graph and no longer the number of paths to a comparison through nodes that are read more than once. Reported cells are unchanged.
 
 ## [0.2.0] — 2026-12-13
 
