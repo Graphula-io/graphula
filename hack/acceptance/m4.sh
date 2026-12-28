@@ -29,7 +29,7 @@ echo "[m4] 2. prove ground-truth calibrate + branch blame + error forensics + v1
   --output verdict --positive impersonation \
   --json > "$TMPDIR_M4/cal.json"
 
-echo "[m4] 3. prove exact continuous 1D tuning on BOTH threshold (Pareto wall) and feature weight (breaks Pareto wall)"
+echo "[m4] 3. prove exact continuous 1D tuning on BOTH threshold (Pareto frontier) and feature weight (breaks Pareto frontier)"
 "$BIN" tune fixtures/brand-impersonation.json \
   --input fixtures/brand-impersonation-labeled.jsonl \
   --param impersonation_threshold \

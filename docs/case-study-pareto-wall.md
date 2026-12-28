@@ -1,4 +1,4 @@
-# Case Study: Breaking a Threshold Pareto Wall with Exact Margin and Held-Out Evidence
+# Case Study: Breaking a Threshold Pareto Frontier with Exact Margin and Held-Out Evidence
 
 > **Reproduce offline:** Every figure below is generated from `fixtures/brand-impersonation.json` and the deterministic zero-float corpus generator `hack/generate_brand_corpus.py` (`--seed 20261206 --train 120 --held-out 80`), and every number is asserted mechanically by `hack/acceptance/m8.sh`. Interactive zero-CDN charts are also available at **[graphula-io.github.io/graphula](https://graphula-io.github.io/graphula/)**.
 
@@ -36,7 +36,7 @@ At the 50/50 similarity blend, lexical-lookalike benign sites (high `lexical_sim
 
 ---
 
-## Step 2: Threshold tuning hits a Pareto wall and fails 5-fold consensus (`tune`)
+## Step 2: Threshold tuning hits a Pareto frontier and fails 5-fold consensus (`tune`)
 
 Sweep `impersonation_threshold ∈ [20, 95]` for maximum recall at zero false positives, while scoring the chosen witness on the 80-record held-out split and running 5-fold cross-validation:
 
@@ -124,4 +124,4 @@ Observed exact 2D geometry and out-of-sample evidence:
 
 1. **Exact normalized box margin (`margin.rs`):** For any point `p` inside a region `R`, the normalized box margin is the largest rational `m ∈ [0, 1/2]` whose centered axis-aligned box with half-widths proportional to the swept ranges fits inside `R`. Solved in exact `WideRational` arithmetic with zero floats and zero square roots, canceling interior phantom edges and T-junctions across merged multi-cell regions.
 2. **Exact held-out parity (`validation.rs`):** `--held-out` evaluates every held-out record at the exact rational witness through `eval_point`, matching `graphula calibrate` identically while preserving `unresolved` and `outsideScope`.
-3. **Exact k-fold consensus (`--folds k`):** Instead of averaging point estimates across folds, Graphula intersects the exact optimal interval sets (1D) or convex polygon sets (2D) across all `k` deterministic folds (`i % k`). An empty consensus immediately reveals fold instability, as on the 1D threshold Pareto wall above.
+3. **Exact k-fold consensus (`--folds k`):** Instead of averaging point estimates across folds, Graphula intersects the exact optimal interval sets (1D) or convex polygon sets (2D) across all `k` deterministic folds (`i % k`). An empty consensus immediately reveals fold instability, as on the 1D threshold Pareto frontier above.

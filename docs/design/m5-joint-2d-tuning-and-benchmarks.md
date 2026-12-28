@@ -4,7 +4,7 @@
 
 ## 1. Motivation
 
-Milestone `M4` introduced exact continuous 1D parameter and feature-weight tuning (`tune_1d`), showing on `fixtures/brand-impersonation.json` that sweeping a single alert threshold (`impersonation_threshold`) hits a Pareto wall (`Recall = 7/8` at `FPR = 0`), whereas sweeping a feature weight (`visual_weight`) breaks through that wall (`F1 = 1`). In practice, however, rule authors tune **thresholds and feature weights jointly** (for example, `impersonation_threshold × visual_weight`). Two-dimensional grid search suffers from three flaws:
+Milestone `M4` introduced exact continuous 1D parameter and feature-weight tuning (`tune_1d`), showing on `fixtures/brand-impersonation.json` that sweeping a single alert threshold (`impersonation_threshold`) hits a Pareto frontier (`Recall = 7/8` at `FPR = 0`), whereas sweeping a feature weight (`visual_weight`) breaks through that frontier (`F1 = 1`). In practice, however, rule authors tune **thresholds and feature weights jointly** (for example, `impersonation_threshold × visual_weight`). Two-dimensional grid search suffers from three flaws:
 
 1. **Grid resolution misses narrow optimal polytopes:** A finite lattice can step over an exact optimal polygon or misestimate its boundary margin.
 2. **No exact plateau coverage:** Grid sampling only estimates what fraction of the parameter plane achieves peak performance, whereas an exact convex-polygon arrangement proves the exact rational `optimal_area_fraction`.

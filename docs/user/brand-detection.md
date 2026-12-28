@@ -34,7 +34,7 @@ cargo run -p graphula-cli -- calibrate fixtures/brand-impersonation.json \
 
 Graphula reports exact rational metrics (`TP=8, FP=1, TN=9, FN=0`, `Precision=88.89%`, `Recall=100%`, `FPR=10%`, `1 unresolved`, `1 outsideScope`), flags `verdict:impersonation_cut` in the branch blame table, and classifies `cand-09` as a `near_miss` false positive.
 
-## 3. Exact continuous tuning: threshold Pareto wall vs. weight breakthrough (`tune`)
+## 3. Exact continuous tuning: threshold Pareto frontier vs. weight breakthrough (`tune`)
 
 First, sweep `impersonation_threshold ∈ [20, 95]` continuously (zero grid search):
 
@@ -47,7 +47,7 @@ cargo run -p graphula-cli -- tune fixtures/brand-impersonation.json \
   --html tune-threshold.html
 ```
 
-Graphula proves a **hard Pareto wall** at default `visual_weight = 50`:
+Graphula proves a **hard Pareto frontier** at default `visual_weight = 50`:
 - Zero false alarms (`FPR = 0%`) occurs on `(64.75, 67.6]` (`witness = 66.175`), dropping recall to `87.5%` (misses `cand-08`).
 - Full recall (`100%`) occurs on `(59.1, 61.2]` (`witness = 60.15`), paying `10% FPR` (`cand-09`).
 
