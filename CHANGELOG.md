@@ -7,11 +7,15 @@ All notable changes to Graphula are recorded in this file.
 ### Added
 - Precompiled indexed `EvalPlan` + reusable `EvalScratch` + iterative unconditional chain unwinding (`crates/graphula-core/src/plan.rs`) hoisted across `batch`, `set_axis`, `calibrate`, `omissions`, and `tune2d` loops.
 - Streaming `batch --jsonl` with zero-dependency multi-core `--jobs N` worker-formatted chunk output (`1 <= N <= 256`, byte-identical to `--jobs 1`, `O(1)` memory, immediate `BrokenPipe` cancellation, Go SDK `BatchOptions.Jobs` and `Client.BatchStream`).
+- Sparse branch reporting `--fired-only` (M12 §3.7) across `eval`, `batch` (`--json` and `--jsonl`), C/WASM FFI (`"fired_only": true`), Go SDK (`EvalOptions.FiredOnly`, `BatchOptions.FiredOnly`), and Python (`fired_only=True`), omitting non-firing `tag_if` `:off` branches while keeping outputs identical (1,000-rule sparse batch: `29.9×` smaller output and `4.26×` faster in `hack/bench_m12.py`).
 - Set-valued circumstance support in `cliffs`, `local-cell` (pure-set + hybrid), and `explain` (borderline 1-member flips, `set_recommendation`, truncated-search guards, Go SDK `Client.CliffsSet` and `ExplainReport.{SetAxes,SetRecommendation}`).
 - Multi-dimensional `local-cell` extraction (`SolidCore` inscribed `L∞` hypercube, 1-hop `--step-wall`, `--compact` high-D wire payload) across `graphula-core`, `graphula-cli`, C99/WASM FFI (`graphula_local_cell_json`, `graphula_wasm_local_cell`), Python `GraphulaFFI.local_cell`, Go SDK (`Client.LocalCell`, `Client.LocalCellStep`), `spec/graphula-v1.md` §5, and `hack/acceptance/local_cell.sh`.
 - Optional per-regime `edge_strict` open-edge field documented in `spec/graphula-v1.md` §4 and preserved in Go `Atlas2DRegime.EdgeStrict`.
 - `WideRational::simplest_in_open_interval` (exact Stern-Brocot continued-fraction search) and `TuneInterval.simple_witness` (`simple_witness` in `tune --json`, C/WASM FFI, Go SDK, and CLI text output when it improves on the midpoint denominator).
 - Subcommand `-h` / `--help` support across all 24 CLI subcommands (for example `graphula batch --help` and `graphula tune --help`), printing that subcommand's usage block cleanly with exit `0`.
+
+### Changed
+- Bounded `tune2d` region border witness lists (M12 §3.5): `RegionBoundary2D` now emits exact `changes_count` alongside at most `max_border_records` listed records (default `16`; configurable via `--max-border-records <K>` / `--all-border-records`, FFI `max_border_records` / `all_border_records`, Go `Tune2DOptions`, and Python `GraphulaFFI.tune2d`). Full edge lists are hashed for cross-edge consistency before truncating during the sweep, cutting a 25,000-record 400-cell report in `hack/bench_m12.py` from `119.75 MB` JSON (`1,127.31 MB` RSS) to `3.55 MB` JSON (`187.89 MB` RSS).
 
 ### Fixed
 - `Interval::midpoint` computes `(lo + hi) / 2` in `WideRational` so valid endpoints never overflow spuriously before halving.

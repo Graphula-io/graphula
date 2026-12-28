@@ -24,7 +24,9 @@ const char *graphula_version(void);
 char *graphula_validate_json(const char *graph_json);
 
 /* Evaluates a graph at a point.
- * request_json: {"graph": {...}, "circumstances": {...}, "params": {...}, "outputs": [...]}
+ * request_json: {"graph": {...}, "circumstances": {...}, "params": {...}, "outputs": [...],
+ *                "fired_only": false}
+ * When "fired_only" is true, non-firing tag_if :off branches are omitted from active_branches.
  * Caller MUST free the returned pointer with graphula_free_string(). */
 char *graphula_eval_json(const char *request_json);
 
@@ -92,7 +94,7 @@ char *graphula_transition_json(const char *request_json);
 
 /* Evaluates a batch of records (and optional compare_graph) deterministically.
  * request_json: {"graph": {...}, "compare_graph": {...}, "records": [...] | "jsonl": "...",
- *                "outputs": [...]}
+ *                "outputs": [...], "fired_only": false}
  * Caller MUST free the returned pointer with graphula_free_string(). */
 char *graphula_batch_json(const char *request_json);
 
@@ -134,6 +136,7 @@ char *graphula_tune_json(const char *request_json);
  * ABI boundary and also returned as {"ok":false,"error":...}.
  * request_json: {"graph": {...}, "axis_x": "...", "min_x": "...", "max_x": "...",
  *                "axis_y": "...", "min_y": "...", "max_y": "...", "max_cells": 1048576,
+ *                "max_border_records": 16, "all_border_records": false,
  *                "records": [...] | "jsonl": "...", "output": "...", "positive": "...",
  *                "objective": "f1"|"cost"|"recall"|"precision"|"accuracy",
  *                "fp_cost": "1", "fn_cost": "1", "max_fpr": "...", "min_precision": "...",
@@ -141,11 +144,13 @@ char *graphula_tune_json(const char *request_json);
  *                "held_out_records": [...] | "held_out_jsonl": "...", "folds": 5}
  * The response groups the polygons into regions, the largest sets of polygons joined edge to
  * edge on which no record changes class: "regions_count", "optimal_regions_count",
- * "best_region" and, when the polygons are listed, "regions". A region gives its exact "area",
- * its normalized box "margin", its max-margin "witness", its "feasible" flag, its "pieces",
- * its "largest_cell", its "cells" and its "boundaries", each boundary naming a neighboring
- * region and the records whose class differs between the two. "cells" and "boundaries" are
- * empty when the polygons are not listed. "best" is the largest polygon of "best_region".
+ * "max_border_records", "best_region" and, when the polygons are listed, "regions". A region
+ * gives its exact "area", its normalized box "margin", its max-margin "witness", its "feasible"
+ * flag, its "pieces", its "largest_cell", its "cells" and its "boundaries", each boundary naming
+ * a neighboring region, its exact "changes_count", and up to "max_border_records" records (or
+ * all when "all_border_records" is true or "max_border_records" is 0) whose class differs between
+ * the two. "cells" and "boundaries" are empty when the polygons are not listed. "best" is the
+ * largest polygon of "best_region".
  * When "held_out_records"/"held_out_jsonl" or "folds" are supplied, the response includes
  * "held_out" (exact evaluation at best_region.witness) and/or "kfold" (per-fold validation and
  * exact geometric consensus intersection).

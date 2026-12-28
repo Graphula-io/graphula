@@ -196,7 +196,7 @@ The regimes of `atlas2d` are convex cells, and a region on which every requested
 - **Compact wire mode (`--compact` / `compact: true`):** Emits minimal wall records (`id`, `formula`, `coeffs`, `op`, `rhs`, `is_param_bound`) and minimal `solid_core` (`center`, `linf_radius`, `unbounded`, `closed`, `on_boundary`, `tightest_walls`), omitting `slack`, `l1_norm`, `linf_clearance`, `sources`, `touch_point`, `axis_clearances`, `box_bounds`, `policy_linf_radius`, `policy_closed`, `tightest_policy_walls`, `axis_reaches`, and `set_axes` (and emitting `active_set_axes` only when non-empty), while preserving exact walls, `outputs`, and canonical `cell_id`.
 - **1-hop wall crossing (`--step-wall N [--nudge q]`):** Steps along wall `N`'s unit-`L∞` touch direction past `touch_point` by exact rational `nudge` (default `"1/1000"`), returning `kind: "local_cell_step"`, `from_cell_id`, `to_cell_id`, `same_cell`, `wall_id`, `wall_formula`, `wall_kind`, `nudge`, `touch_point`, `cross_point`, `output_changes`, `activated_branches`, `deactivated_branches`, and the full neighbor `to_cell`.
 
-## 6. Streaming Batch Output (`batch --jsonl`)
+## 6. Streaming Batch Output (`batch --jsonl`) and Sparse Branch Mode (`--fired-only`)
 
 `batch --jsonl` (with optional `--jobs N`, `1 <= N <= 256`, default `1`) reads JSONL records line-by-line in bounded memory and writes one compact JSON object per emitted record (matching the exact fields of `batch --json` `items[]`) strictly in input order, followed by a single final summary JSON line containing the exact top-level count and drift fields of `batch --json` (`schema`, `graph_a_id`, `graph_b_id`, `total_records`, `defaulted_records`, `drifted_records`, `status_counts`, `category_counts`, `transition_matrix`, `max_numeric_deltas`). Multi-core `--jobs N` output is byte-for-byte identical to `--jobs 1`.
 
@@ -204,3 +204,17 @@ The regimes of `atlas2d` are convex cells, and a region on which every requested
 - **Duplicate record IDs:** To maintain `O(1)` memory over arbitrarily long streams, `batch --jsonl` does not buffer a global `seen_ids` set and therefore does not reject duplicate `id` values across lines (unlike `batch --json`, which rejects duplicates fail-closed).
 - **Bounded `transition_matrix` cardinality:** When comparing a numeric output against a non-numeric status (`unresolved` or `outsideScope`), `transition_matrix` buckets numeric outcomes under `"determined:num"` so summary memory stays `O(1)` independent of record count.
 - **Early pipe termination:** Closing stdout (`BrokenPipe`) cancels active worker threads and exits cleanly with status `0`.
+
+**Sparse branch reporting (`--fired-only` / `"fired_only": true`):**
+- Available on point `eval` (without `--axis`) and `batch` (both `--json` and `--jsonl`). Full branch reporting remains the default.
+- Output values (`outputs`) and `citations` are unchanged. For `tag_if` rules whose condition evaluates to `false`, the engine omits `<label>:off` and non-firing guard branches from `active_branches`, sizing output by the rules that fired rather than total rules in the graph (zero branch labels emitted for a record matching zero `tag_if` rules). Combining `--fired-only` with `eval --axis` is rejected fail-closed.
+
+## 7. Bounded Region Border Witnesses (`tune2d --json`)
+
+When `tune2d` lists regions (`cells_count <= 2048`), the top-level report includes `"max_border_records"` (default `16`, or `null` when `--all-border-records` / `--max-border-records 0` / `"all_border_records": true` is requested), and each entry in `regions[].boundaries[]` includes:
+
+- `neighbor`: neighboring region index
+- `changes_count`: exact total count of labeled records whose class differs between the two regions
+- `changes`: up to `max_border_records` records in corpus order (`{"id", "from", "to"}`), or all `changes_count` records when `max_border_records` is `null`
+
+Cross-edge consistency between two regions is verified across all `changes_count` differing records even when `changes` is truncated to `max_border_records`. Passing both `--max-border-records` and `--all-border-records` is rejected fail-closed.

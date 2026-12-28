@@ -1,6 +1,6 @@
-# M12 Design (proposed): Throughput of Batches and Reports of Bounded Size
+# M12 Design: Throughput of Batches and Reports of Bounded Size
 
-> Status: proposed 2026-12-02. Nothing here is built, and none of it is in [docs/PHASES.md](../PHASES.md) yet. It follows the measurements of M6.5 and M7.5 and proposes what to do about what they left. Each proposal says what it changes for a user, what was measured, what is only expected, and how its exit could be checked by counts. Which proposals are taken, in what order, and where M12 stands among M8 to M11 are open decisions (§6).
+> Status: originally proposed 2026-12-02; **§3.1, §3.2, §3.3, §3.5, and §3.7 are implemented on `main` (post-`v0.2.0`) and measured in §7 via `hack/bench_m12.py`**. §3.4 and §3.6 remain open proposals. Sections §1–§6 preserve the original design measurements and problem statements.
 
 ## 1. What was measured
 
@@ -152,3 +152,24 @@ Proposed order: §3.1, §3.7, the index of §3.3 as a slice of its own, §3.5, �
 4. For §3.4, whether the rule for what a settled condition cites changes, stays, or gains a mode without citations.
 5. For §3.5, the value of `K`.
 6. For §3.7, which branches count as contributing, and whether records that match nothing are written.
+
+## 7. Measured results (implemented slices)
+
+Verified live via `python3 -B hack/bench_m12.py` (release build, median of 3 runs, arm64 macOS, 2026-12-28) covering §3.1 (`batch --jsonl`), §3.2 (`--jobs N`), §3.3 (`EvalPlan` + `EvalScratch` + iterative chain unwinding), §3.5 (`tune2d` border witness cap with full-set FNV-1a cross-edge consistency), and §3.7 (`--fired-only` sparse branch mode):
+
+| Slice | Workload | Baseline | Implemented | Delta |
+|---|---|---:|---:|---:|
+| §3.3 | 10,000-rule (20,000-node) CLI `eval --json` | `378.8 ms` (eval-only, §1) | `67.34 ms` end-to-end (`108.77 MB` RSS) | `5.6×` faster end-to-end |
+| §3.1 | 100,000-record `batch` (`web-categorization.json`, 1 core) | `623.33 ms`, `871.2 MB` RSS (`--json`) | `403.87 ms`, `3.56 MB` RSS (`--jsonl --jobs 1`) | `1.54×` faster, `244.7×` lower RSS |
+| §3.2 | 100,000-record streaming `batch` (`--jsonl --jobs 8`) | `403.87 ms` (`247.6k rec/s`, `--jobs 1`) | `71.07 ms` (`1,407.1k rec/s`, `10.98 MB` RSS) | `5.68×` multi-core speedup, byte-identical |
+| §3.7 | 1,000-rule sparse `tag_if` batch (10,000 records, mean `16.47` matches/rec, `--jsonl --jobs 4`) | `442.97 ms`, `162.81 MB` (`16,281 B/rec`), `51.11 MB` RSS | `104.05 ms`, `5.44 MB` (`544 B/rec`), `13.97 MB` RSS (`--fired-only`) | `4.26×` faster, `29.9×` smaller output, `3.66×` lower RSS |
+| §3.5 | 25,000-record listed `tune2d` (400 cells, 362 regions, 1,442 directed borders) | `665.83 ms`, `119.75 MB` JSON, `1,127.31 MB` RSS (`--all-border-records`) | `324.06 ms`, `3.55 MB` JSON, `187.89 MB` RSS (default cap `16`) | `2.05×` faster, `33.7×` smaller JSON, `6.00×` lower RSS |
+| §3.5 | Same `tune2d` run with `--max-border-records 4` | `665.83 ms`, `119.75 MB` JSON, `1,127.31 MB` RSS | `314.64 ms`, `1.51 MB` JSON, `167.81 MB` RSS | `2.12×` faster, `79.1×` smaller JSON, `6.72×` lower RSS |
+
+Design choices resolved by the shipped slices:
+- **§3.1 flag:** `batch --jsonl` (document `--json` stays the default).
+- **§3.2 default:** `--jobs 1` stays the default (`1 <= N <= 256`).
+- **§3.5 cap and sweep memory:** `K = 16` (`DEFAULT_MAX_BORDER_RECORDS`), with `--max-border-records <K>` (`0` = all) and `--all-border-records`. `RealEdge` hashes the complete sorted change vector in both directions before truncating to `K`, dropping peak sweep memory from `O(E * N)` to `O(E * K)` while preserving exact `changes_count` and full-set cross-edge consistency checks.
+- **§3.7 scope:** `--fired-only` omits non-firing `tag_if` `:off` branches and non-firing guard branches while keeping outputs, citations, and record emission unchanged (full mode stays default).
+
+§3.4 (fixed-order condition short-circuiting) and §3.6 (open-cell-only region tracker behind the sweep line) remain unimplemented.
