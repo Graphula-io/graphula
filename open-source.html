@@ -5,8 +5,8 @@
 <meta name="viewport" content="width=device-width, initial-scale=1"/>
 <title>Graphula — Ship Rules You Can Actually Prove</title>
 <meta name="description" content="Graphula reads a set of if-then rules and shows the exact ranges of inputs where the answer stays the same, and which settings make those rules agree with examples you have already labeled."/>
-<meta property="og:title" content="Graphula v0.2.0 — Ship Rules You Can Actually Prove"/>
-<meta property="og:description" content="Exact decisions, hidden cliffs, max-margin 2D tuning regions, held-out &amp; k-fold consensus, and certified directional descent at ~51.6k rows/sec locally. Zero floats, zero dependencies."/>
+<meta property="og:title" content="Graphula v0.3.0 — Ship Rules You Can Actually Prove"/>
+<meta property="og:description" content="Exact decisions, hidden cliffs, max-margin 2D tuning regions, held-out &amp; k-fold consensus, and streaming batch up to 1.41M rec/s locally. Zero floats, zero dependencies."/>
 <meta property="og:image" content="https://graphula-io.github.io/graphula/assets/social-preview.png"/>
 <meta property="og:type" content="website"/>
 <meta name="twitter:card" content="summary_large_image"/>
@@ -580,7 +580,7 @@
     <a class="brand" href="index.html">
       <div class="bat-wrap"><img src="assets/logo-bat.svg" alt="Graphula flying polytope bat"/></div>
       <span class="brand-name">Graphula</span>
-      <span class="ver-pill">Open Source · v0.2.0</span>
+      <span class="ver-pill">Open Source · v0.3.0</span>
     </a>
     <nav class="nav">
       <a class="nav-link" href="#use-cases">Use Cases</a>
@@ -607,15 +607,15 @@
       <a class="btn primary" href="#use-cases">Explore 6 Real Use Cases &darr;</a>
       <a class="btn" href="#live-demos">Try 4 Live Interactive Maps &darr;</a>
       <a class="btn" href="index.html#stage3d">Launch Interactive 3D Lab &rarr;</a>
-      <a class="btn" href="https://github.com/Graphula-io/graphula/releases/tag/v0.2.0">v0.2.0 Release</a>
+      <a class="btn" href="https://github.com/Graphula-io/graphula/releases/tag/v0.3.0">v0.3.0 Release</a>
     </div>
 
     <!-- Receipts Strip -->
     <div class="receipts">
       <div class="receipt c-teal">
-        <div class="val">~271k q/s</div>
-        <div class="lbl">O(1) KV tile cache hits</div>
-        <div class="sub">6.5 MB RSS @ 100k&times;50D · ~51.6k/s batch</div>
+        <div class="val">1.41M rec/s</div>
+        <div class="lbl">Streaming batch (--jsonl --jobs 8)</div>
+        <div class="sub">3.56 MB RSS @ 1 core · ~271k q/s TileKV</div>
       </div>
       <div class="receipt c-amber">
         <div class="val">$0.00 / 1M</div>
@@ -846,7 +846,7 @@
             <td>Latency &amp; cost</td>
             <td>Instant, $0</td>
             <td>70–500ms API call, variable bill</td>
-            <td class="col-g">~51.6k/s batch; <strong>~271k q/s</strong> via O(1) KV tile cache (6.5 MB RSS @ 100k&times;50D), $0.00 API cost</td>
+            <td class="col-g"><strong>1.41M rec/s</strong> streaming batch (3.56 MB RSS @ 1 core); <strong>~271k q/s</strong> via O(1) KV tile cache (6.5 MB RSS @ 100k&times;50D), $0.00 API cost</td>
           </tr>
           <tr>
             <td>Explains "why?" &amp; flips</td>
@@ -935,7 +935,7 @@
           </tr>
           <tr>
             <td>"We're shipping policy v2 — show every customer who flips before we deploy."</td>
-            <td class="cmd-col"><code>graphula batch --compare</code> · <code>graphula-lookup diff-atlas</code></td>
+            <td class="cmd-col"><code>graphula batch --jsonl --jobs 8 --fired-only --compare</code> · <code>graphula-lookup diff-atlas</code></td>
             <td class="repo-col"><a href="https://github.com/Graphula-io/graphula">graphula</a> · <a href="https://github.com/Graphula-io/graphula-lookup">lookup</a></td>
             <td class="col-g">Deterministic migration matrix, newly fragile near-cliff records, and worst-case continuous divergence witnesses.</td>
           </tr>
@@ -1123,7 +1123,7 @@ fmt.Println(best.Best.Interval, best.Best.Margin, *best.Best.F1)</pre>
   </section>
 
   <footer>
-    <span>Graphula v0.2.0 · Open Source Core (Apache-2.0) · 0 floats · 0 runtime deps</span>
+    <span>Graphula v0.3.0 · Open Source Core (Apache-2.0) · 0 floats · 0 runtime deps</span>
     <span>
       <a href="index.html" style="color: #FDE68A;">Graphula Main Site</a> ·
       <a href="index.html#compare">Compare Plans</a> ·
