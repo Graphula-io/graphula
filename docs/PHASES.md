@@ -1,9 +1,9 @@
 ---
 repo: graphula
 schema: phases/v1
-current_phase: M11-complete
-updated: 2026-12-14
-updated_by: M11 complete — annotated tag v0.2.0 (0d65ce63 -> commit 8bef9a69) cut on main after hosted CI run 49307232129 (ubuntu-latest 5m3s, macos-latest 6m29s) and local sh hack/bench.sh + sh hack/acceptance/m11.sh passed at the tagged commit; GitHub Release v0.2.0 published. M10.1 and M10.3 done; M10.2 remains blocked.
+current_phase: M12-complete
+updated: 2026-12-28
+updated_by: M12 shipped for v0.3.0 — EvalPlan + streaming batch --jsonl/--jobs N + --fired-only sparse branches + bounded tune2d border witness lists + multi-D local-cell/set-axis parity + simple_witness + subcommand --help verified locally via sh hack/ci.sh and hack/bench_m12.py. M10.2 remains blocked on an external witness runner; M12 proposals 3.4 and 3.6 remain open.
 
 phases:
   - id: M0
@@ -569,6 +569,51 @@ phases:
             met: true
             check: hosted CI run 49307232129 (ubuntu-latest 5m3s, macos-latest 6m29s), local sh hack/bench.sh, and local sh hack/acceptance/m11.sh all passed at tagged commit 8bef9a6924319bdfc0e3db27f1522b070db25a15 (2026-12-14)
             method: e2e
+
+  - id: M12
+    title: Throughput of batches, bounded reports, multi-D local-cell parity, and v0.3.0 release
+    status: done
+    completed: 2026-12-28
+    depends_on:
+      - M11
+    design: docs/design/m12-throughput-and-bounded-reports.md
+    subphases:
+      - id: M12.1
+        title: Indexed EvalPlan (§3.3), streaming batch --jsonl (§3.1), and multi-core --jobs N (§3.2)
+        status: done
+        deliverables:
+          - id: M12.1-d1
+            done: true
+            desc: crates/graphula-core/src/plan.rs (EvalPlan + EvalScratch + IdSet + iterative chain unwinding, hoisted across batch/set_axis/calibrate/omissions/tune2d), streaming batch --jsonl with stdlib worker threads (--jobs 1..256, byte-identical output, O(1) memory, BrokenPipe cancellation), Go SDK BatchStream + BatchOptions.Jobs, and spec/graphula-v1.md §6
+        acceptance:
+          - id: M12.1-a1
+            met: true
+            check: cargo test -p graphula-core --test m12_eval_plan, cargo test -p graphula-cli --test batch_stream_cli, CGO_ENABLED=0 go test ./..., and python3 -B hack/bench_m12.py (10k-rule CLI eval 67.34 ms; 100k streaming batch --jobs 1 3.56 MB RSS / --jobs 8 71.07 ms, 1.41M rec/s, 10.98 MB RSS) (2026-12-28)
+            method: e2e
+      - id: M12.2
+        title: Sparse branch mode --fired-only (§3.7) and bounded tune2d border witness lists (§3.5)
+        status: done
+        deliverables:
+          - id: M12.2-d1
+            done: true
+            desc: --fired-only across eval/batch/FFI/Go/Python omitting non-firing tag_if :off branches; bounded RegionBoundary2D.changes (default max_border_records=16, exact changes_count, --max-border-records / --all-border-records, O(E*K) sweep RAM with full-set FNV-1a cross-edge verification); spec/graphula-v1.md §6-§7 and hack/bench_m12.py §3.5/§3.7 workloads
+        acceptance:
+          - id: M12.2-a1
+            met: true
+            check: hack/acceptance/m7.sh, hack/acceptance/m12.sh, and python3 -B hack/bench_m12.py (1k-rule sparse batch 29.9x smaller output & 4.26x faster; 25k-record 400-cell tune2d 119.75 MB -> 3.55 MB JSON & 1,127 MB -> 188 MB RSS) (2026-12-28)
+            method: e2e
+      - id: M12.3
+        title: Multi-D local-cell parity, set-valued cliffs/explain, simple_witness, --help, and v0.3.0 release
+        status: done
+        deliverables:
+          - id: M12.3-d1
+            done: true
+            desc: multi-D local-cell (--compact, --step-wall, set_axes) across core/CLI/C99/WASM/Python/Go + spec §5 + hack/acceptance/local_cell.sh, set-valued cliffs/explain, Stern-Brocot simple_witness, edge_strict, subcommand --help across 24 commands, workspace 0.3.0, CHANGELOG.md [0.3.0], hack/acceptance/m12.sh, and annotated tag v0.3.0 on main
+        acceptance:
+          - id: M12.3-a1
+            met: true
+            check: full sh hack/ci.sh (M0-M12 + 5b local_cell.sh + wasm32 + Go CGO_ENABLED=0 + DCO) and sh hack/bench.sh GREEN at v0.3.0 (2026-12-28)
+            method: e2e
 ---
 
 # Graphula Delivery Ledger
@@ -577,7 +622,7 @@ This document is the authoritative delivery ledger for Graphula. Milestone proof
 
 ## Open work
 
-M6 to M11 are the `v0.2.0` release track. M6, M7, M8, M9, M10.1, M10.3, and M11 are done and shipped in `v0.2.0` (`8bef9a6924319bdfc0e3db27f1522b070db25a15`). Only M10.2 remains blocked on an external `graphula.witness/v1` runner (and the `gh-pages` hosted demo landing lives on a separate branch). M7.4 was taken ahead of M7.3 because the regions of M7.3 sum cell areas, and M7.2 showed such sums leaving `i128`. M6.4 was added to M6 on 2026-12-02 and taken before M7.3 as well: it changes a rule of the specification that every later slice reads. M6.5 and M7.5 were added the same day, after both were measured against `v0.1.0`: each takes back time that the slice before it cost where nothing was gained. The others carry no dates; order and exits are the plan.
+M6 to M11 shipped in `v0.2.0` (`8bef9a6924319bdfc0e3db27f1522b070db25a15`), and M12 (§3.1, §3.2, §3.3, §3.5, and §3.7 of [docs/design/m12-throughput-and-bounded-reports.md](design/m12-throughput-and-bounded-reports.md), plus multi-D `local-cell` parity, set-valued `cliffs`/`local-cell`/`explain`, `simple_witness`, `edge_strict`, and subcommand `--help`) ships in `v0.3.0`. M10.2 remains blocked on an external `graphula.witness/v1` runner, and M12 proposals §3.4 (fixed-order condition short-circuiting) and §3.6 (open-cell-only region tracker behind the sweep line) remain open. The `gh-pages` hosted landing lives on a separate branch.
 
 - **Status words:** `done`, `active`, `open`, `blocked`. A subphase is `done` when its acceptance check passes under the command it names, and not before. A check marked `manual` passes when a maintainer records its result in the evidence log.
 - **Two terms:** a *tracer bullet* is the thinnest end-to-end version of a slice, built to show that the path exists and expected to be replaced. A *steel thread* is the version that stays.
@@ -586,6 +631,10 @@ M6 to M11 are the `v0.2.0` release track. M6, M7, M8, M9, M10.1, M10.3, and M11 
 - **Blocked:** M10.2 waits on something outside this repository. It does not hold the release; M11 depends on M8 and M9.
 
 ## Evidence log
+
+- **2026-12-28 (M12 complete & `v0.3.0` release cut on `main`):** Shipped M12 §3.1 (`batch --jsonl`), §3.2 (`--jobs N`), §3.3 (indexed `EvalPlan` + `EvalScratch` + iterative chain unwinding), §3.5 (bounded `tune2d` border witness lists, default `16`, exact `changes_count`, `O(E*K)` sweep memory via FNV-1a cross-edge digests), and §3.7 (`--fired-only` sparse branch mode), alongside multi-D `local-cell` parity (core, CLI, C99/WASM FFI, Python, Go SDK, `spec/graphula-v1.md` §5, `hack/acceptance/local_cell.sh`), set-valued `cliffs`/`local-cell`/`explain`, `WideRational::simplest_in_open_interval` (`simple_witness`), `edge_strict`, subcommand `--help` across all 24 CLI commands, and `"Pareto Wall"` → `"Pareto Frontier"` (`#76`). Added `hack/acceptance/m12.sh` to `hack/acceptance/phases.json`, bumped workspace to `0.3.0`, and promoted `CHANGELOG.md [0.3.0]`.
+  - *Observed `python3 -B hack/bench_m12.py` (release, median of 3 runs, arm64 macOS, 2026-12-28):* 10,000-rule (20,000-node) CLI `eval --json` `67.34 ms` (`108.77 MB` RSS); 100,000-record `web-categorization.json` `batch` doc `--json` `623.33 ms` (`871.2 MB` RSS) vs streaming `--jsonl --jobs 1` `403.87 ms` (`3.56 MB` RSS, `244.7×` lower) and `--jsonl --jobs 8` `71.07 ms` (`1,407,053.6 rec/s`, `10.98 MB` RSS); 1,000-rule sparse `tag_if` batch (10k records, mean `16.47` matches/rec, `--jsonl --jobs 4`) full `442.97 ms` / `162.81 MB` (`16,280.6 B/rec`) / `51.11 MB` RSS vs `--fired-only` `104.05 ms` (`96,111.9 rec/s`, `4.26×` faster) / `5.44 MB` (`544.1 B/rec`, `29.9×` smaller) / `13.97 MB` RSS; 25,000-record listed `tune2d` (400 cells, 362 regions, 1,442 directed borders) `--all-border-records` `665.83 ms` / `119.75 MB` JSON / `1,127.31 MB` RSS vs default cap `16` `324.06 ms` / `3.55 MB` JSON (`33.7×` smaller) / `187.89 MB` RSS (`6.00×` lower) and cap `4` `314.64 ms` / `1.51 MB` JSON / `167.81 MB` RSS.
+  - *Checked by.* Full `sh hack/ci.sh` (`M0`–`M12`, `5b local_cell.sh`, `wasm32`, Go `CGO_ENABLED=0`, DCO) and `sh hack/bench.sh` GREEN locally; M12 proposals §3.4 and §3.6 remain open and M10.2 remains blocked on an external `graphula.witness/v1` runner.
 
 - **2026-12-14 (M11.3 complete: annotated tag `v0.2.0` and GitHub Release published from `main`):** Rebase-merged PR #70 onto `main` at `8bef9a6924319bdfc0e3db27f1522b070db25a15`, verified hosted CI run `49307232129` green on both `ubuntu-latest` (5m3s, job `151714857835`) and `macos-latest` (6m29s, job `151714858281`), cut and pushed annotated tag `v0.2.0` (tag object `0d65ce630e6553712129ea9ebab55af9df1839c8` -> commit `8bef9a6924319bdfc0e3db27f1522b070db25a15`), verified `sh hack/acceptance/m11.sh` (`[m11] PASS`) and `sh hack/bench.sh` directly at the tagged commit, published GitHub Release `v0.2.0`, and closed superseded PR #67 plus completed milestone slice issues #16–#22 and #24–#27 (`#23` M10.2 stays open).
   - *Observed `sh hack/bench.sh` at tag `v0.2.0` (`8bef9a69`).* `CLI batch` 10,000 records in 193.91 ms (51,569.2 rows/sec); `CLI calibrate` 2,000 records in 61.95 ms (32,282.0 rows/sec, 115 forensic errors); `CLI tune 1D` 200 records in 13.93 ms (14,359.7 rows/sec, 16 exact intervals); `CLI tune2d` 20 records in 5.33 ms (3,751.0 rows/sec, 22 exact polygons, F1=1); `Python ctypes ffi.batch` 10,000 records in 196.03 ms (51,011.5 rows/sec); `tune2d` scaling 3,200 records / 1,606 lines / 291,761 cells & regions / 566,582 shared edges / 0 phantom edges / 577,813 class changes / 3,200 records read / 0 point evals / 1,516 peak cells & regions / 1,584 peak queue in 1,292.20 ms.

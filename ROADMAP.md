@@ -1,6 +1,6 @@
 # Graphula roadmap
 
-> This roadmap records delivered capability tracks across **[v0.1.0](CHANGELOG.md)** (`M0`–`M5`) and **[v0.2.0](CHANGELOG.md)** (`M6`–`M9`, `M10.1`/`M10.3`, and `M11`), and separates verified behavior from blocked work (`M10.2` awaits an external `graphula.witness/v1` runner). Authoritative phase status and acceptance evidence live in [docs/PHASES.md](docs/PHASES.md).
+> This roadmap records delivered capability tracks across **[v0.1.0](CHANGELOG.md)** (`M0`–`M5`), **[v0.2.0](CHANGELOG.md)** (`M6`–`M9`, `M10.1`/`M10.3`, and `M11`), and **[v0.3.0](CHANGELOG.md)** (`M12` throughput & bounded reports plus `local-cell` and set-axis parity), and separates verified behavior from blocked work (`M10.2` awaits an external `graphula.witness/v1` runner). Authoritative phase status and acceptance evidence live in [docs/PHASES.md](docs/PHASES.md).
 
 Graphula is a standalone discretization modality for formulaic graph adaptation: it partitions continuous and categorical circumstance spaces into exact discrete regimes and adapts the formula graph per regime.
 
@@ -112,6 +112,16 @@ Each milestone is one thread: what enters, what comes out, and what proves it. M
 - **Enters:** M6 to M9, done.
 - **Comes out:** a lineage page that separates established technique from what Graphula adds, with every citation checked against its source; one plain sentence on the README saying what the tool does; limitations that match shipped behavior; the `v0.2.0` release tag.
 - **Proved by:** `sh hack/ci.sh` green locally and on the hosted runners, `sh hack/bench.sh` green locally, and `hack/acceptance/m11.sh`.
+
+---
+
+# Shipped in `v0.3.0`
+
+## Milestone M12: Throughput of batches, bounded reports, and multi-D `local-cell` parity (shipped in `v0.3.0`)
+
+- **Done (M12.1 to M12.3):** Indexed `EvalPlan` + `EvalScratch` + iterative chain unwinding (§3.3), streaming `batch --jsonl` with `O(1)` memory (§3.1) and stdlib multi-core `--jobs N` byte-identical output (§3.2), `--fired-only` sparse `tag_if` branch reporting (§3.7), bounded `tune2d` border witness lists with exact `changes_count` and $O(E \cdot K)$ sweep RAM (§3.5), full multi-D `local-cell` parity across CLI/C99/WASM/Python/Go + `spec/graphula-v1.md` §5, set-valued `cliffs`/`local-cell`/`explain`, Stern-Brocot `simple_witness`, `edge_strict`, and subcommand `--help` across all 24 CLI commands.
+- **Proved by:** `cargo test -p graphula-core --test m12_eval_plan`, `cargo test -p graphula-cli --test batch_stream_cli`, `hack/acceptance/local_cell.sh`, `hack/acceptance/m12.sh`, `python3 -B hack/bench_m12.py`, and full `sh hack/ci.sh`.
+- **Design:** [docs/design/m12-throughput-and-bounded-reports.md](docs/design/m12-throughput-and-bounded-reports.md) (§3.4 fixed-order condition short-circuiting and §3.6 open-cell-only region tracker remain open).
 
 ## Not planned
 

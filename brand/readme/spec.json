@@ -10,7 +10,7 @@
       "full_bleed": true
     },
     "wordmark": "Graphula",
-    "eyebrow": "GRAPHULA-IO  ·  APACHE-2.0  ·  v0.2.0",
+    "eyebrow": "GRAPHULA-IO  ·  APACHE-2.0  ·  v0.3.0",
     "headline": [
       "Exact geometry for",
       "rule engines & scorers."
@@ -21,14 +21,14 @@
       { "label": "Rust · 0 Deps", "accent": "cyan" },
       { "label": "CGO_ENABLED=0 Go", "accent": "blue" },
       { "label": "graphula/v1", "accent": "teal" },
-      { "label": "v0.2.0", "accent": "violet" }
+      { "label": "v0.3.0", "accent": "violet" }
     ],
     "schematic": {
       "title": "EXACT ENGINE",
       "left": { "title": "RULES", "sub": "graphula/v1" },
       "center": { "title": "DISCRETIZE", "sub1": "i128 rational", "sub2": "1D + 2D exact" },
       "right": { "title": "PROOFS", "sub": "exact" },
-      "status": "23 CLI cmds · C/WASM · Python",
+      "status": "24 CLI cmds · C/WASM · Python",
       "status_accent": "teal",
       "status_pulse": true
     }
@@ -59,13 +59,13 @@
       },
       {
         "label": "CLI SURFACE",
-        "value": "23",
+        "value": "24",
         "detail": "Canonical JSON & JSONL",
         "accent": "blue"
       },
       {
         "label": "MILESTONES",
-        "value": "M0-M11",
+        "value": "M0-M12",
         "detail": "M10.2 oracle blocked",
         "accent": "violet"
       }
@@ -153,7 +153,7 @@
       "level": 2,
       "anchor": "cli-reference",
       "index": "07",
-      "eyebrow": "23 COMMANDS · --JSON",
+      "eyebrow": "24 COMMANDS · --JSON",
       "title": "CLI Reference",
       "meta": "GRAPHULA-CLI",
       "accent": "blue"
