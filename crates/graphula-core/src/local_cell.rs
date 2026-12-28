@@ -464,7 +464,7 @@ pub struct WallStepReport {
     pub to_cell: LocalCellReport,
 }
 
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
 struct RawWall {
     /// Oriented so `coeffs . x_0 <= rhs` (or `==` with first coeff > 0).
     coeffs: BTreeMap<String, Rational>,
@@ -666,6 +666,26 @@ fn raw_walls_min_clearance(
     Ok(best)
 }
 
+/// Drops exact duplicate walls in place, keeping each first occurrence and the order of the
+/// walls that stay.
+///
+/// Nothing that reads a wall list can tell the difference. The emptiness check, the minimum
+/// clearance and the canonical signature ignore repeats. The final merge keys walls by
+/// canonical plane, keeps the tightest op and the set of sources, and takes its coefficients
+/// and right-hand side from the first wall on a plane; an exact duplicate adds nothing to any
+/// of these, and the first wall on every plane stays first.
+fn dedup_raw_walls(walls: &mut Vec<RawWall>) {
+    if walls.len() < 2 {
+        return;
+    }
+    let keep: Vec<bool> = {
+        let mut seen: BTreeSet<&RawWall> = BTreeSet::new();
+        walls.iter().map(|w| seen.insert(w)).collect()
+    };
+    let mut keep = keep.into_iter();
+    walls.retain(|_| keep.next().unwrap_or(true));
+}
+
 fn raw_walls_canonical_signature(
     walls: &[RawWall],
 ) -> Result<Vec<(CanonicalPlaneKey, HalfSpaceOp)>, CoreError> {
@@ -706,6 +726,10 @@ impl<'a> LocalCtx<'a> {
         if !node.citations.is_empty() {
             val.cell.citations.extend(node.citations.iter().cloned());
         }
+        // Every read of a node gets a copy of its wall list, and an operator joins the lists
+        // it keeps from its operands. Without this, a list grows with the number of paths
+        // through the graph to a comparison, not with the number of distinct walls.
+        dedup_raw_walls(&mut val.walls);
         self.node_values.insert(node.id.as_str(), val.clone());
         Ok(val)
     }
@@ -3953,5 +3977,237 @@ mod tests {
             Some(&JsonValue::Str("local_cell".to_string()))
         );
         assert_eq!(map.get("dimension"), Some(&JsonValue::Int(4)));
+    }
+
+    fn raw_wall(axis: &str, op: HalfSpaceOp, rhs: i128, node: &str) -> RawWall {
+        RawWall {
+            coeffs: BTreeMap::from([(axis.to_string(), Rational::from_int(1))]),
+            op,
+            rhs: Rational::from_int(rhs),
+            source: WallSource {
+                node: node.to_string(),
+                kind: WallKind::Cmp,
+                detail: String::new(),
+            },
+        }
+    }
+
+    #[test]
+    fn dedup_raw_walls_drops_exact_repeats_and_keeps_first_occurrence_order() {
+        let a = raw_wall("x", HalfSpaceOp::Le, 0, "n0");
+        let b = raw_wall("y", HalfSpaceOp::Le, 0, "n0");
+        // Same plane as `a`, but not an exact duplicate: each must survive, because the final
+        // merge still needs the tighter op and the second source.
+        let a_strict = raw_wall("x", HalfSpaceOp::Lt, 0, "n0");
+        let a_elsewhere = raw_wall("x", HalfSpaceOp::Le, 0, "n1");
+
+        let mut walls = vec![
+            b.clone(),
+            a.clone(),
+            b.clone(),
+            a_strict.clone(),
+            a.clone(),
+            a_elsewhere.clone(),
+            b.clone(),
+            a_strict.clone(),
+        ];
+        dedup_raw_walls(&mut walls);
+        assert_eq!(walls, vec![b, a.clone(), a_strict, a_elsewhere]);
+
+        let mut single = vec![a.clone()];
+        dedup_raw_walls(&mut single);
+        assert_eq!(single, vec![a.clone()]);
+
+        let mut repeated = vec![a.clone(), a.clone()];
+        dedup_raw_walls(&mut repeated);
+        assert_eq!(repeated, vec![a]);
+
+        let mut empty: Vec<RawWall> = Vec::new();
+        dedup_raw_walls(&mut empty);
+        assert!(empty.is_empty());
+    }
+
+    /// Synthetic graph with one comparison (`x >= 0`, in `n0`). Every later node adds the node
+    /// before it to itself, so `2^depth` paths lead from `n{depth}` back to that comparison.
+    fn doubled_graph(depth: usize) -> FormulaGraph {
+        let mut nodes = vec![r#"{
+            "id": "n0",
+            "expr": {
+                "op": "when",
+                "label": "sign",
+                "cond": {"op": "cmp", "cmp": ">=", "lhs": {"op": "param", "name": "x"}, "rhs": {"op": "const", "value": "0"}},
+                "then": {"op": "param", "name": "x"},
+                "else": {"op": "const", "value": "0"}
+            }
+        }"#
+        .to_string()];
+        for k in 1..=depth {
+            nodes.push(format!(
+                r#"{{"id": "n{}", "expr": {{"op": "add", "lhs": {{"op": "ref", "node": "n{}"}}, "rhs": {{"op": "ref", "node": "n{}"}}}}}}"#,
+                k,
+                k - 1,
+                k - 1
+            ));
+        }
+        let json = format!(
+            r#"{{
+                "schema": "graphula/v1",
+                "id": "doubled-{}",
+                "title": "Doubled References",
+                "params": [{{"name": "x", "min": "-100", "max": "100", "default": "5"}}],
+                "nodes": [{}]
+            }}"#,
+            depth,
+            nodes.join(",")
+        );
+        FormulaGraph::from_json_str(&json).unwrap()
+    }
+
+    /// Synthetic graph with one comparison (`x >= 0`, in `n0`, which names the last of `width`
+    /// symbols at the default point). Every later node asks case by case which symbol the node
+    /// before it named, so `width^depth` paths lead from `n{depth}` back to that comparison.
+    /// The tests raise `width` and keep `depth` small: evaluation recurses once per node on a
+    /// reference path, and a test thread has a small stack.
+    fn fanned_graph(depth: usize, width: usize) -> FormulaGraph {
+        let mut nodes = vec![format!(
+            r#"{{
+                "id": "n0",
+                "expr": {{
+                    "op": "when",
+                    "label": "sign",
+                    "cond": {{"op": "cmp", "cmp": ">=", "lhs": {{"op": "param", "name": "x"}}, "rhs": {{"op": "const", "value": "0"}}}},
+                    "then": {{"op": "sym", "value": "s{}"}},
+                    "else": {{"op": "sym", "value": "s0"}}
+                }}
+            }}"#,
+            width - 1
+        )];
+        for k in 1..=depth {
+            let cases: Vec<String> = (0..width)
+                .map(|i| {
+                    format!(
+                        r#"{{"name": "s{}", "cond": {{"op": "sym_eq", "expr": {{"op": "ref", "node": "n{}"}}, "value": "s{}"}}, "then": {{"op": "sym", "value": "s{}"}}}}"#,
+                        i,
+                        k - 1,
+                        i,
+                        i
+                    )
+                })
+                .collect();
+            nodes.push(format!(
+                r#"{{"id": "n{}", "expr": {{"op": "first_match", "label": "pick{}", "cases": [{}], "default": {{"op": "sym", "value": "none"}}}}}}"#,
+                k,
+                k,
+                cases.join(",")
+            ));
+        }
+        let json = format!(
+            r#"{{
+                "schema": "graphula/v1",
+                "id": "fanned-{}-{}",
+                "title": "Fanned First Match",
+                "params": [{{"name": "x", "min": "-100", "max": "100", "default": "5"}}],
+                "nodes": [{}]
+            }}"#,
+            depth,
+            width,
+            nodes.join(",")
+        );
+        FormulaGraph::from_json_str(&json).unwrap()
+    }
+
+    /// Length of the longest wall list that evaluating `node` at the graph's default point
+    /// leaves behind: the list `node` hands on, and the list cached for each node evaluated
+    /// on the way. All of them exist before the final merge by canonical plane.
+    fn longest_wall_list(graph: &FormulaGraph, node: &str) -> usize {
+        let state = StateInput::default();
+        let config = LocalCellConfig::default();
+        let (_, active_set_axes, point, fixed_params, resolved) =
+            resolve_active_axes(graph, &state, &config).unwrap();
+        let mut ctx = LocalCtx {
+            graph,
+            circumstances: &resolved.circumstances,
+            set_circumstances: &resolved.set_circumstances,
+            active_set_axes: active_set_axes.iter().map(String::as_str).collect(),
+            fixed_params: &fixed_params,
+            active_point: &point,
+            node_values: BTreeMap::new(),
+            current_node: "",
+        };
+        let id = graph.node_def(node).map(|n| n.id.as_str()).unwrap();
+        let handed_on = ctx.eval_node(id).unwrap().walls.len();
+        ctx.node_values
+            .values()
+            .map(|v| v.walls.len())
+            .fold(handed_on, usize::max)
+    }
+
+    /// Extracts `n{depth}` of `graph` and checks it against `eval_point` and against the walls
+    /// and solid core of `flat`, the same graph cut down to `n0` alone.
+    fn assert_cell_matches_flat(graph: &FormulaGraph, flat: &FormulaGraph, depth: usize) {
+        let state = StateInput::default();
+        let config = LocalCellConfig::default();
+        let outputs = vec![format!("n{}", depth)];
+        let report = extract_local_cell(graph, &state, &config, &outputs).unwrap();
+        let reference = extract_local_cell(flat, &state, &config, &["n0".to_string()]).unwrap();
+
+        // One comparison wall (`x >= 0`, from `n0`) and the two declared bounds of `x`.
+        assert_eq!(report.walls.len(), 3);
+        assert_eq!(report.walls, reference.walls);
+        assert_eq!(report.solid_core, reference.solid_core);
+        assert_eq!(report.solid_core.linf_radius, Some(Rational::from_int(5)));
+
+        assert_parity_with_eval_point(graph, &state, &report, &report.point, &outputs);
+        for x in [1i128, 9i128] {
+            let pt = BTreeMap::from([("x".to_string(), Rational::from_int(x))]);
+            assert!(local_cell_contains(&report, &pt).unwrap());
+            assert_parity_with_eval_point(graph, &state, &report, &pt, &outputs);
+        }
+    }
+
+    #[test]
+    fn node_read_twice_hands_on_each_distinct_wall_once() {
+        // 2^4 = 16 paths lead from n4 back to the one comparison.
+        let depth = 4;
+        let graph = doubled_graph(depth);
+        assert_eq!(longest_wall_list(&graph, "n4"), 1);
+        assert_cell_matches_flat(&graph, &doubled_graph(0), depth);
+
+        // n4 = 2^4 * x on this cell.
+        let report = extract_local_cell(
+            &graph,
+            &StateInput::default(),
+            &LocalCellConfig::default(),
+            &["n4".to_string()],
+        )
+        .unwrap();
+        assert_eq!(
+            report.outputs["n4"].value,
+            Outcome::Determined(ScalarValue::Num(Rational::from_int(5 * 16)))
+        );
+    }
+
+    #[test]
+    fn first_match_over_one_node_hands_on_each_distinct_wall_once() {
+        // 16^3 = 4096 paths lead from n3 back to the one comparison. This count is checked
+        // before the wide extraction below, which would otherwise have to hold
+        // 1024^3 = 2^30 walls.
+        assert_eq!(longest_wall_list(&fanned_graph(3, 16), "n3"), 1);
+
+        let depth = 3;
+        let wide = fanned_graph(depth, 1024);
+        assert_cell_matches_flat(&wide, &fanned_graph(0, 1024), depth);
+
+        let report = extract_local_cell(
+            &wide,
+            &StateInput::default(),
+            &LocalCellConfig::default(),
+            &["n3".to_string()],
+        )
+        .unwrap();
+        assert_eq!(
+            report.outputs["n3"].value,
+            Outcome::Determined(ScalarValue::Sym("s1023".to_string()))
+        );
     }
 }
