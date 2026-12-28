@@ -1,7 +1,7 @@
 use std::collections::BTreeMap;
 
 use graphula_core::{
-    audit_omissions, batch_eval, box_line_bounds, build_direction_set, calibrate_corpus, descent,
+    audit_omissions, box_line_bounds, build_direction_set, calibrate_corpus, descent,
     descent_report_json, discretize_1d, discretize_2d, eval_summary_json, evaluate_held_out_1d,
     evaluate_held_out_2d, evaluate_held_out_line, explain_point, flip_2d, kfold_1d_json,
     kfold_2d_json, kfold_tune_1d, kfold_tune_2d, kfold_tune_line, omissions_report_json,
@@ -667,8 +667,20 @@ pub fn dispatch_batch(req_json: &str) -> String {
         let graph_b = parse_opt_graph_named(obj, "compare_graph")?;
         let records = parse_records_batch(obj)?;
         let outputs = parse_string_list(obj, "outputs")?;
-        let rep = batch_eval(&graph_a, graph_b.as_ref(), &records, &outputs)
-            .map_err(|e| e.to_string())?;
+        let fired_only = match obj.get("fired_only") {
+            None | Some(JsonValue::Null) => false,
+            Some(JsonValue::Bool(b)) => *b,
+            _ => return Err("'fired_only' must be a boolean".to_string()),
+        };
+        let rep = graphula_core::batch_eval_with_options(
+            &graph_a,
+            graph_b.as_ref(),
+            &records,
+            &outputs,
+            1,
+            fired_only,
+        )
+        .map_err(|e| e.to_string())?;
 
         let mut out = BTreeMap::new();
         out.insert("ok".to_string(), JsonValue::Bool(true));

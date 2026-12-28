@@ -558,7 +558,10 @@ class GraphulaFFI:
         outputs: Optional[List[str]] = None,
         *,
         strict_missing: bool = False,
+        fired_only: bool = False,
     ) -> Dict[str, Any]:
+        if not isinstance(fired_only, bool):
+            raise TypeError(f"fired_only must be a bool, got {type(fired_only).__name__}")
         req: Dict[str, Any] = {
             "graph": _to_graph_payload(graph),
             "circumstances": _norm_circumstances(circumstances),
@@ -566,6 +569,8 @@ class GraphulaFFI:
             "outputs": outputs or [],
         }
         _apply_strict_missing(req, strict_missing)
+        if fired_only:
+            req["fired_only"] = True
         return self._call("graphula_eval_json", json.dumps(req, separators=(",", ":")))
 
     def local_cell(
@@ -851,12 +856,17 @@ class GraphulaFFI:
         compare_graph: Optional[GraphInput] = None,
         outputs: Optional[List[str]] = None,
         strict_missing: bool = False,
+        fired_only: bool = False,
     ) -> Dict[str, Any]:
+        if not isinstance(fired_only, bool):
+            raise TypeError(f"fired_only must be a bool, got {type(fired_only).__name__}")
         req: Dict[str, Any] = {
             "graph": _to_graph_payload(graph),
             "outputs": outputs or [],
         }
         _apply_strict_missing(req, strict_missing)
+        if fired_only:
+            req["fired_only"] = True
         if compare_graph is not None:
             req["compare_graph"] = _to_graph_payload(compare_graph)
         if jsonl is not None:

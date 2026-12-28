@@ -1830,9 +1830,21 @@ impl EvalPlan {
         requested_outputs: &[String],
         scratch: &mut EvalScratch,
     ) -> Result<PointEval, CoreError> {
+        self.eval_point_by_names_mode(state, requested_outputs, scratch, false)
+    }
+
+    /// Like [`EvalPlan::eval_point_by_names`], optionally omitting branches of non-firing
+    /// `tag_if` rules (`fired_only = true`, M12 §3.7).
+    pub fn eval_point_by_names_mode(
+        &self,
+        state: &StateInput,
+        requested_outputs: &[String],
+        scratch: &mut EvalScratch,
+        fired_only: bool,
+    ) -> Result<PointEval, CoreError> {
         self.resolve_into_scratch(state, scratch)?;
         let output_indices = self.select_output_indices(requested_outputs)?;
-        self.eval_resolved_point(&output_indices, scratch)
+        self.eval_resolved_point(&output_indices, scratch, fired_only)
     }
 
     /// Evaluates a single point and returns the full [`PointEval`], matching `engine::eval_point`
@@ -1844,13 +1856,14 @@ impl EvalPlan {
         scratch: &mut EvalScratch,
     ) -> Result<PointEval, CoreError> {
         self.resolve_into_scratch(state, scratch)?;
-        self.eval_resolved_point(output_indices, scratch)
+        self.eval_resolved_point(output_indices, scratch, false)
     }
 
     fn eval_resolved_point(
         &self,
         output_indices: &[usize],
         scratch: &mut EvalScratch,
+        fired_only: bool,
     ) -> Result<PointEval, CoreError> {
         let mut outputs = BTreeMap::new();
         let mut branch_ids = IdSet::Empty;
@@ -1860,6 +1873,7 @@ impl EvalPlan {
                 plan: self,
                 scratch,
                 output_indices,
+                fired_only,
             };
             for &oidx in output_indices {
                 let cell = ctx.eval_node(oidx)?;
@@ -1937,6 +1951,19 @@ impl EvalPlan {
         scratch: &mut EvalScratch,
         collect_branches: bool,
     ) -> Result<SlimPointEval, CoreError> {
+        self.eval_point_slim_mode(state, output_indices, scratch, collect_branches, false)
+    }
+
+    /// Like [`EvalPlan::eval_point_slim`], optionally omitting branches of non-firing `tag_if`
+    /// rules (`fired_only = true`, M12 §3.7).
+    pub fn eval_point_slim_mode(
+        &self,
+        state: &StateInput,
+        output_indices: &[usize],
+        scratch: &mut EvalScratch,
+        collect_branches: bool,
+        fired_only: bool,
+    ) -> Result<SlimPointEval, CoreError> {
         self.resolve_into_scratch(state, scratch)?;
 
         let mut outputs = BTreeMap::new();
@@ -1946,6 +1973,7 @@ impl EvalPlan {
                 plan: self,
                 scratch,
                 output_indices,
+                fired_only,
             };
             for &oidx in output_indices {
                 let cell = ctx.eval_node(oidx)?;
@@ -1985,6 +2013,7 @@ struct PlanCtx<'a> {
     plan: &'a EvalPlan,
     scratch: &'a mut EvalScratch,
     output_indices: &'a [usize],
+    fired_only: bool,
 }
 
 #[inline]
@@ -2462,27 +2491,47 @@ impl<'a> PlanCtx<'a> {
                 tag_id,
             } => {
                 let mut c = self.eval_cond(cond)?;
-                let outcome = match c.outcome {
+                match c.outcome {
                     Outcome::Determined(true) => {
                         if let Some(b) = on_branch {
                             c.branches.insert(*b);
                         }
-                        Outcome::Determined(PlanScalar::Set(IdSet::singleton(*tag_id)))
+                        Ok(PlanCellVal::with_provenance(
+                            Outcome::Determined(PlanScalar::Set(IdSet::singleton(*tag_id))),
+                            c.branches,
+                            c.citations,
+                        ))
                     }
                     Outcome::Determined(false) => {
-                        if let Some(b) = off_branch {
-                            c.branches.insert(*b);
+                        if self.fired_only {
+                            // M12 §3.7: a tag rule that did not fire leaves zero branch labels.
+                            Ok(PlanCellVal::with_provenance(
+                                Outcome::Determined(PlanScalar::Set(IdSet::Empty)),
+                                IdSet::Empty,
+                                c.citations,
+                            ))
+                        } else {
+                            if let Some(b) = off_branch {
+                                c.branches.insert(*b);
+                            }
+                            Ok(PlanCellVal::with_provenance(
+                                Outcome::Determined(PlanScalar::Set(IdSet::Empty)),
+                                c.branches,
+                                c.citations,
+                            ))
                         }
-                        Outcome::Determined(PlanScalar::Set(IdSet::Empty))
                     }
-                    Outcome::Unresolved(m) => Outcome::Unresolved(m),
-                    Outcome::OutsideScope(b) => Outcome::OutsideScope(b),
-                };
-                Ok(PlanCellVal::with_provenance(
-                    outcome,
-                    c.branches,
-                    c.citations,
-                ))
+                    Outcome::Unresolved(m) => Ok(PlanCellVal::with_provenance(
+                        Outcome::Unresolved(m),
+                        c.branches,
+                        c.citations,
+                    )),
+                    Outcome::OutsideScope(b) => Ok(PlanCellVal::with_provenance(
+                        Outcome::OutsideScope(b),
+                        c.branches,
+                        c.citations,
+                    )),
+                }
             }
             PlanExpr::SetUnion(args) => {
                 let mut acc = self.eval_expr(&args[0])?;

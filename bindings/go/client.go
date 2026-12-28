@@ -368,6 +368,7 @@ type EvalOptions struct {
 	SetCircumstances map[string][]string
 	Params           map[string]Scalar
 	StrictMissing    bool
+	FiredOnly        bool
 	Axis             string
 	Min              *Scalar
 	Max              *Scalar
@@ -643,6 +644,7 @@ type BatchOptions struct {
 	Compare       GraphSource
 	Outputs       []string
 	DriftedOnly   bool
+	FiredOnly     bool
 	StrictMissing bool
 	Jobs          int
 }
@@ -849,6 +851,9 @@ func (c *Client) Eval(ctx context.Context, graph GraphSource, opts EvalOptions) 
 	}
 	if opts.StrictMissing {
 		args = append(args, "--strict-missing")
+	}
+	if opts.FiredOnly {
+		args = append(args, "--fired-only")
 	}
 	args = append(args, "--json")
 
@@ -1703,6 +1708,9 @@ func (c *Client) Batch(ctx context.Context, graph GraphSource, records RecordSou
 	if opts.DriftedOnly {
 		args = append(args, "--drifted-only")
 	}
+	if opts.FiredOnly {
+		args = append(args, "--fired-only")
+	}
 	if opts.StrictMissing {
 		args = append(args, "--strict-missing")
 	}
@@ -1747,6 +1755,9 @@ func (c *Client) BatchStream(ctx context.Context, graph GraphSource, records Rec
 	}
 	if opts.DriftedOnly {
 		args = append(args, "--drifted-only")
+	}
+	if opts.FiredOnly {
+		args = append(args, "--fired-only")
 	}
 	if opts.StrictMissing {
 		args = append(args, "--strict-missing")

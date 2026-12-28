@@ -5,7 +5,7 @@ use std::ffi::{CStr, CString};
 use std::os::raw::c_char;
 
 use graphula_core::{
-    discretize_1d, discretize_set_axis, eval_point, flip_2d, optimize_1d, optimize_2d, rank_axes,
+    discretize_1d, discretize_set_axis, flip_2d, optimize_1d, optimize_2d, rank_axes,
     set_atlas_json, set_axis_sensitivity_json, CellFormula, Constraint, OptDirection, Point2D,
     ScalarValue, StateInput, DEFAULT_MAX_CELLS_2D, DEFAULT_MAX_SET_BITS,
 };
@@ -270,7 +270,13 @@ pub fn dispatch_eval(req_json: &str) -> String {
         let graph = parse_graph_field(obj)?;
         let state = parse_state(obj)?;
         let outputs = parse_string_list(obj, "outputs")?;
-        let ev = eval_point(&graph, &state, None, &outputs).map_err(|e| e.to_string())?;
+        let fired_only = match obj.get("fired_only") {
+            None | Some(JsonValue::Null) => false,
+            Some(JsonValue::Bool(b)) => *b,
+            _ => return Err("'fired_only' must be a boolean".to_string()),
+        };
+        let ev = graphula_core::eval_point_fired_only(&graph, &state, None, &outputs, fired_only)
+            .map_err(|e| e.to_string())?;
         let mut out = BTreeMap::new();
         out.insert("ok".to_string(), JsonValue::Bool(true));
         out.insert("graph_id".to_string(), JsonValue::Str(ev.graph_id));
@@ -2912,6 +2918,56 @@ mod tests {
         assert!(matches!(
             parse_json(&utf8_resp).unwrap(),
             JsonValue::Object(m) if m.get("ok") == Some(&JsonValue::Bool(false))
+        ));
+
+        // M12 §3.7: FFI eval and batch honor fired_only=true and reject non-boolean fired_only.
+        let dc_json = std::fs::read_to_string(
+            std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+                .join("../../fixtures/derived-categorization.json"),
+        )
+        .unwrap();
+        let ev_full = parse_json(&dispatch_eval(&format!(
+            r#"{{"graph":{},"params":{{"anomaly_score":"20","trust_score":"80"}},"outputs":["derived_tags","verdict"]}}"#,
+            dc_json
+        )))
+        .unwrap();
+        let ev_sparse = parse_json(&dispatch_eval(&format!(
+            r#"{{"graph":{},"params":{{"anomaly_score":"20","trust_score":"80"}},"outputs":["derived_tags","verdict"],"fired_only":true}}"#,
+            dc_json
+        )))
+        .unwrap();
+        let (JsonValue::Object(ef), JsonValue::Object(es)) = (ev_full, ev_sparse) else {
+            panic!("expected objects");
+        };
+        assert_eq!(ef.get("outputs"), es.get("outputs"));
+        let (JsonValue::Array(fb), JsonValue::Array(sb)) = (
+            ef.get("active_branches").unwrap(),
+            es.get("active_branches").unwrap(),
+        ) else {
+            panic!("expected arrays");
+        };
+        assert!(sb.len() < fb.len());
+        assert!(!sb
+            .iter()
+            .any(|v| matches!(v, JsonValue::Str(s) if s.ends_with(":off"))));
+
+        let batch_sparse = parse_json(&dispatch_batch(&format!(
+            r#"{{"graph":{},"records":[{{"id":"r1","params":{{"anomaly_score":"20","trust_score":"80"}}}}],"outputs":["derived_tags"],"fired_only":true}}"#,
+            dc_json
+        )))
+        .unwrap();
+        assert!(matches!(
+            batch_sparse,
+            JsonValue::Object(ref m) if m.get("ok") == Some(&JsonValue::Bool(true))
+        ));
+        let batch_bad = parse_json(&dispatch_batch(&format!(
+            r#"{{"graph":{},"records":[],"fired_only":"yes"}}"#,
+            dc_json
+        )))
+        .unwrap();
+        assert!(matches!(
+            batch_bad,
+            JsonValue::Object(ref m) if m.get("ok") == Some(&JsonValue::Bool(false))
         ));
     }
 }

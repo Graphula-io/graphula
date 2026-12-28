@@ -435,6 +435,7 @@ pub struct BatchEngine {
     out_indices_a: Vec<usize>,
     plan_b: Option<(EvalPlan, Vec<usize>)>,
     out_ids: Vec<String>,
+    fired_only: bool,
 }
 
 impl BatchEngine {
@@ -495,7 +496,14 @@ impl BatchEngine {
             out_indices_a,
             plan_b,
             out_ids,
+            fired_only: false,
         })
+    }
+
+    /// Configures whether non-firing `tag_if` rules omit their `:off` branches (`M12 §3.7`).
+    pub fn with_fired_only(mut self, fired_only: bool) -> Self {
+        self.fired_only = fired_only;
+        self
     }
 
     pub fn new_summary(&self) -> BatchSummary {
@@ -514,9 +522,13 @@ impl BatchEngine {
         scratch_a: &mut EvalScratch,
         scratch_b: &mut EvalScratch,
     ) -> Result<BatchEvalItem, CoreError> {
-        let ea = self
-            .plan_a
-            .eval_point_slim(&rec.state, &self.out_indices_a, scratch_a, true)?;
+        let ea = self.plan_a.eval_point_slim_mode(
+            &rec.state,
+            &self.out_indices_a,
+            scratch_a,
+            true,
+            self.fired_only,
+        )?;
 
         let mut compare_outputs = None;
         let mut drifted = false;
@@ -814,15 +826,18 @@ pub fn batch_eval(
 }
 
 /// Evaluates `records` in deterministic input order using `jobs` stdlib threads (`1..=MAX_BATCH_JOBS`).
-pub fn batch_eval_parallel(
+/// Like [`batch_eval_parallel`], with optional `fired_only` mode (`M12 §3.7`).
+pub fn batch_eval_with_options(
     graph_a: &FormulaGraph,
     graph_b: Option<&FormulaGraph>,
     records: &[BatchRecord],
     requested_outputs: &[String],
     jobs: usize,
+    fired_only: bool,
 ) -> Result<BatchReport, CoreError> {
     let jobs = validate_jobs(jobs)?;
-    let engine = BatchEngine::compile(graph_a, graph_b, requested_outputs)?;
+    let engine =
+        BatchEngine::compile(graph_a, graph_b, requested_outputs)?.with_fired_only(fired_only);
     if jobs == 1 || records.len() < 64 {
         let mut scratch_a = EvalScratch::new();
         let mut scratch_b = EvalScratch::new();
@@ -877,6 +892,16 @@ pub fn batch_eval_parallel(
         summary.merge(chunk_summary)?;
     }
     Ok(summary.into_report(items))
+}
+
+pub fn batch_eval_parallel(
+    graph_a: &FormulaGraph,
+    graph_b: Option<&FormulaGraph>,
+    records: &[BatchRecord],
+    requested_outputs: &[String],
+    jobs: usize,
+) -> Result<BatchReport, CoreError> {
+    batch_eval_with_options(graph_a, graph_b, records, requested_outputs, jobs, false)
 }
 
 struct StreamChunk {
@@ -1233,10 +1258,41 @@ where
 pub fn batch_eval_stream_formatted<R, F, W>(
     graph_a: &FormulaGraph,
     graph_b: Option<&FormulaGraph>,
+    reader: R,
+    requested_outputs: &[String],
+    strict_missing: bool,
+    jobs: usize,
+    format_item: F,
+    on_chunk: W,
+) -> Result<(BatchSummary, bool), CoreError>
+where
+    R: BufRead + Send,
+    F: Fn(&BatchEvalItem, &mut String) + Sync,
+    W: FnMut(&str) -> Result<bool, CoreError>,
+{
+    batch_eval_stream_formatted_with_options(
+        graph_a,
+        graph_b,
+        reader,
+        requested_outputs,
+        strict_missing,
+        jobs,
+        false,
+        format_item,
+        on_chunk,
+    )
+}
+
+/// Like [`batch_eval_stream_formatted`], with optional `fired_only` mode (`M12 §3.7`).
+#[allow(clippy::too_many_arguments)]
+pub fn batch_eval_stream_formatted_with_options<R, F, W>(
+    graph_a: &FormulaGraph,
+    graph_b: Option<&FormulaGraph>,
     mut reader: R,
     requested_outputs: &[String],
     strict_missing: bool,
     jobs: usize,
+    fired_only: bool,
     format_item: F,
     mut on_chunk: W,
 ) -> Result<(BatchSummary, bool), CoreError>
@@ -1246,7 +1302,8 @@ where
     W: FnMut(&str) -> Result<bool, CoreError>,
 {
     let jobs = validate_jobs(jobs)?;
-    let engine = BatchEngine::compile(graph_a, graph_b, requested_outputs)?;
+    let engine =
+        BatchEngine::compile(graph_a, graph_b, requested_outputs)?.with_fired_only(fired_only);
     if jobs == 1 {
         let mut scratch_a = EvalScratch::new();
         let mut scratch_b = EvalScratch::new();

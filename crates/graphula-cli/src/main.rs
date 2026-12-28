@@ -30,7 +30,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 
 use graphula_core::{
     analyze_cliffs, analyze_set_cliffs, diff_scenarios, discretize_1d, discretize_2d,
-    discretize_set_axis, eval_point, format_pct, format_set_exact, probe_oracle_1d, set_atlas_json,
+    discretize_set_axis, format_pct, format_set_exact, probe_oracle_1d, set_atlas_json,
     set_cliff_report_json, verify_against_oracle, Atlas, Atlas2D, Boundary, CellFormula,
     CellFormula2D, CliffReport, Interval, Point2D, PointEval, ProbeReport, ProbedModel,
     ScalarValue, ScenarioDiff, SetAtlas, SetCliffReport, StateInput, VerifyReport,
@@ -105,7 +105,7 @@ fn usage() -> &'static str {
   graphula version [--json]
   graphula validate <graph.json> [--json]
   graphula eval <graph.json> [--circumstance k=v|missing]... [--param k=v|missing]...
-                [--strict-missing] [--axis name [--min lo] [--max hi]] [--output id]... [--json]
+                [--strict-missing] [--fired-only] [--axis name [--min lo] [--max hi]] [--output id]... [--json]
   graphula local-cell <graph.json> [--axes p1,p2,...] [--axis name]...
                       [--circumstance k=v|missing]... [--circumstance-json k=json]...
                       [--param k=v|missing]... [--strict-missing] [--no-param-bounds]
@@ -155,7 +155,7 @@ fn usage() -> &'static str {
   graphula rank-axes <graph.json> [--circumstance k=v|missing]... [--param k=v|missing]...
                      [--strict-missing] [--output id]... [--json]
   graphula batch <graph.json> --input <file.jsonl|-> [--compare <graph_b.json>]
-                 [--output id]... [--drifted-only] [--strict-missing]
+                 [--output id]... [--drifted-only] [--fired-only] [--strict-missing]
                  [--jobs N] [--json | --jsonl]
   graphula omissions <graph.json> --input <file.jsonl|-> [--output id]...
                      [--absent-only] [--strict-missing] [--fail-on-assumed] [--json]
@@ -609,6 +609,7 @@ fn cmd_eval(args: &[String]) -> Result<(), String> {
     let mut min_val: Option<Rational> = None;
     let mut max_val: Option<Rational> = None;
     let mut outputs: Vec<String> = Vec::new();
+    let mut fired_only = false;
     let mut json = false;
 
     let mut i = 0;
@@ -630,6 +631,7 @@ fn cmd_eval(args: &[String]) -> Result<(), String> {
                 state.params.insert(k, parse_param_val(&v)?);
             }
             "--strict-missing" => state.strict_missing = true,
+            "--fired-only" => fired_only = true,
             "--axis" => axis = Some(next_arg(args, &mut i, "--axis")?.to_string()),
             "--min" => {
                 min_val = Some(
@@ -667,7 +669,9 @@ fn cmd_eval(args: &[String]) -> Result<(), String> {
         }
         None => None,
     };
-    let res = eval_point(&graph, &state, axis_window, &outputs).map_err(|e| e.to_string())?;
+    let res =
+        graphula_core::eval_point_fired_only(&graph, &state, axis_window, &outputs, fired_only)
+            .map_err(|e| e.to_string())?;
     if json {
         outln!("{}", point_eval_to_json(&res).to_pretty_string());
     } else {

@@ -606,3 +606,140 @@ fn parallel_stream_uses_multiple_workers_and_matches_single_core_identically() {
         );
     }
 }
+
+#[test]
+fn fired_only_omits_non_firing_tag_branches_and_matches_full_outputs() {
+    let _guard = TEST_SERIAL.lock().unwrap();
+    use graphula_core::{batch_eval_with_options, eval_point_fired_only, BatchRecord, ScalarValue};
+    use graphula_ir::{
+        CmpOp, Condition, Expr, FormulaGraph, NodeDef, Outcome, ParamDef, ValueType,
+    };
+    use std::collections::BTreeSet;
+
+    // Build a 1,000-rule tag-match graph (matching M12 §3.7): rule i fires iff x >= 1000 - i.
+    let n_rules = 1_000usize;
+    let mut tag_exprs = Vec::with_capacity(n_rules);
+    for i in 0..n_rules {
+        tag_exprs.push(Expr::TagIf {
+            label: Some(format!("rule_{:04}", i)),
+            cond: Condition::Cmp {
+                op: CmpOp::Ge,
+                lhs: Box::new(Expr::Param("x".to_string())),
+                rhs: Box::new(Expr::Const(Rational::from_int((i + 1) as i128))),
+            },
+            tag: format!("t_{:04}", i),
+        });
+    }
+    let g = FormulaGraph {
+        schema: "graphula/v1".to_string(),
+        id: "tag-rules-1000".to_string(),
+        title: "1000 Tag Rules".to_string(),
+        description: None,
+        domain: None,
+        params: vec![ParamDef {
+            name: "x".to_string(),
+            unit: None,
+            min: Some(Rational::from_int(0)),
+            max: Some(Rational::from_int(1000)),
+            default: Some(Rational::from_int(0)),
+        }],
+        circumstances: vec![],
+        nodes: vec![NodeDef {
+            id: "matched".to_string(),
+            value_type: ValueType::Set,
+            description: None,
+            citations: vec![],
+            expr: Expr::SetUnion(tag_exprs),
+        }],
+    };
+
+    // 1. x = 0 matches ZERO rules: full mode emits 1,000 `:off` branches, fired_only emits ZERO!
+    let mut st0 = StateInput::default();
+    st0.params.insert("x".to_string(), Some(Rational::ZERO));
+    let full0 = eval_point_fired_only(&g, &st0, None, &["matched".to_string()], false).unwrap();
+    let sparse0 = eval_point_fired_only(&g, &st0, None, &["matched".to_string()], true).unwrap();
+    assert_eq!(full0.outputs, sparse0.outputs);
+    assert_eq!(full0.active_branches.len(), n_rules);
+    assert!(
+        sparse0.active_branches.is_empty(),
+        "record matching 0 tag rules must emit 0 branches in fired_only mode, got {}",
+        sparse0.active_branches.len()
+    );
+
+    // 2. x = 17 matches 17 rules: outputs identical, sparse branches == full branches minus `*:off`.
+    let mut st17 = StateInput::default();
+    st17.params
+        .insert("x".to_string(), Some(Rational::from_int(17)));
+    let full17 = eval_point_fired_only(&g, &st17, None, &["matched".to_string()], false).unwrap();
+    let sparse17 = eval_point_fired_only(&g, &st17, None, &["matched".to_string()], true).unwrap();
+    assert_eq!(full17.outputs, sparse17.outputs);
+    assert_eq!(full17.active_branches.len(), n_rules);
+    assert_eq!(sparse17.active_branches.len(), 17);
+    let expected_sparse17: BTreeSet<String> = full17
+        .active_branches
+        .iter()
+        .filter(|b| !b.ends_with(":off"))
+        .cloned()
+        .collect();
+    assert_eq!(sparse17.active_branches, expected_sparse17);
+    if let Outcome::Determined(ScalarValue::Set(tags)) = &sparse17.outputs["matched"] {
+        assert_eq!(tags.len(), 17);
+    } else {
+        panic!("expected determined set output");
+    }
+
+    // 3. Batch with fired_only=true across --jobs 4 matches eval_point_fired_only.
+    let recs = vec![
+        BatchRecord {
+            id: "r0".to_string(),
+            state: st0.clone(),
+        },
+        BatchRecord {
+            id: "r17".to_string(),
+            state: st17.clone(),
+        },
+    ];
+    let rep = batch_eval_with_options(&g, None, &recs, &["matched".to_string()], 4, true).unwrap();
+    assert!(rep.items[0].active_branches.is_empty());
+    assert_eq!(rep.items[1].active_branches, sparse17.active_branches);
+
+    // 4. Rejects fired_only combined with --axis sweeps fail-closed.
+    assert!(
+        eval_point_fired_only(
+            &g,
+            &st17,
+            Some(("x", Rational::ZERO, Rational::from_int(1000))),
+            &["matched".to_string()],
+            true
+        )
+        .is_err(),
+        "fired_only with axis_window must fail closed"
+    );
+
+    // 5. Fixture parity: derived-categorization.json (`risk_tags` has TagIf rules).
+    let raw_dc = std::fs::read_to_string(
+        std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../fixtures/derived-categorization.json"),
+    )
+    .unwrap();
+    let g_dc = FormulaGraph::from_json_str(&raw_dc).unwrap();
+    let mut st_dc = StateInput::default();
+    st_dc
+        .params
+        .insert("anomaly_score".to_string(), Some(Rational::from_int(20)));
+    st_dc
+        .params
+        .insert("trust_score".to_string(), Some(Rational::from_int(80)));
+    let dc_outs = vec!["derived_tags".to_string(), "verdict".to_string()];
+    let dc_full = eval_point_fired_only(&g_dc, &st_dc, None, &dc_outs, false).unwrap();
+    let dc_sparse = eval_point_fired_only(&g_dc, &st_dc, None, &dc_outs, true).unwrap();
+    assert_eq!(dc_full.outputs, dc_sparse.outputs);
+    let expected_dc: BTreeSet<String> = dc_full
+        .active_branches
+        .iter()
+        .filter(|b| !b.ends_with(":off"))
+        .cloned()
+        .collect();
+    assert_eq!(dc_sparse.active_branches, expected_dc);
+    assert!(dc_sparse.active_branches.len() < dc_full.active_branches.len());
+}

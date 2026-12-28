@@ -1178,7 +1178,24 @@ pub fn eval_point(
     axis_window: Option<(&str, Rational, Rational)>,
     requested_outputs: &[String],
 ) -> Result<PointEval, CoreError> {
+    eval_point_fired_only(graph, state, axis_window, requested_outputs, false)
+}
+
+/// Evaluates a single point, optionally omitting branches of non-firing `tag_if` rules
+/// (`fired_only = true`, M12 §3.7). Rejects `fired_only = true` when `axis_window` is set.
+pub fn eval_point_fired_only(
+    graph: &FormulaGraph,
+    state: &StateInput,
+    axis_window: Option<(&str, Rational, Rational)>,
+    requested_outputs: &[String],
+    fired_only: bool,
+) -> Result<PointEval, CoreError> {
     if let Some((axis, lo, hi)) = axis_window {
+        if fired_only {
+            return Err(CoreError::InvalidInput(
+                "--fired-only applies to point evaluation, not --axis sweeps".to_string(),
+            ));
+        }
         let resolved = state.resolve_inputs(graph, &[])?;
         let output_ids = select_outputs(graph, requested_outputs)?;
         let axis_val = resolved
@@ -1234,7 +1251,7 @@ pub fn eval_point(
 
     let plan = EvalPlan::compile(graph)?;
     let mut scratch = EvalScratch::new();
-    plan.eval_point_by_names(state, requested_outputs, &mut scratch)
+    plan.eval_point_by_names_mode(state, requested_outputs, &mut scratch, fired_only)
 }
 
 #[cfg(test)]

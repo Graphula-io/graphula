@@ -2259,4 +2259,46 @@ func TestClientSetLocalCellExplainCliffsAndBatchStream(t *testing.T) {
 	if len(regBack.EdgeStrict) != 3 || !regBack.EdgeStrict[1] || regBack.EdgeStrict[0] {
 		t.Fatalf("Atlas2DRegime EdgeStrict lost on round-trip: %+v", regBack.EdgeStrict)
 	}
+
+	// 6. FiredOnly across Eval, Batch, and BatchStream omits :off tag branches.
+	derivedCat := filepath.Join("..", "..", "fixtures", "derived-categorization.json")
+	evFull, err := client.Eval(ctx, graphula.GraphFile(derivedCat), graphula.EvalOptions{
+		Params:  map[string]graphula.Scalar{"anomaly_score": "20", "trust_score": "80"},
+		Outputs: []string{"derived_tags", "verdict"},
+	})
+	if err != nil {
+		t.Fatalf("Eval full failed: %v", err)
+	}
+	evSparse, err := client.Eval(ctx, graphula.GraphFile(derivedCat), graphula.EvalOptions{
+		Params:    map[string]graphula.Scalar{"anomaly_score": "20", "trust_score": "80"},
+		Outputs:   []string{"derived_tags", "verdict"},
+		FiredOnly: true,
+	})
+	if err != nil {
+		t.Fatalf("Eval FiredOnly failed: %v", err)
+	}
+	if len(evSparse.ActiveBranches) >= len(evFull.ActiveBranches) {
+		t.Fatalf("expected FiredOnly branches (%d) < full (%d)", len(evSparse.ActiveBranches), len(evFull.ActiveBranches))
+	}
+	for _, b := range evSparse.ActiveBranches {
+		if strings.HasSuffix(b, ":off") {
+			t.Fatalf("Eval FiredOnly emitted :off branch %q", b)
+		}
+	}
+	dcJSONL := "{\"id\":\"r1\",\"params\":{\"anomaly_score\":\"20\",\"trust_score\":\"80\"}}\n"
+	var sparseStream []graphula.BatchItem
+	_, err = client.BatchStream(ctx, graphula.GraphFile(derivedCat), graphula.JSONLReader(strings.NewReader(dcJSONL)), graphula.BatchOptions{
+		Outputs:   []string{"derived_tags", "verdict"},
+		FiredOnly: true,
+		Jobs:      2,
+	}, func(it graphula.BatchItem) error {
+		sparseStream = append(sparseStream, it)
+		return nil
+	})
+	if err != nil {
+		t.Fatalf("BatchStream FiredOnly failed: %v", err)
+	}
+	if len(sparseStream) != 1 || len(sparseStream[0].ActiveBranches) != len(evSparse.ActiveBranches) {
+		t.Fatalf("BatchStream FiredOnly mismatch: %+v vs %+v", sparseStream, evSparse.ActiveBranches)
+	}
 }

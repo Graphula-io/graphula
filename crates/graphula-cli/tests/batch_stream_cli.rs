@@ -428,3 +428,143 @@ fn batch_jsonl_midstream_error_and_broken_pipe_under_jobs_4() {
     );
     let _ = std::fs::remove_file(&big_path);
 }
+
+#[test]
+fn eval_and_batch_fired_only_flag_parity_and_axis_rejection() {
+    let dc = fixture("derived-categorization.json");
+    // 1. eval --fired-only matches outputs and drops *:off branches.
+    let full = Command::new(bin())
+        .args([
+            "eval",
+            &dc,
+            "--param",
+            "anomaly_score=20",
+            "--param",
+            "trust_score=80",
+            "--output",
+            "derived_tags",
+            "--output",
+            "verdict",
+            "--json",
+        ])
+        .output()
+        .unwrap();
+    let sparse = Command::new(bin())
+        .args([
+            "eval",
+            &dc,
+            "--param",
+            "anomaly_score=20",
+            "--param",
+            "trust_score=80",
+            "--output",
+            "derived_tags",
+            "--output",
+            "verdict",
+            "--fired-only",
+            "--json",
+        ])
+        .output()
+        .unwrap();
+    assert!(full.status.success() && sparse.status.success());
+    let JsonValue::Object(fm) = parse_json(&String::from_utf8(full.stdout).unwrap()).unwrap()
+    else {
+        panic!("expected object");
+    };
+    let JsonValue::Object(sm) = parse_json(&String::from_utf8(sparse.stdout).unwrap()).unwrap()
+    else {
+        panic!("expected object");
+    };
+    assert_eq!(fm.get("outputs"), sm.get("outputs"));
+    let JsonValue::Array(fb) = fm.get("active_branches").unwrap() else {
+        panic!("expected array");
+    };
+    let JsonValue::Array(sb) = sm.get("active_branches").unwrap() else {
+        panic!("expected array");
+    };
+    let expected_sb: Vec<JsonValue> = fb
+        .iter()
+        .filter(|v| !matches!(v, JsonValue::Str(s) if s.ends_with(":off")))
+        .cloned()
+        .collect();
+    assert_eq!(sb, &expected_sb);
+    assert!(sb.len() < fb.len());
+
+    // 2. eval --fired-only combined with --axis fails closed.
+    let bad_axis = Command::new(bin())
+        .args([
+            "eval",
+            &dc,
+            "--axis",
+            "anomaly_score",
+            "--param",
+            "anomaly_score=20",
+            "--param",
+            "trust_score=80",
+            "--fired-only",
+            "--json",
+        ])
+        .output()
+        .unwrap();
+    assert!(!bad_axis.status.success());
+    assert!(String::from_utf8_lossy(&bad_axis.stderr).contains("--fired-only"));
+
+    // 3. batch --jsonl --jobs 4 --fired-only is byte-identical to --jobs 1 --fired-only and
+    //    omits every :off tag branch across 200 records.
+    let tmp = std::env::temp_dir().join(format!(
+        "graphula_fired_only_batch_{}.jsonl",
+        std::process::id()
+    ));
+    let mut corpus = String::new();
+    for i in 0..200 {
+        corpus.push_str(&format!(
+            "{{\"id\":\"dc-{}\",\"params\":{{\"anomaly_score\":\"{}\",\"trust_score\":\"{}\"}}}}\n",
+            i,
+            (i * 7) % 100,
+            (i * 11) % 100
+        ));
+    }
+    std::fs::write(&tmp, &corpus).unwrap();
+    let b1 = Command::new(bin())
+        .args([
+            "batch",
+            &dc,
+            "--input",
+            tmp.to_str().unwrap(),
+            "--output",
+            "derived_tags",
+            "--output",
+            "verdict",
+            "--fired-only",
+            "--jsonl",
+            "--jobs",
+            "1",
+        ])
+        .output()
+        .unwrap();
+    let b4 = Command::new(bin())
+        .args([
+            "batch",
+            &dc,
+            "--input",
+            tmp.to_str().unwrap(),
+            "--output",
+            "derived_tags",
+            "--output",
+            "verdict",
+            "--fired-only",
+            "--jsonl",
+            "--jobs",
+            "4",
+        ])
+        .output()
+        .unwrap();
+    assert!(b1.status.success() && b4.status.success());
+    assert_eq!(b1.stdout, b4.stdout);
+    let out_str = String::from_utf8(b1.stdout).unwrap();
+    assert!(
+        !out_str.contains(":off\""),
+        "fired-only stream should not contain :off tag branches"
+    );
+    let _ = std::fs::remove_file(&tmp);
+}

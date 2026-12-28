@@ -20,7 +20,8 @@ pub mod validation;
 
 pub use analysis::{
     batch_eval, batch_eval_parallel, batch_eval_stream, batch_eval_stream_formatted,
-    batch_eval_stream_with_stats, parse_batch_jsonl, parse_batch_line, rank_axes, AxisSensitivity,
+    batch_eval_stream_formatted_with_options, batch_eval_stream_with_stats,
+    batch_eval_with_options, parse_batch_jsonl, parse_batch_line, rank_axes, AxisSensitivity,
     BatchEngine, BatchEvalItem, BatchRecord, BatchReport, BatchSummary, BoundaryJumpInfo,
     RankAxesReport, MAX_BATCH_JOBS,
 };
@@ -39,9 +40,10 @@ pub use descent::{
     DEFAULT_DESCENT_RESTARTS, DESCENT_SCOPE_LABEL, MAX_DESCENT_ITERS, MAX_DESCENT_RESTARTS,
 };
 pub use engine::{
-    analyze_cliffs, diff_scenarios, discretize_1d, discretize_line, eval_point, format_line_axis,
-    resolve_param_line, select_outputs, Atlas, Boundary, BoundaryKind, CliffProximity, CliffReport,
-    PointEval, Regime, RegimeOutput, ScenarioDiff, StateInput,
+    analyze_cliffs, diff_scenarios, discretize_1d, discretize_line, eval_point,
+    eval_point_fired_only, format_line_axis, resolve_param_line, select_outputs, Atlas, Boundary,
+    BoundaryKind, CliffProximity, CliffReport, PointEval, Regime, RegimeOutput, ScenarioDiff,
+    StateInput,
 };
 pub use html::{
     format_human_rational, render_atlas_1d_html, render_atlas_2d_html, render_tune_2d_html,

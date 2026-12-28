@@ -3,10 +3,10 @@ use std::fs::File;
 use std::io::{self, BufReader, BufWriter, Write};
 
 use graphula_core::{
-    batch_eval_parallel, batch_eval_stream_formatted, format_human_rational, format_pct,
-    parse_batch_jsonl, rank_axes, set_axis_sensitivity_json, BatchEvalItem, BatchReport,
-    BatchSummary, BoundaryJumpInfo, CoreError, RankAxesReport, ScalarValue, StateInput,
-    MAX_BATCH_JOBS,
+    batch_eval_stream_formatted_with_options, batch_eval_with_options, format_human_rational,
+    format_pct, parse_batch_jsonl, rank_axes, set_axis_sensitivity_json, BatchEvalItem,
+    BatchReport, BatchSummary, BoundaryJumpInfo, CoreError, RankAxesReport, ScalarValue,
+    StateInput, MAX_BATCH_JOBS,
 };
 use graphula_ir::{
     write_escaped_json_string, FormulaGraph, JsonValue, Outcome, Rational, SCHEMA_V1,
@@ -89,6 +89,7 @@ pub fn cmd_batch(args: &[String]) -> Result<(), String> {
     let mut input_path: Option<String> = None;
     let mut outputs: Vec<String> = Vec::new();
     let mut drifted_only = false;
+    let mut fired_only = false;
     let mut strict_missing = false;
     let mut json = false;
     let mut jsonl = false;
@@ -101,6 +102,7 @@ pub fn cmd_batch(args: &[String]) -> Result<(), String> {
             "--compare" => compare_path = Some(next_arg(args, &mut i, "--compare")?.to_string()),
             "--output" | "-o" => outputs.push(next_arg(args, &mut i, "--output")?.to_string()),
             "--drifted-only" => drifted_only = true,
+            "--fired-only" => fired_only = true,
             "--strict-missing" => strict_missing = true,
             "--json" => json = true,
             "--jsonl" => jsonl = true,
@@ -137,6 +139,7 @@ pub fn cmd_batch(args: &[String]) -> Result<(), String> {
             &input_path,
             &outputs,
             drifted_only,
+            fired_only,
             strict_missing,
             jobs,
         );
@@ -150,8 +153,15 @@ pub fn cmd_batch(args: &[String]) -> Result<(), String> {
             rec.state.strict_missing = true;
         }
     }
-    let report = batch_eval_parallel(&graph_a, graph_b.as_ref(), &records, &outputs, jobs)
-        .map_err(|e| e.to_string())?;
+    let report = batch_eval_with_options(
+        &graph_a,
+        graph_b.as_ref(),
+        &records,
+        &outputs,
+        jobs,
+        fired_only,
+    )
+    .map_err(|e| e.to_string())?;
 
     if json {
         outln!(
@@ -164,12 +174,14 @@ pub fn cmd_batch(args: &[String]) -> Result<(), String> {
     Ok(())
 }
 
+#[allow(clippy::too_many_arguments)]
 fn run_batch_stream_jsonl(
     graph_a: &FormulaGraph,
     graph_b: Option<&FormulaGraph>,
     input_path: &str,
     outputs: &[String],
     drifted_only: bool,
+    fired_only: bool,
     strict_missing: bool,
     jobs: usize,
 ) -> Result<(), String> {
@@ -198,13 +210,14 @@ fn run_batch_stream_jsonl(
 
     let (summary, stopped_early) = if input_path == "-" {
         let reader = BufReader::with_capacity(64 * 1024, io::stdin());
-        batch_eval_stream_formatted(
+        batch_eval_stream_formatted_with_options(
             graph_a,
             graph_b,
             reader,
             outputs,
             strict_missing,
             jobs,
+            fired_only,
             format_item,
             &mut write_chunk,
         )
@@ -213,13 +226,14 @@ fn run_batch_stream_jsonl(
         let file = File::open(input_path)
             .map_err(|e| format!("failed to read '{}': {}", input_path, e))?;
         let reader = BufReader::with_capacity(64 * 1024, file);
-        batch_eval_stream_formatted(
+        batch_eval_stream_formatted_with_options(
             graph_a,
             graph_b,
             reader,
             outputs,
             strict_missing,
             jobs,
+            fired_only,
             format_item,
             &mut write_chunk,
         )
