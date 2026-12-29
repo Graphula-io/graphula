@@ -1,6 +1,6 @@
 # M12 Design: Throughput of Batches and Reports of Bounded Size
 
-> Status: originally proposed 2026-12-02; **§3.1, §3.2, §3.3, §3.5, and §3.7 are implemented on `main` (post-`v0.2.0`) and measured in §7 via `hack/bench_m12.py`**. §3.4 and §3.6 remain open proposals. Sections §1–§6 preserve the original design measurements and problem statements.
+> Status: originally proposed 2026-12-02; **§3.1, §3.2, §3.3, §3.5, §3.6, and §3.7 are implemented on `main` (and measured in §7 via `hack/bench_m12.py` / `hack/bench.sh`)**. Only §3.4 (fixed-order condition short-circuiting, which changes `and`/`or` citation & refusal rules) remains an open proposal. Sections §1–§6 preserve the original design measurements and problem statements.
 
 ## 1. What was measured
 
@@ -170,6 +170,7 @@ Design choices resolved by the shipped slices:
 - **§3.1 flag:** `batch --jsonl` (document `--json` stays the default).
 - **§3.2 default:** `--jobs 1` stays the default (`1 <= N <= 256`).
 - **§3.5 cap and sweep memory:** `K = 16` (`DEFAULT_MAX_BORDER_RECORDS`), with `--max-border-records <K>` (`0` = all) and `--all-border-records`. `RealEdge` hashes the complete sorted change vector in both directions before truncating to `K`, dropping peak sweep memory from `O(E * N)` to `O(E * K)` while preserving exact `changes_count` and full-set cross-edge consistency checks.
+- **§3.6 open-cell-only tracker:** `RegionTracker` (`crates/graphula-core/src/regions2d.rs`) keeps state strictly for currently open cells (recycled group slots with small-to-large open-member merging; zero per-closed-cell entries once `forget_finished()` drops the `<= 2048` listing map), paired with `SweepSink::needs_edge_changes()` / `edge_flag()` in `sweep2d.rs`. Verified by `regions2d::tests::state_behind_the_sweep_line_stays_bounded_by_peak_open_cells` (20,000 cells across a 16-cell sliding window with zero capacity growth behind the sweep line), `tests/tune2d_paths.rs` (6/6), and `sh hack/bench.sh` (291,761 cells / 291,761 regions / 1,516 peak cells in `1,350.63 ms`).
 - **§3.7 scope:** `--fired-only` omits non-firing `tag_if` `:off` branches and non-firing guard branches while keeping outputs, citations, and record emission unchanged (full mode stays default).
 
-§3.4 (fixed-order condition short-circuiting) and §3.6 (open-cell-only region tracker behind the sweep line) remain unimplemented.
+Only §3.4 (fixed-order condition short-circuiting) remains unimplemented by design pending an explicit owner decision on changing M6.4 `and`/`or` citation and refusal semantics.

@@ -9,14 +9,15 @@
 //! The tracker follows the sweep. It joins two open cells when the sweep reports a phantom edge
 //! between them, adds each cell to its region when the sweep line leaves the cell, and hands a
 //! region over when the sweep line has left its last cell. A cell opens beside open cells only,
-//! so no later cell can join a region that has none open. The tracker therefore holds the sums
-//! and the largest cell of the regions the sweep line is crossing only, and of those only the
-//! ones that an edge has joined: a cell that closes without having been joined to another is a
-//! region by itself and is handed over at once. Of what lies behind the line it keeps one
-//! 32-bit number for every cell, and, while its caller still means to list the regions, one
-//! entry of a map for every region.
+//! so no later cell can join a region that has none open. The tracker therefore keeps state for
+//! **open cells only** (M12 §3.6): a cell is inserted when it opens and removed when it closes,
+//! joined groups recycle slots from a freelist and store only their currently open members, and
+//! a cell that closes without having been joined to another never allocates a group record at
+//! all. While its caller still means to list the regions (`<= 2048` cells), finished cell keys
+//! are kept in a flat vector that `forget_finished()` drops completely so nothing stays behind
+//! the sweep line.
 
-use std::collections::BTreeMap;
+use std::collections::HashMap;
 
 use graphula_ir::WideSum;
 
@@ -69,13 +70,13 @@ pub(crate) struct ClosedRegion {
     pub(crate) polygons: Vec<Polygon>,
 }
 
-/// A region the sweep line is crossing.
+/// A region the sweep line is crossing (allocated only when a phantom edge joins >= 2 cells).
 struct Live {
-    /// How many of its cells are open.
-    open: usize,
+    /// Currently open cell IDs belonging to this region.
+    open_members: Vec<usize>,
+    /// All cell IDs (open and closed) in this region, kept ONLY while `finished_keys` is `Some`.
+    all_members: Vec<usize>,
     least: usize,
-    /// How many cells it has, open or not. The larger of two regions keeps its representative.
-    size: usize,
     tuple: Option<Tuple>,
     area: WideSum,
     pieces: usize,
@@ -96,24 +97,35 @@ pub(crate) struct RegionCounts {
     pub(crate) peak_open_regions: usize,
 }
 
-/// The bit of a cell's entry that says the sweep line has left the cell. The rest of the entry
-/// is the cell's parent in the forest, so a sweep can number its cells up to this bit.
-const CLOSED: u32 = 1 << 31;
+/// Sentinel group index for an open cell that no phantom edge has joined to another cell yet.
+const NO_GROUP: u32 = u32::MAX;
+
+/// Slot metadata for one currently open cell.
+#[derive(Clone, Copy)]
+struct OpenCell {
+    /// Slot index in `groups`, or [`NO_GROUP`] if still a singleton.
+    group: u32,
+    /// Index of this cell inside `groups[group].open_members` when `group != NO_GROUP`.
+    pos: u32,
+}
 
 pub(crate) struct RegionTracker {
-    /// A union-find forest over the numbers of the cells: for every cell its parent, and
-    /// [`CLOSED`] once the sweep line has left the cell.
-    entries: Vec<u32>,
-    /// The regions the sweep line is crossing that an edge has joined, by the representative
-    /// of their cells. An open cell that no edge has joined to another has no entry.
-    live: BTreeMap<usize, Live>,
-    /// How many cells are open.
-    open_cells: usize,
-    /// How many sets of joined cells have a cell open.
+    /// Next expected cell ID from the sweep (`0, 1, 2, ...`).
+    next_id: usize,
+    /// Currently open cells ONLY (`open.len() == open_cells`). Never iterated.
+    open: HashMap<usize, OpenCell>,
+    /// Reusable slot pool for joined open regions (each holds >= 1 open cell).
+    groups: Vec<Option<Live>>,
+    /// Recycled indices into `groups`.
+    free_groups: Vec<u32>,
+    /// Number of currently occupied slots in `groups`.
+    active_groups: usize,
+    /// How many sets of joined cells have at least one cell open.
     open_sets: usize,
-    /// For the representative of a region handed over, the key of that region, while the caller
-    /// still means to ask for it.
-    key_of: Option<BTreeMap<usize, usize>>,
+    /// Final region key per finished cell while the caller still means to list regions
+    /// (`<= 2048` cells); `None` once `forget_finished()` is called so zero state remains
+    /// behind the sweep line.
+    finished_keys: Option<Vec<Option<usize>>>,
     pub(crate) counts: RegionCounts,
 }
 
@@ -124,68 +136,60 @@ fn internal<T>(message: &str) -> Result<T, CoreError> {
 impl RegionTracker {
     pub(crate) fn new() -> Self {
         RegionTracker {
-            entries: Vec::new(),
-            live: BTreeMap::new(),
-            open_cells: 0,
+            next_id: 0,
+            open: HashMap::new(),
+            groups: Vec::new(),
+            free_groups: Vec::new(),
+            active_groups: 0,
             open_sets: 0,
-            key_of: Some(BTreeMap::new()),
+            finished_keys: Some(Vec::new()),
             counts: RegionCounts::default(),
         }
     }
 
-    /// The representative of the cells joined with `id` so far.
-    fn parent(&self, id: usize) -> usize {
-        (self.entries[id] & !CLOSED) as usize
+    fn alloc_group(&mut self, live: Live) -> Result<u32, CoreError> {
+        let slot = if let Some(idx) = self.free_groups.pop() {
+            self.groups[idx as usize] = Some(live);
+            idx
+        } else {
+            let idx = u32::try_from(self.groups.len()).map_err(|_| {
+                CoreError::Internal("too many simultaneously open joined regions".to_string())
+            })?;
+            if idx == NO_GROUP {
+                return internal("too many simultaneously open joined regions");
+            }
+            self.groups.push(Some(live));
+            idx
+        };
+        self.active_groups += 1;
+        Ok(slot)
     }
 
-    fn set_parent(&mut self, id: usize, parent: usize) {
-        self.entries[id] = (self.entries[id] & CLOSED) | parent as u32;
-    }
-
-    fn find(&mut self, id: usize) -> usize {
-        let mut root = id;
-        while self.parent(root) != root {
-            root = self.parent(root);
-        }
-        let mut at = id;
-        while self.parent(at) != root {
-            let next = self.parent(at);
-            self.set_parent(at, root);
-            at = next;
-        }
-        root
-    }
-
-    fn is_open(&self, id: usize) -> bool {
-        id < self.entries.len() && self.entries[id] & CLOSED == 0
-    }
-
-    /// The record of the region whose representative is `root`, taken out of the map. A cell
-    /// that no edge has joined to another has none yet, and gets the record of a region of one
-    /// open cell with nothing summed.
-    fn take_live(&mut self, root: usize) -> Live {
-        self.live.remove(&root).unwrap_or(Live {
-            open: 1,
-            least: root,
-            size: 1,
-            tuple: None,
-            area: WideSum::new(),
-            pieces: 0,
-            largest: None,
-            polygons: Vec::new(),
-        })
+    fn free_group(&mut self, slot: u32) -> Result<Live, CoreError> {
+        let Some(live) = self.groups.get_mut(slot as usize).and_then(Option::take) else {
+            return internal("a region vanished while its last cell closed");
+        };
+        self.free_groups.push(slot);
+        self.active_groups -= 1;
+        Ok(live)
     }
 
     /// A cell opens. The sweep numbers its cells from zero in the order in which they open.
     pub(crate) fn open(&mut self, id: usize) -> Result<(), CoreError> {
-        if id != self.entries.len() {
+        if id != self.next_id {
             return internal("the cells of the sweep do not open in the order of their numbers");
         }
-        if id >= CLOSED as usize {
-            return internal("the sweep opened more cells than the regions can number");
+        self.next_id += 1;
+        self.open.insert(
+            id,
+            OpenCell {
+                group: NO_GROUP,
+                pos: 0,
+            },
+        );
+        if let Some(keys) = &mut self.finished_keys {
+            keys.push(None);
         }
-        self.entries.push(id as u32);
-        self.open_cells += 1;
         self.open_sets += 1;
         self.counts.peak_open_regions = self.counts.peak_open_regions.max(self.open_sets);
         Ok(())
@@ -194,50 +198,148 @@ impl RegionTracker {
     /// Two open cells meet along an edge. `real` says whether some record's class differs
     /// across it.
     pub(crate) fn edge(&mut self, a: usize, b: usize, real: bool) -> Result<(), CoreError> {
-        if a == b || !self.is_open(a) || !self.is_open(b) {
+        if a == b {
             return internal("an edge of the arrangement does not lie between two open cells");
         }
-        let (ra, rb) = (self.find(a), self.find(b));
+        let (Some(&ca), Some(&cb)) = (self.open.get(&a), self.open.get(&b)) else {
+            return internal("an edge of the arrangement does not lie between two open cells");
+        };
         if real {
             self.counts.real_edges += 1;
             // Two cells of one region have every record in one class, so no class can change
             // between them. Cells joined later are checked by whoever lists the edges.
-            if ra == rb {
+            if ca.group != NO_GROUP && ca.group == cb.group {
                 return internal("a record changes class across an edge inside one region");
             }
             return Ok(());
         }
         self.counts.phantom_edges += 1;
-        if ra == rb {
-            return Ok(());
-        }
-        let (x, y) = (self.take_live(ra), self.take_live(rb));
-        let tuple = match (x.tuple, y.tuple) {
-            (Some(s), Some(t)) if s != t => {
-                return internal("no record changes class between two cells with different counts")
+        match (ca.group, cb.group) {
+            (NO_GROUP, NO_GROUP) => {
+                let all_members = if self.finished_keys.is_some() {
+                    vec![a, b]
+                } else {
+                    Vec::new()
+                };
+                let slot = self.alloc_group(Live {
+                    open_members: vec![a, b],
+                    all_members,
+                    least: a.min(b),
+                    tuple: None,
+                    area: WideSum::new(),
+                    pieces: 0,
+                    largest: None,
+                    polygons: Vec::new(),
+                })?;
+                self.open.insert(
+                    a,
+                    OpenCell {
+                        group: slot,
+                        pos: 0,
+                    },
+                );
+                self.open.insert(
+                    b,
+                    OpenCell {
+                        group: slot,
+                        pos: 1,
+                    },
+                );
+                self.open_sets -= 1;
+                Ok(())
             }
-            (s, t) => s.or(t),
-        };
-        let (root, child, mut kept, gone) = if x.size >= y.size {
-            (ra, rb, x, y)
-        } else {
-            (rb, ra, y, x)
-        };
-        self.set_parent(child, root);
-        self.open_sets -= 1;
-        kept.open += gone.open;
-        kept.least = kept.least.min(gone.least);
-        kept.size += gone.size;
-        kept.tuple = tuple;
-        kept.area.absorb(&gone.area);
-        kept.pieces += gone.pieces;
-        kept.polygons.extend(gone.polygons);
-        kept.largest = match (kept.largest.take(), gone.largest) {
-            (Some(mut p), Some(mut q)) => Some(if larger_piece(&mut q, &mut p)? { q } else { p }),
-            (p, q) => p.or(q),
-        };
-        self.live.insert(root, kept);
-        Ok(())
+            (ga, NO_GROUP) => {
+                let track_all = self.finished_keys.is_some();
+                let Some(live) = self.groups[ga as usize].as_mut() else {
+                    return internal("an open cell belongs to a region that was handed over");
+                };
+                let pos = live.open_members.len() as u32;
+                live.open_members.push(b);
+                if track_all {
+                    live.all_members.push(b);
+                }
+                live.least = live.least.min(b);
+                self.open.insert(b, OpenCell { group: ga, pos });
+                self.open_sets -= 1;
+                Ok(())
+            }
+            (NO_GROUP, gb) => {
+                let track_all = self.finished_keys.is_some();
+                let Some(live) = self.groups[gb as usize].as_mut() else {
+                    return internal("an open cell belongs to a region that was handed over");
+                };
+                let pos = live.open_members.len() as u32;
+                live.open_members.push(a);
+                if track_all {
+                    live.all_members.push(a);
+                }
+                live.least = live.least.min(a);
+                self.open.insert(a, OpenCell { group: gb, pos });
+                self.open_sets -= 1;
+                Ok(())
+            }
+            (ga, gb) if ga == gb => Ok(()),
+            (ga, gb) => {
+                let len_a = self.groups[ga as usize]
+                    .as_ref()
+                    .map(|l| l.open_members.len())
+                    .ok_or_else(|| {
+                        CoreError::Internal(
+                            "an open cell belongs to a region that was handed over".to_string(),
+                        )
+                    })?;
+                let len_b = self.groups[gb as usize]
+                    .as_ref()
+                    .map(|l| l.open_members.len())
+                    .ok_or_else(|| {
+                        CoreError::Internal(
+                            "an open cell belongs to a region that was handed over".to_string(),
+                        )
+                    })?;
+                // Small-to-large merge keeps total open-member rewrites O(W log W).
+                let (kept_slot, gone_slot) = if len_a >= len_b { (ga, gb) } else { (gb, ga) };
+                let gone = self.free_group(gone_slot)?;
+                let track_all = self.finished_keys.is_some();
+                let Some(kept) = self.groups[kept_slot as usize].as_mut() else {
+                    return internal("an open cell belongs to a region that was handed over");
+                };
+                let tuple = match (kept.tuple, gone.tuple) {
+                    (Some(s), Some(t)) if s != t => {
+                        return internal(
+                            "no record changes class between two cells with different counts",
+                        )
+                    }
+                    (s, t) => s.or(t),
+                };
+                kept.tuple = tuple;
+                kept.least = kept.least.min(gone.least);
+                kept.area.absorb(&gone.area);
+                kept.pieces += gone.pieces;
+                kept.polygons.extend(gone.polygons);
+                kept.largest = match (kept.largest.take(), gone.largest) {
+                    (Some(mut p), Some(mut q)) => {
+                        Some(if larger_piece(&mut q, &mut p)? { q } else { p })
+                    }
+                    (p, q) => p.or(q),
+                };
+                if track_all {
+                    kept.all_members.extend(gone.all_members);
+                }
+                for m in gone.open_members {
+                    let pos = kept.open_members.len() as u32;
+                    kept.open_members.push(m);
+                    self.open.insert(
+                        m,
+                        OpenCell {
+                            group: kept_slot,
+                            pos,
+                        },
+                    );
+                }
+                self.open_sets -= 1;
+                Ok(())
+            }
+        }
     }
 
     /// The sweep line leaves a cell. Returns the cell's region if this was its last open cell.
@@ -247,19 +349,13 @@ impl RegionTracker {
         tuple: Tuple,
     ) -> Result<Option<ClosedRegion>, CoreError> {
         let id = piece.id;
-        if !self.is_open(id) {
+        let Some(oc) = self.open.remove(&id) else {
             return internal("the sweep closed a cell that is not open");
-        }
-        self.entries[id] |= CLOSED;
-        self.open_cells -= 1;
-        let root = self.find(id);
-        let Some(live) = self.live.get_mut(&root) else {
+        };
+        if oc.group == NO_GROUP {
             // No edge joined the cell to another, so it is a region by itself, complete now.
-            if root != id {
-                return internal("an open cell belongs to a region that was handed over");
-            }
-            if let Some(keys) = &mut self.key_of {
-                keys.insert(root, id);
+            if let Some(keys) = &mut self.finished_keys {
+                keys[id] = Some(id);
             }
             self.open_sets -= 1;
             self.counts.regions += 1;
@@ -273,39 +369,54 @@ impl RegionTracker {
                 largest: piece,
                 polygons: Vec::new(),
             }));
-        };
-        match live.tuple {
-            Some(t) if t != tuple => {
-                return internal("two cells of one region have different counts")
-            }
-            _ => live.tuple = Some(tuple),
         }
-        live.area.add_wide(&piece.cell.area);
-        live.pieces += 1;
-        live.polygons.push(piece.cell.polygon.clone());
-        let mut piece = piece;
-        live.largest = Some(match live.largest.take() {
-            Some(mut held) => {
-                if larger_piece(&mut piece, &mut held)? {
-                    piece
-                } else {
-                    held
+        let slot = oc.group as usize;
+        let finished = {
+            let Some(live) = self.groups[slot].as_mut() else {
+                return internal("an open cell belongs to a region that was handed over");
+            };
+            let pos = oc.pos as usize;
+            let removed = live.open_members.swap_remove(pos);
+            debug_assert_eq!(removed, id);
+            if pos < live.open_members.len() {
+                let moved_id = live.open_members[pos];
+                if let Some(moved_oc) = self.open.get_mut(&moved_id) {
+                    moved_oc.pos = oc.pos;
                 }
             }
-            None => piece,
-        });
-        live.open -= 1;
-        if live.open > 0 {
+            match live.tuple {
+                Some(t) if t != tuple => {
+                    return internal("two cells of one region have different counts")
+                }
+                _ => live.tuple = Some(tuple),
+            }
+            live.area.add_wide(&piece.cell.area);
+            live.pieces += 1;
+            live.polygons.push(piece.cell.polygon.clone());
+            let mut piece = piece;
+            live.largest = Some(match live.largest.take() {
+                Some(mut held) => {
+                    if larger_piece(&mut piece, &mut held)? {
+                        piece
+                    } else {
+                        held
+                    }
+                }
+                None => piece,
+            });
+            live.open_members.is_empty()
+        };
+        if !finished {
             return Ok(None);
         }
-        let Some(done) = self.live.remove(&root) else {
-            return internal("a region vanished while its last cell closed");
-        };
+        let done = self.free_group(oc.group)?;
         let (Some(tuple), Some(largest)) = (done.tuple, done.largest) else {
             return internal("a region closed with no cell in it");
         };
-        if let Some(keys) = &mut self.key_of {
-            keys.insert(root, done.least);
+        if let Some(keys) = &mut self.finished_keys {
+            for m in done.all_members {
+                keys[m] = Some(done.least);
+            }
         }
         self.open_sets -= 1;
         self.counts.regions += 1;
@@ -321,29 +432,32 @@ impl RegionTracker {
 
     /// The key of the region a cell ended in. Meaningful once the cell's region is handed over.
     pub(crate) fn region_key(&mut self, id: usize) -> Result<usize, CoreError> {
-        if id >= self.entries.len() {
+        if id >= self.next_id {
             return internal("a cell number the sweep never gave out");
         }
-        let root = self.find(id);
-        let Some(keys) = &self.key_of else {
+        let Some(keys) = &self.finished_keys else {
             return internal("the regions handed over were forgotten");
         };
-        match keys.get(&root) {
-            Some(key) => Ok(*key),
+        match keys.get(id).copied().flatten() {
+            Some(key) => Ok(key),
             None => internal("a cell's region was not handed over"),
         }
     }
 
     /// Stops keeping which region each finished cell ended in. A caller that will not list the
-    /// regions calls it, and `region_key` is an error from then on. What is left behind the
-    /// sweep line is one 32-bit number for every cell.
+    /// regions calls it, and `region_key` is an error from then on. From this point on, zero
+    /// state stays behind the sweep line: memory is strictly bounded by the peak number of
+    /// simultaneously open cells.
     pub(crate) fn forget_finished(&mut self) {
-        self.key_of = None;
+        self.finished_keys = None;
+        for live in self.groups.iter_mut().flatten() {
+            live.all_members = Vec::new();
+        }
     }
 
     /// Every cell has closed and every region has been handed over.
     pub(crate) fn finish(&self) -> Result<(), CoreError> {
-        if self.live.is_empty() && self.open_cells == 0 {
+        if self.active_groups == 0 && self.open.is_empty() {
             Ok(())
         } else {
             internal("the sweep ended with a region still open")
@@ -461,7 +575,7 @@ mod tests {
         // One cell at a time, each closed before the next opens, with a real edge or none.
         for id in 0..5 {
             t.open(id).unwrap();
-            assert!(t.live.is_empty());
+            assert_eq!(t.active_groups, 0);
             let region = t
                 .close(piece(id, slab(id as i128, 0, 2)), tuple(id))
                 .unwrap()
@@ -470,7 +584,7 @@ mod tests {
             assert_eq!(region.tuple, tuple(id));
             assert_eq!(region.area.total(), int(2));
             assert_eq!(region.largest.id, id);
-            assert!(t.live.is_empty());
+            assert_eq!(t.active_groups, 0);
             assert_eq!(t.region_key(id).unwrap(), id);
         }
         assert_eq!(t.counts.regions, 5);
@@ -479,7 +593,7 @@ mod tests {
         t.open(5).unwrap();
         t.open(6).unwrap();
         t.edge(5, 6, true).unwrap();
-        assert!(t.live.is_empty());
+        assert_eq!(t.active_groups, 0);
         assert_eq!(t.counts.peak_open_regions, 2);
         t.close(piece(6, slab(6, 0, 1)), tuple(0)).unwrap().unwrap();
         t.close(piece(5, slab(5, 0, 1)), tuple(0)).unwrap().unwrap();
@@ -747,5 +861,73 @@ mod tests {
             message(t.finish()),
             "the sweep ended with a region still open"
         );
+    }
+
+    #[test]
+    fn state_behind_the_sweep_line_stays_bounded_by_peak_open_cells() {
+        // M12 §3.6: after calling forget_finished(), open & close 20,000 cells in a sliding
+        // window of width 16 (mixing singletons, phantom merges, and real edges). Total allocated
+        // tracker slots must stay bounded by the peak open window — zero growth with total cells.
+        const WINDOW: usize = 16;
+        const TOTAL: usize = 20_000;
+        let mut t = RegionTracker::new();
+        t.forget_finished();
+        let poly = slab(0, 0, 1);
+
+        let mut cap_after_warmup: Option<(usize, usize, usize)> = None;
+        let mut cap_before_drain: Option<(usize, usize, usize)> = None;
+        for id in 0..TOTAL {
+            t.open(id).unwrap();
+            if id >= 1 && (id % 4 == 1 || id % 4 == 3) {
+                t.edge(id - 1, id, false).unwrap();
+            }
+            // Also merge two already-joined 2-cell groups so small-to-large merging recycles slots.
+            if id >= 3 && id % 4 == 3 {
+                t.edge(id - 2, id - 1, false).unwrap();
+            } else if id >= 4 && id % 4 == 0 {
+                t.edge(id - 1, id, true).unwrap();
+            }
+            if id + 1 >= WINDOW {
+                let closing = id + 1 - WINDOW;
+                t.close(piece(closing, poly.clone()), tuple(closing / 4))
+                    .unwrap();
+            }
+            if id == 200 {
+                cap_after_warmup = Some((
+                    t.open.capacity(),
+                    t.groups.capacity(),
+                    t.free_groups.capacity(),
+                ));
+            }
+            if id + 1 == TOTAL {
+                cap_before_drain = Some((
+                    t.open.capacity(),
+                    t.groups.capacity(),
+                    t.free_groups.capacity(),
+                ));
+            }
+        }
+        for closing in (TOTAL + 1 - WINDOW)..TOTAL {
+            t.close(piece(closing, poly.clone()), tuple(closing / 4))
+                .unwrap();
+        }
+        t.finish().unwrap();
+
+        let (open_w, groups_w, free_w) = cap_after_warmup.unwrap();
+        let (open_end, groups_end, free_end) = cap_before_drain.unwrap();
+        assert!(t.finished_keys.is_none());
+        assert_eq!(t.open.len(), 0);
+        assert_eq!(t.active_groups, 0);
+        assert!(
+            open_end <= open_w.max(4 * WINDOW) && t.open.capacity() <= 4 * WINDOW,
+            "open map grew beyond O(peak_open_cells): warmup={}, end={}, final={}",
+            open_w,
+            open_end,
+            t.open.capacity()
+        );
+        assert_eq!((groups_end, free_end), (groups_w, free_w));
+        assert_eq!(t.groups.capacity(), groups_w);
+        assert!(t.free_groups.capacity() <= groups_w);
+        assert!(t.groups.len() <= WINDOW, "groups={}", t.groups.len());
     }
 }
