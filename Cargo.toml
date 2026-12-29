@@ -12,3 +12,7 @@ version = "0.3.0"
 edition = "2021"
 license = "Apache-2.0"
 repository = "https://github.com/Graphula-io/graphula"
+homepage = "https://graphula-io.github.io/graphula/"
+authors = ["Graphula-io"]
+keywords = ["rules", "rational", "discretization", "policy", "tuning"]
+categories = ["mathematics", "algorithms", "command-line-utilities"]

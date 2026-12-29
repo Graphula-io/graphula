@@ -3,11 +3,17 @@ name = "graphula-cli"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
+repository.workspace = true
+homepage.workspace = true
+authors.workspace = true
+keywords.workspace = true
+categories.workspace = true
+description = "Standalone zero-dependency CLI for exact rational formula-graph discretization, auditing, and tuning"
 
 [[bin]]
 name = "graphula"
 path = "src/main.rs"
 
 [dependencies]
-graphula-ir = { path = "../graphula-ir" }
-graphula-core = { path = "../graphula-core" }
+graphula-ir = { path = "../graphula-ir", version = "0.3.0" }
+graphula-core = { path = "../graphula-core", version = "0.3.0" }

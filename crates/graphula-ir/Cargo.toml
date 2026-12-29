@@ -3,5 +3,11 @@ name = "graphula-ir"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
+repository.workspace = true
+homepage.workspace = true
+authors.workspace = true
+keywords.workspace = true
+categories.workspace = true
+description = "Zero-dependency exact i128 rational arithmetic, 3-valued Outcome, and graphula/v1 formula-graph IR"
 
 [dependencies]
