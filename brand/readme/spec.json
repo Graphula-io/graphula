@@ -10,7 +10,7 @@
       "full_bleed": true
     },
     "wordmark": "Graphula",
-    "eyebrow": "GRAPHULA-IO  ·  APACHE-2.0  ·  v0.3.0",
+    "eyebrow": "GRAPHULA-IO  ·  APACHE-2.0  ·  v0.3.1",
     "headline": [
       "Exact geometry for",
       "rule engines & scorers."
@@ -21,7 +21,7 @@
       { "label": "Rust · 0 Deps", "accent": "cyan" },
       { "label": "CGO_ENABLED=0 Go", "accent": "blue" },
       { "label": "graphula/v1", "accent": "teal" },
-      { "label": "v0.3.0", "accent": "violet" }
+      { "label": "v0.3.1", "accent": "violet" }
     ],
     "schematic": {
       "title": "EXACT ENGINE",

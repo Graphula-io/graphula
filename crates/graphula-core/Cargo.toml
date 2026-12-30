@@ -15,4 +15,4 @@ default = ["line-search"]
 line-search = []
 
 [dependencies]
-graphula-ir = { path = "../graphula-ir", version = "0.3.0" }
+graphula-ir = { path = "../graphula-ir", version = "0.3.1" }

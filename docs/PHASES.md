@@ -2,8 +2,8 @@
 repo: graphula
 schema: phases/v1
 current_phase: M12-complete
-updated: 2026-12-28
-updated_by: M12 shipped for v0.3.0 — EvalPlan + streaming batch --jsonl/--jobs N + --fired-only sparse branches + bounded tune2d border witness lists + multi-D local-cell/set-axis parity + simple_witness + subcommand --help verified locally via sh hack/ci.sh and hack/bench_m12.py. M10.2 remains blocked on an external witness runner; M12 proposals 3.4 and 3.6 remain open.
+updated: 2026-12-29
+updated_by: v0.3.1 patch release shipping M12 §3.6 open-cell RegionTracker, release archive packager & workflow, and fail-closed tag-provenance guard (superseding the post-tag v0.3.0 macOS binary archive). M10.2 remains blocked on an external witness runner; M12 proposal 3.4 remains open.
 
 phases:
   - id: M0
@@ -622,7 +622,7 @@ This document is the authoritative delivery ledger for Graphula. Milestone proof
 
 ## Open work
 
-M6 to M11 shipped in `v0.2.0` (`8bef9a6924319bdfc0e3db27f1522b070db25a15`), and M12 (§3.1, §3.2, §3.3, §3.5, and §3.7 of [docs/design/m12-throughput-and-bounded-reports.md](design/m12-throughput-and-bounded-reports.md), plus multi-D `local-cell` parity, set-valued `cliffs`/`local-cell`/`explain`, `simple_witness`, `edge_strict`, and subcommand `--help`) ships in `v0.3.0`. M10.2 remains blocked on an external `graphula.witness/v1` runner, and M12 proposals §3.4 (fixed-order condition short-circuiting) and §3.6 (open-cell-only region tracker behind the sweep line) remain open. The `gh-pages` hosted landing lives on a separate branch.
+M6 to M11 shipped in `v0.2.0` (`8bef9a6924319bdfc0e3db27f1522b070db25a15`), M12 (§3.1, §3.2, §3.3, §3.5, and §3.7 of [docs/design/m12-throughput-and-bounded-reports.md](design/m12-throughput-and-bounded-reports.md), plus multi-D `local-cell` parity, set-valued `cliffs`/`local-cell`/`explain`, `simple_witness`, `edge_strict`, and subcommand `--help`) shipped in `v0.3.0`, and M12 §3.6 (open-cell-only region tracker behind the sweep line) plus tag-verified release archive packaging ships in `v0.3.1`. M10.2 remains blocked on an external `graphula.witness/v1` runner, and M12 proposal §3.4 (fixed-order condition short-circuiting) remains open by design. The `gh-pages` hosted landing lives on a separate branch.
 
 - **Status words:** `done`, `active`, `open`, `blocked`. A subphase is `done` when its acceptance check passes under the command it names, and not before. A check marked `manual` passes when a maintainer records its result in the evidence log.
 - **Two terms:** a *tracer bullet* is the thinnest end-to-end version of a slice, built to show that the path exists and expected to be replaced. A *steel thread* is the version that stays.
@@ -631,6 +631,8 @@ M6 to M11 shipped in `v0.2.0` (`8bef9a6924319bdfc0e3db27f1522b070db25a15`), and 
 - **Blocked:** M10.2 waits on something outside this repository. It does not hold the release; M11 depends on M8 and M9.
 
 ## Evidence log
+
+- **2026-12-29 (`v0.3.1` patch release — M12 §3.6 & tag-verified release packaging):** Cut `v0.3.1` on `main` shipping M12 §3.6 (`aeeb5d1`: open-cell-only `RegionTracker` behind the `tune2d` sweep line), release archive packager & hosted workflow (`e2f5b44`, `a912e7b`, `790ae01`), and fail-closed `HEAD == refs/tags/v<VERSION>` provenance enforcement in `hack/package-release.sh` (addressing the `v0.3.0` macOS binary archive mismatch without silently replacing the published `v0.3.0` asset). Verified full `sh hack/ci.sh` GREEN before cutting annotated tag `v0.3.1`.
 
 - **2026-12-28 (M12 complete & `v0.3.0` release cut on `main`):** Shipped M12 §3.1 (`batch --jsonl`), §3.2 (`--jobs N`), §3.3 (indexed `EvalPlan` + `EvalScratch` + iterative chain unwinding), §3.5 (bounded `tune2d` border witness lists, default `16`, exact `changes_count`, `O(E*K)` sweep memory via FNV-1a cross-edge digests), and §3.7 (`--fired-only` sparse branch mode), alongside multi-D `local-cell` parity (core, CLI, C99/WASM FFI, Python, Go SDK, `spec/graphula-v1.md` §5, `hack/acceptance/local_cell.sh`), set-valued `cliffs`/`local-cell`/`explain`, `WideRational::simplest_in_open_interval` (`simple_witness`), `edge_strict`, subcommand `--help` across all 24 CLI commands, and `"Pareto Wall"` → `"Pareto Frontier"` (`#76`). Added `hack/acceptance/m12.sh` to `hack/acceptance/phases.json`, bumped workspace to `0.3.0`, and promoted `CHANGELOG.md [0.3.0]`.
   - *Observed `python3 -B hack/bench_m12.py` (release, median of 3 runs, arm64 macOS, 2026-12-28):* 10,000-rule (20,000-node) CLI `eval --json` `67.34 ms` (`108.77 MB` RSS); 100,000-record `web-categorization.json` `batch` doc `--json` `623.33 ms` (`871.2 MB` RSS) vs streaming `--jsonl --jobs 1` `403.87 ms` (`3.56 MB` RSS, `244.7×` lower) and `--jsonl --jobs 8` `71.07 ms` (`1,407,053.6 rec/s`, `10.98 MB` RSS); 1,000-rule sparse `tag_if` batch (10k records, mean `16.47` matches/rec, `--jsonl --jobs 4`) full `442.97 ms` / `162.81 MB` (`16,280.6 B/rec`) / `51.11 MB` RSS vs `--fired-only` `104.05 ms` (`96,111.9 rec/s`, `4.26×` faster) / `5.44 MB` (`544.1 B/rec`, `29.9×` smaller) / `13.97 MB` RSS; 25,000-record listed `tune2d` (400 cells, 362 regions, 1,442 directed borders) `--all-border-records` `665.83 ms` / `119.75 MB` JSON / `1,127.31 MB` RSS vs default cap `16` `324.06 ms` / `3.55 MB` JSON (`33.7×` smaller) / `187.89 MB` RSS (`6.00×` lower) and cap `4` `314.64 ms` / `1.51 MB` JSON / `167.81 MB` RSS.

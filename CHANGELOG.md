@@ -2,6 +2,17 @@
 
 All notable changes to Graphula are recorded in this file.
 
+## [0.3.1] — 2026-12-29
+
+Patch release shipping M12 §3.6 (strictly open-cell `RegionTracker` behind the `tune2d` sweep line), automated release archive packaging, and strict tag-to-binary provenance enforcement. Annotated tag `v0.3.1` on `main` names this release and supersedes the `v0.3.0` macOS binary archive (which had inadvertently been packaged from a post-tag commit carrying §3.6).
+
+### Added
+- Release archive packager (`hack/package-release.sh`), crates.io / `bindings/python/pyproject.toml` packaging metadata, and hosted multi-platform release workflow (`.github/workflows/release.yml` building Linux, macOS, Windows, and `wasm32` archives with combined `SHA256SUMS.txt`).
+- Fail-closed tag-provenance guard in `hack/package-release.sh`: refuses to package a release archive unless the git tree is clean, `Cargo.toml` matches the requested version, and `HEAD` equals `refs/tags/v<VERSION>^{commit}` (unless `ALLOW_UNVERIFIED_TAG=1` is explicitly set for local dry runs).
+
+### Changed
+- Open-cell-only `RegionTracker` behind the `tune2d` sweep line (M12 §3.6, `crates/graphula-core/src/regions2d.rs`): retains zero per-closed-cell tracking state once cells close behind the sweep line while preserving exact region merging, area sums, and border reporting.
+
 ## [0.3.0] — 2026-12-28
 
 Third public tagged release (`M12` throughput & bounded reports — §3.1, §3.2, §3.3, §3.5, and §3.7 — plus multi-dimensional `local-cell` parity, set-valued `cliffs`/`local-cell`/`explain`, `simple_witness`, `edge_strict`, and subcommand `--help`; `M10.2` remains blocked on an external `graphula.witness/v1` runner). Annotated tag `v0.3.0` on `main` names this release.

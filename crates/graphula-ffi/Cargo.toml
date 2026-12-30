@@ -14,5 +14,5 @@ description = "Zero-dependency C ABI, Python ctypes, and WebAssembly linear-memo
 crate-type = ["cdylib", "staticlib", "rlib"]
 
 [dependencies]
-graphula-ir = { path = "../graphula-ir", version = "0.3.0" }
-graphula-core = { path = "../graphula-core", version = "0.3.0" }
+graphula-ir = { path = "../graphula-ir", version = "0.3.1" }
+graphula-core = { path = "../graphula-core", version = "0.3.1" }

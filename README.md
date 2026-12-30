@@ -13,7 +13,7 @@
 </p>
 
 <p align="center">
-  <picture><source media="(prefers-color-scheme: dark)" srcset="./brand/readme/stats.svg"/><source media="(prefers-color-scheme: light)" srcset="./brand/readme/stats-light.svg"/><img src="./brand/readme/stats.svg" width="100%" alt="VERIFIED ACROSS LINUX, MACOS &amp; WASM32 · SH HACK/CI.SH -- RUNTIME DEPS: 0, ARITHMETIC: i128, CLI SURFACE: 24, MILESTONES: M0-M11"/></picture>
+  <picture><source media="(prefers-color-scheme: dark)" srcset="./brand/readme/stats.svg"/><source media="(prefers-color-scheme: light)" srcset="./brand/readme/stats-light.svg"/><img src="./brand/readme/stats.svg" width="100%" alt="VERIFIED ACROSS LINUX, MACOS &amp; WASM32 · SH HACK/CI.SH -- RUNTIME DEPS: 0, ARITHMETIC: i128, CLI SURFACE: 24, MILESTONES: M0-M12"/></picture>
 </p>
 
 ---
@@ -30,7 +30,7 @@ Most calculators and rule engines are black boxes that only score one row at a t
 <!-- markframe:block:try-browser:start -->
 <p align="center">
   <a href="https://graphula-io.github.io/graphula/">
-    <picture><source media="(prefers-color-scheme: dark)" srcset="./brand/readme/callout-try-browser.svg"/><source media="(prefers-color-scheme: light)" srcset="./brand/readme/callout-try-browser-light.svg"/><img src="./brand/readme/callout-try-browser.svg" width="100%" alt="TIP: Try Graphula in your browser (zero install) — launch the interactive 3D showcase"/></picture>
+    <picture><source media="(prefers-color-scheme: dark)" srcset="./brand/readme/callout-try-browser.svg"/><source media="(prefers-color-scheme: light)" srcset="./brand/readme/callout-try-browser-light.svg"/><img src="./brand/readme/callout-try-browser.svg" width="100%" alt="TIP: Try Graphula in your browser (zero install)"/></picture>
   </a>
 </p>
 <!-- markframe:block:try-browser:end -->
@@ -299,7 +299,7 @@ Four clean-room domain pack groups ship in [`fixtures/`](fixtures/) to demonstra
 
 ## Maturity & boundaries
 
-Graphula **[v0.3.0](CHANGELOG.md)** ships `M0`–`M9`, `M10.1`/`M10.3`, `M11`, and `M12` (`M10.2` remains blocked on an external `graphula.witness/v1` runner), superseding **[v0.2.0](https://github.com/Graphula-io/graphula/releases/tag/v0.2.0)** (`M6`–`M11`) and **[v0.1.0](https://github.com/Graphula-io/graphula/releases/tag/v0.1.0)** (`M0`–`M5`); annotated tag `v0.3.0` names the release, and the [hosted site](https://graphula-io.github.io/graphula/) tracks the interactive `3D → 0D` collapse platform, [Open Core vs. Pro comparison](https://graphula-io.github.io/graphula/#compare), and dedicated [Open Source Docs, Demos & Cookbook](https://graphula-io.github.io/graphula/open-source.html). No prebuilt binary installer, PyPI wheel, or crates.io package is published yet — build directly offline from source or explore the [hosted site](https://graphula-io.github.io/graphula/) and [live demos](https://graphula-io.github.io/graphula/open-source.html#live-demos). See [ROADMAP.md](ROADMAP.md) for milestone history, [docs/PHASES.md](docs/PHASES.md) for verified acceptance evidence, [docs/lineage.md](docs/lineage.md) for what is established and what Graphula adds, and [docs/user/limitations.md](docs/user/limitations.md) for current fail-closed boundaries.
+Graphula **[v0.3.1](CHANGELOG.md)** ships `M0`–`M9`, `M10.1`/`M10.3`, `M11`, and `M12` (including §3.6 open-cell `RegionTracker` and tag-verified release archives; `M10.2` remains blocked on an external `graphula.witness/v1` runner), superseding **[v0.3.0](https://github.com/Graphula-io/graphula/releases/tag/v0.3.0)**, **[v0.2.0](https://github.com/Graphula-io/graphula/releases/tag/v0.2.0)** (`M6`–`M11`), and **[v0.1.0](https://github.com/Graphula-io/graphula/releases/tag/v0.1.0)** (`M0`–`M5`); annotated tag `v0.3.1` names the release, and the [hosted site](https://graphula-io.github.io/graphula/) tracks the interactive `3D → 0D` collapse platform, [Open Core vs. Pro comparison](https://graphula-io.github.io/graphula/#compare), and dedicated [Open Source Docs, Demos & Cookbook](https://graphula-io.github.io/graphula/open-source.html). PyPI wheels and crates.io packages are not published yet — download a tag-verified release archive from GitHub Releases, build directly offline from source, or explore the [hosted site](https://graphula-io.github.io/graphula/) and [live demos](https://graphula-io.github.io/graphula/open-source.html#live-demos). See [ROADMAP.md](ROADMAP.md) for milestone history, [docs/PHASES.md](docs/PHASES.md) for verified acceptance evidence, [docs/lineage.md](docs/lineage.md) for what is established and what Graphula adds, and [docs/user/limitations.md](docs/user/limitations.md) for current fail-closed boundaries.
 
 ## Contributing & license
 

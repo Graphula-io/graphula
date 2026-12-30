@@ -15,5 +15,5 @@ name = "graphula"
 path = "src/main.rs"
 
 [dependencies]
-graphula-ir = { path = "../graphula-ir", version = "0.3.0" }
-graphula-core = { path = "../graphula-core", version = "0.3.0" }
+graphula-ir = { path = "../graphula-ir", version = "0.3.1" }
+graphula-core = { path = "../graphula-core", version = "0.3.1" }
