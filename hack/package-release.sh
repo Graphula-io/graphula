@@ -14,12 +14,39 @@ if ! command -v "$CARGO" >/dev/null 2>&1 && [ -x "$HOME/.cargo/bin/cargo" ]; the
 fi
 
 RUSTC="${RUSTC:-rustc}"
-VERSION="${1:-$(sed -n 's/^version = "\([^"]*\)"/\1/p' Cargo.toml | head -n 1)}"
+WORKSPACE_VER="$(sed -n 's/^version = "\([^"]*\)"/\1/p' Cargo.toml | head -n 1)"
+VERSION="${1:-$WORKSPACE_VER}"
 OUT_DIR="${2:-$ROOT/target/release-dist}"
 TARGET="${TARGET:-$("$RUSTC" -vV | sed -n 's/^host: //p')}"
 
 [ -n "$VERSION" ] || { echo "FAIL: could not detect workspace version" >&2; exit 1; }
 [ -n "$TARGET" ] || { echo "FAIL: could not detect host target triple" >&2; exit 1; }
+if [ "$VERSION" != "$WORKSPACE_VER" ]; then
+  echo "FAIL: requested release version '$VERSION' does not match Cargo.toml workspace version '$WORKSPACE_VER'" >&2
+  exit 1
+fi
+
+if [ "${ALLOW_UNVERIFIED_TAG:-0}" != "1" ]; then
+  if ! git rev-parse --verify HEAD >/dev/null 2>&1; then
+    echo "FAIL: not in a git checkout (set ALLOW_UNVERIFIED_TAG=1 to bypass)" >&2
+    exit 1
+  fi
+  if [ -n "$(git status --porcelain)" ]; then
+    echo "FAIL: working tree is dirty; commit and tag v$VERSION before packaging" >&2
+    exit 1
+  fi
+  TAG_REF="refs/tags/v${VERSION}"
+  if ! TAG_COMMIT="$(git rev-parse --verify "${TAG_REF}^{commit}" 2>/dev/null)"; then
+    echo "FAIL: tag v$VERSION does not exist (create annotated tag v$VERSION at HEAD first, or set ALLOW_UNVERIFIED_TAG=1 for a local dry run)" >&2
+    exit 1
+  fi
+  HEAD_COMMIT="$(git rev-parse HEAD)"
+  if [ "$HEAD_COMMIT" != "$TAG_COMMIT" ]; then
+    echo "FAIL: HEAD ($HEAD_COMMIT) does not match tag v$VERSION ($TAG_COMMIT); refusing to package mismatched release" >&2
+    exit 1
+  fi
+  echo "==> [release] verified clean tree at tag v$VERSION ($HEAD_COMMIT)"
+fi
 
 echo "==> [release] building graphula-cli and graphula-ffi for $TARGET (v$VERSION)"
 "$CARGO" build --release --locked -p graphula-cli -p graphula-ffi
