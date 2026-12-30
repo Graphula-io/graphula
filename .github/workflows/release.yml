@@ -46,7 +46,10 @@ jobs:
         shell: bash
         env:
           TARGET: ${{ matrix.target }}
-        run: sh hack/package-release.sh "" dist
+          TAG: ${{ inputs.tag || github.ref_name }}
+        run: |
+          VER="${TAG#v}"
+          sh hack/package-release.sh "$VER" dist
 
       - name: Upload archive artifact
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
@@ -73,4 +76,7 @@ jobs:
         run: |
           cd dist
           cat *.sha256 | sort > SHA256SUMS.txt
-          gh release upload "$TAG" *.tar.gz SHA256SUMS.txt --clobber
+          if ! gh release view "$TAG" >/dev/null 2>&1; then
+            gh release create "$TAG" --title "Graphula $TAG" --generate-notes
+          fi
+          gh release upload "$TAG" *.tar.gz *.sha256 SHA256SUMS.txt --clobber
